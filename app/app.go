@@ -292,6 +292,12 @@ func New(
 	nodeHome, _ := appOpts.Get(flags.FlagHome).(string)
 	app.wireBeaconHooks(logger, nodeHome, beaconNodeConfig.VrfKeyRequired)
 
+	scheduledUpgrade, scheduledUpgradeErr := scheduledUpgradeFromEnv()
+	if scheduledUpgradeErr != nil {
+		panic(scheduledUpgradeErr)
+	}
+	app.wireScheduledUpgrade(scheduledUpgrade)
+
 	app.installRuntimeInvariants()
 	if loadLatest {
 		if err := app.LoadLatestVersion(); err != nil {
