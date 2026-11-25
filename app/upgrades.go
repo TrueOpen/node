@@ -35,6 +35,8 @@ func (app *App) plannedUpgrades() []upgrade {
 		// ADR-0040 anchor audit: task 3 -> 4 (anchor params initialized),
 		// hub 2 -> 3. New task store prefixes live inside the existing store.
 		{name: AnchorAuditUpgradeName},
+		// Retuned stock values for a running chain: no migration, no state shape.
+		{name: ParamsTuneUpgradeName, afterMigrations: app.tuneParams},
 	}
 }
 
