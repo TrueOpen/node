@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Consensus-breaking: logprob-mode variant of the penalty rules
+  (`logprob_reject_slash_bps`, `logprob_verifier_wrong_vote_slash_bps`).**
+  Both parameters default to 0, which keeps today's behaviour. They apply to
+  tasks verified by Verifier rounds, without an anchor audit.
+  - When a challenge round diverges from round one, the disproved Worker is
+    slashed `logprob_reject_slash_bps` of its task reservation, and each
+    disproved round-one Verifier `logprob_verifier_wrong_vote_slash_bps`, in
+    place of the challenge fault share frozen with the challenge funding.
+  - With `logprob_reject_slash_bps` set, a task whose passed round one was
+    overturned by its challenge round forfeits the Worker's batch of the
+    period, as a rejected audit does. A round one that failed on its own, a
+    round without consensus and a challenge that confirmed round one forfeit
+    nothing.
+  - Unchanged: the challenge round is the one paid re-check of such a task and
+    can be opened once; settlement waits for the challenge window; a round
+    without consensus refunds the user and does not penalise the Worker.
 - **Consensus-breaking: slashes of panel Verifiers and the re-audit opener's
   reward.**
   - Wrong vote. The only case is a re-audit that overturned the published
