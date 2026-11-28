@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Consensus-breaking: slashes of panel Verifiers and the re-audit opener's
+  reward.**
+  - Wrong vote. The only case is a re-audit that overturned the published
+    verdict: the members of the earlier rounds that voted the overturned value
+    are slashed `anchor_verifier_wrong_vote_slash_bps` of their bond when the
+    task settles (fault `anchor_verifier_wrong_vote`, no jail) and are
+    deactivated. A vote on the minority side of a round that stood is no
+    longer treated as wrong: it is neither slashed nor a reason for
+    deactivation. The account that paid for the re-audit receives
+    `anchor_reaudit_reward_bps` of what each slash took; the rest stays in the
+    treasury.
+  - Missed votes. From the `anchor_verifier_miss_slash_from_trigger`-th
+    suspension inside the miss window, a suspension also slashes
+    `anchor_verifier_miss_slash_bps` (fault `anchor_verifier_missed`, no
+    jail), once per suspension. Earlier suspensions carry no slash.
+  - Both faults take a share of the Verifier's bond as it stands and need no
+    task-liability reservation. A slash the Hub cannot apply is dropped; it
+    never keeps a round from closing or a task from settling.
+  - Fault kinds 10 and 11 are accepted in role-fault rows; they are compared
+    with no round classification and are pruned on their own retention.
 - **Upgrade `v0.6.3-verifier-panel`.** The governance plan of this name
   activates the binary that carries the Verifier-panel audit. The task module
   goes to consensus version 5 and the hub module to 4. The task and service
