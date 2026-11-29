@@ -27,14 +27,14 @@ func TestPanelPassIsPublishedThenFinalAndPaysTheWorker(t *testing.T) {
 	for _, member := range round.Members {
 		require.NotEqual(t, f.worker, member, "the Worker never audits its own task")
 	}
-	voteAt := round.AssignmentHeight + 1
-	response := f.castVotes(t, round, voteAt, votePass)
-	require.False(t, response.RoundClosed)
-	_, err := f.settleNow(t, voteAt)
+	require.NoError(t, f.commit(t, round, round.Members[0], votePass, round.AssignmentHeight+1))
+	require.Zero(t, f.round(t).ClosedHeight)
+	_, err := f.settleNow(t, round.AssignmentHeight+1)
 	require.ErrorContains(t, err, "pending until")
-	response = f.castVotes(t, round, voteAt, votePass, votePass)
-	require.True(t, response.RoundClosed, "the second equal vote decides the round")
+	response := f.castVotes(t, round, round.AssignmentHeight+1, votePass, votePass)
+	require.True(t, response.RoundClosed, "two equal revealed verdicts of three members decide the round")
 	require.Equal(t, votePass, response.RoundResult)
+	voteAt := response.Height
 
 	audit = f.reload(t)
 	require.Equal(t, votePass, audit.ProvisionalVerdict)
@@ -107,8 +107,9 @@ func TestPanelWithoutADecisionEndsTheAuditWithoutAVerdict(t *testing.T) {
 func TestSilentPanelEndsUnverifiedWithoutAFault(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 7)
 	round := f.assign(t)
-	require.Zero(t, f.sweep(t, round.VoteDeadlineHeight), "the round is open through its deadline height")
-	require.Equal(t, uint64(1), f.sweep(t, round.VoteDeadlineHeight+1))
+	commitDeadline := f.commitDeadline(t, round)
+	require.Zero(t, f.sweep(t, commitDeadline), "the round is open through its commit deadline height")
+	require.Equal(t, uint64(1), f.sweep(t, commitDeadline+1))
 	audit := f.reload(t)
 	require.Len(t, audit.PanelRounds, 1)
 	require.Equal(t, noVerdict, audit.PanelRounds[0].Result)
@@ -150,9 +151,8 @@ func TestTwoUnavailableVotesEndAsMaterialUnavailable(t *testing.T) {
 func TestOneUnavailableVoteIsNotAConclusion(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 7)
 	round := f.assign(t)
-	f.castVotes(t, round, round.AssignmentHeight+1, voteUnavailable, votePass)
-	require.Zero(t, f.round(t).ClosedHeight)
-	f.sweep(t, round.VoteDeadlineHeight+1)
+	response := f.castVotes(t, round, round.AssignmentHeight+1, voteUnavailable, votePass)
+	require.True(t, response.RoundClosed, "the two members that committed have revealed")
 	audit := f.reload(t)
 	require.Equal(t, noVerdict, audit.PanelRounds[0].Result)
 	require.Len(t, audit.PanelRounds, 1)

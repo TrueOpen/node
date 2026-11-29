@@ -135,15 +135,16 @@ func (k Keeper) noteAnchorPanelDrawn(ctx context.Context, taskKey types.TaskKey,
 }
 
 // noteAnchorPanelMisses records the misses of a round that just closed. A
-// member that cast no vote is counted only when the round ran to its vote
-// deadline: a round decided early by the other members did not give it the
-// whole window.
+// member that revealed no verdict is counted only when the round ran past its
+// commit deadline: a round closes earlier only when every member revealed, or
+// when the round itself could not be run.
 func (k Keeper) noteAnchorPanelMisses(ctx context.Context, taskKey types.TaskKey, round types.AnchorPanelRoundState, height uint64, params types.TaskParamsV1) error {
 	v := params.Verification
 	if v.BatchSettlementPeriodBlocks == 0 || v.AnchorVerifierMissTriggerCount == 0 || v.AnchorVerifierMissWindowBlocks == 0 {
 		return nil
 	}
-	ranOut := round.VoteDeadlineHeight != 0 && height > round.VoteDeadlineHeight
+	reveal := anchorPanelRevealWindow(params)
+	ranOut := round.VoteDeadlineHeight != 0 && round.VoteDeadlineHeight >= reveal && height > round.VoteDeadlineHeight-reveal
 	period := height / v.BatchSettlementPeriodBlocks
 	for _, member := range anchorPanelMissedMembers(round) {
 		if _, voted := anchorPanelVoteOf(round, member); !voted && !ranOut {

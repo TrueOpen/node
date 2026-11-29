@@ -356,7 +356,7 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 				{
 					RpcMethod: "SubmitAnchorPanelVote",
 					Use:       "submit-anchor-panel-vote",
-					Short:     "Record a panel Verifier's vote on a Worker's anchor proof: holds, does not hold, or cannot download",
+					Short:     "Refused: a panel Verifier commits its proof verdict with submit-verify-commit and reveals it with submit-verify-result",
 				},
 				{
 					RpcMethod: "RequestAnchorReaudit",

@@ -461,19 +461,11 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			}); err != nil {
 				break
 			}
-			err = k.setAnchorPanelDue(ctx, taskKey, deadline+1)
+			// The next visit is the block after the commit deadline.
+			err = k.setAnchorPanelDue(ctx, taskKey, deadline-anchorPanelRevealWindow(params)+1)
 		}
 	case open:
-		round := audit.PanelRounds[index]
-		threshold := uint32(0)
-		if params, paramsErr := k.ParamsForTask(ctx, taskKey); paramsErr == nil {
-			threshold = params.Verification.AnchorPanelThreshold
-		}
-		if result := anchorPanelRoundResult(round, threshold, height); result != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNSPECIFIED {
-			err = k.closeAnchorPanelRound(ctx, taskKey, &audit, result, height)
-		} else {
-			err = k.setAnchorPanelDue(ctx, taskKey, round.VoteDeadlineHeight+1)
-		}
+		err = k.advanceAnchorPanelRound(ctx, taskKey, &audit, index, height)
 	case audit.LateState == lateStateAwaiting:
 		err = k.expireAnchorLate(ctx, taskKey, &audit, height)
 	case len(audit.PanelRounds) == 0:

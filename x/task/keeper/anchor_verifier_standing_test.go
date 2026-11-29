@@ -86,8 +86,6 @@ func TestMissedVotesSuspendTheVerifierForOnePeriod(t *testing.T) {
 	first := f.assign(t)
 	silent := first.Members[2]
 	f.castVotes(t, first, first.AssignmentHeight+1, votePass, voteReject)
-	require.Empty(t, f.standing(t, silent).MissedPeriods, "the round is still open")
-	f.sweep(t, first.VoteDeadlineHeight+1)
 	standing := f.standing(t, silent)
 	require.Equal(t, []uint64{0}, standing.MissedPeriods)
 	require.Zero(t, standing.SuspendedUntilPeriod, "one period with a miss is below the trigger")
@@ -118,15 +116,16 @@ func TestMissedVotesSuspendTheVerifierForOnePeriod(t *testing.T) {
 	require.Empty(t, *f.faults, "a Verifier's miss is never the Worker's")
 }
 
-// A round that two members decide early did not give the third its whole
-// window: it is not counted as a miss. A member that says UNAVAILABLE while
-// the two others judged the material is.
-func TestEarlyDecisionIsNotAMissButContradictedUnavailableIs(t *testing.T) {
+// A round is never decided before every member had the commit window: the
+// member that did not commit by the commit deadline missed the round. A member
+// that says UNAVAILABLE while the two others judged the material missed it too.
+func TestUncommittedMemberMissedAndContradictedUnavailableToo(t *testing.T) {
 	f := newStandingFixture(t, 6)
 	round := f.assign(t)
-	f.castVotes(t, round, round.AssignmentHeight+1, votePass, votePass)
+	response := f.castVotes(t, round, round.AssignmentHeight+1, votePass, votePass)
 	require.NotZero(t, f.round(t).ClosedHeight)
-	require.Empty(t, f.standing(t, round.Members[2]).MissedPeriods)
+	require.Greater(t, response.Height, f.commitDeadline(t, round), "two of three decide only after the commit deadline")
+	require.Equal(t, []uint64{0}, f.standing(t, round.Members[2]).MissedPeriods)
 
 	g := newStandingFixture(t, 6)
 	round = g.assign(t)

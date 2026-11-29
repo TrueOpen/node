@@ -85,51 +85,6 @@ func anchorPanelTally(round types.AnchorPanelRoundState) (pass, reject, unavaila
 	return pass, reject, unavailable
 }
 
-// anchorPanelRoundResult is the result of a round at `height`:
-//
-//   - threshold equal votes decide at once (PASS, REJECT or UNAVAILABLE);
-//   - otherwise the round stays open (UNSPECIFIED) until its vote deadline has
-//     passed, and then it is inconclusive (NO_VERDICT);
-//   - a round whose panel could not be drawn (no members) is inconclusive as
-//     soon as it is evaluated.
-//
-// A threshold of zero, or above the panel size, can never be met by a vote and
-// is treated like an undrawn panel rather than letting one vote decide.
-func anchorPanelRoundResult(round types.AnchorPanelRoundState, threshold uint32, height uint64) types.AnchorVerdictV1 {
-	if round.ClosedHeight != 0 {
-		return round.Result
-	}
-	members := uint32(len(round.Members))
-	if members == 0 || threshold == 0 || threshold > members {
-		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
-	}
-	pass, reject, unavailable := anchorPanelTally(round)
-	// At most one value can reach a threshold above half of the panel; for a
-	// threshold at or below half, PASS and REJECT could both reach it, and the
-	// order below (REJECT, then UNAVAILABLE, then PASS) would make the outcome
-	// depend on nothing but the counts, never on arrival order. Parameter
-	// validation requires threshold > members/2, so this is defence in depth.
-	switch {
-	case reject >= threshold && pass >= threshold:
-		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
-	case reject >= threshold:
-		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT
-	case unavailable >= threshold:
-		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE
-	case pass >= threshold:
-		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS
-	}
-	if round.VoteDeadlineHeight != 0 && height > round.VoteDeadlineHeight {
-		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
-	}
-	if pass+reject+unavailable == members {
-		// Everybody voted and no value reached the threshold: waiting for the
-		// deadline cannot change anything.
-		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
-	}
-	return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNSPECIFIED
-}
-
 // anchorPanelStepAfter maps a closed round to what follows it.
 func anchorPanelStepAfter(kind types.AnchorPanelRoundKindV1, result types.AnchorVerdictV1) (anchorPanelNextStep, types.AnchorTimeoutReasonV1) {
 	none := types.AnchorTimeoutReasonV1_ANCHOR_TIMEOUT_REASON_V1_UNSPECIFIED

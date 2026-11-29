@@ -3,6 +3,8 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -164,6 +166,12 @@ func (s panelHubStub) GetRoleScoringSnapshot(_ sdk.Context, address sdk.AccAddre
 		score = override
 	}
 	return hubtypes.RoleScoringSnapshot{PerformanceScorePpm: score, PerformanceVersion: hubtypes.PerformanceScoreMethodVersionV1}, nil
+}
+
+func (panelHubStub) GetCortexNode(_ sdk.Context, address sdk.AccAddress) (hubtypes.CortexNodeSnapshot, bool) {
+	return hubtypes.CortexNodeSnapshot{
+		OperatorAddress: address.String(), ServiceAuthorizationNonce: 7, ServiceKeyStatus: hubtypes.ServiceKeyStatusActive,
+	}, true
 }
 
 func (s panelHubStub) VerifyCurrentCortexServiceDigest(_ context.Context, operator string, _, _ []byte, _ uint64) error {
@@ -369,17 +377,109 @@ func (f *anchorPanelFixture) voteMsg(round types.AnchorPanelRoundState, member s
 	return msg
 }
 
-// vote casts the listed verdicts, one per member in member order, at height.
-func (f *anchorPanelFixture) castVotes(t *testing.T, round types.AnchorPanelRoundState, height uint64, verdicts ...types.AnchorVerdictV1) *types.MsgSubmitAnchorPanelVoteResponse {
+// panelVoteOutcome is what casting verdicts left of the round.
+type panelVoteOutcome struct {
+	RoundResult types.AnchorVerdictV1
+	RoundClosed bool
+	// Height is the height the verdicts were revealed at.
+	Height uint64
+}
+
+// commitDeadline is the last height a member of round may commit at.
+func (f *anchorPanelFixture) commitDeadline(t *testing.T, round types.AnchorPanelRoundState) uint64 {
 	t.Helper()
-	var last *types.MsgSubmitAnchorPanelVoteResponse
-	for i, verdict := range verdicts {
-		response, err := f.server.SubmitAnchorPanelVote(f.at(int64(height)), f.voteMsg(round, round.Members[i], verdict))
-		require.NoError(t, err)
-		last = response
+	params, err := f.keeper.ParamsForTask(f.ctx, types.NewTaskKey(f.taskID))
+	require.NoError(t, err)
+	return round.VoteDeadlineHeight - anchorPanelRevealWindow(params)
+}
+
+// panelSalt is the salt a member commits with in round.
+func panelSalt(round types.AnchorPanelRoundState, member string) []byte {
+	salt := sha256.Sum256([]byte(fmt.Sprintf("salt/%d/%s", round.PanelRound, member)))
+	return salt[:]
+}
+
+// resultMsg is the receipt with which member reveals the verdict voteMsg
+// describes.
+func (f *anchorPanelFixture) resultMsg(t *testing.T, round types.AnchorPanelRoundState, member string, verdict types.AnchorVerdictV1) types.ResultReceiptV3 {
+	t.Helper()
+	vote := f.voteMsg(round, member, verdict)
+	proofVerdict := types.ProofVerdictResultV1{
+		OpeningHash: vote.OpeningHash, ProofHash: vote.ProofHash, Verdict: verdict, Verdicts: vote.Verdicts,
 	}
-	f.reload(t)
-	return last
+	root, err := types.ProofVerdictResultDigest(sdkChainID(f.ctx), f.taskID, round.PanelRound, member, proofVerdict)
+	require.NoError(t, err)
+	assignment, err := f.keeper.ReadTaskAssignment(f.ctx, types.NewTaskKey(f.taskID))
+	require.NoError(t, err)
+	zero := make([]byte, types.Hash32Len)
+	return types.ResultReceiptV3{
+		SchemaVersion: types.ResultReceiptSchemaVersionV3, ChainId: sdkChainID(f.ctx), TaskId: f.taskID,
+		VerifyRound: round.PanelRound, VerifierOperatorAddress: member, ServiceAuthorizationNonce: 7,
+		GenerationParamsDigest: assignment.GenerationParamsDigest, MetricRoot: zero, AggregateProofHash: zero,
+		VerifierEvidenceBundleHash: zero, VerifierEvidenceKeyCommitment: zero,
+		Salt: panelSalt(round, member), ExpiryHeight: 1 << 40, ServiceSignature: bytes.Repeat([]byte{7}, 64),
+		VerifierValueRoot: root[:], ProofVerdict: &proofVerdict,
+	}
+}
+
+// commitMsg is the commit that resultMsg opens.
+func (f *anchorPanelFixture) commitMsg(t *testing.T, round types.AnchorPanelRoundState, member string, verdict types.AnchorVerdictV1) types.VerifyCommitV1 {
+	t.Helper()
+	receipt := f.resultMsg(t, round, member, verdict)
+	core, err := f.keeper.TaskCore.Get(f.ctx, types.NewTaskKey(f.taskID))
+	require.NoError(t, err)
+	hash, err := types.ResultCommitmentHash(sdkChainID(f.ctx), f.taskID, core.AcceptedTaskHash, round.PanelRound, member,
+		receipt.VerifierValueRoot, receipt.Salt)
+	require.NoError(t, err)
+	return types.VerifyCommitV1{
+		SchemaVersion: 1, ChainId: sdkChainID(f.ctx), TaskId: f.taskID, VerifyRound: round.PanelRound,
+		VerifierOperatorAddress: member, ServiceAuthorizationNonce: 7, CommitHash: hash[:], ExpiryHeight: 1 << 40,
+		ServiceSignature: bytes.Repeat([]byte{9}, 64),
+	}
+}
+
+// commit sends member's commit of verdict at height.
+func (f *anchorPanelFixture) commit(t *testing.T, round types.AnchorPanelRoundState, member string, verdict types.AnchorVerdictV1, height uint64) error {
+	t.Helper()
+	_, err := f.server.SubmitVerifyCommit(f.at(int64(height)), &types.MsgSubmitVerifyCommit{
+		Commit: f.commitMsg(t, round, member, verdict), SubmitterAddress: member,
+	})
+	return err
+}
+
+// reveal sends member's result revealing verdict at height.
+func (f *anchorPanelFixture) reveal(t *testing.T, round types.AnchorPanelRoundState, member string, verdict types.AnchorVerdictV1, height uint64) error {
+	t.Helper()
+	_, err := f.server.SubmitVerifyResult(f.at(int64(height)), &types.MsgSubmitVerifyResult{
+		Receipt: f.resultMsg(t, round, member, verdict), SubmitterAddress: member,
+	})
+	return err
+}
+
+// castVotes has the first len(verdicts) members commit their verdict at height
+// and reveal it: at height when every member takes part (the reveal phase
+// starts with the last commit), otherwise in the block after the commit
+// deadline. The round closes with the last reveal.
+func (f *anchorPanelFixture) castVotes(t *testing.T, round types.AnchorPanelRoundState, height uint64, verdicts ...types.AnchorVerdictV1) *panelVoteOutcome {
+	t.Helper()
+	for i, verdict := range verdicts {
+		require.NoError(t, f.commit(t, round, round.Members[i], verdict, height))
+	}
+	revealAt := height
+	if len(verdicts) < len(round.Members) {
+		revealAt = f.commitDeadline(t, round) + 1
+	}
+	for i, verdict := range verdicts {
+		require.NoError(t, f.reveal(t, round, round.Members[i], verdict, revealAt))
+	}
+	audit := f.reload(t)
+	outcome := &panelVoteOutcome{Height: revealAt}
+	for _, stored := range audit.PanelRounds {
+		if stored.PanelRound == round.PanelRound {
+			outcome.RoundResult, outcome.RoundClosed = stored.Result, stored.ClosedHeight != 0
+		}
+	}
+	return outcome
 }
 
 // requireNoPanelWork asserts that nothing of the panel's working state is left.

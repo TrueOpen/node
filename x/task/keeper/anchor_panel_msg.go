@@ -16,104 +16,15 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-// SubmitAnchorPanelVote records one panel member's vote on the round it was
-// drawn for. The member's current service signs the transaction. A vote is
-// PASS or REJECT over exactly the sampled positions, or UNAVAILABLE when the
-// member could not obtain the recorded material; it cannot be changed. The
-// round closes as soon as the threshold of equal votes is reached or every
-// member has voted.
-func (m msgServer) SubmitAnchorPanelVote(ctx context.Context, req *types.MsgSubmitAnchorPanelVote) (*types.MsgSubmitAnchorPanelVoteResponse, error) {
+// SubmitAnchorPanelVote is refused. A member of a panel round commits and
+// reveals its proof verdict with MsgSubmitVerifyCommit and
+// MsgSubmitVerifyResult, as a Verifier of a verification round does.
+func (m msgServer) SubmitAnchorPanelVote(_ context.Context, req *types.MsgSubmitAnchorPanelVote) (*types.MsgSubmitAnchorPanelVoteResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "anchor panel vote request is required")
 	}
-	if len(req.TaskId) != types.Hash32Len || len(req.OpeningHash) != types.Hash32Len || len(req.ProofHash) != types.Hash32Len {
-		return nil, status.Error(codes.InvalidArgument, "anchor panel vote envelope is invalid")
-	}
-	_, operator, err := m.k.canonicalAddress("verifier_operator_address", req.VerifierOperatorAddress)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	if _, _, err := m.k.canonicalAddress("submitter_address", req.SubmitterAddress); err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	height, err := currentBlockHeight(ctx)
-	if err != nil {
-		return nil, err
-	}
-	taskKey := types.NewTaskKey(req.TaskId)
-	audit, err := m.k.AnchorAudit.Get(ctx, taskKey)
-	if err != nil {
-		if errIsNotFound(err) {
-			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "task has no anchor audit sample")
-		}
-		return nil, err
-	}
-	if !isAnchorPanelAudit(audit) {
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "this audit is not decided by a Verifier panel")
-	}
-	// A vote names its round, so a replay is recognised on a closed round too.
-	var round *types.AnchorPanelRoundState
-	for index := range audit.PanelRounds {
-		if audit.PanelRounds[index].PanelRound == req.PanelRound {
-			round = &audit.PanelRounds[index]
-		}
-	}
-	if round == nil {
-		return nil, errorsmod.Wrapf(types.ErrInvalidAssignment, "audit has no panel round %d", req.PanelRound)
-	}
-	vote := *req
-	vote.VerifierOperatorAddress = operator
-	if round.ClosedHeight != 0 {
-		if existing, voted := anchorPanelVoteOf(*round, operator); voted && existing.Verdict == req.Verdict &&
-			anchorPositionVerdictsEqual(existing.Verdicts, req.Verdicts) {
-			return &types.MsgSubmitAnchorPanelVoteResponse{
-				RoundResult: round.Result, RoundClosed: true, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP,
-			}, nil
-		}
-		return nil, errorsmod.Wrapf(types.ErrInvalidAssignment, "panel round %d is closed", req.PanelRound)
-	}
-	if audit.ResultHeight != 0 {
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "anchor audit verdict is already final")
-	}
-	replay, err := validateAnchorPanelVote(audit, *round, &vote, height)
-	if err != nil {
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, err.Error())
-	}
-	if err := m.k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeCortexNode, operator, req.SubmitterAddress); err != nil {
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "submitter is not the panel member's current service")
-	}
-	if replay {
-		return &types.MsgSubmitAnchorPanelVoteResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP}, nil
-	}
-	params, err := m.k.ParamsForTask(ctx, taskKey)
-	if err != nil {
-		return nil, err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	cacheCtx, write := sdkCtx.CacheContext()
-	cache := sdk.WrapSDKContext(cacheCtx)
-	round.Votes = append(round.Votes, types.AnchorPanelVoteState{
-		VerifierOperatorAddress: operator, Verdict: req.Verdict, Height: height,
-		Verdicts: append([]types.AnchorPositionVerdictV1(nil), req.Verdicts...),
-	})
-	if err := emitTypedEvent(cache, &types.EventAnchorPanelVote{
-		TaskId: append([]byte(nil), req.TaskId...), PanelRound: round.PanelRound,
-		VerifierOperatorAddress: operator, Verdict: req.Verdict,
-	}); err != nil {
-		return nil, err
-	}
-	response := &types.MsgSubmitAnchorPanelVoteResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}
-	if result := anchorPanelRoundResult(*round, params.Verification.AnchorPanelThreshold, height); result != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNSPECIFIED {
-		if err := m.k.closeAnchorPanelRound(cache, taskKey, &audit, result, height); err != nil {
-			return nil, err
-		}
-		response.RoundResult, response.RoundClosed = result, true
-	}
-	if err := m.k.AnchorAudit.Set(cache, taskKey, audit); err != nil {
-		return nil, err
-	}
-	write()
-	return response, nil
+	return nil, errorsmod.Wrap(types.ErrInvalidAssignment,
+		"a panel verdict is committed with MsgSubmitVerifyCommit and revealed with MsgSubmitVerifyResult")
 }
 
 // RequestAnchorReaudit opens the one re-audit an audit may have. Any account
