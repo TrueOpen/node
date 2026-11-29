@@ -3,16 +3,12 @@ package keeper
 import (
 	"bytes"
 	"context"
-	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
-	sdkmath "cosmossdk.io/math"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -27,81 +23,12 @@ func (m msgServer) SubmitAnchorPanelVote(_ context.Context, req *types.MsgSubmit
 		"a panel verdict is committed with MsgSubmitVerifyCommit and revealed with MsgSubmitVerifyResult")
 }
 
-// RequestAnchorReaudit opens the one re-audit an audit may have. Any account
-// may ask for it while the provisional verdict is published; it pays the fee
-// of one panel round. A new panel of other members decides: an opposite
-// decision replaces the published verdict and returns the fee, anything else
-// leaves the published verdict standing.
-func (m msgServer) RequestAnchorReaudit(ctx context.Context, req *types.MsgRequestAnchorReaudit) (*types.MsgRequestAnchorReauditResponse, error) {
-	if req == nil || len(req.TaskId) != types.Hash32Len {
-		return nil, status.Error(codes.InvalidArgument, "anchor re-audit request needs a 32-byte task_id")
-	}
-	openerBytes, opener, err := m.k.canonicalAddress("opener_address", req.OpenerAddress)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	maxFee, err := shared.ParseAmount(req.MaxFee)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "max_fee is not an amount")
-	}
-	height, err := currentBlockHeight(ctx)
-	if err != nil {
-		return nil, err
-	}
-	taskKey := types.NewTaskKey(req.TaskId)
-	audit, err := m.k.AnchorAudit.Get(ctx, taskKey)
-	if err != nil {
-		if errIsNotFound(err) {
-			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "task has no anchor audit sample")
-		}
-		return nil, err
-	}
-	if !isAnchorPanelAudit(audit) {
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "this audit is not decided by a Verifier panel")
-	}
-	if audit.ReauditRequested {
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "a re-audit was already requested for this audit")
-	}
-	if _, open := anchorPanelOpenRound(audit); open || audit.ResultHeight != 0 || !isAnchorDecision(audit.ProvisionalVerdict) ||
-		height < audit.ProvisionalHeight || height >= audit.PublicationEndHeight {
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "audit has no published provisional verdict open to re-audit")
-	}
-	fee := m.k.anchorPanelFee(ctx, taskKey)
-	if maxFee < fee {
-		return nil, errorsmod.Wrapf(types.ErrInvalidAssignment, "max_fee is below the re-audit fee %d", fee)
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	cacheCtx, write := sdkCtx.CacheContext()
-	cache := sdk.WrapSDKContext(cacheCtx)
-	if fee > 0 {
-		denom := m.k.hubKeeper.GetHubParams(sdkCtx).BusinessDenom
-		if denom == "" {
-			return nil, errorsmod.Wrap(types.ErrInvariantBroken, "business denomination is unavailable")
-		}
-		coins := sdk.NewCoins(sdk.NewCoin(denom, sdkmath.NewIntFromUint64(fee)))
-		if err := m.k.bankKeeper.SendCoinsFromAccountToModule(cache, sdk.AccAddress(openerBytes), shared.TaskChallengeEffectModuleName, coins); err != nil {
-			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "opener cannot pay the re-audit fee")
-		}
-	}
-	audit.ReauditRequested = true
-	audit.ReauditOpener = opener
-	audit.ReauditFee = strconv.FormatUint(fee, 10)
-	panelRound := anchorPanelFirstRound + uint32(len(audit.PanelRounds))
-	if err := emitTypedEvent(cache, &types.EventAnchorReauditRequested{
-		TaskId: append([]byte(nil), req.TaskId...), OpenerAddress: opener, PanelRound: panelRound, Fee: shared.NewAmount(fee),
-	}); err != nil {
-		return nil, err
-	}
-	if err := m.k.openAnchorPanelRound(cache, taskKey, &audit, types.AnchorPanelRoundKindV1_ANCHOR_PANEL_ROUND_KIND_V1_REAUDIT, height); err != nil {
-		return nil, err
-	}
-	if err := m.k.AnchorAudit.Set(cache, taskKey, audit); err != nil {
-		return nil, err
-	}
-	write()
-	return &types.MsgRequestAnchorReauditResponse{
-		PanelRound: panelRound, Fee: shared.NewAmount(fee), Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
-	}, nil
+// RequestAnchorReaudit is refused. A published panel verdict is challenged
+// with MsgOpenChallengeRound, the message that opens the challenge round of a
+// verification round.
+func (m msgServer) RequestAnchorReaudit(context.Context, *types.MsgRequestAnchorReaudit) (*types.MsgRequestAnchorReauditResponse, error) {
+	return nil, errorsmod.Wrap(types.ErrInvalidAssignment,
+		"a panel verdict is challenged with MsgOpenChallengeRound; MsgRequestAnchorReaudit is not accepted")
 }
 
 // AnchorPanelAssignments pages over the open panel rounds an operator is a

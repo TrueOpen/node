@@ -391,8 +391,9 @@ func (k Keeper) freezeAnchorPanelSelection(
 ) (anchorPanelSelection, bool, error) {
 	var none anchorPanelSelection
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	panelSize := params.Verification.AnchorPanelSize
-	if !isAnchorPanelRound(panelRound) || !validAnchorPanelShape(panelSize, params.Verification.AnchorPanelThreshold) {
+	panelSize := k.anchorPanelRoundSize(ctx, audit, params)
+	if !isAnchorPanelRound(panelRound) || panelSize == 0 ||
+		!validAnchorPanelShape(params.Verification.AnchorPanelSize, params.Verification.AnchorPanelThreshold) {
 		return none, false, nil
 	}
 	core, err := k.TaskCore.Get(ctx, taskKey)
@@ -640,6 +641,7 @@ func (k Keeper) drawAnchorPanel(
 	ctx context.Context,
 	selection anchorPanelSelection,
 	params types.TaskParamsV1,
+	panelSize uint32,
 	height uint64,
 ) (members []string, selectedHash []byte, found, drawn bool) {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
@@ -652,9 +654,8 @@ func (k Keeper) drawAnchorPanel(
 	if !ok {
 		return nil, nil, false, false
 	}
-	panelSize := params.Verification.AnchorPanelSize
 	if beacon.Height != int64(window.SelectionRandomnessHeight) || len(beacon.Randomness) != types.Hash32Len ||
-		selection.Union == nil || uint32(len(selection.Facts)) < panelSize || height > window.AssignmentDeadlineHeight ||
+		selection.Union == nil || panelSize == 0 || uint32(len(selection.Facts)) < panelSize || height > window.AssignmentDeadlineHeight ||
 		params.Weights.MaxWeightedDrawAttemptsPerSelection == 0 {
 		return nil, nil, true, false
 	}

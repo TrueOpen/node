@@ -46,6 +46,10 @@ type panelHubState struct {
 	required        uint64
 	// faultRefused makes the Hub refuse an operator's Verifier-duty fault.
 	faultRefused map[string]bool
+	// effects records the round effects applied through the Hub's
+	// round-effect entry, in order; ledger, when set, moves their money.
+	effects []hubtypes.RoundEconomicEffectApplyRequest
+	ledger  *challengeLedger
 }
 
 // panelHubStub adds a populated candidate pool and audit-capable operators to
@@ -125,6 +129,12 @@ func (s panelHubStub) ReleaseTaskLiabilities(context.Context, string, string, ui
 func (s panelHubStub) ApplyTaskRoleFault(ctx context.Context, fact hubtypes.TaskRoleFaultFact) (hubtypes.RoleFaultState, error) {
 	if fact.Duty != shared.DutyVerifier {
 		return s.anchorOnlyHubStub.ApplyTaskRoleFault(ctx, fact)
+	}
+	for _, recorded := range s.state.verifierFaults {
+		if recorded.OperatorAddress == fact.OperatorAddress && recorded.FaultType == fact.FaultType {
+			// The same fault again: the Hub returns the recorded one.
+			return stubAppliedRoleFault(fact), nil
+		}
 	}
 	if s.state.faultRefused[fact.OperatorAddress] || s.state.reservations[fact.OperatorAddress] != hubtypes.TaskLiabilityStatusReserved {
 		return hubtypes.RoleFaultState{}, context.Canceled
@@ -230,6 +240,50 @@ func (s panelHubStub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 	params := s.anchorOnlyHubStub.GetHubParams(ctx)
 	params.MinValidatorSeparation = s.state.separation
 	return params
+}
+
+// ApplyRoundEconomicEffect does the Hub's pool arithmetic: a service slash
+// credits the pool, the opener's recovery and the treasury residual debit it.
+func (s panelHubStub) ApplyRoundEconomicEffect(_ context.Context, req hubtypes.RoundEconomicEffectApplyRequest) (hubtypes.RoundEconomicEffectApplyReceipt, error) {
+	requested, _ := shared.ParseAmount(req.Effect.RequestedAmount)
+	pool, _ := shared.ParseAmount(req.EffectPoolBalance)
+	if req.VerifyRound != types.ChallengeVerifyRoundV1 || len(req.RoundID) != types.Hash32Len {
+		return hubtypes.RoundEconomicEffectApplyReceipt{}, context.Canceled
+	}
+	applied := requested
+	switch req.Effect.EffectKind {
+	case shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_SERVICE_SLASH:
+		if len(req.EvidenceDigest) != types.Hash32Len || s.state.faultRefused[req.Effect.GetSourceAddress()] {
+			return hubtypes.RoundEconomicEffectApplyReceipt{}, context.Canceled
+		}
+		if s.state.reservations[req.Effect.GetSourceAddress()] != hubtypes.TaskLiabilityStatusReserved {
+			return hubtypes.RoundEconomicEffectApplyReceipt{}, context.Canceled
+		}
+		// The Hub records the round-divergence fault before it slashes.
+		s.state.reservations[req.Effect.GetSourceAddress()] = hubtypes.TaskLiabilityStatusSlashed
+		s.state.verifierFaults = append(s.state.verifierFaults, hubtypes.TaskRoleFaultFact{
+			TaskID: req.TaskID, OperatorAddress: req.Effect.GetSourceAddress(), Duty: req.Duty,
+			FaultType: hubtypes.FaultTypeRoundDivergence, EvidenceDigest: req.EvidenceDigest, Height: req.Height,
+		})
+		pool += applied
+		s.state.ledger.move("bond/"+req.Effect.GetSourceAddress(), shared.TaskChallengeEffectModuleName, applied)
+	case shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_OPENER_COST_RECOVERY:
+		applied = min(requested, pool)
+		pool -= applied
+		s.state.ledger.move(shared.TaskChallengeEffectModuleName, req.Effect.GetDestinationAddress(), applied)
+	case shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_TREASURY_RESIDUAL:
+		applied = min(requested, pool)
+		pool -= applied
+		s.state.ledger.move(shared.TaskChallengeEffectModuleName, hubtypes.TreasuryModuleName, applied)
+	default:
+		return hubtypes.RoundEconomicEffectApplyReceipt{}, context.Canceled
+	}
+	s.state.effects = append(s.state.effects, req)
+	return hubtypes.RoundEconomicEffectApplyReceipt{
+		EffectIndex: req.Effect.EffectIndex, EffectKind: req.Effect.EffectKind,
+		RequestedAmount: req.Effect.RequestedAmount, AppliedAmount: shared.NewAmount(applied),
+		UnfilledAmount: shared.NewAmount(requested - applied), EffectPoolBalance: shared.NewAmount(pool),
+	}, nil
 }
 
 type anchorPanelFixture struct {

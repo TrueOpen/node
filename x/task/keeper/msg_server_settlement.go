@@ -777,9 +777,6 @@ func (k Keeper) applySettlementPlan(
 	if err := k.closeWorkerBatchTask(ctx, taskKey, held, inputs.Anchor != nil, forfeiture, height); err != nil {
 		return types.TaskSettlementState{}, err
 	}
-	if err := k.payAnchorReauditFee(ctx, inputs, settlementID, height); err != nil {
-		return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
-	}
 
 	core := inputs.Core
 	if facts.Verdict == types.TaskVerdict_TASK_VERDICT_PASS {

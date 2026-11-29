@@ -112,14 +112,17 @@ func TestStandingIsOffByDefaultAndIsExported(t *testing.T) {
 	require.ErrorContains(t, g.keeper.initGenesisAnchor(g.ctx, genesis), "duplicate")
 }
 
-// overturn publishes verdict, has a re-audit of other members decide the
+// overturn publishes verdict, has a challenge round of other members decide the
 // opposite, and settles the task. It returns the first round and the opener.
 func (f *anchorPanelFixture) overturn(t *testing.T, published types.AnchorVerdictV1) (types.AnchorPanelRoundState, string) {
 	t.Helper()
 	audit := f.publish(t, published)
 	first := audit.PanelRounds[0]
-	opener := f.operators[1]
-	_, err := f.server.RequestAnchorReaudit(f.at(int64(audit.ProvisionalHeight+1)), f.reauditMsg(opener, 1_000))
+	opener := challengeOpener()
+	if f.hubState.ledger == nil {
+		f.withChallengeLedger()
+	}
+	_, err := f.server.OpenChallengeRound(f.at(int64(audit.ProvisionalHeight+1)), f.challengeMsg(opener, 1_000))
 	require.NoError(t, err)
 	reaudit := f.assign(t)
 	opposite := votePass

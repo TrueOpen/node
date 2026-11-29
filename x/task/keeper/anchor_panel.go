@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 
-	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -318,19 +317,14 @@ func (k Keeper) closeAnchorPanelRound(
 			"panel members could not obtain the recorded material", height)
 	case anchorPanelStepReauditDone:
 		final, overturned, source := anchorReauditOutcome(audit.ProvisionalVerdict, result)
-		if overturned || len(round.Members) == 0 {
-			// The opener was right, or no panel could be formed for the re-audit:
-			// either way its fee goes back.
-			if err := k.refundAnchorReauditFee(ctx, *audit); err != nil {
-				return err
-			}
-			audit.ReauditFee = "0"
+		if err := k.resolveAnchorChallengeFunding(ctx, taskKey, audit, *round, height); err != nil {
+			return err
 		}
-		reasonText := "re-audit confirmed the published verdict"
+		reasonText := "the challenge round confirmed the published verdict"
 		if overturned {
-			reasonText = "re-audit reached the opposite decision"
+			reasonText = "the challenge round reached the opposite decision"
 		} else if !isAnchorDecision(result) {
-			reasonText = "re-audit ended without a decision; the published verdict stands"
+			reasonText = "the challenge round ended without a decision; the published verdict stands"
 		}
 		return k.finalizeAnchorPanelAudit(ctx, taskKey, audit, final, source, reasonText, height)
 	}
@@ -357,26 +351,6 @@ func (k Keeper) finalizeAnchorPanelAudit(
 		return err
 	}
 	return emitAnchorVerdictEvent(ctx, *audit)
-}
-
-func (k Keeper) refundAnchorReauditFee(ctx context.Context, audit types.AnchorAuditState) error {
-	if audit.ReauditFee == "" || audit.ReauditOpener == "" {
-		return nil
-	}
-	fee, err := strconv.ParseUint(audit.ReauditFee, 10, 64)
-	if err != nil || fee == 0 {
-		return nil
-	}
-	opener, _, err := k.canonicalAddress("reaudit_opener", audit.ReauditOpener)
-	if err != nil {
-		return nil
-	}
-	denom := k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).BusinessDenom
-	if denom == "" {
-		return fmt.Errorf("business denomination is unavailable")
-	}
-	coins := sdk.NewCoins(sdk.NewCoin(denom, sdkmath.NewIntFromUint64(fee)))
-	return k.bankKeeper.SendCoinsFromModuleToAccount(ctx, shared.TaskChallengeEffectModuleName, sdk.AccAddress(opener), coins)
 }
 
 // advanceAnchorPanel moves one task's panel audit as far as it can go at
@@ -428,7 +402,7 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			err = k.setAnchorPanelDue(ctx, taskKey, window.SelectionRandomnessHeight)
 			break
 		}
-		members, selectedHash, beaconFound, drawn := k.drawAnchorPanel(ctx, selection, params, height)
+		members, selectedHash, beaconFound, drawn := k.drawAnchorPanel(ctx, selection, params, k.anchorPanelRoundSize(ctx, audit, params), height)
 		switch {
 		case !beaconFound && height < window.AssignmentDeadlineHeight:
 			err = k.setAnchorPanelDue(ctx, taskKey, height+1)

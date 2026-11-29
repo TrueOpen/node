@@ -34,34 +34,6 @@ func (b panelRecordingBank) SendCoinsFromModuleToAccount(_ context.Context, modu
 	return nil
 }
 
-// The re-audit fee is taken from the opener when it asks and returned only
-// when the re-audit overturns the published verdict.
-func TestReauditFeeIsEscrowedAndReturnedOnlyOnOverturn(t *testing.T) {
-	for _, overturn := range []bool{true, false} {
-		f := newAnchorPanelFixture(t, 4_000, 9)
-		log := &[]panelBankTransfer{}
-		f.keeper.bankKeeper = panelRecordingBank{BankKeeper: f.keeper.bankKeeper, log: log}
-		f.server = msgServer{k: f.keeper}
-		audit := f.publish(t, voteReject)
-		opener := sdk.AccAddress(bytes.Repeat([]byte{0xd1}, 20)).String()
-		_, err := f.server.RequestAnchorReaudit(f.at(int64(audit.ProvisionalHeight+1)), f.reauditMsg(opener, 100))
-		require.NoError(t, err)
-		require.Equal(t, []panelBankTransfer{{from: opener, to: shared.TaskChallengeEffectModuleName, amount: 2}}, *log)
-		reaudit := f.assign(t)
-		verdict := voteReject
-		if overturn {
-			verdict = votePass
-		}
-		f.castVotes(t, reaudit, reaudit.AssignmentHeight+1, verdict, verdict)
-		if overturn {
-			require.Equal(t, panelBankTransfer{from: shared.TaskChallengeEffectModuleName, to: opener, amount: 2}, (*log)[1])
-			require.Len(t, *log, 2)
-		} else {
-			require.Len(t, *log, 1)
-		}
-	}
-}
-
 // A panel audit takes no validator vote, and an audit under the validator
 // vote takes no panel vote.
 func TestPanelAndValidatorVotesDoNotMix(t *testing.T) {
@@ -82,10 +54,10 @@ func TestPanelAndValidatorVotesDoNotMix(t *testing.T) {
 		SubmitterAddress: legacy.operators[1],
 	})
 	require.Error(t, err, "an audit under the validator vote has no panel round to commit to")
-	_, err = legacy.server.RequestAnchorReaudit(legacy.at(int64(state.SampleHeight+3)), &types.MsgRequestAnchorReaudit{
-		TaskId: legacy.taskID, OpenerAddress: legacy.operators[1], MaxFee: shared.NewAmount(10),
+	_, err = legacy.server.OpenChallengeRound(legacy.at(int64(state.SampleHeight+3)), &types.MsgOpenChallengeRound{
+		TaskId: legacy.taskID, OpenerAddress: legacy.operators[1], MaxTotalDebit: shared.NewAmount(10),
 	})
-	require.ErrorContains(t, err, "not decided by a Verifier panel")
+	require.ErrorContains(t, err, anchorOnlyNoChallengeReason, "an audit under the validator vote has no round to challenge")
 }
 
 // Under modes 0 and 1 nothing of the panel audit exists: the audit row, its
