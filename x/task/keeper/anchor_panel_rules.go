@@ -121,40 +121,6 @@ func anchorReauditOutcome(provisional, reaudit types.AnchorVerdictV1) (final typ
 	return provisional, false, types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_VERIFIER_PANEL
 }
 
-// anchorPanelMissedMembers lists, in member order, the members of a closed
-// round that count as having missed it: those that cast no vote, and those
-// that voted UNAVAILABLE although every other member obtained the material
-// (voted PASS or REJECT). In a panel of one there is no other member to
-// contradict an UNAVAILABLE vote, so it is never counted.
-func anchorPanelMissedMembers(round types.AnchorPanelRoundState) []string {
-	var missed []string
-	for _, m := range round.Members {
-		v, voted := anchorPanelVoteOf(round, m)
-		if !voted {
-			missed = append(missed, m)
-			continue
-		}
-		if v.Verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE || len(round.Members) < 2 {
-			continue
-		}
-		othersObtained := true
-		for _, other := range round.Members {
-			if other == m {
-				continue
-			}
-			ov, ok := anchorPanelVoteOf(round, other)
-			if !ok || (ov.Verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS && ov.Verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT) {
-				othersObtained = false
-				break
-			}
-		}
-		if othersObtained {
-			missed = append(missed, m)
-		}
-	}
-	return missed
-}
-
 // anchorPanelWrongVoters lists, in round then member order and without
 // duplicates, the members whose PASS or REJECT vote is the opposite of the
 // final verdict. UNAVAILABLE is never a wrong vote, and a final verdict that

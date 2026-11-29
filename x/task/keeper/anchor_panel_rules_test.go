@@ -134,33 +134,6 @@ func TestReauditOutcomeOverEveryPair(t *testing.T) {
 	}
 }
 
-func TestPanelMissedMembersOverEveryVoteCombination(t *testing.T) {
-	initial := types.AnchorPanelRoundKindV1_ANCHOR_PANEL_ROUND_KIND_V1_INITIAL
-	obtained := func(v types.AnchorVerdictV1) bool { return v == pvPass || v == pvReject }
-	for _, a := range panelVoteValues {
-		for _, b := range panelVoteValues {
-			for _, c := range panelVoteValues {
-				votes := []types.AnchorVerdictV1{a, b, c}
-				var want []string
-				for i, v := range votes {
-					others := true
-					for j, o := range votes {
-						if j != i && !obtained(o) {
-							others = false
-						}
-					}
-					if v == pvNone || (v == pvUnavai && others) {
-						want = append(want, fmt.Sprintf("verifier-%d", i))
-					}
-				}
-				require.Equal(t, want, anchorPanelMissedMembers(panelRound(initial, a, b, c)), "%d-%d-%d", a, b, c)
-			}
-		}
-	}
-	// A single-member panel has nobody to contradict "cannot download".
-	require.Empty(t, anchorPanelMissedMembers(panelRound(initial, pvUnavai)))
-}
-
 func TestPanelWrongVotersNeverIncludeUnavailableOrTheWinningSide(t *testing.T) {
 	initial := types.AnchorPanelRoundKindV1_ANCHOR_PANEL_ROUND_KIND_V1_INITIAL
 	first := panelRound(initial, pvPass, pvPass, pvReject)

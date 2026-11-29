@@ -34,13 +34,18 @@ type panelHubState struct {
 	badSig     map[string]bool
 	// paused holds the dispatch pause reasons per operator.
 	paused map[string]uint32
-	// verifierFaults records the panel Verifier faults applied, in order;
-	// verifierSlash is what each slash takes; noBond makes the Hub refuse an
-	// operator's fault; treasuryPaid records the shares paid per recipient.
+	// verifierFaults records the Verifier-duty faults applied through the
+	// Hub's task role fault entry, in order.
 	verifierFaults []hubtypes.TaskRoleFaultFact
-	verifierSlash  uint64
-	noBond         map[string]bool
-	treasuryPaid   map[string]uint64
+	// reservations is the Verifier liability per operator; reserveRequests
+	// records what was asked; noReserve makes the Hub refuse an operator's
+	// reservation; required is the liability a bond snapshot reports.
+	reservations    map[string]hubtypes.LiabilityStatus
+	reserveRequests []hubtypes.FrozenFactLiabilityRequest
+	noReserve       map[string]bool
+	required        uint64
+	// faultRefused makes the Hub refuse an operator's Verifier-duty fault.
+	faultRefused map[string]bool
 }
 
 // panelHubStub adds a populated candidate pool and audit-capable operators to
@@ -77,17 +82,56 @@ func (s panelHubStub) SetWorkerDispatchPause(_ context.Context, operator string,
 	return after, after != before, nil
 }
 
-func (s panelHubStub) ApplyPanelVerifierFault(_ context.Context, fact hubtypes.TaskRoleFaultFact) (hubtypes.RoleFaultState, uint64, error) {
-	if s.state.noBond[fact.OperatorAddress] {
-		return hubtypes.RoleFaultState{}, 0, context.Canceled
+func (s panelHubStub) ReserveTaskLiabilityFromFrozenFact(_ context.Context, request hubtypes.FrozenFactLiabilityRequest) (hubtypes.TaskLiabilityReservationState, error) {
+	if s.state.noReserve[request.OperatorAddress] || request.RequiredTaskLiability == 0 || request.Duty != shared.DutyVerifier {
+		return hubtypes.TaskLiabilityReservationState{}, context.Canceled
 	}
-	s.state.verifierFaults = append(s.state.verifierFaults, fact)
-	return stubAppliedRoleFault(fact), s.state.verifierSlash, nil
+	s.state.reserveRequests = append(s.state.reserveRequests, request)
+	s.state.reservations[request.OperatorAddress] = hubtypes.TaskLiabilityStatusReserved
+	return hubtypes.TaskLiabilityReservationState{
+		TaskId: request.TaskID, OperatorAddress: request.OperatorAddress, Duty: request.Duty,
+		ReservedAmount: request.RequiredTaskLiability, Status: hubtypes.TaskLiabilityStatusReserved,
+	}, nil
 }
 
-func (s panelHubStub) PayTreasuryShare(_ context.Context, recipient string, amount uint64) (uint64, error) {
-	s.state.treasuryPaid[recipient] += amount
-	return amount, nil
+func (s panelHubStub) GetTaskLiabilityReservation(_ context.Context, taskID []byte, duty shared.Duty, operator string) (hubtypes.TaskLiabilityReservationSnapshot, error) {
+	status, ok := s.state.reservations[operator]
+	if !ok || duty != shared.DutyVerifier {
+		return hubtypes.TaskLiabilityReservationSnapshot{}, context.Canceled
+	}
+	return hubtypes.TaskLiabilityReservationSnapshot{
+		TaskID: taskID, OperatorAddress: operator, Duty: duty, ReservedAmount: s.state.required, Status: status,
+	}, nil
+}
+
+func (s panelHubStub) ReleaseTaskLiability(_ context.Context, _ []byte, _ shared.Duty, operator string, _ uint64) error {
+	if s.state.reservations[operator] == hubtypes.TaskLiabilityStatusReserved {
+		s.state.reservations[operator] = hubtypes.TaskLiabilityStatusReleased
+	}
+	return nil
+}
+
+func (s panelHubStub) ReleaseTaskLiabilities(context.Context, string, string, uint64) error {
+	for operator, status := range s.state.reservations {
+		if status == hubtypes.TaskLiabilityStatusReserved {
+			s.state.reservations[operator] = hubtypes.TaskLiabilityStatusReleased
+		}
+	}
+	return nil
+}
+
+// ApplyTaskRoleFault keeps the Verifier-duty faults apart from the Worker's and
+// closes the faulted reservation, as the Hub does.
+func (s panelHubStub) ApplyTaskRoleFault(ctx context.Context, fact hubtypes.TaskRoleFaultFact) (hubtypes.RoleFaultState, error) {
+	if fact.Duty != shared.DutyVerifier {
+		return s.anchorOnlyHubStub.ApplyTaskRoleFault(ctx, fact)
+	}
+	if s.state.faultRefused[fact.OperatorAddress] || s.state.reservations[fact.OperatorAddress] != hubtypes.TaskLiabilityStatusReserved {
+		return hubtypes.RoleFaultState{}, context.Canceled
+	}
+	s.state.reservations[fact.OperatorAddress] = hubtypes.TaskLiabilityStatusSlashed
+	s.state.verifierFaults = append(s.state.verifierFaults, fact)
+	return stubAppliedRoleFault(fact), nil
 }
 
 func (s panelHubStub) AcquirePendingStageDuty(_ context.Context, operator string) error {
@@ -157,6 +201,7 @@ func (s panelHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ ui
 	return hubtypes.ServiceBondSnapshot{
 		OperatorAddress: address.String(), Status: hubtypes.ServiceBondStatusActive,
 		ActiveBond: bond, EffectiveActiveBond: bond, AvailableBond: bond, BondVersion: 1,
+		RequiredTaskLiability: s.state.required,
 	}, true
 }
 
@@ -225,7 +270,7 @@ func newTunedAnchorPanelFixture(t *testing.T, bond uint64, candidates int, tune 
 		slots: map[uint32]string{0: base.worker}, notAudit: map[string]bool{}, stale: map[string]bool{}, lowBond: map[string]bool{},
 		waiting: map[string]bool{}, tombstoned: map[string]bool{}, score: map[string]uint64{}, duties: map[string]int{},
 		beaconRefs: map[uint64]int{}, noBeacon: map[int64]bool{}, badSig: map[string]bool{}, paused: map[string]uint32{},
-		noBond: map[string]bool{}, treasuryPaid: map[string]uint64{}, verifierSlash: 1_000,
+		reservations: map[string]hubtypes.LiabilityStatus{}, noReserve: map[string]bool{}, required: 10_000,
 	}
 	f := &anchorPanelFixture{anchorOnlyFixture: base, hubState: state}
 	base.hub.pool.SlotCapacity = 16

@@ -226,8 +226,10 @@ type anchorPanelEligibilityFacts struct {
 //   - it is not tombstoned and its jail factor is not zero;
 //   - it is not a block-producer identity, where that rule is in force.
 //
-// Verification capability and a task liability are not required: a panel
-// member checks a proof and serves no model.
+// Verification capability is not required: a panel member checks a proof and
+// serves no model. The task liability of the Verifier duty is required, as for
+// the Verifier of a verification round: the bond must have it available, and
+// it is reserved when the member is drawn.
 func (k Keeper) loadAnchorPanelEligibilityFacts(
 	ctx context.Context,
 	core types.TaskCoreState,
@@ -278,8 +280,9 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 	}
 	bond, ok := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue)
 	if !ok || !hubtypes.IsCandidateEligibleBondStatus(bond.Status) || bond.BondVersion == 0 ||
-		bond.PendingUnbonding >= bond.EffectiveActiveBond || bond.EffectiveActiveBond < minStake {
-		return zero, fmt.Errorf("panel member bond does not cover the task minimum stake")
+		bond.PendingUnbonding >= bond.EffectiveActiveBond || bond.RequiredTaskLiability == 0 ||
+		bond.EffectiveActiveBond < minStake || bond.AvailableBond < bond.RequiredTaskLiability {
+		return zero, fmt.Errorf("panel member bond does not cover the task minimum stake and the task liability")
 	}
 	if k.hubKeeper.GetNodeJailStatus(sdkCtx, address, hubtypes.ServiceBondRoleVerifier) == hubtypes.JailStatusTombstoned ||
 		k.hubKeeper.GetNodeTombstone(sdkCtx, address) {
@@ -621,7 +624,7 @@ func (k Keeper) freezeAnchorPanelCandidateFact(
 		TaskId:        append([]byte(nil), core.TaskId...), Stage: types.TaskCandidateStage_TASK_CANDIDATE_STAGE_OPEN_VERIFY,
 		Slot: member.Slot, SlotVersion: member.SlotVersion, OperatorAddress: operator, Duty: shared.Duty_DUTY_VERIFIER,
 		ActiveBondSnapshot: shared.NewAmount(eligibility.Bond.EffectiveActiveBond), AvailableBondSnapshot: shared.NewAmount(eligibility.Bond.AvailableBond),
-		RequiredTaskLiabilitySnapshot: shared.NewAmount(0), MinStakeSnapshot: shared.NewAmount(eligibility.MinStake),
+		RequiredTaskLiabilitySnapshot: shared.NewAmount(eligibility.Bond.RequiredTaskLiability), MinStakeSnapshot: shared.NewAmount(eligibility.MinStake),
 		PerformanceScoreSnapshotPpm: eligibility.PerformanceScore, PerformanceMethodVersion: eligibility.PerformanceVersion,
 		CandidateJailFactorSnapshotPpm: eligibility.JailFactor, BondVersionSnapshot: eligibility.Bond.BondVersion,
 		CapabilityVersionSnapshot: eligibility.Capability.CapabilityVersion,

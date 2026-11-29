@@ -182,9 +182,6 @@ func (k Keeper) retireAnchorPanelWork(ctx context.Context, taskKey types.TaskKey
 	if err := k.retireAnchorLateWork(ctx, taskKey, state); err != nil {
 		return err
 	}
-	if err := k.noteAnchorPanelWrongVotes(ctx, taskKey, state); err != nil {
-		return err
-	}
 	return k.AnchorUnderReviewIndex.Remove(ctx, taskKey)
 }
 
@@ -265,11 +262,6 @@ func (k Keeper) closeAnchorPanelRound(
 	if err := k.setAnchorPanelMemberIndex(ctx, taskKey, round.Members, false); err != nil {
 		return err
 	}
-	if params, err := k.ParamsForTask(ctx, taskKey); err == nil {
-		if err := k.noteAnchorPanelMisses(ctx, taskKey, *round, height, params); err != nil {
-			return err
-		}
-	}
 	if err := emitTypedEvent(ctx, &types.EventAnchorPanelRoundClosed{
 		TaskId: append([]byte(nil), audit.TaskId...), PanelRound: round.PanelRound, Result: result,
 		VoteCount: uint32(len(round.Votes)),
@@ -309,7 +301,13 @@ func (k Keeper) closeAnchorPanelRound(
 			types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_VERIFIER_PANEL,
 			"the panel round ended without a decision", height)
 	case anchorPanelStepWorkerTimeout:
+		closed := *round
 		if handled, err := k.recordAnchorWorkerTimeout(ctx, taskKey, audit, reason, height); err != nil || handled {
+			if err == nil {
+				// The round of a late submission may follow: the members
+				// that revealed have done their duty on this task.
+				k.releaseAnchorPanelRevealed(ctx, audit.TaskId, closed, height)
+			}
 			return err
 		}
 		// Without a late window the material the members could not obtain
@@ -439,6 +437,12 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 		default:
 			deadline, overflow := checkedHeightAdd(height, params.Verification.AnchorPanelVoteWindowBlocks)
 			if overflow {
+				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+				break
+			}
+			if k.reserveAnchorPanelLiabilities(ctx, taskKey, selection, members, height) != nil {
+				// A drawn member cannot take the Verifier liability: the
+				// round cannot be formed.
 				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
 				break
 			}
