@@ -111,11 +111,28 @@ func (k Keeper) executeLoadedTaskSettlement(
 		inputs.Anchor.TaskVerdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNSPECIFIED {
 		// The load step derived the deadline verdict; record it before faults are framed on it.
 		state := *inputs.Anchor
-		state.ResultHeight = height
-		if err := k.AnchorAudit.Set(cache, types.NewTaskKey(inputs.Core.TaskId), state); err != nil {
-			return nil, err
+		taskKey := types.NewTaskKey(inputs.Core.TaskId)
+		if index, open := anchorOpenChallengeRound(state); open && isAnchorPanelAudit(state) {
+			result := anchorPanelRevealedResult(state.PanelRounds[index])
+			if err := k.closeAnchorPanelRound(cache, taskKey, &state, result, height); err != nil {
+				return nil, err
+			}
+		} else {
+			state.ResultHeight = height
+			if isAnchorPanelAudit(state) {
+				state.FinalHeight = height
+				if err := markAnchorLateExpired(cache, &state, state.ResultSource, height); err != nil {
+					return nil, err
+				}
+				if err := k.retireAnchorPanelWork(cache, taskKey, state); err != nil {
+					return nil, err
+				}
+			}
+			if err := emitAnchorVerdictEvent(cache, state); err != nil {
+				return nil, err
+			}
 		}
-		if err := emitAnchorVerdictEvent(cache, state); err != nil {
+		if err := k.AnchorAudit.Set(cache, taskKey, state); err != nil {
 			return nil, err
 		}
 		inputs.Anchor = &state
@@ -322,6 +339,14 @@ func (k Keeper) loadSettlementInputs(ctx context.Context, taskKey types.TaskKey,
 		// metric check passed; the Worker is not paid and is slashed at settlement.
 		effectiveResult.Verdict = types.TaskVerdict_TASK_VERDICT_FAIL
 		effectiveResult.FailureClass = types.TaskFailureClass_TASK_FAILURE_CLASS_WORKER_EVIDENCE_FAULT
+	}
+
+	if anchorPanelWithoutDecision(anchor) && effectiveResult.Verdict == types.TaskVerdict_TASK_VERDICT_PASS {
+		// The panel reached no decision. As for a verification round without
+		// consensus, the task is not verified: it fails without a fault, nobody
+		// is paid for it and the user is refunded.
+		effectiveResult.Verdict = types.TaskVerdict_TASK_VERDICT_NO_CONSENSUS
+		effectiveResult.FailureClass = types.TaskFailureClass_TASK_FAILURE_CLASS_INSUFFICIENT_VERIFIER
 	}
 
 	dutyBuilder, err := k.settlementDutyBuilder(ctx, selection, round1Assignment, height)
@@ -714,6 +739,17 @@ func (k Keeper) applySettlementPlan(
 		}
 	}
 
+	// A member of a Worker batch: what the Worker earned is held for the batch
+	// instead of being credited now. Every other payee is paid with the task.
+	held := uint64(0)
+	if batched, err := k.taskSettlesInBatch(ctx, taskKey); err != nil {
+		return types.TaskSettlementState{}, err
+	} else if batched {
+		if held, err = shared.ParseAmount(plan.WorkerNet); err != nil {
+			return types.TaskSettlementState{}, err
+		}
+		inputs.BatchHeldWorkerNet = held
+	}
 	credits, err := settlementEarningsCredits(inputs, plan)
 	if err != nil {
 		return types.TaskSettlementState{}, err
@@ -738,6 +774,36 @@ func (k Keeper) applySettlementPlan(
 	}
 	if err := k.releaseTaskLiabilitiesForSettlement(ctx, inputs, height); err != nil {
 		return types.TaskSettlementState{}, err
+	}
+	forfeiture := anchorForfeitureOf(inputs.Anchor)
+	if inputs.Anchor == nil {
+		if frozen, err := k.ParamsForTask(ctx, taskKey); err == nil {
+			forfeiture = logprobForfeitureOf(inputs, frozen)
+		}
+	}
+	if err := k.closeWorkerBatchTask(ctx, taskKey, held, inputs.Anchor != nil, forfeiture, inputs.AnchorSlashWithheld, height); err != nil {
+		return types.TaskSettlementState{}, err
+	}
+	settledValue, err := settledOrderValue(plan, inputs.Budget)
+	if err != nil {
+		return types.TaskSettlementState{}, err
+	}
+	frozen, err := k.ParamsForTask(ctx, taskKey)
+	if err != nil {
+		return types.TaskSettlementState{}, err
+	}
+	if err := k.settleWorkerQuota(ctx, frozen, inputs.Core, inputs.Assignment.WinnerWorker, settledValue, height); err != nil {
+		return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
+	if err := k.forgetInputTokenStatement(ctx, taskKey, frozen); err != nil {
+		return types.TaskSettlementState{}, err
+	}
+	if inputs.Anchor != nil && anchorAuditBinds(*inputs.Anchor) && inputs.Anchor.TaskVerdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT {
+		// A selected audit that did not end in REJECT is counted for the
+		// per-model brake here; a REJECT was counted where its slash is decided.
+		if _, _, err := k.countAnchorAudit(ctx, frozen, inputs.Core.ModelId, height, false); err != nil {
+			return types.TaskSettlementState{}, err
+		}
 	}
 
 	core := inputs.Core
@@ -834,8 +900,10 @@ func settlementEarningsCredits(inputs settlementInputs, plan types.SettlementPla
 		totals[address] = sum
 		return nil
 	}
-	if err := add(inputs.Assignment.WinnerWorker, plan.WorkerNet); err != nil {
-		return nil, err
+	if inputs.BatchHeldWorkerNet == 0 {
+		if err := add(inputs.Assignment.WinnerWorker, plan.WorkerNet); err != nil {
+			return nil, err
+		}
 	}
 	for _, payout := range plan.VerifierPayouts {
 		if err := add(payout.OperatorAddress, payout.Net); err != nil {
@@ -847,6 +915,12 @@ func settlementEarningsCredits(inputs settlementInputs, plan types.SettlementPla
 			return nil, err
 		}
 	}
+	return sortedEarningsCredits(totals)
+}
+
+// sortedEarningsCredits turns per-beneficiary totals into the credit list Hub
+// accepts: unique and sorted by address bytes.
+func sortedEarningsCredits(totals map[string]uint64) ([]hubtypes.TaskEarningsCredit, error) {
 	addresses := make([]string, 0, len(totals))
 	decoded := make(map[string][]byte, len(totals))
 	for address := range totals {
@@ -895,7 +969,14 @@ func (k Keeper) finalizeSettledBudget(ctx context.Context, inputs settlementInpu
 	if err != nil {
 		return err
 	}
-	if err := k.sendFromTaskEscrow(ctx, hubtypes.RewardsModuleName, claimable); err != nil {
+	// What is held for the Worker's batch waits in the holding account.
+	if inputs.BatchHeldWorkerNet > claimable {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "held Worker earnings exceed the task's claimable total")
+	}
+	if err := k.sendFromTaskEscrow(ctx, hubtypes.RewardsModuleName, claimable-inputs.BatchHeldWorkerNet); err != nil {
+		return err
+	}
+	if err := k.sendFromTaskEscrow(ctx, shared.TaskChallengeEffectModuleName, inputs.BatchHeldWorkerNet); err != nil {
 		return err
 	}
 	if err := k.sendFromTaskEscrow(ctx, hubtypes.TreasuryModuleName, maintenance); err != nil {

@@ -1,29 +1,29 @@
 {
   "schema": "trueopen-node-wire-pin-v1",
   "notes": [
-    "Wire v0.6.1 is the immutable, reviewed release that adds the ADR-0040 anchor audit contract to Phase 1. The descriptor and domain registry below were verified against its published release manifest.",
-    "wire.binpb is the descriptor image published by the TrueOpen/wire release named below. Every protobuf artifact this repository generates - Go, OpenAPI, the node API document - is generated from it, so the wire release is the single source of the contract and this repository holds no .proto of its own for those packages.",
+    "Review pin for TrueOpen/wire#63 at the exact commit below. The CI descriptor was built from the same source tree. Replace this pin and its artifacts with the published Wire release before merging.",
+    "wire.binpb is the descriptor image built by TrueOpen/wire for this pin. Every protobuf artifact this repository generates - Go, OpenAPI, the node API document - is generated from it, so Wire is the single source of the contract and this repository holds no .proto of its own for those packages.",
     "It is vendored rather than downloaded at build time so that generation is reproducible offline and at any past commit, and so no credential sits in the path of a local `make proto-gen`. The blob itself is not reviewable, but its effect is: the regenerated .pb.go diff is what a reviewer reads.",
     "The one exception is internal/proto, which holds node-private messages that never cross a process boundary and are therefore not part of the wire contract. A separate buf invocation generates them.",
     "make proto-wire-check (wire_pin_test.go) enforces three rules: the vendored blob hashes to the sha256 below; released_packages plus withheld_packages account for every package in the image exactly once and are disjoint; and the Makefile's WIRE_EXCLUDE excludes exactly the withheld ones. The expected digest is checkable rather than assumed because the wire release publishes release-manifest.json naming the same value.",
     "The domain registry is vendored from the same release and pinned by bytes and sha256. Node's in-process DomainRegistryV1 is checked against its domain set, framing, ordered fields and variants, so wire is the release authority for both schema and registered digest generations.",
     "Linting and compatibility checking of the contract itself are not repeated here. TrueOpen/wire's CI runs buf lint over the whole module and buf breaking against the previous release before an image is ever published.",
     "withheld_packages are present in the image - the same image feeds wire's own lint and compatibility checks - but excluded from generation. release/packages.json in the wire repository is the authority for why.",
-    "The descriptor image vendored here is the wire.binpb the release publishes, and its digest is the one release-manifest.json declares for it. Rebuilding it from the tagged tree with the buf version the manifest names reproduces the same bytes, so this pin can be re-verified offline without trusting a download.",
+    "The review descriptor was generated with buf v1.71.0. The SHA-256 below pins those bytes, and the Go module pseudo-version pins the same upstream source commit.",
     "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.6.1",
-  "release_commit": "b1f470f4030cf9d23f2ebe1e42665b5bf24609e2",
+  "release_tag": "v0.6.2-0.20261130050149-2d311dac2d3b",
+  "release_commit": "2d311dac2d3b5706f65e8237cbc3e4c029b3bdc5",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1276375,
-    "sha256": "fd00d8cf999d83f19b387b980ae13482ae99075d9864c56dfdfe409c83d6aab4"
+    "bytes": 1351502,
+    "sha256": "ef66a66fd2039e3c4233a0c024636306dd2e4c8b8d1d011c9f7074c226952579"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 174664,
-    "sha256": "70d8eaf99167347c35fcba0aae0d3a90f194d60c9e43258bf401d2b42456a662"
+    "bytes": 177011,
+    "sha256": "4730cc9d0c437b40d3dde9626bcef115858bf5f383db6bcebc3614de85e7d2f6"
   },
   "released_packages": [
     "hub.module.v1",

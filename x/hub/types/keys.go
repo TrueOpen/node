@@ -129,6 +129,7 @@ var (
 	UnbondingByOperatorStatusIndexKey      = MustVersionedStorePrefix("unbonding_by_operator_status", CurrentStoreSchemaVersion)
 	UnbondingReceiptKey                    = MustVersionedStorePrefix("unbonding_receipt", CurrentStoreSchemaVersion)
 	UnbondingReceiptPruneIndexKey          = MustVersionedStorePrefix("unbonding_receipt_prune", CurrentStoreSchemaVersion)
+	WorkerQuotaKey                         = MustVersionedStorePrefix("worker_quota", CurrentStoreSchemaVersion)
 	ServiceDescriptorKey                   = MustVersionedStorePrefix("service_descriptor", CurrentStoreSchemaVersion)
 	CurrentServiceAddressIndexKey          = MustVersionedStorePrefix("current_service_address", CurrentStoreSchemaVersion)
 	TaskLiabilityReservationKey            = MustVersionedStorePrefix("task_liability", CurrentStoreSchemaVersion)
@@ -138,6 +139,7 @@ var (
 	ServiceKeyResponsibilityByTaskIndexKey = MustVersionedStorePrefix("service_key_responsibility_by_task", CurrentStoreSchemaVersion)
 	ModelCapabilityKey                     = MustVersionedStorePrefix("model_capability", CurrentStoreSchemaVersion)
 	ModelSupportKey                        = MustVersionedStorePrefix("model_support", CurrentStoreSchemaVersion)
+	AuditCapabilityDeclaredEpochKey        = MustVersionedStorePrefix("audit_capability_declared_epoch", CurrentStoreSchemaVersion)
 	ModelSupportExpiryIndexKey             = MustVersionedStorePrefix("model_support_expiry", CurrentStoreSchemaVersion)
 	ModelSupportPruneIndexKey              = MustVersionedStorePrefix("model_support_prune", CurrentStoreSchemaVersion)
 	ModelSupportByModelIndexKey            = MustVersionedStorePrefix("model_support_by_model", CurrentStoreSchemaVersion)
@@ -767,6 +769,11 @@ const (
 
 // Slash rates use basis points; the numerator is governed in ServiceParamsV1.
 const ObjectiveForgerySlashDenom = uint64(10_000)
+
+// MaxVerifierLiabilitiesPerTaskV1 is the number of Verifier liabilities one
+// task may hold reserved at a time: the keeper refuses a reservation beyond
+// it and genesis validation refuses a state beyond it.
+const MaxVerifierLiabilitiesPerTaskV1 = 8
 
 const (
 	ServiceKeyStatusActive      = ServiceKeyStatus_SERVICE_KEY_STATUS_ACTIVE

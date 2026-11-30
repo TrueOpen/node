@@ -16,6 +16,7 @@ import (
 // recorded power, and a verdict is final at two thirds of the last total power.
 type StakingKeeper interface {
 	GetValidator(ctx context.Context, addr sdk.ValAddress) (stakingtypes.Validator, error)
+	GetValidatorByConsAddr(ctx context.Context, consAddr sdk.ConsAddress) (stakingtypes.Validator, error)
 	GetLastValidatorPower(ctx context.Context, operator sdk.ValAddress) (int64, error)
 	GetLastTotalPower(ctx context.Context) (math.Int, error)
 	ValidatorAddressCodec() address.Codec
@@ -35,4 +36,13 @@ type BankKeeper interface {
 	SendCoinsFromAccountToModule(context.Context, sdk.AccAddress, string, sdk.Coins) error
 	SendCoinsFromModuleToAccount(context.Context, string, sdk.AccAddress, sdk.Coins) error
 	SendCoinsFromModuleToModule(context.Context, string, string, sdk.Coins) error
+}
+
+// BeaconVRFRequirement is the Hub fact two-step anchor sampling reads when a
+// position draw finds no usable beacons: whether the chain requires the
+// proposer-VRF beacon at a height (beacon.vrf_required_from_height is set and
+// reached). The Hub keeper implements it; the Task keeper reads it through its
+// HubKeeper, without making it part of that interface.
+type BeaconVRFRequirement interface {
+	BeaconSentinelRequiredAtHeight(ctx context.Context, height uint64) (bool, error)
 }

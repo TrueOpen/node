@@ -154,6 +154,20 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	if count, err := k.pendingDispatchCount(ctx, taskKey); err != nil || count != 0 {
 		return count != 0, err
 	}
+	// A task with a Verifier-panel audit keeps its rows while a panel may
+	// still have to read them, for this task or for one proven with it.
+	if height, err := currentBlockHeight(ctx); err != nil {
+		return false, err
+	} else if needed, err := k.anchorRowsStillNeeded(ctx, taskKey, height); err != nil || needed {
+		return needed, err
+	}
+	// A member of a Worker batch keeps its rows, the audit among them, until
+	// the batch is paid or forfeited.
+	if _, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey); err != nil {
+		return false, err
+	} else if found && !workerBatchEnded(batch.Status) {
+		return true, nil
+	}
 	// Finalized Tasks still own proof authority until their frozen challenge
 	// window closes. A cleanup timer alone cannot retire those consumers.
 	if record, err := k.readDispatchRecord(ctx, taskKey); err == nil {
@@ -318,6 +332,14 @@ func (k Keeper) runTaskCleanupStep(
 			}
 		}
 
+		// The slashes of a panel challenge round are kept by the Hub under
+		// that round's own id.
+		if roundID, _, found := k.anchorChallengeSlashSource(ctx, taskKey); found {
+			if deleted, err := k.hubKeeper.DeleteOneRoundSlashSummary(ctx, taskKey, roundID); err != nil || deleted {
+				return taskCleanupStepResult{visited: 1, deleted: boolCount(deleted)}, err
+			}
+		}
+
 		if deleted, err := deleteFirstMapRow(ctx, k.RoundEconomicEffect,
 			collections.NewPrefixedTripleRange[types.Hash32Key, uint32, uint32](taskKey)); err != nil || deleted {
 			return taskCleanupStepResult{visited: 1, deleted: boolCount(deleted)}, err
@@ -446,6 +468,11 @@ func (k Keeper) cleanupReceiptDetails(ctx context.Context, taskKey types.TaskKey
 		return taskCleanupStepResult{}, err
 	}
 	if visited, err := k.cleanupAnchorAudit(ctx, taskKey); err != nil {
+		return taskCleanupStepResult{}, err
+	} else if visited > 0 {
+		return taskCleanupStepResult{visited: visited}, nil
+	}
+	if visited, err := k.cleanupWorkerBatchTask(ctx, taskKey); err != nil {
 		return taskCleanupStepResult{}, err
 	} else if visited > 0 {
 		return taskCleanupStepResult{visited: visited}, nil
