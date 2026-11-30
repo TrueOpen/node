@@ -121,7 +121,9 @@ func (f *batchFixture) closes(t *testing.T, height uint64) uint64 {
 
 func (f *batchFixture) pays(t *testing.T, height uint64) uint64 {
 	t.Helper()
-	visited, err := f.keeper.processWorkerBatchQueue(f.at(int64(height)), height, 10)
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	visited, err := f.keeper.processWorkerBatchQueue(f.at(int64(height)), height, workerBatchPaymentsPerBlock(params))
 	require.NoError(t, err)
 	return visited
 }
@@ -396,6 +398,37 @@ func TestBatchQueueIsBoundedOrderedAndSurvivesAFailure(t *testing.T) {
 	require.Equal(t, batchSettled, settled.Status)
 	require.Zero(t, f.pays(t, retryHeight+1))
 	require.Equal(t, uint64(failingBatchTransfer), f.credited(broken), "retry credits the batch once")
+}
+
+func TestEndBlockEnforcesTheBatchPaymentLimitAcrossQueueVisits(t *testing.T) {
+	for _, limit := range []uint32{batchMaxPerBlock, 0} {
+		f := newBatchFixture(t, 4_000, 6)
+		params := f.params
+		params.Verification.BatchSettlementMaxWorkersPerBlock = limit
+		require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+		operators := []string{
+			f.stageQueued(t, 0xc1, 10, 11),
+			f.stageQueued(t, 0xc2, 20, 22),
+			f.stageQueued(t, 0xc3, 30, 33),
+		}
+		const height = uint64(100)
+		result, _, err := f.keeper.runEndBlockDeadlineSweepsWithBudget(f.at(int64(height)), height, 16, maxDeadlineSweepBytesPerBlockV1, 64)
+		require.NoError(t, err)
+		want := max(1, uint64(limit))
+		require.Equal(t, want, result.WorkerBatch)
+		for i, operator := range operators {
+			if uint64(i) < want {
+				require.Equal(t, 11*uint64(i+1), f.credited(operator))
+			} else {
+				require.Zero(t, f.credited(operator))
+			}
+		}
+		result, _, err = f.keeper.runEndBlockDeadlineSweepsWithBudget(f.at(int64(height+1)), height+1, 16, maxDeadlineSweepBytesPerBlockV1, 64)
+		require.NoError(t, err)
+		require.Equal(t, min(want, uint64(len(operators))-want), result.WorkerBatch)
+		require.Equal(t, 11, int(f.credited(operators[0])), "the next block must not pay the first batch again")
+		require.Equal(t, uint64(22), f.credited(operators[1]))
+	}
 }
 
 // Batches and their member rows are exported; an import restores the period

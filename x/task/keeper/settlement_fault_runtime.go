@@ -225,7 +225,11 @@ func (k Keeper) prepareSettlementFaults(
 		}
 	}
 	faults = append(faults, k.applyAnchorPanelMemberFaults(ctx, inputs, rows, height)...)
-	faults = append(faults, k.applyAnchorChallengeDivergence(ctx, inputs, rows, height)...)
+	divergenceFaults, err := k.applyAnchorChallengeDivergence(ctx, inputs, rows, height)
+	if err != nil {
+		return inputs, err
+	}
+	faults = append(faults, divergenceFaults...)
 	faultSummary, err := taskFaultSummaryHash(sdkChainID(ctx), inputs.Core.TaskId, faults)
 	if err != nil {
 		return inputs, err

@@ -1,6 +1,8 @@
 package keeper
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,6 +11,80 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
+
+type failingChallengeDistributionHub struct {
+	panelHubStub
+	fail        shared.RoundEconomicEffectKindV1
+	recordSlash func(context.Context) error
+}
+
+func (h failingChallengeDistributionHub) ApplyRoundEconomicEffect(ctx context.Context, request hubtypes.RoundEconomicEffectApplyRequest) (hubtypes.RoundEconomicEffectApplyReceipt, error) {
+	if request.Effect.EffectKind == h.fail {
+		return hubtypes.RoundEconomicEffectApplyReceipt{}, errors.New("challenge transfer rejected")
+	}
+	if request.Effect.EffectKind == shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_SERVICE_SLASH {
+		if err := h.recordSlash(ctx); err != nil {
+			return hubtypes.RoundEconomicEffectApplyReceipt{}, err
+		}
+	}
+	return h.panelHubStub.ApplyRoundEconomicEffect(ctx, request)
+}
+
+func TestChallengeDistributionFailureRollsBackSettlement(t *testing.T) {
+	for _, effect := range []shared.RoundEconomicEffectKindV1{
+		shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_OPENER_COST_RECOVERY,
+		shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_TREASURY_RESIDUAL,
+	} {
+		t.Run(effect.String(), func(t *testing.T) {
+			f, _ := newChallengeFixture(t, 9)
+			f.publish(t, voteReject)
+			f.openChallenge(t, challengeOpener())
+			round := f.assign(t)
+			f.castVotes(t, round, round.AssignmentHeight+1, votePass, votePass)
+			final := f.reload(t)
+			require.Equal(t, votePass, final.TaskVerdict)
+			core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
+			require.NoError(t, err)
+
+			// The fixture's ledger is an in-memory stub. Use a write through the
+			// SDK store to test the real settlement cache's rollback boundary.
+			slashKey := []byte("test/challenge-slash")
+			stagedSlashes := 0
+			f.keeper.hubKeeper = failingChallengeDistributionHub{
+				panelHubStub: f.keeper.hubKeeper.(panelHubStub),
+				fail:         effect,
+				recordSlash: func(ctx context.Context) error {
+					stagedSlashes++
+					return f.keeper.storeService.OpenKVStore(ctx).Set(slashKey, []byte{1})
+				},
+			}
+			if effect == shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_TREASURY_RESIDUAL {
+				deadline := f.settlementDeadline(t)
+				height := max(deadline, final.FinalHeight+1)
+				visited, err := f.keeper.processExpiredSettlementDeadlines(f.at(int64(height)), height, 1)
+				require.NoError(t, err, "one failed distribution must not stop EndBlock")
+				require.Equal(t, uint64(1), visited)
+				queued, err := f.keeper.SettlementDeadlineIndex.Has(f.ctx,
+					types.NewDeadlineIndexKey(height+deadlineSweepFailureRetryBlocksV1, f.taskKey))
+				require.NoError(t, err)
+				require.True(t, queued, "the task can be retried after recovery")
+			} else {
+				_, err = f.settleNow(t, final.FinalHeight+1)
+				require.ErrorContains(t, err, "challenge transfer rejected")
+			}
+			require.Equal(t, 2, stagedSlashes)
+			_, found, err := f.keeper.settleTaskReplay(f.ctx, f.taskKey)
+			require.NoError(t, err)
+			require.False(t, found)
+			stored, err := f.keeper.storeService.OpenKVStore(f.ctx).Get(slashKey)
+			require.NoError(t, err)
+			require.Nil(t, stored)
+			after, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
+			require.NoError(t, err)
+			require.Equal(t, core, after)
+		})
+	}
+}
 
 const (
 	challengeSlot = int64(25)

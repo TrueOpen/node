@@ -479,22 +479,22 @@ func (k Keeper) anchorChallengeHubEffect(
 // verdict: the round-divergence fault and the challenge slash of their task
 // liability. What is slashed first repays the slot fees the opener paid, and
 // the rest goes to the treasury. A member whose reservation is no longer held
-// is passed over, and a step the Hub refuses is left out: neither holds up the
-// settlement of the task.
+// is passed over. Once funds are collected, a distribution error must abort
+// settlement so the caller's cache rolls back the slash and transfers together.
 func (k Keeper) applyAnchorChallengeDivergence(
 	ctx context.Context,
 	inputs settlementInputs,
 	rows []types.TaskFailureClassState,
 	height uint64,
-) []taskRoleFaultRecord {
+) ([]taskRoleFaultRecord, error) {
 	if inputs.Anchor == nil || !isAnchorPanelAudit(*inputs.Anchor) || len(rows) == 0 {
-		return nil
+		return nil, nil
 	}
 	audit := *inputs.Anchor
 	round, found := anchorChallengeRound(audit)
 	voters := anchorOverturnedVoters(audit)
 	if !found || len(voters) == 0 {
-		return nil
+		return nil, nil
 	}
 	row := rows[0]
 	for _, candidate := range rows {
@@ -503,11 +503,11 @@ func (k Keeper) applyAnchorChallengeDivergence(
 		}
 	}
 	if len(row.EvidenceDigest) != types.Hash32Len {
-		return nil
+		return nil, nil
 	}
 	params, err := k.ParamsForTask(ctx, types.NewTaskKey(audit.TaskId))
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	slashBps := logprobChallengeSlashBps(params, shared.DutyVerifier, params.Challenge.ChallengeFaultSlashBps)
 	type subject struct {
@@ -529,7 +529,7 @@ func (k Keeper) applyAnchorChallengeDivergence(
 		// Worker's slash of this task was withheld, nothing is applied to the
 		// overturned members. Their task liability is released with the
 		// settlement, so the effect cannot be applied later either.
-		return nil
+		return nil, nil
 	}
 
 	var faults []taskRoleFaultRecord
@@ -580,31 +580,33 @@ func (k Keeper) applyAnchorChallengeDivergence(
 		})
 	}
 	if pool == 0 {
-		return faults
+		return faults, nil
 	}
 	if recovery, err := strconv.ParseUint(audit.ReauditFee, 10, 64); err == nil && recovery != 0 && audit.ReauditOpener != "" {
-		cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
-		left, err := k.anchorChallengeHubEffect(sdk.WrapSDKContext(cacheCtx), audit, round.PanelRound, shared.RoundEconomicEffectV1{
+		left, err := k.anchorChallengeHubEffect(ctx, audit, round.PanelRound, shared.RoundEconomicEffectV1{
 			EffectIndex:         index,
 			EffectKind:          shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_OPENER_COST_RECOVERY,
 			XDestinationAddress: &shared.RoundEconomicEffectV1_DestinationAddress{DestinationAddress: audit.ReauditOpener},
 			RequestedAmount:     shared.NewAmount(recovery),
 		}, shared.Duty_DUTY_UNSPECIFIED, pool, nil, height)
-		if err == nil {
-			write()
-			pool = left
-			index++
+		if err != nil {
+			return nil, fmt.Errorf("distribute challenge opener recovery: %w", err)
 		}
+		pool = left
+		index++
 	}
 	if pool != 0 {
-		cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
-		if _, err := k.anchorChallengeHubEffect(sdk.WrapSDKContext(cacheCtx), audit, round.PanelRound, shared.RoundEconomicEffectV1{
+		left, err := k.anchorChallengeHubEffect(ctx, audit, round.PanelRound, shared.RoundEconomicEffectV1{
 			EffectIndex:     index,
 			EffectKind:      shared.RoundEconomicEffectKindV1_ROUND_ECONOMIC_EFFECT_KIND_V1_TREASURY_RESIDUAL,
 			RequestedAmount: shared.NewAmount(pool),
-		}, shared.Duty_DUTY_UNSPECIFIED, pool, nil, height); err == nil {
-			write()
+		}, shared.Duty_DUTY_UNSPECIFIED, pool, nil, height)
+		if err != nil {
+			return nil, fmt.Errorf("distribute challenge treasury residual: %w", err)
+		}
+		if left != 0 {
+			return nil, errorsmod.Wrap(types.ErrInvariantBroken, "challenge distribution left a nonzero pool")
 		}
 	}
-	return faults
+	return faults, nil
 }

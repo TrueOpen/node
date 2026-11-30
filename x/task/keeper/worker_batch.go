@@ -435,17 +435,6 @@ func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, lim
 // failure defers the batch without moving its held amount or blocking other
 // batches.
 func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limit uint64) (uint64, error) {
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return 0, nil
-	}
-	perBlock := uint64(params.Verification.BatchSettlementMaxWorkersPerBlock)
-	if perBlock == 0 {
-		perBlock = 1
-	}
-	if limit > perBlock {
-		limit = perBlock
-	}
 	var visited uint64
 	for visited < limit {
 		iter, err := k.WorkerBatchQueue.Iterate(ctx, nil)
@@ -507,6 +496,10 @@ func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limi
 		write()
 	}
 	return visited, nil
+}
+
+func workerBatchPaymentsPerBlock(params types.TaskParamsV1) uint64 {
+	return max(uint64(1), uint64(params.Verification.BatchSettlementMaxWorkersPerBlock))
 }
 
 func (k Keeper) settleQueuedWorkerBatch(ctx context.Context, key collections.Pair[types.AddrKey, uint64], batch types.WorkerBatchState, height uint64) error {

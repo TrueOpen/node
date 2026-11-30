@@ -823,12 +823,21 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	ready := make([]bool, len(queues))
 	blocked := make([]bool, len(queues))
 	queueVisited := make([]uint64, len(queues))
+	queueLimits := make([]uint64, len(queues))
 	for i, queue := range queues {
 		head, found, err := queue.head(ctx, currentHeight)
 		if err != nil {
 			return result, 0, err
 		}
 		heads[i], ready[i] = head, found
+		queueLimits[i] = maxPerBlock
+		if found && queue.priority == endBlockPriorityWorkerBatchQueue {
+			params, err := k.Params.Get(ctx)
+			if err != nil {
+				return result, 0, err
+			}
+			queueLimits[i] = min(maxPerBlock, workerBatchPaymentsPerBlock(params))
+		}
 	}
 
 	serializedBytes := uint64(0)
@@ -841,7 +850,7 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		}
 		items := make([]queuedWork, 0, len(queues))
 		for i, queue := range queues {
-			if ready[i] && !blocked[i] && queueVisited[i] < maxPerBlock {
+			if ready[i] && !blocked[i] && queueVisited[i] < queueLimits[i] {
 				items = append(items, queuedWork{height: heads[i].deadline, priority: queue.priority, primaryID: heads[i].primaryID, queueIndex: i})
 			}
 		}
