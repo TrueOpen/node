@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -63,6 +64,10 @@ func (r *runtimeInvariantRegistry) countModule(moduleName string) int {
 }
 
 func (r *runtimeInvariantRegistry) runChecks(ctx sdk.Context, scope invariantScope) error {
+	return r.runChecksWithTaskParams(ctx, scope, nil)
+}
+
+func (r *runtimeInvariantRegistry) runChecksWithTaskParams(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error) error {
 	for _, route := range r.routes {
 		// These structural diagnostics rebuild retained history. Run them at
 		// import, startup and export, rather than adding full scans to every
@@ -71,6 +76,12 @@ func (r *runtimeInvariantRegistry) runChecks(ctx sdk.Context, scope invariantSco
 			(route.name == taskkeeper.InvariantParameterVersions || route.name == taskkeeper.InvariantValueEvidence || route.name == taskkeeper.InvariantDispatchIndexes) ||
 			route.moduleName == hubtypes.ModuleName && (route.name == hubkeeper.InvariantServiceKeyRotations || route.name == hubkeeper.InvariantBuilderCompensationLedger || route.name == hubkeeper.InvariantDispatchFaultPrune)
 		if scope == invariantBlockChecks && diagnostic || scope == invariantDiagnosticChecks && !diagnostic {
+			continue
+		}
+		if taskParamsCheck != nil && route.moduleName == tasktypes.ModuleName && route.name == taskkeeper.InvariantParameterVersions {
+			if err := taskParamsCheck(ctx); err != nil {
+				return fmt.Errorf("runtime invariant %s/%s failed: %w", route.moduleName, route.name, err)
+			}
 			continue
 		}
 		message, broken := route.check(ctx)

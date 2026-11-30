@@ -1,9 +1,17 @@
 package app
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
 
+	"cosmossdk.io/log"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
+	abci "github.com/cometbft/cometbft/abci/types"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	"github.com/stretchr/testify/require"
 
@@ -11,6 +19,64 @@ import (
 	taskmodule "github.com/TrueOpen/node/x/task/module"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
+
+func TestVerifierPanelUpgradeStartsFromCommittedPrePanelState(t *testing.T) {
+	db := dbm.NewMemDB()
+	t.Cleanup(func() { _ = db.Close() })
+	opts := smokeAppOptions()
+	opts[flags.FlagHome] = t.TempDir()
+	source := New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	raw, valHash := buildSplitGenesis(t, source)
+	initChainAndCommit(t, source, raw, valHash)
+	ctx := upgradeCtx(source)
+	body, err := source.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	oldHash := taskParamsHashOfConsensusVersion4(t, SimAppChainID, 1, body)
+	require.NoError(t, source.TaskKeeper.ParamsMeta.Set(ctx, tasktypes.TaskParamsMetaState{
+		ParamsVersion: 1, UpdatedHeight: 1, ParamsHash: oldHash,
+	}))
+	versions, err := source.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	versions[tasktypes.ModuleName], versions["hub"] = 4, 3
+	require.NoError(t, source.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
+
+	// Commit at H-1 as the old binary would, then open the committed store
+	// through the new binary's real startup path before processing H.
+	prior := source.LastBlockHeight() + 1
+	height := prior + 1
+	_, err = source.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height: prior, Hash: testFinalizeBlockHash(prior), NextValidatorsHash: valHash,
+	})
+	require.NoError(t, err)
+	// Seed the accepted plan after PreBlock. FinalizeBlock has already
+	// flushed its cache, so write to the store that Commit will persist.
+	finalizedCtx := source.NewUncachedContext(false, cmtproto.Header{Height: prior, ChainID: SimAppChainID})
+	require.NoError(t, source.UpgradeKeeper.ScheduleUpgrade(finalizedCtx, upgradetypes.Plan{Name: TwoStepSamplingUpgradeName, Height: height}))
+	_, err = source.Commit()
+	require.NoError(t, err)
+	require.Equal(t, prior, source.LastBlockHeight())
+
+	// A known plan is not enough to accept a corrupted commitment. Use an
+	// isolated check-state view so the committed database stays unchanged.
+	tampered := New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	checkCtx := tampered.NewContextLegacy(true, cmtproto.Header{Height: height - 1, ChainID: SimAppChainID})
+	require.NoError(t, tampered.TaskKeeper.ParamsMeta.Set(checkCtx, tasktypes.TaskParamsMetaState{
+		ParamsVersion: 1, UpdatedHeight: 1, ParamsHash: bytes.Repeat([]byte{0x7a}, 32),
+	}))
+	require.ErrorContains(t, tampered.EnsureLoadedStoreSchemas(), "current parameter metadata hash disagrees with its body")
+
+	restarted := New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	meta, err := restarted.TaskKeeper.GetTaskParamsMeta(upgradeCtx(restarted))
+	require.NoError(t, err)
+	require.Equal(t, oldHash, meta.ParamsHash, "opening the store does not migrate it")
+	require.Equal(t, height, advanceBlock(t, restarted, valHash))
+	require.Equal(t, height+1, advanceBlock(t, restarted, valHash))
+	meta, err = restarted.TaskKeeper.GetTaskParamsMeta(upgradeCtx(restarted))
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), meta.ParamsVersion)
+	require.False(t, bytes.Equal(oldHash, meta.ParamsHash))
+	require.NoError(t, New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID)).EnsureLoadedStoreSchemas())
+}
 
 // taskParamsHashOfConsensusVersion4 is the params commitment as the anchor
 // audit release (task consensus version 4) computed it: the verification

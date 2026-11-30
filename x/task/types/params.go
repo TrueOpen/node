@@ -1143,7 +1143,11 @@ func RuntimeImmutableTaskParamsChanged(current, next TaskParamsV1) (string, bool
 // wrong shape here while the flat view looked untouched, so the projection is
 // gone rather than re-derived.
 func CanonicalTaskParamsTypedFields(p TaskParamsV1) []shared.CanonicalFieldV1 {
-	sections := canonicalTaskParamsSectionFields(p)
+	return canonicalTaskParamsTypedFields(p, false)
+}
+
+func canonicalTaskParamsTypedFields(p TaskParamsV1, beforeVerifierPanel bool) []shared.CanonicalFieldV1 {
+	sections := canonicalTaskParamsSectionFields(p, beforeVerifierPanel)
 	fields := make([]shared.CanonicalFieldV1, 0, len(sections)+1)
 	fields = append(fields, shared.RawCanonicalFieldV1(shared.Uint32BE(p.SchemaVersion)))
 	for _, section := range sections {
@@ -1178,7 +1182,7 @@ func canonicalTaskParamsStringList(values []string) shared.CanonicalFieldV1 {
 // canonicalTaskParamsSectionFields is the single source of canonical field order
 // for TaskParamsV1's twelve submessages, each listed in ascending proto
 // field-number order.
-func canonicalTaskParamsSectionFields(p TaskParamsV1) [][]shared.CanonicalFieldV1 {
+func canonicalTaskParamsSectionFields(p TaskParamsV1, beforeVerifierPanel bool) [][]shared.CanonicalFieldV1 {
 	return [][]shared.CanonicalFieldV1{
 		// field 2: SessionParamsV1
 		append(shared.RawCanonicalFieldsV1(
@@ -1229,7 +1233,7 @@ func canonicalTaskParamsSectionFields(p TaskParamsV1) [][]shared.CanonicalFieldV
 			shared.Uint32BE(p.Weights.MaxWeightedDrawAttemptsPerSelection),
 		),
 		// field 6: VerificationParamsV1
-		verificationParamsCanonicalFields(p.Verification),
+		verificationParamsCanonicalFields(p.Verification, beforeVerifierPanel),
 		// field 7: EvidenceLimitParamsV1, whose fields 7 and 8 are repeated.
 		append(
 			shared.RawCanonicalFieldsV1(
@@ -1318,12 +1322,29 @@ func canonicalTaskParamsAmountFields(amounts ...shared.Amount) []shared.Canonica
 // TaskParamsHashV1 is the single producer of TaskParamsMetaState.params_hash and
 // of the value echoed by MsgUpdateTaskParamsResponse and event 111.
 func TaskParamsHashV1(chainID string, version uint64, params TaskParamsV1) ([]byte, error) {
+	return taskParamsHashV1(chainID, version, params, false)
+}
+
+// TaskParamsHashBeforeVerifierPanel recomputes a commitment written by Task
+// consensus version 4. Fields unknown to that version must be zero.
+func TaskParamsHashBeforeVerifierPanel(chainID string, version uint64, params TaskParamsV1) ([]byte, error) {
+	for _, field := range panelVerificationParamsFields(params.Verification) {
+		for _, b := range field {
+			if b != 0 {
+				return nil, fmt.Errorf("pre-panel parameters contain a non-zero panel-era field")
+			}
+		}
+	}
+	return taskParamsHashV1(chainID, version, params, true)
+}
+
+func taskParamsHashV1(chainID string, version uint64, params TaskParamsV1, beforeVerifierPanel bool) ([]byte, error) {
 	// A pre-anchor body (ADR-0040) keeps a defined hash: history rows and a
 	// pre-anchor genesis are committed to as recorded.
 	if err := ValidateHistoricalTaskParams(params); err != nil {
 		return nil, err
 	}
-	body := shared.NewCanonicalFrameBuilderV1().Field(CanonicalTaskParamsTypedFields(params)...).Build()
+	body := shared.NewCanonicalFrameBuilderV1().Field(canonicalTaskParamsTypedFields(params, beforeVerifierPanel)...).Build()
 	return shared.NewCanonicalHashBuilderV1(shared.MustDomain(shared.DomainTaskParamsV1)).
 		Raw([]byte(chainID), shared.Uint64BE(version)).
 		Nested(body).
@@ -1370,8 +1391,8 @@ func ValidateHistoricalTaskParams(params TaskParamsV1) error {
 
 // verificationParamsCanonicalFields frames VerificationParamsV1 for the params
 // hash: every field, in field-number order.
-func verificationParamsCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
-	return shared.RawCanonicalFieldsV1(
+func verificationParamsCanonicalFields(v VerificationParamsV1, beforeVerifierPanel bool) []shared.CanonicalFieldV1 {
+	fields := [][]byte{
 		shared.Uint32BE(v.WorkerInferTimeoutSlashBps),
 		shared.Uint32BE(v.ResultRevealMissingSlashBps),
 		shared.Uint32BE(v.BuilderFaultSlashBps),
@@ -1382,6 +1403,15 @@ func verificationParamsCanonicalFields(v VerificationParamsV1) []shared.Canonica
 		shared.Uint64BE(v.AnchorOpenWindowBlocks),
 		shared.Uint64BE(v.AnchorProofWindowBlocks),
 		shared.Uint32BE(v.AnchorTimeoutSlashBps),
+	}
+	if !beforeVerifierPanel {
+		fields = append(fields, panelVerificationParamsFields(v)...)
+	}
+	return shared.RawCanonicalFieldsV1(fields...)
+}
+
+func panelVerificationParamsFields(v VerificationParamsV1) [][]byte {
+	return [][]byte{
 		// 18..41: Verifier-panel audit, late submission, batch settlement.
 		shared.Uint32BE(v.AnchorAuditMode),
 		shared.Uint32BE(v.AnchorPanelSize),
@@ -1410,5 +1440,5 @@ func verificationParamsCanonicalFields(v VerificationParamsV1) []shared.Canonica
 		// 42..43: two-step anchor sampling.
 		shared.Uint64BE(v.AnchorListWindowBlocks),
 		shared.Uint32BE(v.AnchorPositionBeaconBlocks),
-	)
+	}
 }

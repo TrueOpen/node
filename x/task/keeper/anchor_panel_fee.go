@@ -28,7 +28,12 @@ import (
 // or a schedule that ran out. Its task is settled like a verification round
 // without consensus: failed without a fault, nobody paid, the user refunded.
 func anchorPanelWithoutDecision(anchor *types.AnchorAuditState) bool {
-	return anchor != nil && isAnchorPanelAudit(*anchor) && anchor.TaskVerdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
+	if anchor == nil || !isAnchorPanelAudit(*anchor) || anchor.TaskVerdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
+		return false
+	}
+	// Before a position draw the Worker has done its part once it posts the
+	// list. Missing chain randomness is not a panel without consensus.
+	return !(isAnchorTwoStep(*anchor) && anchorListRecorded(*anchor) && len(anchor.Positions) == 0)
 }
 
 // anchorPanelPaidRounds lists the rounds of an audit that are paid from the

@@ -366,11 +366,17 @@ func TestBatchQueueIsBoundedOrderedAndSurvivesAFailure(t *testing.T) {
 	require.Equal(t, uint64(30), f.credited(third))
 	require.Zero(t, f.pays(t, 102))
 
-	raw := bytes.Repeat([]byte{0xc0}, 20)
-	stuck, err := f.keeper.WorkerBatch.Get(f.ctx, collections.Join(types.AddrKey(raw), uint64(0)))
+	raw := types.AddrKey(bytes.Repeat([]byte{0xc0}, 20))
+	key := collections.Join(raw, uint64(0))
+	stuck, err := f.keeper.WorkerBatch.Get(f.ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, batchQueued, stuck.Status, "its held amount is untouched")
 	require.Equal(t, shared.NewAmount(uint64(failingBatchTransfer)), stuck.WorkerDue)
+	retryHeight := uint64(100) + deadlineSweepFailureRetryBlocksV1
+	require.Equal(t, retryHeight, stuck.QueuedHeight)
+	queued, err := f.keeper.WorkerBatchQueue.Has(f.ctx, collections.Join3(retryHeight, raw, uint64(0)))
+	require.NoError(t, err)
+	require.True(t, queued, "the next attempt remains indexed")
 
 	// With the per-block parameter unset the queue still moves, one a block.
 	params := f.params
@@ -379,6 +385,17 @@ func TestBatchQueueIsBoundedOrderedAndSurvivesAFailure(t *testing.T) {
 	f.stageQueued(t, 0xc4, 30, 1)
 	f.stageQueued(t, 0xc5, 30, 2)
 	require.Equal(t, uint64(1), f.pays(t, 103))
+	require.Equal(t, uint64(1), f.pays(t, retryHeight-1), "the other batch is still payable")
+	require.Zero(t, f.credited(broken), "a deferred batch must not pay before its next attempt")
+
+	f.keeper.bankKeeper = f.keeper.bankKeeper.(panelRecordingBank).BankKeeper
+	require.Equal(t, uint64(1), f.pays(t, retryHeight))
+	require.Equal(t, uint64(failingBatchTransfer), f.credited(broken))
+	settled, err := f.keeper.WorkerBatch.Get(f.ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, batchSettled, settled.Status)
+	require.Zero(t, f.pays(t, retryHeight+1))
+	require.Equal(t, uint64(failingBatchTransfer), f.credited(broken), "retry credits the batch once")
 }
 
 // Batches and their member rows are exported; an import restores the period

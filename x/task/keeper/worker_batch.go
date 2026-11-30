@@ -432,8 +432,8 @@ func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, lim
 // oldest queued first, ties by operator address, at most
 // batch_settlement_max_workers_per_block per block (one when unset, so a
 // queue can never stand still). Each batch is paid inside its own cache; a
-// batch whose payment fails is taken off the queue and stays QUEUED with its
-// held amount, and the batches behind it are paid.
+// failure defers the batch without moving its held amount or blocking other
+// batches.
 func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limit uint64) (uint64, error) {
 	params, err := k.Params.Get(ctx)
 	if err != nil {
@@ -459,16 +459,49 @@ func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limi
 		if closeErr := iter.Close(); err != nil || closeErr != nil {
 			return visited, fmt.Errorf("worker batch queue is unreadable")
 		}
+		if head.K1() > currentHeight {
+			return visited, nil
+		}
 		visited++
-		if err := k.WorkerBatchQueue.Remove(ctx, head); err != nil {
+		key := collections.Join(head.K2(), head.K3())
+		batch, err := k.WorkerBatch.Get(ctx, key)
+		if err != nil && !errIsNotFound(err) {
 			return visited, err
 		}
-		key := collections.Join(head.K2(), head.K3())
+		if errIsNotFound(err) || batch.Status != batchQueued || batch.QueuedHeight != head.K1() || !workerBatchPayable(batch) {
+			if err := k.WorkerBatchQueue.Remove(ctx, head); err != nil {
+				return visited, err
+			}
+			continue
+		}
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.settleQueuedWorkerBatch(sdk.WrapSDKContext(cacheCtx), key, currentHeight); err != nil {
-			sdkCtx.Logger().Error("worker batch payment failed; the batch stays queued off the queue",
-				"operator", fmt.Sprintf("%x", []byte(key.K1())), "period", key.K2(), "err", err)
+		cache := sdk.WrapSDKContext(cacheCtx)
+		if err := k.WorkerBatchQueue.Remove(cache, head); err != nil {
+			return visited, err
+		}
+		if err := k.settleQueuedWorkerBatch(cache, key, batch, currentHeight); err != nil {
+			retryHeight, overflow := checkedHeightAdd(currentHeight, deadlineSweepFailureRetryBlocksV1)
+			if overflow {
+				return visited, fmt.Errorf("worker batch retry height overflows")
+			}
+			// Only the index and attempt height change. The failed payment cache
+			// (including any partial transfer or credit) is discarded.
+			retryCtx, writeRetry := sdkCtx.CacheContext()
+			retry := sdk.WrapSDKContext(retryCtx)
+			if err := k.WorkerBatchQueue.Remove(retry, head); err != nil {
+				return visited, err
+			}
+			batch.QueuedHeight = retryHeight
+			if err := k.WorkerBatch.Set(retry, key, batch); err != nil {
+				return visited, err
+			}
+			if err := k.WorkerBatchQueue.Set(retry, collections.Join3(retryHeight, key.K1(), key.K2())); err != nil {
+				return visited, err
+			}
+			writeRetry()
+			sdkCtx.Logger().Error("worker batch payment deferred",
+				"operator", fmt.Sprintf("%x", []byte(key.K1())), "period", key.K2(), "retry_height", retryHeight, "err", err)
 			continue
 		}
 		write()
@@ -476,17 +509,7 @@ func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limi
 	return visited, nil
 }
 
-func (k Keeper) settleQueuedWorkerBatch(ctx context.Context, key collections.Pair[types.AddrKey, uint64], height uint64) error {
-	batch, err := k.WorkerBatch.Get(ctx, key)
-	if err != nil {
-		if errIsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	if batch.Status != batchQueued || !workerBatchPayable(batch) {
-		return nil
-	}
+func (k Keeper) settleQueuedWorkerBatch(ctx context.Context, key collections.Pair[types.AddrKey, uint64], batch types.WorkerBatchState, height uint64) error {
 	due, err := shared.ParseAmount(batch.WorkerDue)
 	if err != nil {
 		return err

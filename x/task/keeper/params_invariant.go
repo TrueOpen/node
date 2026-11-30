@@ -13,6 +13,16 @@ import (
 // EnsureParamsVersionInvariant checks object bindings, historical bodies and
 // all derived counts/time indexes without accepting mirrored Genesis counters.
 func (k Keeper) EnsureParamsVersionInvariant(ctx context.Context) error {
+	return k.ensureParamsVersionInvariant(ctx, types.TaskParamsHashV1)
+}
+
+// EnsurePrePanelParamsVersionInvariant uses the previous binary's commitment
+// format while applying the same structural checks to the loaded state.
+func (k Keeper) EnsurePrePanelParamsVersionInvariant(ctx context.Context) error {
+	return k.ensureParamsVersionInvariant(ctx, types.TaskParamsHashBeforeVerifierPanel)
+}
+
+func (k Keeper) ensureParamsVersionInvariant(ctx context.Context, paramsHash func(string, uint64, types.TaskParamsV1) ([]byte, error)) error {
 	var genesis types.GenesisState
 	var err error
 	genesis.Params, err = k.Params.Get(ctx)
@@ -24,7 +34,7 @@ func (k Keeper) EnsureParamsVersionInvariant(ctx context.Context) error {
 		return err
 	}
 	if genesis.ParamsMeta.ParamsVersion != 0 {
-		hash, err := types.TaskParamsHashV1(sdkChainID(ctx), genesis.ParamsMeta.ParamsVersion, genesis.Params)
+		hash, err := paramsHash(sdkChainID(ctx), genesis.ParamsMeta.ParamsVersion, genesis.Params)
 		if err != nil {
 			return err
 		}

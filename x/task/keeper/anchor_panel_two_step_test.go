@@ -70,6 +70,24 @@ func (f *anchorPanelFixture) postList(t *testing.T, height uint64) types.AnchorA
 	return f.reload(t)
 }
 
+func TestPanelTwoStepNoDrawStillPaysWorker(t *testing.T) {
+	for _, bySweep := range []bool{true, false} {
+		f := newPanelTwoStepFixture(t, 6)
+		listed := f.postList(t, f.audit.ListDeadlineHeight)
+		height := listed.VerdictDeadlineHeight + 1
+		if bySweep {
+			require.Equal(t, uint64(1), f.samplingSweep(t, height))
+			final := f.reload(t)
+			require.Empty(t, final.Positions)
+			require.Equal(t, noVerdict, final.TaskVerdict)
+		}
+		settlement, err := f.settleNow(t, height)
+		require.NoError(t, err)
+		f.requirePaidInFull(t, settlement)
+		require.Empty(t, *f.faults)
+	}
+}
+
 // drawAndProve takes the audit from its recorded list to the recorded proof:
 // the draw at the last contributing height, then the opening and the proof.
 func (f *anchorPanelFixture) drawAndProve(t *testing.T) types.AnchorAuditState {

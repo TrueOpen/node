@@ -366,7 +366,12 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 		return fmt.Errorf("refusing to load inconsistent TrueOpen cross-module state: %w", err)
 	}
-	if err := app.trueopenInvariants.runChecks(sdk.UnwrapSDKContext(ctx), invariantDiagnosticChecks); err != nil {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	taskParamsCheck, err := app.loadedTaskParamsCheck(sdkCtx)
+	if err != nil {
+		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
+	}
+	if err := app.trueopenInvariants.runChecksWithTaskParams(sdkCtx, invariantDiagnosticChecks, taskParamsCheck); err != nil {
 		return fmt.Errorf("refusing to load inconsistent TrueOpen state: %w", err)
 	}
 	return nil
