@@ -326,6 +326,26 @@ Compare the printed `usdc_route_id`, `signer_set_hash`,
 `noded query hub bridge-status` must answer with the same values, `ACTIVE`,
 not frozen, bootstrap `ARMED` and zero bank supply.
 
+### Local bridge network
+
+`scripts/localnet_bridge.sh` builds the same genesis for four validators on
+one machine and drills the bridge through the `noded` CLI, with no EVM:
+`scripts/bridgedrill` signs the bridge signer PoPs and builds inbound messages
+with MessageId multisig metadata from fixed test signer keys, which the local
+ISM accepts exactly as it would a relayed Sepolia message.
+
+```bash
+RESET=1 scripts/localnet_bridge.sh   # set up, start, drill; nodes keep running
+scripts/localnet_bridge.sh stop
+```
+
+The drill delivers the genesis-bound first inbound with a zero fee
+(`noded tx hyperlane mailbox process`, bootstrap `ARMED` to `CONSUMED`), an
+ordinary fee-paying inbound, and an outbound `noded tx warp transfer`. Every
+key it uses, including the signer keys, is a fixed test key; validators on a
+shared network sign their PoP with their own bridge key, never through this
+script.
+
 ## Related
 
 - `upgrade_reset_live_migration.md` — switching environments and handling
