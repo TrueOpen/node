@@ -56,10 +56,16 @@ func (d BridgeDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, n
 		if err != nil {
 			return ctx, err
 		}
-		// CheckTx and simulation validate the canonical route but must not leave
-		// block-scoped intents behind: only delivered execution reaches the ledger
-		// hook.
-		if ctx.IsCheckTx() || ctx.IsReCheckTx() || simulate {
+		// CheckTx and ReCheckTx validate the canonical route but record nothing:
+		// BaseApp stops after the ante handler there, so no ledger hook would
+		// consume an intent, and their ante writes persist in the check state.
+		//
+		// Simulation is the exception even though its context also reports
+		// IsCheckTx: it executes every Msg handler, so the guard needs the same
+		// intents delivery has, and gas estimates must include recording them.
+		// Its context is a discarded branch of the check state, so nothing it
+		// records outlives the simulation.
+		if !simulate && (ctx.IsCheckTx() || ctx.IsReCheckTx()) {
 			continue
 		}
 		if !recorded {
