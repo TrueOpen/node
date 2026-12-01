@@ -376,6 +376,45 @@ ordinary fee-paying inbound, and an outbound `noded tx warp transfer`. Every
 key it creates is a throwaway local key, and the drill reads the signer key
 files directly; nothing it produces may be used on a shared network.
 
+### Local bridge with an EVM chain and real agents
+
+`scripts/localnet_bridge_evm.sh` runs the whole bridge on one machine: anvil
+with the official Hyperlane contracts (deployed by the Hyperlane CLI), the
+four-validator TrueOpen network, four signer agents per origin chain and one
+relayer. It follows the launch order above — signer keys, EVM route with an
+ISM over them, enrollment against `local_warp_token_id`, a real first
+`transferRemote` whose message id is bound in genesis — then lets the relayer
+deliver that bootstrap message at zero fee, restarts it with a normal gas
+price, and checks an ordinary inbound and an outbound back to anvil.
+
+The relayer must be built from the TrueOpen fork of hyperlane-monorepo (branch
+`trueopen/cosmos-evm-signing` on the pinned commit `e3b9c16`). Upstream signs
+cosmos transactions with a cosmos secp256k1 key over `sha256(SignDoc)`;
+TrueOpen accepts only `/cosmos.evm.crypto.v1.ethsecp256k1.PubKey` signers over
+`keccak256(SignDoc)`. The fork adds the chain setting
+`ethSecp256k1PubKeyTypeUrl` that switches to that signing. Use the CLI release
+of the same commit (`@hyperlane-xyz/cli@45.2.0`).
+
+```bash
+cd ../hyperlane-monorepo/rust/main && cargo build --release --bin validator --bin relayer
+AGENT_BIN_DIR=$PWD/target/release RESET=1 scripts/localnet_bridge_evm.sh
+scripts/localnet_bridge_evm.sh stop
+```
+
+What the run established, and what a real deployment must keep:
+
+- TrueOpen-side signer agents never announce: they find their storage
+  location in genesis and skip the refused `MsgAnnounceValidator`. The
+  `storage_location` in each signer row must be byte-for-byte the agent's
+  announcement location (for local storage, `file://<path>`).
+- The relayer caches each validator's announced locations, including an empty
+  answer. Start it only after the EVM-side agents have announced, or it keeps
+  reporting them as unannounced.
+- The first delivery needs `gasPrice` 0 on TrueOpen so the fee matches the
+  zero-fee bootstrap; afterwards the relayer runs with the normal price.
+- The agents' built-in domain table fixes the chain name for known domain ids
+  (31337 is `test4`); a TrueOpen domain must not collide with it.
+
 ## Related
 
 - `upgrade_reset_live_migration.md` — switching environments and handling
