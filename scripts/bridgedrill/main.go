@@ -2,26 +2,23 @@
 // on a local bridge network, so the bridge can be exercised end to end before
 // any EVM contract or Hyperlane agent is deployed.
 //
-//   - `pop` signs a bridge signer's proof of possession for apply-bridge.
-//     Validators have no other tool that produces it.
-//   - `inbound` builds the Hyperlane message the origin Warp router would
-//     dispatch and the MessageId multisig metadata a relayer would assemble
-//     from the signer agents' checkpoints, ready for
-//     `noded tx hyperlane mailbox process`.
+// `inbound` builds the Hyperlane message the origin Warp router would dispatch
+// and the MessageId multisig metadata a relayer would assemble from the signer
+// agents' checkpoints, ready for `noded tx hyperlane mailbox process`. Signer
+// keys and their PoPs come from `noded bridge signer-keygen` / `signer-pop`.
 //
 // The local MessageId ISM checks only threshold signatures over the
 // checkpoint digest of (origin domain, origin Merkle hook, root, index,
 // message id), so a message signed here with the registered signer keys is
-// indistinguishable from one relayed from Sepolia. Both commands build their
-// output with the production helpers and verify it before printing, so they
-// cannot emit something the chain would reject for a reason of their own.
+// indistinguishable from one relayed from Sepolia. The output is built with the
+// production helpers and verified before printing, so it cannot be rejected
+// for a reason of the tool's own.
 //
 // It is a TEST/OPS tool: keys are passed and printed in the clear. Never use a
 // key handled by this tool on a real network.
 //
 // Usage:
 //
-//	go run ./scripts/bridgedrill pop --chain-id trueopen-bridge-local-1 --operator trueopen1... --key <64 hex>
 //	go run ./scripts/bridgedrill inbound --keys <hex>,<hex>,<hex> --origin-domain 11155111 \
 //	    --origin-router 0x<20 bytes> --local-domain 4242 --warp-token 0x<32 bytes> \
 //	    --recipient trueopen1... --amount 25000000 --nonce 0
@@ -49,22 +46,19 @@ import (
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
 
 	_ "github.com/TrueOpen/node/app" // seals the trueopen bech32 prefixes
-	hubtypes "github.com/TrueOpen/node/x/hub/types"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: bridgedrill pop|inbound [flags]")
+		fmt.Fprintln(os.Stderr, "usage: bridgedrill inbound [flags]")
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
-	case "pop":
-		err = runPoP(os.Args[2:])
 	case "inbound":
 		err = runInbound(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q: want pop or inbound", os.Args[1])
+		err = fmt.Errorf("unknown command %q: want inbound", os.Args[1])
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -80,46 +74,6 @@ func printJSON(value any) error {
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)
-}
-
-// runPoP prints one apply-bridge signer row. The PoP digest binds the genesis
-// chain-id, so a row signed for another chain fails at apply-bridge.
-func runPoP(args []string) error {
-	flags := flag.NewFlagSet("pop", flag.ExitOnError)
-	chainID := flags.String("chain-id", "", "genesis chain-id the PoP binds (required)")
-	operator := flags.String("operator", "", "validator operator in account form, trueopen1... (required)")
-	keyHex := flags.String("key", "", "bridge signer private key, 64 hex (required)")
-	storage := flags.String("storage-location", "", "checkpoint storage URI for this signer")
-	_ = flags.Parse(args)
-	if *chainID == "" || *operator == "" || *keyHex == "" {
-		flags.Usage()
-		return fmt.Errorf("--chain-id, --operator and --key are required")
-	}
-	key, err := parseKey(*keyHex)
-	if err != nil {
-		return fmt.Errorf("--key: %w", err)
-	}
-	address := ethcrypto.PubkeyToAddress(key.PublicKey).Bytes()
-	digest, err := hubtypes.BridgeSignerPoPDigest(*chainID, *operator, address, 1)
-	if err != nil {
-		return err
-	}
-	signature, err := ethcrypto.Sign(digest[:], key)
-	if err != nil {
-		return err
-	}
-	// The PoP wire form is R||S||V with Ethereum's V in {27, 28}.
-	signature[64] += 27
-	if err := hubtypes.VerifyBridgeSignerPoP(*chainID, *operator, address, signature, 1); err != nil {
-		return fmt.Errorf("self-check: %w", err)
-	}
-	return printJSON(map[string]any{
-		"operator_address":      *operator,
-		"bridge_signer_address": util.EncodeEthHex(address),
-		"key_version":           1,
-		"pop_signature":         util.EncodeEthHex(signature),
-		"storage_location":      *storage,
-	})
 }
 
 // runInbound prints the message and metadata hex for one inbound transfer.

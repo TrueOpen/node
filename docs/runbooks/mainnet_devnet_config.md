@@ -314,6 +314,35 @@ The signers' `storage_location` is both the manifest agent entry and the
 upstream checkpoint-discovery row, because the public Msg set has no
 `MsgAnnounceValidator`.
 
+Each validator produces its own `signers` entry on the machine that runs its
+signer agent, never on the machine holding its operator key (bridge spec §8).
+The commands take the operator address as text and open no keyring. The key
+file is `0x` hex with mode `0600`, the form the Hyperlane validator agent
+loads; `signer-keygen` never overwrites an existing file.
+
+```bash
+noded bridge signer-keygen --key-file /secure/bridge_signer.key
+noded bridge signer-pop trueopen1<operator> --chain-id "$CHAIN_ID" \
+    --key-file /secure/bridge_signer.key --storage-location s3://<bucket>/<path>
+```
+
+`genesis_signer` in the output is the `signers` entry above, verbatim.
+`proposal` carries the same address and PoP as the base64 bytes a
+`MintBondV1` or `RotateBridgeSignerV1` proposal takes; a rotation signs with
+`--key-version` set to the validator's current version plus one. The command
+refuses a key file other users can read and a signer equal to the operator's
+own address, and checks the PoP with the chain's verifier before printing it.
+
+For a key held in a KMS or HSM, export the digest, sign it there as a low-S
+recoverable secp256k1 signature `R||S||V` with `V` in `{27,28}`, and check the
+result before submitting it. Reviewers can run the same check on a proposal:
+
+```bash
+noded bridge signer-pop trueopen1<operator> --chain-id "$CHAIN_ID" \
+    --signer-address 0x<20 bytes> --digest-only
+noded bridge verify-signer-pop trueopen1<operator> 0x<signer> 0x<pop> --chain-id "$CHAIN_ID"
+```
+
 ```bash
 noded genesis apply-bridge bridge.json --home "$HOME_DIR" --dry-run  # check, print, write nothing
 noded genesis apply-bridge bridge.json --home "$HOME_DIR"
@@ -329,10 +358,12 @@ not frozen, bootstrap `ARMED` and zero bank supply.
 ### Local bridge network
 
 `scripts/localnet_bridge.sh` builds the same genesis for four validators on
-one machine and drills the bridge through the `noded` CLI, with no EVM:
-`scripts/bridgedrill` signs the bridge signer PoPs and builds inbound messages
-with MessageId multisig metadata from fixed test signer keys, which the local
-ISM accepts exactly as it would a relayed Sepolia message.
+one machine and drills the bridge through the `noded` CLI, with no EVM. Each
+validator's signer row comes from `noded bridge signer-keygen` and
+`signer-pop` as above; `scripts/bridgedrill` then plays the signer agents,
+building inbound messages with MessageId multisig metadata from those key
+files, which the local ISM accepts exactly as it would a relayed Sepolia
+message.
 
 ```bash
 RESET=1 scripts/localnet_bridge.sh   # set up, start, drill; nodes keep running
@@ -342,9 +373,8 @@ scripts/localnet_bridge.sh stop
 The drill delivers the genesis-bound first inbound with a zero fee
 (`noded tx hyperlane mailbox process`, bootstrap `ARMED` to `CONSUMED`), an
 ordinary fee-paying inbound, and an outbound `noded tx warp transfer`. Every
-key it uses, including the signer keys, is a fixed test key; validators on a
-shared network sign their PoP with their own bridge key, never through this
-script.
+key it creates is a throwaway local key, and the drill reads the signer key
+files directly; nothing it produces may be used on a shared network.
 
 ## Related
 

@@ -4,14 +4,15 @@
 # the canonical USDC bridge open at genesis, plus a drill that moves real
 # bridge transactions through the noded CLI.
 #
-# No EVM is involved. scripts/bridgedrill plays the origin chain and the
-# signer agents: it signs each validator's bridge signer PoP and builds
-# inbound messages with MessageId multisig metadata, which the local ISM
-# cannot tell apart from a relayed Sepolia message. The origin addresses
-# below are placeholders.
+# No EVM is involved. Each validator makes its bridge signer key and PoP with
+# `noded bridge signer-keygen` / `signer-pop`, as on a real network; then
+# scripts/bridgedrill plays the origin chain and the signer agents, building
+# inbound messages with MessageId multisig metadata from those keys, which
+# the local ISM cannot tell apart from a relayed Sepolia message. The origin
+# addresses below are placeholders.
 #
 #   init x4 -> validator keys x4 + relayer -> gentx x4 -> collect-gentxs
-#   -> bridge signer PoPs -> first inbound (bound in genesis) -> apply-bridge
+#   -> bridge signer keys + PoPs x4 -> first inbound (bound in genesis) -> apply-bridge
 #   -> copy genesis -> start x4 -> drill
 #
 # The drill, all through `noded tx`:
@@ -33,8 +34,9 @@
 #   BOOTSTRAP_AMOUNT=25000000    FEE=200000uusdc
 #   PORT_BASE=36600              # node i uses PORT_BASE+10*i .. +9
 #
-# Every key here, including the bridge signer keys, is a fixed test key.
-# Nothing produced by this script may be used on a shared network.
+# Every key here is a throwaway local key, and the drill reads the bridge
+# signer key files directly. Nothing produced by this script may be used on a
+# shared network.
 
 if [ -z "${BASH_VERSION:-}" ]; then
     exec bash "$0" "$@"
@@ -75,8 +77,7 @@ die()  { printf '\033[1;31m[bridge-localnet]\033[0m %s\n' "$*" >&2; exit 1; }
 home_of() { echo "$WORK_DIR/node-$1"; }
 port() { echo $((PORT_BASE + 10 * $1 + $2)); }   # 0 p2p, 1 rpc, 2 grpc
 rpc_of() { echo "tcp://127.0.0.1:$(port "$1" 1)"; }
-# Fixed per-validator bridge signer key: 32 bytes of 0x41+i. Test only.
-signer_key() { printf "%02x" $((0x41 + $1)) | awk '{for(i=0;i<32;i++) printf "%s", $0}'; }
+signer_key_file() { echo "$(home_of "$1")/config/bridge_signer.key"; }
 
 noded() { "$NODED" "$@" 2> >(grep -v 'sonic' >&2); }
 driller() { "$DRILLER" "$@" 2> >(grep -v 'sonic' >&2); }
@@ -137,12 +138,13 @@ RELAYER="$(n0 keys show relayer -a)"
 noded genesis add-genesis-account "$RELAYER" 1ubond --home "$COLLECTOR" >/dev/null
 noded genesis collect-gentxs --home "$COLLECTOR" >/dev/null 2>&1
 
-log "2/6 bridge signer PoPs (bound to chain-id $CHAIN_ID)"
+log "2/6 bridge signer keys and PoPs (bound to chain-id $CHAIN_ID)"
 SIGNERS="[]"
 for i in $(seq 0 $((NODES - 1))); do
     OPERATOR="$(noded keys show validator -a --keyring-backend "$KEYRING" --home "$(home_of "$i")")"
-    ROW="$(driller pop --chain-id "$CHAIN_ID" --operator "$OPERATOR" --key "$(signer_key "$i")" \
-        --storage-location "file://$WORK_DIR/checkpoints/signer-$i")"
+    noded bridge signer-keygen --key-file "$(signer_key_file "$i")" >/dev/null
+    ROW="$(noded bridge signer-pop "$OPERATOR" --chain-id "$CHAIN_ID" --key-file "$(signer_key_file "$i")" \
+        --storage-location "file://$WORK_DIR/checkpoints/signer-$i" | jq .genesis_signer)"
     SIGNERS="$(jq --argjson row "$ROW" '. + [$row]' <<<"$SIGNERS")"
 done
 
@@ -150,7 +152,8 @@ log "3/6 build the first inbound and bind it in genesis"
 IDS="$(noded genesis apply-bridge --print-ids)"
 MAILBOX="$(jq -r .local_mailbox_id <<<"$IDS")"
 WARP_TOKEN="$(jq -r .local_warp_token_id <<<"$IDS")"
-SIGNER_KEYS="$(signer_key 0),$(signer_key 1),$(signer_key 2)"
+# Three of the four signers sign each checkpoint, as a threshold of agents would.
+SIGNER_KEYS="$(tr -d '\n' < "$(signer_key_file 0)"),$(tr -d '\n' < "$(signer_key_file 1)"),$(tr -d '\n' < "$(signer_key_file 2)")"
 inbound() {   # nonce amount
     driller inbound --keys "$SIGNER_KEYS" --origin-domain "$ORIGIN_DOMAIN" \
         --origin-router "$ORIGIN_ROUTER" --local-domain "$LOCAL_DOMAIN" \
