@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -174,7 +175,7 @@ func (a UpstreamAdapter) RemoteRouters(ctx context.Context, tokenID []byte) ([]h
 		if err != nil {
 			return nil, err
 		}
-		contract, err := util.DecodeEthHex(router.ReceiverContract)
+		contract, err := evmRouterFromReceiverContract(router.ReceiverContract)
 		if err != nil {
 			return nil, fmt.Errorf("remote router contract %q: %w", router.ReceiverContract, err)
 		}
@@ -184,6 +185,23 @@ func (a UpstreamAdapter) RemoteRouters(ctx context.Context, tokenID []byte) ([]h
 		})
 	}
 	return out, nil
+}
+
+// evmRouterFromReceiverContract reads an enrolled router the way the warp
+// handler does and projects it onto the raw20 the frozen route stores. Warp
+// decodes ReceiverContract as a bytes32 outbound and, inbound, compares it
+// lowercased against message.Sender.String(); only the 0x-prefixed 64-digit
+// form passes both, so any other spelling is refused rather than accepted
+// here and left to fail on the first real message.
+func evmRouterFromReceiverContract(contract string) ([]byte, error) {
+	id, err := util.DecodeHexAddress(contract)
+	if err != nil {
+		return nil, err
+	}
+	if strings.ToLower(contract) != id.String() {
+		return nil, fmt.Errorf("must be the 0x-prefixed bytes32 form the warp handler matches senders against")
+	}
+	return evmAddressFromHyperlane(id)
 }
 
 // hexAddressFromBytes converts a stored raw upstream identifier back into the

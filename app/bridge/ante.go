@@ -119,8 +119,8 @@ func parseBridgeTransfer(msg sdk.Msg, route hubtypes.BridgeRouteState) (hubkeepe
 		if typed.DestinationDomain != route.OriginDomain {
 			return hubkeeper.BridgeTransferContext{}, fmt.Errorf("remote transfer destination is not the canonical origin domain")
 		}
-		if typed.Recipient.IsZeroAddress() {
-			return hubkeeper.BridgeTransferContext{}, fmt.Errorf("remote transfer recipient must be non-zero")
+		if _, err := evmAddressFromHyperlane(typed.Recipient); err != nil {
+			return hubkeeper.BridgeTransferContext{}, fmt.Errorf("remote transfer recipient: %w", err)
 		}
 		if !typed.Amount.IsPositive() || !typed.Amount.IsUint64() {
 			return hubkeeper.BridgeTransferContext{}, fmt.Errorf("remote transfer amount must be a positive uint64")
@@ -153,19 +153,30 @@ func requireCanonicalInboundRoute(msg *coretypes.MsgProcessMessage, parsed util.
 	if !bytes.Equal(parsed.Recipient.Bytes(), route.LocalWarpTokenId) {
 		return fmt.Errorf("process message recipient is not the canonical bridge token")
 	}
-	if !hyperlaneSenderMatchesEVMAddress(parsed.Sender, route.OriginWarpRouterAddress) {
+	sender, err := evmAddressFromHyperlane(parsed.Sender)
+	if err != nil || !bytes.Equal(sender, route.OriginWarpRouterAddress) {
 		return fmt.Errorf("process message sender is not the canonical origin warp router")
 	}
 	return nil
 }
 
-func hyperlaneSenderMatchesEVMAddress(sender util.HexAddress, evmAddress []byte) bool {
-	if len(evmAddress) != hubtypes.EVMAddressLen {
-		return false
+// evmAddressFromHyperlane projects a Hyperlane bytes32 onto the raw20 EVM
+// address it carries. EVM TypeCasts left-pads an address with twelve zero
+// bytes, so any other content in those bytes is not an EVM address at all: a
+// strict router refuses it and a lenient one truncates it to a different
+// address. Outbound, the burn has committed by then, so the refusal must
+// happen here. The zero address is refused for the same reason.
+func evmAddressFromHyperlane(id util.HexAddress) ([]byte, error) {
+	raw := id.Bytes()
+	pad := len(raw) - hubtypes.EVMAddressLen
+	if !bytes.Equal(raw[:pad], make([]byte, pad)) {
+		return nil, fmt.Errorf("the high %d bytes of an EVM address must be zero", pad)
 	}
-	raw := sender.Bytes()
-	return bytes.Equal(raw[:len(raw)-hubtypes.EVMAddressLen], make([]byte, len(raw)-hubtypes.EVMAddressLen)) &&
-		bytes.Equal(raw[len(raw)-hubtypes.EVMAddressLen:], evmAddress)
+	address := raw[pad:]
+	if bytes.Equal(address, make([]byte, hubtypes.EVMAddressLen)) {
+		return nil, fmt.Errorf("the EVM address must be non-zero")
+	}
+	return append([]byte(nil), address...), nil
 }
 
 // decodeHyperlaneHex accepts the upstream transport form of a message or its
