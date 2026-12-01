@@ -308,12 +308,13 @@ func TestGoldenVectorsMatchDomainRegistryFieldOrder(t *testing.T) {
 var registryFieldIdentifier = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 var registryDescriptiveFieldAliases = map[string]string{
-	"canonical HubParamsV2":            "params",
-	"canonical metric_summary":         "metric_summary",
-	"optional challenge_open_height":   "challenge_open_height",
-	"optional challenge_close_height":  "challenge_close_height",
-	"canonical TaskGasReimbursementV1": "gas_reimbursement",
-	"canonical SettlementPlanV1":       "settlement_plan",
+	"canonical HubParamsV2":             "params",
+	"canonical metric_summary":          "metric_summary",
+	"optional challenge_open_height":    "challenge_open_height",
+	"optional challenge_close_height":   "challenge_close_height",
+	"canonical TaskGasReimbursementV1":  "gas_reimbursement",
+	"canonical SettlementPlanV1":        "settlement_plan",
+	"canonical SettlementPlanV1 rule 3": "settlement_plan",
 }
 
 var registryDomainFieldAliases = map[string]map[string]string{
@@ -686,6 +687,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 // scan; the release pin is their byte-level authority.
 var wirePublishedDomainVectorCoverage = map[string]string{
 	"TRUEOPEN_NEXUS_BUILDER_SYNC_V1":           "Wire testdata/v1/task/builder_sync_v1.json; Nexus owns this transport producer",
+	"TRUEOPEN_GPU_UUID_V1":                     "Wire testdata/v1/task/node_inventory_v1.json; Cortex produces it for the display-only inventory report, which never reaches the chain",
 	"TRUEOPEN_SDK_BODY_GET_DISPATCH_ROSTER_V1": "Wire testdata/v1/task/sdk_request_body_v1.json; Nexus owns this request body",
 	"TRUEOPEN_SDK_BODY_RESUME_OUTPUT_V1":       "Wire testdata/v1/task/sdk_request_body_v1.json; Nexus owns this request body",
 	"TRUEOPEN_VERIFIER_VALUE_EVIDENCE_V1":      "Wire testdata/v1/task/value_evidence_v1.json; Node uses the pinned shared digest and tests funded attribution separately",

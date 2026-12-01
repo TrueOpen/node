@@ -46,8 +46,19 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: TwoStepSamplingUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
 		}},
+		// Fee rule 3: task 5 -> 6. A fee rule 2 parameter body keeps its
+		// commitment under the new framing, so the loaded state needs no
+		// previous-format check at the boundary.
+		{name: RevenueSplitUpgradeName, afterMigrations: func(ctx sdk.Context) error {
+			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
+		}},
 	}
 }
+
+// RevenueSplitUpgradeName is the governance plan name of the upgrade to the
+// binary that carries fee rule 3. Both new rates start at zero, so no amount
+// changes until governance raises them.
+const RevenueSplitUpgradeName = "v0.6.5-revenue-split"
 
 // TwoStepSamplingUpgradeName is the governance plan name of the upgrade to the
 // binary that carries the Verifier-panel audit and two-step anchor sampling.

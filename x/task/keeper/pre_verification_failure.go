@@ -246,6 +246,13 @@ func (k Keeper) applyPreVerificationFailure(
 		SettlementFactsHash:    factsHash[:], TaskRoundSummaryHash: roundSummaryHash[:],
 		SettlementBillHash: billHash,
 	}
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+		// Nothing was inferred for the user, so neither fee is charged; the
+		// plan still names the rates and payees frozen at admission.
+		plan.WorkerVerifyShareGross, plan.WorkerVerifyShareMaintenance = shared.NewAmount(0), shared.NewAmount(0)
+		plan.UnpaidSeatTotal = shared.NewAmount(0)
+		setPlanFeeSnapshots(&plan, budget, 0, 0)
+	}
 	planHash, err := types.SettlementPlanHash(sdk.UnwrapSDKContext(ctx).ChainID(), plan)
 	if err != nil {
 		return preVerificationFailureResult{}, err
@@ -272,6 +279,7 @@ func (k Keeper) applyPreVerificationFailure(
 		SettlementBillHashOrZero32: billHash, SettlementPlanHash: planHash[:],
 		GasReimbursedTotal: shared.NewAmount(gasTotal),
 	}
+	setSettlementFeeFields(&settlement, plan)
 	if worker != "" {
 		settlement.XWorkerOperatorAddress = &types.TaskSettlementState_WorkerOperatorAddress{
 			WorkerOperatorAddress: worker,

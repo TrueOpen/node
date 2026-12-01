@@ -156,7 +156,7 @@ func newAnchorOnlyFixtureWithSchema(t *testing.T, bond uint64, anchorSchema bool
 	assignment.ChallengeOpenWindowBlocksSnapshot = 20
 	require.NoError(t, af.keeper.WriteTaskAssignment(af.ctx, af.taskKey, assignment))
 	require.NoError(t, af.keeper.TaskBudget.Set(af.ctx, af.taskKey, types.TaskBudgetState{
-		TaskId: af.taskID, FeeRuleVersion: 1,
+		TaskId: af.taskID, FeeRuleVersion: types.TaskFeeRuleVersionV2,
 		OriginalReservedAmount: shared.NewAmount(f.reserved), ReservedAmount: shared.NewAmount(f.reserved),
 		TxFeeReserveRemaining: shared.NewAmount(100), GasReimbursedTotal: shared.NewAmount(0),
 		BudgetStatus: types.TaskBudgetStatus_TASK_BUDGET_STATUS_RESERVED,

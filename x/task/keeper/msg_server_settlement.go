@@ -662,6 +662,14 @@ func (k Keeper) applySettlementPlan(
 	if err := k.persistSettlementFailureRows(ctx, inputs, finalityHeight); err != nil {
 		return types.TaskSettlementState{}, err
 	}
+	// A member of a Worker batch: what the Worker earned is held for the batch
+	// instead of being credited now. Every other payee is paid with the task.
+	// Membership is recorded on the settlement so the query lists the same
+	// items as the event.
+	batched, err := k.taskSettlesInBatch(ctx, taskKey)
+	if err != nil {
+		return types.TaskSettlementState{}, err
+	}
 
 	settlement := types.TaskSettlementState{
 		TaskId: append([]byte(nil), inputs.Core.TaskId...), SettlementId: append([]byte(nil), settlementID...),
@@ -678,8 +686,10 @@ func (k Keeper) applySettlementPlan(
 		OriginalReservedAmount: plan.OriginalReservedAmount,
 		SettlementFactsHash:    factsHash[:], TaskRoundSummaryHash: plan.TaskRoundSummaryHash,
 		SettlementBillHashOrZero32: billHash[:], SettlementPlanHash: planHash[:],
-		GasReimbursedTotal: inputs.Budget.GasReimbursedTotal,
+		GasReimbursedTotal:    inputs.Budget.GasReimbursedTotal,
+		WorkerNetHeldForBatch: batched,
 	}
+	setSettlementFeeFields(&settlement, plan)
 	if inputs.Assignment.WinnerWorker != "" {
 		settlement.XWorkerOperatorAddress = &types.TaskSettlementState_WorkerOperatorAddress{
 			WorkerOperatorAddress: inputs.Assignment.WinnerWorker,
@@ -739,12 +749,8 @@ func (k Keeper) applySettlementPlan(
 		}
 	}
 
-	// A member of a Worker batch: what the Worker earned is held for the batch
-	// instead of being credited now. Every other payee is paid with the task.
 	held := uint64(0)
-	if batched, err := k.taskSettlesInBatch(ctx, taskKey); err != nil {
-		return types.TaskSettlementState{}, err
-	} else if batched {
+	if batched {
 		if held, err = shared.ParseAmount(plan.WorkerNet); err != nil {
 			return types.TaskSettlementState{}, err
 		}
@@ -862,6 +868,10 @@ func (k Keeper) applySettlementPlan(
 	if err := k.recordTaskSupportCompletions(ctx, inputs, facts, finalityHeight); err != nil {
 		return types.TaskSettlementState{}, err
 	}
+	items, err := types.SettlementItems(plan, inputs.Assignment.WinnerWorker, inputs.Core.UserAddress, batched)
+	if err != nil {
+		return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
 	if err := emitTypedEvent(ctx, &types.EventTaskSettled{
 		SessionId: append([]byte(nil), inputs.Core.SessionId...), TaskId: append([]byte(nil), inputs.Core.TaskId...),
 		SettlementId: append([]byte(nil), settlementID...), Verdict: facts.Verdict, FailureClass: facts.FailureClass,
@@ -869,15 +879,26 @@ func (k Keeper) applySettlementPlan(
 		SettlementPlanHash: planHash[:], TaskRoundSummaryHash: plan.TaskRoundSummaryHash,
 		SettlementFactsCutoffHeight: facts.SettlementFactsCutoffHeight,
 		SettlementHeight:            facts.SettlementHeight, TaskFinalityHeight: finalityHeight,
+		FeeRuleVersion: plan.FeeRuleVersion, Items: items,
 	}); err != nil {
 		return types.TaskSettlementState{}, err
 	}
 	return settlement, nil
 }
 
+// setSettlementFeeFields copies SettlementPlanV1 fields 20-28 into the
+// settlement row, so the plan can be rebuilt from it byte for byte.
+func setSettlementFeeFields(settlement *types.TaskSettlementState, plan types.SettlementPlanV1) {
+	settlement.WorkerVerifyShareGross = plan.WorkerVerifyShareGross
+	settlement.WorkerVerifyShareMaintenance = plan.WorkerVerifyShareMaintenance
+	settlement.UnpaidSeatTotal = plan.UnpaidSeatTotal
+	settlement.RoutingFeeBps, settlement.RoutingFeePayee, settlement.RoutingFee = plan.RoutingFeeBps, plan.RoutingFeePayee, plan.RoutingFee
+	settlement.ModelRevenueBps, settlement.ModelRevenuePayee, settlement.ModelRevenue = plan.ModelRevenueBps, plan.ModelRevenuePayee, plan.ModelRevenue
+}
+
 // settlementEarningsCredits turns the plan into the credit vector Hub expects.
-// net + gas reimbursement both land in claimable_task_fee; maintenance is
-// Treasury's and is not a credit.
+// net, gas reimbursement, the routing fee and the model revenue all land in
+// claimable_task_fee; maintenance is Treasury's and is not a credit.
 //
 // Hub requires the vector to be strictly ascending in *decoded address bytes*,
 // which is not the Bech32 string order: the Bech32 charset
@@ -912,6 +933,14 @@ func settlementEarningsCredits(inputs settlementInputs, plan types.SettlementPla
 	}
 	for _, item := range plan.GasReimbursements {
 		if err := add(item.FeePayer, item.ReimbursedAmount); err != nil {
+			return nil, err
+		}
+	}
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+		if err := add(plan.RoutingFeePayee, plan.RoutingFee); err != nil {
+			return nil, err
+		}
+		if err := add(plan.ModelRevenuePayee, plan.ModelRevenue); err != nil {
 			return nil, err
 		}
 	}
@@ -1002,8 +1031,9 @@ func (k Keeper) finalizeSettledBudget(ctx context.Context, inputs settlementInpu
 }
 
 // settlementClaimableTotal is the part of the escrow that becomes a Hub earnings
-// claim: every payee net plus every gas reimbursement. It must equal the sum of
-// the credits settlementEarningsCredits hands to Hub.
+// claim: every payee net, every gas reimbursement and, under fee rule 3, the
+// routing fee and the model revenue. It must equal the sum of the credits
+// settlementEarningsCredits hands to Hub.
 func settlementClaimableTotal(plan types.SettlementPlanV1) (uint64, error) {
 	total, err := shared.ParseAmount(plan.WorkerNet)
 	if err != nil {
@@ -1020,8 +1050,15 @@ func settlementClaimableTotal(plan types.SettlementPlanV1) (uint64, error) {
 		}
 		total = sum
 	}
+	amounts := make([]shared.Amount, 0, len(plan.GasReimbursements)+2)
 	for _, item := range plan.GasReimbursements {
-		amount, err := shared.ParseAmount(item.ReimbursedAmount)
+		amounts = append(amounts, item.ReimbursedAmount)
+	}
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+		amounts = append(amounts, plan.RoutingFee, plan.ModelRevenue)
+	}
+	for _, value := range amounts {
+		amount, err := shared.ParseAmount(value)
 		if err != nil {
 			return 0, err
 		}

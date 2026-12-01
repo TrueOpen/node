@@ -150,6 +150,7 @@ const (
 	DomainSettlementBillV1                = "TRUEOPEN_SETTLEMENT_BILL_V1"
 	DomainSettlementFactsV1               = "TRUEOPEN_SETTLEMENT_FACTS_V1"
 	DomainSettlementPlanV1                = "TRUEOPEN_SETTLEMENT_PLAN_V1"
+	DomainSettlementPlanV2                = "TRUEOPEN_SETTLEMENT_PLAN_V2"
 	DomainSetBridgeFreezeV1               = "TRUEOPEN_SET_BRIDGE_FREEZE_V1"
 	DomainSetBridgeLimitV1                = "TRUEOPEN_SET_BRIDGE_LIMIT_V1"
 	DomainSupportModelsV1                 = "TRUEOPEN_SUPPORT_MODELS_V1"

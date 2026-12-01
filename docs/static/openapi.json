@@ -6304,6 +6304,14 @@
     "task.v1.QuerySettlementResponse": {
       "description": "QuerySettlementResponse returns state and the byte-identical reconstructed plan.",
       "properties": {
+        "items": {
+          "description": "Where every amount of the plan went; the same list as the settled event.\nAvailable until the task is compacted, like the rest of this response.",
+          "items": {
+            "$ref": "#/definitions/task.v1.SettlementItemV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
         "plan": {
           "$ref": "#/definitions/task.v1.SettlementPlanV1"
         },
@@ -7024,8 +7032,45 @@
       },
       "type": "object"
     },
+    "task.v1.SettlementItemKindV1": {
+      "default": "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
+      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.",
+      "enum": [
+        "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
+        "SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE",
+        "SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE",
+        "SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE",
+        "SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE",
+        "SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE",
+        "SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT",
+        "SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE",
+        "SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT",
+        "SETTLEMENT_ITEM_KIND_V1_REFUND"
+      ],
+      "type": "string"
+    },
+    "task.v1.SettlementItemV1": {
+      "description": "SettlementItemV1 is one amount of a settled task. The list is a pure function\nof the SettlementPlanV1, the Worker and session owner addresses and\nTaskSettlementState.worker_net_held_for_batch; it is not committed by any\nhash. Items with a zero amount are omitted, and the amounts sum to\noriginal_reserved_amount. Under fee rule 2 only kinds 1, 3, 6, 7 and 9\nappear: worker_net and maintenance_fee are not split.\n\nQuerySettlement serves the list while the task's settlement row exists. Once\nthe task is compacted, EventTaskSettled.items is the record; an indexer that\nkept a QuerySettlement response can still check its plan against\nTaskTerminalSummaryState.settlement_plan_hash.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "beneficiary": {
+          "description": "Empty for NETWORK_FEE and UNPAID_SEAT.",
+          "type": "string"
+        },
+        "held_for_batch": {
+          "description": "Set on the two Worker kinds when the Worker's net was held for its batch\nsettlement rather than credited with the task. False on every other kind.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/task.v1.SettlementItemKindV1"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.SettlementPlanV1": {
-      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
+      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
       "properties": {
         "effective_verify_round": {
           "format": "int64",
@@ -7056,11 +7101,32 @@
         "maintenance_fee": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "model_revenue": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "model_revenue_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "model_revenue_payee": {
+          "type": "string"
+        },
         "original_reserved_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "refund_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "routing_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "routing_fee_bps": {
+          "description": "The routing fee and the model revenue are floor(charge_base * bps / 10000)\nwith charge_base = worker_gross - worker_verify_share_gross, the inference\npart of the Worker's payable gross. Both are charged exactly when the Worker\nis paid for the inference: the verdict is PASS and the Worker is not\nfalsified. For an anchor audit the verdict it leaves the task with decides:\nan audit that ends without a verdict yet pays the Worker leaves the task\nPASS and charges both, and one that settles the task NO_CONSENSUS charges\nneither. Neither fee pays maintenance, and the rates and payees are the\nadmission snapshots.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "routing_fee_payee": {
+          "type": "string"
         },
         "settlement_bill_hash": {
           "format": "trueopen-hash32",
@@ -7097,6 +7163,10 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "unpaid_seat_total": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Seats of anchor-audit panel members that did not vote, already included in\nmaintenance_fee and sent to the treasury with it."
+        },
         "verifier_payouts": {
           "items": {
             "$ref": "#/definitions/task.v1.VerifierPayoutV1",
@@ -7118,6 +7188,13 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "worker_net": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "worker_verify_share_gross": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The verify share paid to the Worker of an anchor-only task, already\nincluded in worker_gross. Its maintenance is computed on its own and is\nalready included in worker_maintenance."
+        },
+        "worker_verify_share_maintenance": {
           "$ref": "#/definitions/shared.v1.Amount"
         }
       },
@@ -7403,6 +7480,18 @@
         "max_reimbursement_per_tx_snapshot": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "model_revenue_bps_snapshot": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "model_revenue_max": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "floor(worker_max * model_revenue_bps_snapshot / 10000); reserved inside\nmax_fee but not part of order_value."
+        },
+        "model_revenue_payee": {
+          "description": "The model's registered proposer_address at admission.",
+          "type": "string"
+        },
         "original_reserved_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -7411,6 +7500,19 @@
         },
         "reserved_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "routing_fee_bps_snapshot": {
+          "description": "Fields 19-24 are written at admission under fee rule 3 and stay zero or\nempty under fee rule 2. The payees are snapshots: a later Builder takeover\nof the session or a change to the model registration does not move the fee\nof a task already admitted.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "routing_fee_max": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "floor(worker_max * routing_fee_bps_snapshot / 10000); reserved inside\nmax_fee but not part of order_value."
+        },
+        "routing_fee_payee": {
+          "description": "Operator address of the Builder that recorded the task.",
+          "type": "string"
         },
         "task_id": {
           "format": "trueopen-hash32",
@@ -7841,13 +7943,14 @@
       "type": "object"
     },
     "task.v1.TaskFeeParamsV1": {
-      "description": "TaskFeeParamsV1 freezes the only Phase 0 billing and reimbursement rule.",
+      "description": "TaskFeeParamsV1 freezes the Phase 0 billing and reimbursement rule.\n\nThe TRUEOPEN_TASK_PARAMS_V1 frame of this message depends on the body's own\nfee_rule_version: a version 2 body frames fields 1-7 only, so a historical\nversion 2 parameter row keeps the commitment it was published with; a\nversion 3 body frames fields 1-9.",
       "properties": {
         "fee_policy_version": {
           "format": "uint64",
           "type": "string"
         },
         "fee_rule_version": {
+          "description": "2 is PHASE0_PER_OUTPUT_TOKEN_V2, 3 is PHASE0_PER_OUTPUT_TOKEN_V3, which adds\nthe routing fee and the model revenue. The current body carries 3. It is\nchanged by an upgrade migration only, never by a parameter update, and is\nfrozen into every task at admission.",
           "format": "uint64",
           "type": "string"
         },
@@ -7868,6 +7971,16 @@
         },
         "max_reimbursement_per_tx": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "model_revenue_bps": {
+          "description": "Share of the inference charge, in basis points (at most 10000), paid on top\nof the order to the address that registered the model. Fee rule 3 only;\nzero in a version 2 body.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "routing_fee_bps": {
+          "description": "Share of the inference charge, in basis points (at most 10000), paid on top\nof the order to the Builder that recorded the task. Fee rule 3 only; zero in\na version 2 body.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -8174,11 +8287,31 @@
         "maintenance_fee": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "model_revenue": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "model_revenue_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "model_revenue_payee": {
+          "type": "string"
+        },
         "original_reserved_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "refund_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "routing_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "routing_fee_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "routing_fee_payee": {
+          "type": "string"
         },
         "settlement_bill_hash_or_zero32": {
           "format": "trueopen-hash32",
@@ -8234,6 +8367,9 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "unpaid_seat_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
         "verdict": {
           "$ref": "#/definitions/task.v1.TaskVerdict"
         },
@@ -8257,8 +8393,19 @@
         "worker_net": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "worker_net_held_for_batch": {
+          "description": "True when this task is a member of a Worker batch, so the Worker's net was\nheld for the batch settlement instead of being credited with the task\n(the held amount may be zero). It is not part of the plan; it lets\nQuerySettlement derive the same SettlementItemV1 list as the settled\nevent. Rows written before the field existed read false.",
+          "type": "boolean"
+        },
         "worker_operator_address": {
           "type": "string"
+        },
+        "worker_verify_share_gross": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Fields 29-37 copy SettlementPlanV1 fields 20-28 so the plan can be rebuilt\nbyte for byte; they are zero or empty under fee rule 2."
+        },
+        "worker_verify_share_maintenance": {
+          "$ref": "#/definitions/shared.v1.Amount"
         }
       },
       "type": "object"
@@ -12282,7 +12429,7 @@
             }
           }
         },
-        "summary": "Settlement returns the sole committed settlement state and plan.",
+        "summary": "Settlement returns the sole committed settlement state, plan and\nsettlement items.",
         "tags": [
           "Query"
         ]

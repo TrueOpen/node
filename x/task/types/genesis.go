@@ -43,6 +43,16 @@ func (gs GenesisState) Validate() error {
 	if !params.HasAnchorParams() {
 		params = params.WithAnchorDefaults()
 	}
+	// A genesis written under fee rule 2 is accepted the same way: InitGenesis
+	// moves it to fee rule 3 (MigrateFeeRuleV3) before any task is admitted.
+	// Its fee section is first checked as recorded, so a fee rule 2 body with a
+	// rate it cannot carry is refused rather than migrated.
+	if params.Fee.FeeRuleVersion == TaskFeeRuleVersionV2 {
+		if err := validateFeeParams(params.Fee, true); err != nil {
+			return err
+		}
+	}
+	params = params.WithFeeRuleV3()
 	if err := ValidateParamsVersionGenesis(gs); err != nil {
 		return err
 	}
@@ -390,8 +400,8 @@ func validateTaskBudgets(states []TaskBudgetState, assignments map[string]TaskAs
 		if _, ok := assignments[tid]; !ok {
 			return fmt.Errorf("task budget %s references missing task assignment", tid)
 		}
-		if s.FeeRuleVersion == 0 {
-			return fmt.Errorf("task budget %s fee_rule_version must be a registered nonzero version", tid)
+		if err := ValidateTaskBudgetFeeRule(s); err != nil {
+			return fmt.Errorf("task budget %s: %w", tid, err)
 		}
 		reserved, err := shared.ParseAmount(s.ReservedAmount)
 		if err != nil {
@@ -937,6 +947,9 @@ func validateExtendedGenesisRows(
 		}
 		if _, err := shared.ParseAmount(state.GasReimbursedTotal); err != nil {
 			return fmt.Errorf("task settlement %s gas_reimbursed_total: %w", tid, err)
+		}
+		if err := ValidateTaskSettlementFeeRule(state); err != nil {
+			return fmt.Errorf("task settlement %s: %w", tid, err)
 		}
 		settlements[tid] = state
 	}

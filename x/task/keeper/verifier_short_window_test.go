@@ -65,7 +65,7 @@ func stageVerifyOpenFailureReadyTask(t *testing.T, f *internalFixture, taskKey t
 		InferReceiptHash: bytes.Repeat([]byte{0xc7}, types.Hash32Len),
 	}))
 	require.NoError(t, f.keeper.TaskBudget.Set(f.ctx, taskKey, types.TaskBudgetState{
-		TaskId: core.TaskId, FeeRuleVersion: 1,
+		TaskId: core.TaskId, FeeRuleVersion: types.TaskFeeRuleVersionV2,
 		OriginalReservedAmount: shared.NewAmount(1000), ReservedAmount: shared.NewAmount(1000),
 		TxFeeReserveRemaining: shared.NewAmount(100), GasReimbursedTotal: shared.NewAmount(0),
 		BudgetStatus: types.TaskBudgetStatus_TASK_BUDGET_STATUS_RESERVED,

@@ -2175,7 +2175,6 @@ type DispatchRecordEntryV1 struct {
 	// entry selects exactly one supported variant.
 	//
 	// Types that are valid to be assigned to Entry:
-	//
 	//	*DispatchRecordEntryV1_Dispatch
 	//	*DispatchRecordEntryV1_Takeover
 	Entry isDispatchRecordEntryV1_Entry `protobuf_oneof:"entry"`

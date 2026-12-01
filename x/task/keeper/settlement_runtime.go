@@ -147,10 +147,11 @@ func (k Keeper) derivePaidRoles(inputs settlementInputs) ([]types.PaidRoleV1, er
 	return sorted, nil
 }
 
-// BuildSettlementPlan applies the single frozen settlement fee rule. Every step
+// BuildSettlementPlan applies the task's frozen settlement fee rule. Every step
 // is checked and the closing identity
 //
 //	refund = apply_start_reserved - sum(net) - sum(maintenance) - sum(gas)
+//	         - routing_fee - model_revenue
 //
 // must hold exactly with no underflow, so a plan that does not conserve the
 // escrow cannot be built at all. The left-hand side is TaskBudgetState's
@@ -166,8 +167,13 @@ func (k Keeper) BuildSettlementPlan(
 	reimbursements []types.TaskGasReimbursementV1,
 ) (types.SettlementPlanV1, types.TaskSettlementBillV1, error) {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	if inputs.Budget.FeeRuleVersion == 0 {
-		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("task fee rule version is not frozen")
+	feeRule3 := false
+	switch inputs.Budget.FeeRuleVersion {
+	case types.TaskFeeRuleVersionV2:
+	case types.TaskFeeRuleVersionV3:
+		feeRule3 = true
+	default:
+		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("task fee rule version %d is not registered", inputs.Budget.FeeRuleVersion)
 	}
 	priceBid, err := shared.ParseAmount(inputs.Budget.PriceBid)
 	if err != nil {
@@ -201,13 +207,17 @@ func (k Keeper) BuildSettlementPlan(
 	}
 	// The panel rounds that judged this task are paid from the verify share.
 	panelRounds := anchorPanelPaidRounds(inputs.Anchor)
+	// The fee rule 3 charge base is the inference the Worker is paid; it is
+	// fixed before the verify share below is added to the Worker's gross.
+	chargeBase := workerPayableGross
+	verifyShare := uint64(0)
 	if inputs.AnchorOnly && len(panelRounds) == 0 && workerPayableGross > 0 {
 		// Anchor-only: no Verifier is paid, and the Worker carries the
 		// whole verification duty (commitment, opening and proof), so the share
 		// of the price a Verifier round would have taken is paid to the Worker.
 		// The user pays what a fully verified task costs; nothing is redistributed
 		// on a task that does not pay the Worker.
-		verifyShare, ok := mulDivFloorRound(workerGross, uint64(inputs.Budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
+		verifyShare, ok = mulDivFloorRound(workerGross, uint64(inputs.Budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
 		if !ok {
 			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("anchor-only verify share overflows")
 		}
@@ -233,6 +243,32 @@ func (k Keeper) BuildSettlementPlan(
 	workerMaintenance, ok := mulDivFloorRound(workerPayableGross, maintenanceBps, uint64(types.BasisPointsMaximum))
 	if !ok {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("worker maintenance overflows")
+	}
+	verifyShareMaintenance := uint64(0)
+	routingFee, modelRevenue := uint64(0), uint64(0)
+	if feeRule3 {
+		// Fee rule 3 rounds the maintenance of the verify share on its own, so
+		// the share can be listed as a verify fee; the sum differs from one
+		// rounding over the total by at most one unit.
+		inferenceMaintenance, okInference := mulDivFloorRound(chargeBase, maintenanceBps, uint64(types.BasisPointsMaximum))
+		var okShare bool
+		verifyShareMaintenance, okShare = mulDivFloorRound(verifyShare, maintenanceBps, uint64(types.BasisPointsMaximum))
+		if !okInference || !okShare {
+			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("worker maintenance overflows")
+		}
+		if workerMaintenance, ok = checkedAddU64(inferenceMaintenance, verifyShareMaintenance); !ok {
+			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("worker maintenance overflows")
+		}
+		// Neither fee pays maintenance. charge_base <= worker_max, so each fee
+		// stays within the maximum reserved for it at admission.
+		routingFee, okInference = mulDivFloorRound(chargeBase, uint64(inputs.Budget.RoutingFeeBpsSnapshot), uint64(types.BasisPointsMaximum))
+		modelRevenue, okShare = mulDivFloorRound(chargeBase, uint64(inputs.Budget.ModelRevenueBpsSnapshot), uint64(types.BasisPointsMaximum))
+		if !okInference || !okShare {
+			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("routing fee or model revenue overflows")
+		}
+		if err := requireWithinFeeMaxima(inputs.Budget, routingFee, modelRevenue); err != nil {
+			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
+		}
 	}
 	// Every term must be checked. maintenance <= gross holds only while
 	// maintenance_rate_bps_snapshot <= 10000; an out-of-range
@@ -287,14 +323,25 @@ func (k Keeper) BuildSettlementPlan(
 		}
 	}
 
+	// The two fees were reserved at admission, so they are spent before any
+	// late panel round is weighed against what is left of the budget.
+	fees, ok := checkedAddU64(routingFee, modelRevenue)
+	if !ok {
+		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("settlement fees overflow")
+	}
+	committedOutsidePayouts, ok := checkedAddU64(totalGas, fees)
+	if !ok {
+		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("settlement spend overflows")
+	}
+	unpaidSeatTotal := uint64(0)
 	if inputs.AnchorOnly && len(panelRounds) > 0 {
 		roundFee, ok := mulDivFloorRound(workerGross, uint64(inputs.Budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
 		if !ok {
 			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("panel fee overflows")
 		}
 		var slot uint64
-		payouts, slot, totalNet, totalMaintenance, err = appendAnchorPanelPayouts(
-			payouts, panelRounds, anchorOverturnedSet(inputs.Anchor), roundFee, maintenanceBps, totalNet, totalMaintenance, totalGas, applyStartReserved)
+		payouts, slot, totalNet, totalMaintenance, unpaidSeatTotal, err = appendAnchorPanelPayouts(
+			payouts, panelRounds, anchorOverturnedSet(inputs.Anchor), roundFee, maintenanceBps, totalNet, totalMaintenance, committedOutsidePayouts, applyStartReserved)
 		if err != nil {
 			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
 		}
@@ -305,7 +352,7 @@ func (k Keeper) BuildSettlementPlan(
 	if !ok {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("settlement spend overflows")
 	}
-	spent, ok = checkedAddU64(spent, totalGas)
+	spent, ok = checkedAddU64(spent, committedOutsidePayouts)
 	if !ok {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("settlement spend overflows")
 	}
@@ -350,7 +397,40 @@ func (k Keeper) BuildSettlementPlan(
 		SettlementFactsHash:    factsHash[:], TaskRoundSummaryHash: append([]byte(nil), summaryHash...),
 		SettlementBillHash: billHash[:],
 	}
+	if feeRule3 {
+		plan.WorkerVerifyShareGross = shared.NewAmount(verifyShare)
+		plan.WorkerVerifyShareMaintenance = shared.NewAmount(verifyShareMaintenance)
+		plan.UnpaidSeatTotal = shared.NewAmount(unpaidSeatTotal)
+		setPlanFeeSnapshots(&plan, inputs.Budget, routingFee, modelRevenue)
+	}
 	return plan, bill, nil
+}
+
+// setPlanFeeSnapshots writes the fee rule 3 rates and payees the budget froze
+// at admission, with the two fee amounts, into a plan.
+func setPlanFeeSnapshots(plan *types.SettlementPlanV1, budget types.TaskBudgetState, routingFee, modelRevenue uint64) {
+	plan.RoutingFeeBps, plan.RoutingFeePayee = budget.RoutingFeeBpsSnapshot, budget.RoutingFeePayee
+	plan.RoutingFee = shared.NewAmount(routingFee)
+	plan.ModelRevenueBps, plan.ModelRevenuePayee = budget.ModelRevenueBpsSnapshot, budget.ModelRevenuePayee
+	plan.ModelRevenue = shared.NewAmount(modelRevenue)
+}
+
+// requireWithinFeeMaxima holds the two fees to what admission reserved for
+// them. The charge base never exceeds worker_max, so a breach means the budget
+// row and the plan disagree.
+func requireWithinFeeMaxima(budget types.TaskBudgetState, routingFee, modelRevenue uint64) error {
+	routingMax, err := shared.ParseAmount(budget.RoutingFeeMax)
+	if err != nil {
+		return fmt.Errorf("routing_fee_max: %w", err)
+	}
+	modelMax, err := shared.ParseAmount(budget.ModelRevenueMax)
+	if err != nil {
+		return fmt.Errorf("model_revenue_max: %w", err)
+	}
+	if routingFee > routingMax || modelRevenue > modelMax {
+		return fmt.Errorf("routing fee or model revenue exceeds its admission maximum")
+	}
+	return nil
 }
 
 // EffectiveResultSelectedCount is the frozen slot count the verifier share is

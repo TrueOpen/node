@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 
@@ -112,6 +113,19 @@ func (k Keeper) GetModelStatus(ctx sdk.Context, modelID []byte) types.ModelStatu
 		return types.ModelStatusUnspecified
 	}
 	return state.Status
+}
+
+// GetModelProposerAddress returns ModelState.proposer_address. A model without
+// a registrant is an invariant break, never an empty payee.
+func (k Keeper) GetModelProposerAddress(ctx sdk.Context, modelID []byte) (string, error) {
+	state, err := k.GetModel(ctx, modelID)
+	if err != nil {
+		return "", err
+	}
+	if state.ProposerAddress == "" {
+		return "", fmt.Errorf("model %x has no proposer_address", modelID)
+	}
+	return state.ProposerAddress, nil
 }
 
 func (k Keeper) GetProfileState(ctx sdk.Context, modelID []byte, profileVersion uint32) (types.ProfileStateSnapshot, bool) {

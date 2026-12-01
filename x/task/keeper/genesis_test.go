@@ -88,6 +88,14 @@ func TestSettlementReceiptAddressesStoreRawBytesAndRoundTrip(t *testing.T) {
 		RefundAmount:           shared.NewAmount(0),
 		OriginalReservedAmount: shared.NewAmount(0),
 		GasReimbursedTotal:     shared.NewAmount(0),
+		// Fee rule 3 fields, with both payees, round trip through the store.
+		FeeRuleVersion:               types.TaskFeeRuleVersionV3,
+		WorkerVerifyShareGross:       shared.NewAmount(0),
+		WorkerVerifyShareMaintenance: shared.NewAmount(0),
+		UnpaidSeatTotal:              shared.NewAmount(0),
+		RoutingFeeBps:                30, RoutingFeePayee: genesisBuilder, RoutingFee: shared.NewAmount(0),
+		ModelRevenueBps: 500, ModelRevenuePayee: genesisUser, ModelRevenue: shared.NewAmount(0),
+		WorkerNetHeldForBatch: true,
 	}}
 	genesis.VerifierPayouts = []types.VerifierPayoutState{payout}
 	reimbursement := types.TaskGasReimbursementV1{
@@ -168,6 +176,13 @@ func TestSettlementReceiptAddressesStoreRawBytesAndRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, settlementStore.HasWorkerOperatorAddress)
 	require.Equal(t, []byte(workerAddress), settlementStore.WorkerOperatorAddress)
+	routingPayee, err := sdk.AccAddressFromBech32(genesisBuilder)
+	require.NoError(t, err)
+	require.Equal(t, []byte(routingPayee), settlementStore.RoutingFeePayee)
+	modelPayee, err := sdk.AccAddressFromBech32(genesisUser)
+	require.NoError(t, err)
+	require.Equal(t, []byte(modelPayee), settlementStore.ModelRevenuePayee)
+	require.True(t, settlementStore.WorkerNetHeldForBatch)
 	fundingKey := types.NewVerifyRoundKey(types.NewTaskKey(funding.TaskId), funding.VerifyRound)
 	fundingStore, err := f.keeper.RoundFunding.Get(f.ctx, fundingKey)
 	require.NoError(t, err)

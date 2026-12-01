@@ -121,6 +121,11 @@ func SettlementFactsHash(chainID string, settlementID []byte, facts SettlementFa
 	return [32]byte(digest), nil
 }
 
+// SettlementPlanHash commits a plan under the domain of its fee rule: fee rule
+// 2 under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19, fee rule 3 under
+// TRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28. A
+// separate domain keeps every fee rule 2 commitment byte-identical and stops a
+// plan of one rule from being read as the other.
 func SettlementPlanHash(chainID string, plan SettlementPlanV1) ([32]byte, error) {
 	chain, err := canonicalUTF8Field("chain_id", chainID)
 	if err != nil {
@@ -130,11 +135,22 @@ func SettlementPlanHash(chainID string, plan SettlementPlanV1) ([32]byte, error)
 	if err != nil {
 		return [32]byte{}, err
 	}
+	domain := shared.DomainSettlementPlanV1
+	switch plan.FeeRuleVersion {
+	case TaskFeeRuleVersionV2:
+		if err := requireFeeRule2PlanFields(plan); err != nil {
+			return [32]byte{}, err
+		}
+	case TaskFeeRuleVersionV3:
+		domain = shared.DomainSettlementPlanV2
+	default:
+		return [32]byte{}, fmt.Errorf("settlement plan fee_rule_version %d is not registered", plan.FeeRuleVersion)
+	}
 	frame, err := canonicalSettlementPlanFrame(plan)
 	if err != nil {
 		return [32]byte{}, err
 	}
-	digest, err := shared.NewCanonicalHashBuilderV1(shared.MustDomain(shared.DomainSettlementPlanV1)).
+	digest, err := shared.NewCanonicalHashBuilderV1(shared.MustDomain(domain)).
 		Raw(chain, id).Nested(frame).Sum()
 	if err != nil {
 		return [32]byte{}, err
@@ -284,14 +300,72 @@ func canonicalSettlementPlanFrame(plan SettlementPlanV1) (shared.CanonicalFrameV
 			return shared.CanonicalFrameV1{}, fmt.Errorf("gas_reimbursements[%d]: %w", i, err)
 		}
 	}
-	frame := shared.NewCanonicalFrameBuilderV1().Raw(
+	builder := shared.NewCanonicalFrameBuilderV1().Raw(
 		taskID, settlementID, shared.Uint64BE(plan.FeeRuleVersion), shared.Uint32BE(plan.EffectiveVerifyRound),
 		shared.Uint64BE(plan.GeneratedTokenCount), shared.Uint64BE(plan.WorkUnit),
 	).Nested(amountFrames[0], amountFrames[1], amountFrames[2], amountFrames[3]).
 		Nested(shared.CanonicalRepeatedFramesV1(payouts), shared.CanonicalRepeatedFramesV1(reimbursements)).
 		Raw(gasHash).Nested(amountFrames[4], amountFrames[5], amountFrames[6]).
-		Raw(factsHash, roundHash, billHash).Build()
+		Raw(factsHash, roundHash, billHash)
+	if plan.FeeRuleVersion == TaskFeeRuleVersionV3 {
+		if err := appendFeeRule3PlanFields(builder, plan); err != nil {
+			return shared.CanonicalFrameV1{}, err
+		}
+	}
+	frame := builder.Build()
 	return frame, frame.Err()
+}
+
+// appendFeeRule3PlanFields frames SettlementPlanV1 fields 20-28. Both payees
+// are required: a fee rule 3 task snapshots them at admission.
+func appendFeeRule3PlanFields(builder *shared.CanonicalFrameBuilderV1, plan SettlementPlanV1) error {
+	routingPayee, err := CanonicalOperatorAddressBytes("routing_fee_payee", plan.RoutingFeePayee)
+	if err != nil {
+		return err
+	}
+	modelPayee, err := CanonicalOperatorAddressBytes("model_revenue_payee", plan.ModelRevenuePayee)
+	if err != nil {
+		return err
+	}
+	amounts := make([]shared.CanonicalFrameV1, 0, 5)
+	for _, item := range []struct {
+		name   string
+		amount shared.Amount
+	}{
+		{"worker_verify_share_gross", plan.WorkerVerifyShareGross},
+		{"worker_verify_share_maintenance", plan.WorkerVerifyShareMaintenance},
+		{"unpaid_seat_total", plan.UnpaidSeatTotal},
+		{"routing_fee", plan.RoutingFee}, {"model_revenue", plan.ModelRevenue},
+	} {
+		frame, err := shared.CanonicalAmountFrameV1(item.amount)
+		if err != nil {
+			return fmt.Errorf("%s: %w", item.name, err)
+		}
+		amounts = append(amounts, frame)
+	}
+	builder.Nested(amounts[0], amounts[1], amounts[2]).
+		Raw(shared.Uint32BE(plan.RoutingFeeBps), routingPayee).Nested(amounts[3]).
+		Raw(shared.Uint32BE(plan.ModelRevenueBps), modelPayee).Nested(amounts[4])
+	return nil
+}
+
+// requireFeeRule2PlanFields refuses a fee rule 2 plan that sets any of fields
+// 20-28: fee rule 2 has none of them, and its commitment does not frame them,
+// so a value there would be carried without being committed.
+func requireFeeRule2PlanFields(plan SettlementPlanV1) error {
+	if !amountIsZeroOrUnset(plan.WorkerVerifyShareGross) || !amountIsZeroOrUnset(plan.WorkerVerifyShareMaintenance) ||
+		!amountIsZeroOrUnset(plan.UnpaidSeatTotal) || !amountIsZeroOrUnset(plan.RoutingFee) ||
+		!amountIsZeroOrUnset(plan.ModelRevenue) || plan.RoutingFeeBps != 0 || plan.ModelRevenueBps != 0 ||
+		plan.RoutingFeePayee != "" || plan.ModelRevenuePayee != "" {
+		return fmt.Errorf("a fee rule %d settlement plan must leave fields 20-28 zero or empty", TaskFeeRuleVersionV2)
+	}
+	return nil
+}
+
+// amountIsZeroOrUnset reports an amount that is zero or was never written:
+// state recorded before a field existed reads it as the empty string.
+func amountIsZeroOrUnset(amount shared.Amount) bool {
+	return amount.AtomicUnits == "" || amount.AtomicUnits == "0"
 }
 
 func canonicalVerifierPayoutFrame(payout VerifierPayoutV1) (shared.CanonicalFrameV1, error) {

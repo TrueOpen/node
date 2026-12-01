@@ -427,7 +427,15 @@ func (c *realPanelChain) seedDispatchedTask(session []byte, sequence uint64, wor
 			})
 			require.NoError(t, err)
 		}
+		// The fee rule 3 snapshots admission writes: the rates in force, the
+		// maxima at those rates, the recording Builder and the model registrant.
+		registrant, err := hub.GetModelProposerAddress(ctx, c.modelID)
+		require.NoError(t, err)
 		require.NoError(t, tk.TaskBudget.Set(ctx, task.key, tasktypes.TaskBudgetState{
+			RoutingFeeBpsSnapshot: params.Fee.RoutingFeeBps, ModelRevenueBpsSnapshot: params.Fee.ModelRevenueBps,
+			RoutingFeeMax:   shared.NewAmount(workerMax * uint64(params.Fee.RoutingFeeBps) / uint64(tasktypes.BasisPointsMaximum)),
+			ModelRevenueMax: shared.NewAmount(workerMax * uint64(params.Fee.ModelRevenueBps) / uint64(tasktypes.BasisPointsMaximum)),
+			RoutingFeePayee: builders[0], ModelRevenuePayee: registrant,
 			TaskId: task.id, FeeRuleVersion: params.Fee.FeeRuleVersion,
 			OriginalReservedAmount: shared.NewAmount(realReserved), ReservedAmount: shared.NewAmount(realReserved),
 			TxFeeReserveRemaining: shared.NewAmount(realReserved - orderValue), GasReimbursedTotal: shared.NewAmount(0),

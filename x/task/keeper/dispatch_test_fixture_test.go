@@ -84,6 +84,7 @@ func (b dispatchTestBank) SendCoinsFromModuleToModule(ctx context.Context, from,
 
 type dispatchTestHub struct {
 	internalStubHubKeeper
+	modelRegistrant string
 	store           corestore.KVStoreService
 	builders        []string
 	keys            map[string]*secp.PrivateKey
@@ -163,6 +164,12 @@ func (h *dispatchTestHub) ResolveCandidatePoolMember(_ context.Context, id []byt
 
 func (h *dispatchTestHub) GetModelStatus(sdk.Context, []byte) hubtypes.ModelStatus {
 	return hubtypes.ModelStatusActive
+}
+
+// GetModelProposerAddress returns the mock model's registrant, the model
+// revenue payee of every task this fixture admits.
+func (h *dispatchTestHub) GetModelProposerAddress(sdk.Context, []byte) (string, error) {
+	return h.modelRegistrant, nil
 }
 func (h *dispatchTestHub) GetProfileState(sdk.Context, []byte, uint32) (hubtypes.ProfileStateSnapshot, bool) {
 	return hubtypes.ProfileStateSnapshot{ResourceTier: 1, Status: hubtypes.ModelStatusActive, TaskTypes: []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_TEXT_GENERATION}, MinStake: 1_000_000, PricingProfile: shared.PricingProfile{VerifyRatioBps: 1000, MinOrderValue: 1}, ExecutionSnapshotHash: bytes32(0x45), ExecutionSnapshot: shared.ProfileExecutionSnapshot{RuntimeClass: shared.RuntimeClassV1, VerificationProfile: shared.VerificationProfile{EvidenceSchemaHash: bytes32(0x46), JudgmentFunctionVersion: shared.JudgmentFunctionVersionV1, CanonicalEncodingVersion: shared.CanonicalEncodingVersionV1, MetricAggregateProofVersion: shared.MetricAggregateProofVersionV1, VerificationMode: shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE, TokenScope: shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS}}}, true
@@ -254,6 +261,8 @@ func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*
 	f.keeper.bankKeeper = f.bank
 	require.NoError(t, f.bank.setBalance(f.ctx, sdk.AccAddress(owner[:]), 100_000_000))
 	f.hub = &dispatchTestHub{store: f.keeper.storeService, keys: map[string]*secp.PrivateKey{}, vrf: ed25519.NewKeyFromSeed(bytes32(0x51))}
+	f.hub.modelRegistrant, err = f.keeper.addressCodec.BytesToString(bytes.Repeat([]byte{0x6d}, 20))
+	require.NoError(t, err)
 	for i := byte(0x11); i < 0x14; i++ {
 		key := secp.PrivKeyFromBytes(bytes32(i))
 		address := shared.EVMAddressFromSecp256k1PublicKey(key.PubKey())

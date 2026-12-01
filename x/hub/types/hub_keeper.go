@@ -278,6 +278,9 @@ type HubKeeper interface {
 	ReleaseCandidatePoolTaskRef(ctx context.Context, taskID, snapshotID []byte, height uint64) (bool, error)
 
 	GetModelStatus(ctx sdk.Context, modelID []byte) ModelStatus
+	// GetModelProposerAddress returns the address that registered the model,
+	// the payee of the model revenue of a task admitted now.
+	GetModelProposerAddress(ctx sdk.Context, modelID []byte) (string, error)
 	GetProfileState(ctx sdk.Context, modelID []byte, profileVersion uint32) (ProfileStateSnapshot, bool)
 	IsProfileFrozen(ctx sdk.Context, modelID []byte, profileVersion uint32) bool
 	IsFreezeFailureWindowProtected(ctx context.Context, modelID []byte, profileVersion uint32, finalityHeight uint64) (bool, error)

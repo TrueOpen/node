@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	errorsmod "cosmossdk.io/errors"
 	"github.com/TrueOpen/wire/dispatch"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -82,10 +83,14 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
 	}
-	workerMax, verifyMax, orderValue, err := types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps)
+	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV3 {
+		return result, fmt.Errorf("unsupported Task fee rule version")
+	}
+	costs, err := types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps, params.Fee.RoutingFeeBps, params.Fee.ModelRevenueBps)
 	if err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
 	}
+	orderValue := costs.OrderValue
 	orderValueNumber, err := shared.ParseAmount(orderValue)
 	if err != nil {
 		return result, err
@@ -109,8 +114,13 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err != nil {
 		return result, err
 	}
-	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV2 {
-		return result, fmt.Errorf("unsupported Task fee rule version")
+	// The model revenue payee is the registrant at admission: a later change
+	// to the registration does not move the revenue of a task admitted now.
+	// The model is registered (checked above), so a missing registrant is an
+	// invariant break that fails the whole Msg rather than a refusal.
+	modelRevenuePayee, err := k.hubKeeper.GetModelProposerAddress(sdkCtx, order.ModelId)
+	if err != nil {
+		return result, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	result = dispatchOrderAdmission{
 		order: order, taskID: taskID, taskHash: taskHash, stream: stream, profile: profile, builderSet: set, delegated: delegated, nextSpent: nextSpent,
@@ -142,12 +152,18 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 		},
 		budget: types.TaskBudgetState{
 			TaskId: taskID[:], FeeRuleVersion: params.Fee.FeeRuleVersion, OriginalReservedAmount: order.MaxFee, ReservedAmount: order.MaxFee,
-			TxFeeReserveRemaining: order.TxFeeReserve, PriceBid: order.PriceBid, WorkerMax: workerMax, VerifyMax: verifyMax,
+			TxFeeReserveRemaining: order.TxFeeReserve, PriceBid: order.PriceBid, WorkerMax: costs.WorkerMax, VerifyMax: costs.VerifyMax,
 			VerifyRatioBpsSnapshot: profile.PricingProfile.VerifyRatioBps, MaxOutputTokens: order.GenerationParams.MaxOutputTokens,
 			MaintenanceRateBpsSnapshot: params.Fee.MaintenanceRateBps, FeePolicyVersionSnapshot: params.Fee.FeePolicyVersion,
 			MaxReimbursableFeePerGasSnapshot: types.FeePerGasRateV1{Numerator: params.Fee.MaxReimbursableFeePerGasNumerator, Denominator: params.Fee.MaxReimbursableFeePerGasDenominator},
 			MaxReimbursementPerTxSnapshot:    params.Fee.MaxReimbursementPerTx, MaxReimbursementPerTaskSnapshot: params.Fee.MaxReimbursementPerTask,
 			GasReimbursedTotal: shared.NewAmount(0), BudgetStatus: types.TaskBudgetStatus_TASK_BUDGET_STATUS_RESERVED,
+			// The recording Builder is the routing fee payee, so a session that a
+			// takeover moves to another Builder pays each task's fee to the Builder
+			// that recorded that task.
+			RoutingFeeBpsSnapshot: params.Fee.RoutingFeeBps, ModelRevenueBpsSnapshot: params.Fee.ModelRevenueBps,
+			RoutingFeeMax: costs.RoutingFeeMax, ModelRevenueMax: costs.ModelRevenueMax,
+			RoutingFeePayee: builder, ModelRevenuePayee: modelRevenuePayee,
 		},
 	}
 	return result, nil

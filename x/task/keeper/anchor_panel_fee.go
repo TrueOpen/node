@@ -68,19 +68,23 @@ func anchorOverturnedSet(anchor *types.AnchorAuditState) map[string]bool {
 
 // appendAnchorPanelPayouts adds the payouts of the paid panel rounds to a
 // settlement plan under construction and returns the updated payouts, the
-// seat value of the first round and the updated net and maintenance totals.
+// seat value of the first round, the updated net and maintenance totals and
+// the seats of members that did not vote (already inside the maintenance
+// total). committedElsewhere is what the plan already spends outside the
+// payouts: the gas reimbursements and, under fee rule 3, the routing fee and
+// the model revenue.
 func appendAnchorPanelPayouts(
 	payouts []types.VerifierPayoutV1,
 	rounds []types.AnchorPanelRoundState,
 	overturned map[string]bool,
-	roundFee, maintenanceBps, totalNet, totalMaintenance, totalGas, reserved uint64,
-) ([]types.VerifierPayoutV1, uint64, uint64, uint64, error) {
-	firstSeat := uint64(0)
+	roundFee, maintenanceBps, totalNet, totalMaintenance, committedElsewhere, reserved uint64,
+) ([]types.VerifierPayoutV1, uint64, uint64, uint64, uint64, error) {
+	firstSeat, unpaidSeats := uint64(0), uint64(0)
 	index := uint32(len(payouts))
 	for number, round := range rounds {
 		committed, ok := checkedAddU64(totalNet, totalMaintenance)
 		if ok {
-			committed, ok = checkedAddU64(committed, totalGas)
+			committed, ok = checkedAddU64(committed, committedElsewhere)
 		}
 		if ok {
 			committed, ok = checkedAddU64(committed, roundFee)
@@ -95,6 +99,7 @@ func appendAnchorPanelPayouts(
 		for _, member := range round.Members {
 			if _, voted := anchorPanelVoteOf(round, member); !voted {
 				totalMaintenance += seat
+				unpaidSeats += seat
 				continue
 			}
 			if overturned[member] {
@@ -102,7 +107,7 @@ func appendAnchorPanelPayouts(
 			}
 			maintenance, ok := mulDivFloorRound(seat, maintenanceBps, uint64(types.BasisPointsMaximum))
 			if !ok || maintenance > seat {
-				return nil, 0, 0, 0, fmt.Errorf("panel seat maintenance is out of range")
+				return nil, 0, 0, 0, 0, fmt.Errorf("panel seat maintenance is out of range")
 			}
 			totalNet += seat - maintenance
 			totalMaintenance += maintenance
@@ -113,5 +118,5 @@ func appendAnchorPanelPayouts(
 			index++
 		}
 	}
-	return payouts, firstSeat, totalNet, totalMaintenance, nil
+	return payouts, firstSeat, totalNet, totalMaintenance, unpaidSeats, nil
 }

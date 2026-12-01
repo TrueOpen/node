@@ -60,6 +60,13 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 			return err
 		}
 	}
+	// A fee rule 2 genesis moves to fee rule 3 the same way, before any task
+	// can be admitted under the old rule.
+	if genesis.Params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV2 {
+		if err := k.MigrateFeeRuleV3(cache); err != nil {
+			return err
+		}
+	}
 	if err := k.validateGenesisHubRefs(cache, genesis); err != nil {
 		return err
 	}

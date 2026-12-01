@@ -12,8 +12,13 @@ const (
 	TaskParamsSchemaVersion = uint32(1)
 	PartsPerMillion         = uint32(1_000_000)
 	BasisPointsMaximum      = uint32(10_000)
-	TaskFeeRuleVersionV2    = uint64(2)
-	TaskFeePolicyVersionV1  = uint64(1)
+	// TaskFeeRuleVersionV2 is PHASE0_PER_OUTPUT_TOKEN_V2. Only tasks admitted
+	// before fee rule 3 and historical parameter bodies carry it.
+	TaskFeeRuleVersionV2 = uint64(2)
+	// TaskFeeRuleVersionV3 is PHASE0_PER_OUTPUT_TOKEN_V3: V2 plus the routing
+	// fee and the model revenue the user pays on top of the order.
+	TaskFeeRuleVersionV3   = uint64(3)
+	TaskFeePolicyVersionV1 = uint64(1)
 )
 
 // ValidateFrozenSlashBps is the single bound on the Builder fault rate that
@@ -332,7 +337,7 @@ func DefaultTaskParams() TaskParamsV1 {
 			MaxOutputTokens:           DefaultGenerationMaxOutputTokens,
 		},
 		Fee: TaskFeeParamsV1{
-			FeeRuleVersion: TaskFeeRuleVersionV2, FeePolicyVersion: TaskFeePolicyVersionV1,
+			FeeRuleVersion: TaskFeeRuleVersionV3, FeePolicyVersion: TaskFeePolicyVersionV1,
 			MaxReimbursableFeePerGasDenominator: 1,
 			MaxReimbursementPerTx:               shared.NewAmount(0), MaxReimbursementPerTask: shared.NewAmount(0),
 		},
@@ -442,14 +447,28 @@ func (p TaskParamsV1) HasAnchorParams() bool {
 }
 
 func (p TaskParamsV1) Validate() error {
-	return p.validate(p.AnchorAuditLifeBlocks())
+	return p.validate(p.AnchorAuditLifeBlocks(), false)
+}
+
+// WithFeeRuleV3 returns the body the fee rule 3 migration puts in force: a fee
+// rule 2 body moves to fee rule 3. A valid fee rule 2 body carries both new
+// rates at zero, so every amount of a newly admitted task is unchanged until
+// governance sets them. Any other body is returned unchanged. Genesis
+// validation and the migrations that run before the fee rule 3 one validate
+// the body through it, as they do for the anchor parameters.
+func (p TaskParamsV1) WithFeeRuleV3() TaskParamsV1 {
+	if p.Fee.FeeRuleVersion == TaskFeeRuleVersionV2 {
+		p.Fee.FeeRuleVersion = TaskFeeRuleVersionV3
+	}
+	return p
 }
 
 // validate checks the body; anchorLife is the audit life the task retention
 // must exceed: AnchorTotalWindowBlocks for a body that is to be put in force,
 // the bound as it was recorded for a body kept as history
-// (ValidateHistoricalTaskParams).
-func (p TaskParamsV1) validate(anchorLife uint64) error {
+// (ValidateHistoricalTaskParams). recorded admits a fee rule 2 body, which
+// only a history row may carry.
+func (p TaskParamsV1) validate(anchorLife uint64, recorded bool) error {
 	if p.SchemaVersion != TaskParamsSchemaVersion {
 		return fmt.Errorf("schema_version must be %d", TaskParamsSchemaVersion)
 	}
@@ -484,7 +503,7 @@ func (p TaskParamsV1) validate(anchorLife uint64) error {
 	if err := validateGenerationParams(p.Generation); err != nil {
 		return err
 	}
-	if err := validateFeeParams(p.Fee); err != nil {
+	if err := validateFeeParams(p.Fee, recorded); err != nil {
 		return err
 	}
 	if err := validateChallengeParams(p.Challenge, p.Weights.SelectedVerifierCount); err != nil {
@@ -496,9 +515,20 @@ func (p TaskParamsV1) validate(anchorLife uint64) error {
 	return validateDispatchParams(p.Dispatch, p.Session)
 }
 
-func validateFeeParams(p TaskFeeParamsV1) error {
-	if p.FeeRuleVersion != TaskFeeRuleVersionV2 {
-		return fmt.Errorf("fee.fee_rule_version must be %d", TaskFeeRuleVersionV2)
+func validateFeeParams(p TaskFeeParamsV1, recorded bool) error {
+	switch {
+	case p.FeeRuleVersion == TaskFeeRuleVersionV3:
+		if p.RoutingFeeBps > BasisPointsMaximum || p.ModelRevenueBps > BasisPointsMaximum {
+			return fmt.Errorf("fee.routing_fee_bps and fee.model_revenue_bps must be <= %d", BasisPointsMaximum)
+		}
+	case p.FeeRuleVersion == TaskFeeRuleVersionV2 && recorded:
+		// Fee rule 2 has no routing fee or model revenue, and its commitment
+		// does not frame the two rates.
+		if p.RoutingFeeBps != 0 || p.ModelRevenueBps != 0 {
+			return fmt.Errorf("a fee rule %d body must carry zero routing_fee_bps and model_revenue_bps", TaskFeeRuleVersionV2)
+		}
+	default:
+		return fmt.Errorf("fee.fee_rule_version must be %d", TaskFeeRuleVersionV3)
 	}
 	if p.FeePolicyVersion != TaskFeePolicyVersionV1 {
 		return fmt.Errorf("fee.fee_policy_version must be %d", TaskFeePolicyVersionV1)
@@ -1288,13 +1318,20 @@ func canonicalTaskParamsSectionFields(p TaskParamsV1, beforeVerifierPanel bool) 
 	}
 }
 
+// canonicalTaskFeeParamsFields frames the fee section by the body's own fee
+// rule: a fee rule 2 body frames fields 1-7 only, so a historical body keeps
+// the commitment it was published with, and fee rule 3 appends fields 8-9.
 func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	fields := shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(p.FeeRuleVersion), shared.Uint32BE(p.MaintenanceRateBps),
 		shared.Uint64BE(p.FeePolicyVersion), shared.Uint64BE(p.MaxReimbursableFeePerGasNumerator),
 		shared.Uint64BE(p.MaxReimbursableFeePerGasDenominator),
 	)
-	return append(fields, canonicalTaskParamsAmountFields(p.MaxReimbursementPerTx, p.MaxReimbursementPerTask)...)
+	fields = append(fields, canonicalTaskParamsAmountFields(p.MaxReimbursementPerTx, p.MaxReimbursementPerTask)...)
+	if p.FeeRuleVersion == TaskFeeRuleVersionV2 {
+		return fields
+	}
+	return append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(p.RoutingFeeBps), shared.Uint32BE(p.ModelRevenueBps))...)
 }
 
 func canonicalChallengeParamsFields(p ChallengeParamsV1) []shared.CanonicalFieldV1 {
@@ -1386,7 +1423,7 @@ func ValidateHistoricalTaskParams(params TaskParamsV1) error {
 	// The retention bound is the one the body was recorded under: the full
 	// life of a two-step audit (fallback windows, draw grace) was not counted
 	// then, and a recorded body is not made invalid afterwards.
-	return params.validate(params.Verification.anchorRecordedTotalWindowBlocks())
+	return params.validate(params.Verification.anchorRecordedTotalWindowBlocks(), true)
 }
 
 // verificationParamsCanonicalFields frames VerificationParamsV1 for the params

@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **Consensus-breaking: fee rule 3 (routing fee and model revenue).** Task
+  consensus version 6; the upgrade plan is `v0.6.5-revenue-split`.
+  - The 5 -> 6 migration moves the parameter body from fee rule 2 to fee rule
+    3 with `routing_fee_bps` and `model_revenue_bps` at zero, as a new params
+    version; the fee rule 2 body is archived with the commitment it was
+    published with. A fee rule 2 genesis is moved the same way at InitGenesis.
+    Tasks admitted before the upgrade keep fee rule 2: they pay neither fee and
+    keep their plan hash. Governance raises the rates afterwards.
+  - The fee section of the params commitment is framed by the body's own fee
+    rule, so a fee rule 2 body hashes as before.
+  - Admission refuses an order unless `order_value + routing_fee_max +
+    model_revenue_max + tx_fee_reserve <= max_fee` (`ORDER_AMOUNT_INVALID`),
+    and snapshots the two rates, the two maxima, the recording Builder as the
+    routing fee payee and the model's `proposer_address`
+    (`HubKeeper.GetModelProposerAddress`) as the model revenue payee.
+  - Settlement under fee rule 3 rounds the maintenance of the verify share of
+    an anchor-only task on its own, charges both fees on the inference the
+    Worker is paid, without maintenance, and credits them to the payees'
+    `claimable_task_fee` with the task, never held for a Worker batch. Unpaid
+    panel seats are reported as `unpaid_seat_total` inside `maintenance_fee`,
+    and a late panel round is weighed against the budget after the two fees.
+  - Fee rule 3 plans commit under `TRUEOPEN_SETTLEMENT_PLAN_V2`; a fee rule 2
+    plan that sets any field it does not have is refused.
+  - `EventTaskSettled` carries `fee_rule_version` and the settlement items;
+    `QuerySettlement` returns the same items. `TaskSettlementState` records
+    whether the task's Worker net was held for its batch.
+  - The genesis seeds start on fee rule 3.
+- Pin the Wire revision that publishes fee rule 3 and the node inventory
+  report; Node registers the inventory report domains and does not use them.
+
 - Close an overdue panel challenge and settle its lock before finalizing the
   task when the regular sweep did not close the round.
 - Keep the last block of the late submission window open to valid Worker

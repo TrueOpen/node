@@ -148,7 +148,9 @@ func (k Keeper) repairedAnchorParams(ctx context.Context, params types.TaskParam
 	for _, note := range notes {
 		logger.Error("anchor params upgrade repaired the live params body; confirm it by governance", "repair", note)
 	}
-	if err := repaired.Validate(); err != nil {
+	// The fee rule 3 migration runs after this one in the same upgrade, so
+	// the body is checked as it will be held once that migration has run.
+	if err := repaired.WithFeeRuleV3().Validate(); err != nil {
 		return params, errorsmod.Wrap(err, "anchor params upgrade: the live params body does not validate under the new rules and cannot be repaired automatically; run types.RepairAnchorParams on it offline before the upgrade height")
 	}
 	return repaired, nil

@@ -1282,6 +1282,22 @@
       "note": "source_revision is an audit field outside this preimage, so rebuilding the same membership reproduces the same pool_hash. expires_height is exclusive."
     },
     {
+      "domain": "TRUEOPEN_GPU_UUID_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "uuid (lower-cased GPU UUID text)"
+      ],
+      "producer": "Cortex, one value per reported GPU",
+      "consumers": "Builders and explorers counting shared GPUs once",
+      "store": "GpuDeviceV1.uuid_hash inside a stored NodeInventoryReportV1",
+      "event": "-",
+      "query": "IngressAPI.ListNodeInventories / GetNodeInventory",
+      "contract_section": "Node inventory report; docs/NODE_INVENTORY_REPORT.md",
+      "registered_in_contract": false,
+      "preimage_diverges_from_contract": false,
+      "note": "Display data only. The UUID is lower-cased and must match the GPU UUID pattern before hashing; other text is refused, never normalised further."
+    },
+    {
       "domain": "TRUEOPEN_HANDRAISE_MERKLE_V1",
       "framing": "MERKLE_ROOT_V1",
       "fields": [
@@ -1572,6 +1588,32 @@
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
       "note": "sender_operator_address is raw20. batch is the typed canonical BuilderSyncBatchV1 with REPEATED_V1 items, ONEOF_V1 proto tags and OPTIONAL_V1 presence. Round items include bound_change_height as uint64 after user_address, distinguishing binding generations before any ticket arrives. Nested business signatures remain payload; outer sender_signature is excluded. Raw protobuf serialization is never the preimage."
+    },
+    {
+      "domain": "TRUEOPEN_NODE_INVENTORY_REPORT_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "operator_address",
+        "service_authorization_nonce",
+        "report_sequence",
+        "issued_height",
+        "expiry_height",
+        "region",
+        "cortex_version",
+        "driver_version",
+        "cuda_version",
+        "gpus"
+      ],
+      "producer": "Cortex current service key",
+      "consumers": "Builders (admission and storage) and explorers (independent verification)",
+      "store": "Builder-local latest report per operator; never on chain",
+      "event": "-",
+      "query": "IngressAPI.ListNodeInventories / GetNodeInventory",
+      "contract_section": "Node inventory report; docs/NODE_INVENTORY_REPORT.md",
+      "registered_in_contract": false,
+      "preimage_diverges_from_contract": false,
+      "note": "Display data only; never enters dispatch, settlement or a chain message. gpus is a repeated GpuDeviceV1 frame in strictly ascending index order."
     },
     {
       "domain": "TRUEOPEN_OPEN_VERIFY_PROPOSAL_V1",
@@ -2750,7 +2792,7 @@
         "generated_token_count",
         "work_unit"
       ],
-      "producer": "PHASE0_PER_OUTPUT_TOKEN_V2 adapter",
+      "producer": "PHASE0_PER_OUTPUT_TOKEN_V2 and PHASE0_PER_OUTPUT_TOKEN_V3 adapters",
       "consumers": "SettlementPlanV1, TaskSettlementState and QuerySettlement",
       "store": "TaskSettlementState.settlement_bill_hash_or_zero32",
       "event": "-",
@@ -2794,7 +2836,31 @@
       "contract_section": "Public wire domain TRUEOPEN_SETTLEMENT_PLAN_V1",
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
-      "note": "canonical SettlementPlanV1 is the required nested 19-field frame in proto field order. It embeds the verifier payout and gas receipt arrays inline as well as their vector hash, so a mismatch between the inline array and gas_reimbursements_hash changes the digest."
+      "note": "canonical SettlementPlanV1 is the required nested 19-field frame in proto field order. It embeds the verifier payout and gas receipt arrays inline as well as their vector hash, so a mismatch between the inline array and gas_reimbursements_hash changes the digest. Only fee_rule_version 2 plans commit under this domain, with SettlementPlanV1 fields 20-28 zero or empty; a fee_rule_version 3 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V2. Settlements already committed under this domain keep their hash.",
+      "superseded_by": "TRUEOPEN_SETTLEMENT_PLAN_V2"
+    },
+    {
+      "domain": "TRUEOPEN_SETTLEMENT_PLAN_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "settlement_id",
+        "canonical SettlementPlanV1 rule 3"
+      ],
+      "registration_review": "https://github.com/TrueOpen/wire/pull/66",
+      "supersedes": {
+        "domain": "TRUEOPEN_SETTLEMENT_PLAN_V1",
+        "registered": true
+      },
+      "producer": "Task Keeper BuildSettlementPlan for a fee_rule_version 3 task, and the settlement of a task that fails before its infer receipt",
+      "consumers": "TaskSettlementState, QuerySettlement, the settled event and auditors",
+      "store": "TaskSettlementState.settlement_plan_hash",
+      "event": "task_settled",
+      "query": "QuerySettlement",
+      "contract_section": "Public wire domain TRUEOPEN_SETTLEMENT_PLAN_V2",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "canonical SettlementPlanV1 rule 3 is the required nested frame of the 19 TRUEOPEN_SETTLEMENT_PLAN_V1 fields, framed identically, followed by Amount(worker_verify_share_gross), Amount(worker_verify_share_maintenance), Amount(unpaid_seat_total), u32_be(routing_fee_bps), raw20(routing_fee_payee), Amount(routing_fee), u32_be(model_revenue_bps), raw20(model_revenue_payee), Amount(model_revenue). Both payees must be present. A plan built without an infer receipt frames the four snapshot fields (rates and payees) from the task budget and zero for the rest. The SettlementItemV1 list is derived from the plan and is not committed."
     },
     {
       "domain": "TRUEOPEN_SET_BRIDGE_FREEZE_V1",

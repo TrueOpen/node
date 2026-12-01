@@ -315,7 +315,7 @@
       "max_output_tokens": "131072"
     },
     "fee": {
-      "fee_rule_version": "2",
+      "fee_rule_version": "3",
       "maintenance_rate_bps": 0,
       "fee_policy_version": "1",
       "max_reimbursable_fee_per_gas_numerator": "0",
@@ -325,7 +325,9 @@
       },
       "max_reimbursement_per_task": {
         "atomic_units": "0"
-      }
+      },
+      "routing_fee_bps": 0,
+      "model_revenue_bps": 0
     },
     "challenge": {
       "max_verify_round": 2,

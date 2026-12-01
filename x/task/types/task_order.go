@@ -22,38 +22,70 @@ func TaskOrderHash(order TaskOrderV3) ([32]byte, error) {
 	return [32]byte(digest), nil
 }
 
-// TaskOrderCosts derives the only Phase 0 worker, verifier and competition
-// values. Both multiplications use a 128-bit intermediate and one floor.
-func TaskOrderCosts(order TaskOrderV3, verifyRatioBps uint32) (workerMax, verifyMax, orderValue shared.Amount, err error) {
+// TaskOrderCostsV1 are the amounts admission derives from an order and freezes
+// into its TaskBudgetState.
+type TaskOrderCostsV1 struct {
+	WorkerMax  shared.Amount
+	VerifyMax  shared.Amount
+	OrderValue shared.Amount
+	// RoutingFeeMax and ModelRevenueMax are reserved inside max_fee on top of
+	// order_value; they are not part of it, so neither enters the reward
+	// buckets, the Worker quota or the minimum order value.
+	RoutingFeeMax   shared.Amount
+	ModelRevenueMax shared.Amount
+}
+
+// TaskOrderCosts derives the Phase 0 worker, verifier and competition values
+// and the two fee rule 3 maxima at the current rates. Every multiplication uses
+// a 128-bit intermediate and one floor, and the order is refused unless
+// order_value + routing_fee_max + model_revenue_max + tx_fee_reserve fits in
+// max_fee.
+func TaskOrderCosts(order TaskOrderV3, verifyRatioBps, routingFeeBps, modelRevenueBps uint32) (TaskOrderCostsV1, error) {
 	priceBid, err := shared.ParseAmount(order.PriceBid)
 	if err != nil || priceBid == 0 {
-		return workerMax, verifyMax, orderValue, fmt.Errorf("price_bid must be canonical and positive")
+		return TaskOrderCostsV1{}, fmt.Errorf("price_bid must be canonical and positive")
 	}
 	worker, ok := mulDivFloorUint64(order.GenerationParams.MaxOutputTokens, priceBid, 1_000_000)
 	if !ok {
-		return workerMax, verifyMax, orderValue, fmt.Errorf("worker_max overflows uint64")
+		return TaskOrderCostsV1{}, fmt.Errorf("worker_max overflows uint64")
 	}
 	verifier, ok := mulDivFloorUint64(worker, uint64(verifyRatioBps), uint64(BasisPointsMaximum))
 	if !ok {
-		return workerMax, verifyMax, orderValue, fmt.Errorf("verify_max overflows uint64")
+		return TaskOrderCostsV1{}, fmt.Errorf("verify_max overflows uint64")
 	}
 	total, overflow := shared.CheckedAddUint64(worker, verifier)
 	if overflow || total == 0 {
-		return workerMax, verifyMax, orderValue, fmt.Errorf("order_value is zero or overflows uint64")
+		return TaskOrderCostsV1{}, fmt.Errorf("order_value is zero or overflows uint64")
+	}
+	routing, ok := mulDivFloorUint64(worker, uint64(routingFeeBps), uint64(BasisPointsMaximum))
+	if !ok {
+		return TaskOrderCostsV1{}, fmt.Errorf("routing_fee_max overflows uint64")
+	}
+	model, ok := mulDivFloorUint64(worker, uint64(modelRevenueBps), uint64(BasisPointsMaximum))
+	if !ok {
+		return TaskOrderCostsV1{}, fmt.Errorf("model_revenue_max overflows uint64")
 	}
 	maxFee, err := shared.ParseAmount(order.MaxFee)
 	if err != nil {
-		return workerMax, verifyMax, orderValue, fmt.Errorf("max_fee: %w", err)
+		return TaskOrderCostsV1{}, fmt.Errorf("max_fee: %w", err)
 	}
 	txReserve, err := shared.ParseAmount(order.TxFeeReserve)
 	if err != nil {
-		return workerMax, verifyMax, orderValue, fmt.Errorf("tx_fee_reserve: %w", err)
+		return TaskOrderCostsV1{}, fmt.Errorf("tx_fee_reserve: %w", err)
 	}
-	reserved, overflow := shared.CheckedAddUint64(total, txReserve)
-	if overflow || reserved > maxFee {
-		return workerMax, verifyMax, orderValue, fmt.Errorf("order_value plus tx_fee_reserve exceeds max_fee")
+	required := total
+	for _, term := range []uint64{routing, model, txReserve} {
+		if required, overflow = shared.CheckedAddUint64(required, term); overflow {
+			return TaskOrderCostsV1{}, fmt.Errorf("order_value plus routing_fee_max, model_revenue_max and tx_fee_reserve overflows uint64")
+		}
 	}
-	return shared.NewAmount(worker), shared.NewAmount(verifier), shared.NewAmount(total), nil
+	if required > maxFee {
+		return TaskOrderCostsV1{}, fmt.Errorf("order_value plus routing_fee_max, model_revenue_max and tx_fee_reserve exceeds max_fee")
+	}
+	return TaskOrderCostsV1{
+		WorkerMax: shared.NewAmount(worker), VerifyMax: shared.NewAmount(verifier), OrderValue: shared.NewAmount(total),
+		RoutingFeeMax: shared.NewAmount(routing), ModelRevenueMax: shared.NewAmount(model),
+	}, nil
 }
 
 func mulDivFloorUint64(left, right, denominator uint64) (uint64, bool) {
