@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"cosmossdk.io/client/v2/autocli"
+	"cosmossdk.io/core/appmodule"
 	"cosmossdk.io/depinject"
 	"cosmossdk.io/log"
 	"github.com/cosmos/cosmos-sdk/client"
@@ -41,6 +42,14 @@ func NewRootCmd() *cobra.Command {
 		&clientCtx,
 	); err != nil {
 		panic(err)
+	}
+	// The app config does not list the modules app.New registers itself, so
+	// their Genesis section and commands are added back here.
+	for name, basic := range app.ManualModuleBasics() {
+		moduleBasicManager[name] = basic
+		if mod, ok := basic.(appmodule.AppModule); ok {
+			autoCliOpts.Modules[name] = mod
+		}
 	}
 
 	rootCmd := &cobra.Command{
@@ -94,6 +103,12 @@ func ProvideClientContext(
 	legacyAmino *codec.LegacyAmino,
 ) client.Context {
 	app.RegisterEthereumAccountEncoding(legacyAmino, interfaceRegistry)
+	// Modules app.New registers outside the app config never reach the
+	// depinject registry; their Msgs must be known before the tx config is built.
+	for _, basic := range app.ManualModuleBasics() {
+		basic.RegisterInterfaces(interfaceRegistry)
+		basic.RegisterLegacyAminoCodec(legacyAmino)
+	}
 	clientCtx := client.Context{}.
 		WithCodec(appCodec).
 		WithInterfaceRegistry(interfaceRegistry).

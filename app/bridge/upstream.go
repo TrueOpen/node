@@ -1,7 +1,6 @@
 package bridge
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
 	corekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
-	coretypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	warpkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/warp/keeper"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
 
@@ -24,95 +22,6 @@ import (
 type UpstreamAdapter struct {
 	core *corekeeper.Keeper
 	warp warpkeeper.Keeper
-}
-
-type OutboundDispatch struct {
-	MessageID            []byte
-	Sender               string
-	DestinationRecipient []byte
-	Denom                string
-	Amount               uint64
-}
-
-// OutboundMessageIDs reproduces the bytes the pinned Mailbox has already
-// dispatched and accepts them only when their IDs exist in its authoritative
-// Messages set. It runs after a successful MsgRemoteTransfer handler, never in
-// ante or before burn, and therefore cannot invent or predict a dispatch ID.
-func (a UpstreamAdapter) OutboundDispatches(ctx context.Context, msgs []sdk.Msg) ([]OutboundDispatch, error) {
-	transfers := make([]*warptypes.MsgRemoteTransfer, 0)
-	for _, msg := range msgs {
-		if transfer, ok := msg.(*warptypes.MsgRemoteTransfer); ok {
-			transfers = append(transfers, transfer)
-		}
-	}
-	if len(transfers) == 0 {
-		return nil, nil
-	}
-	if a.core == nil {
-		return nil, fmt.Errorf("Hyperlane core keeper is unavailable")
-	}
-
-	firstToken, err := a.warp.HypTokens.Get(ctx, transfers[0].TokenId.GetInternalId())
-	if err != nil {
-		return nil, fmt.Errorf("outbound token: %w", err)
-	}
-	mailboxID := firstToken.OriginMailbox
-	mailbox, err := a.core.GetMailbox(sdk.UnwrapSDKContext(ctx), mailboxID)
-	if err != nil {
-		return nil, fmt.Errorf("outbound mailbox: %w", err)
-	}
-	if uint64(mailbox.MessageSent) < uint64(len(transfers)) {
-		return nil, fmt.Errorf("outbound mailbox nonce is below this transaction's dispatch count")
-	}
-	nonce := mailbox.MessageSent - uint32(len(transfers))
-	dispatches := make([]OutboundDispatch, 0, len(transfers))
-	zero := make([]byte, util.HEX_ADDRESS_LENGTH)
-	for index, transfer := range transfers {
-		token, err := a.warp.HypTokens.Get(ctx, transfer.TokenId.GetInternalId())
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d token: %w", index, err)
-		}
-		if token.OriginMailbox != mailboxID {
-			return nil, fmt.Errorf("outbound transfer %d uses a different mailbox", index)
-		}
-		router, err := a.warp.EnrolledRouters.Get(ctx, collections.Join(token.Id.GetInternalId(), transfer.DestinationDomain))
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d router: %w", index, err)
-		}
-		receiver, err := util.DecodeHexAddress(router.ReceiverContract)
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d receiver: %w", index, err)
-		}
-		payload, err := warptypes.NewWarpPayload(transfer.Recipient.Bytes(), *transfer.Amount.BigInt())
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d payload: %w", index, err)
-		}
-		dispatched := util.HyperlaneMessage{
-			Version: coretypes.MESSAGE_VERSION, Nonce: nonce + uint32(index),
-			Origin: mailbox.LocalDomain, Sender: token.Id,
-			Destination: router.ReceiverDomain, Recipient: receiver, Body: payload.Bytes(),
-		}
-		id := dispatched.Id()
-		if bytes.Equal(id.Bytes(), zero) {
-			return nil, fmt.Errorf("outbound transfer %d produced a zero message_id", index)
-		}
-		has, err := a.core.Messages.Has(ctx, collections.Join(mailboxID.GetInternalId(), id.Bytes()))
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d dispatch lookup: %w", index, err)
-		}
-		if !has {
-			return nil, fmt.Errorf("outbound transfer %d message_id is absent from the upstream Mailbox", index)
-		}
-		if !transfer.Amount.IsUint64() {
-			return nil, fmt.Errorf("outbound transfer %d amount is outside uint64", index)
-		}
-		dispatches = append(dispatches, OutboundDispatch{
-			MessageID: append([]byte(nil), id.Bytes()...), Sender: transfer.Sender,
-			DestinationRecipient: append([]byte(nil), transfer.Recipient.Bytes()...),
-			Denom:                token.OriginDenom, Amount: transfer.Amount.Uint64(),
-		})
-	}
-	return dispatches, nil
 }
 
 func NewUpstreamAdapter(core *corekeeper.Keeper, warp warpkeeper.Keeper) UpstreamAdapter {
