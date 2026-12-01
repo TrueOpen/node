@@ -42,6 +42,7 @@ func initRootCmd(
 	startFactory := &startAppFactory{}
 	genesisCmd := genutilcli.Commands(txConfig, basicManager, app.DefaultNodeHome)
 	genesisCmd.AddCommand(newApplyGenesisSeedCmd())
+	genesisCmd.AddCommand(newApplyGenesisBridgeCmd())
 	keyCommands := evmclient.KeyCommands(app.DefaultNodeHome, true)
 	importHex := clientkeys.ImportKeyHexCommand()
 	keyType := importHex.Flags().Lookup(flags.FlagKeyType)
@@ -60,6 +61,7 @@ func initRootCmd(
 		pruning.Cmd(newApp, app.DefaultNodeHome),
 		snapshot.Cmd(newApp),
 		newBeaconCmd(),
+		newBridgeCmd(),
 	)
 
 	server.AddCommandsWithStartCmdOptions(rootCmd, app.DefaultNodeHome, startFactory.newApp, appExport, server.StartCmdOptions{

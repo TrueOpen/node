@@ -1,16 +1,17 @@
 package bridge
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"strings"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
+	ismkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/keeper"
+	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	corekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
-	coretypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	warpkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/warp/keeper"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
 
@@ -23,95 +24,6 @@ import (
 type UpstreamAdapter struct {
 	core *corekeeper.Keeper
 	warp warpkeeper.Keeper
-}
-
-type OutboundDispatch struct {
-	MessageID            []byte
-	Sender               string
-	DestinationRecipient []byte
-	Denom                string
-	Amount               uint64
-}
-
-// OutboundMessageIDs reproduces the bytes the pinned Mailbox has already
-// dispatched and accepts them only when their IDs exist in its authoritative
-// Messages set. It runs after a successful MsgRemoteTransfer handler, never in
-// ante or before burn, and therefore cannot invent or predict a dispatch ID.
-func (a UpstreamAdapter) OutboundDispatches(ctx context.Context, msgs []sdk.Msg) ([]OutboundDispatch, error) {
-	transfers := make([]*warptypes.MsgRemoteTransfer, 0)
-	for _, msg := range msgs {
-		if transfer, ok := msg.(*warptypes.MsgRemoteTransfer); ok {
-			transfers = append(transfers, transfer)
-		}
-	}
-	if len(transfers) == 0 {
-		return nil, nil
-	}
-	if a.core == nil {
-		return nil, fmt.Errorf("Hyperlane core keeper is unavailable")
-	}
-
-	firstToken, err := a.warp.HypTokens.Get(ctx, transfers[0].TokenId.GetInternalId())
-	if err != nil {
-		return nil, fmt.Errorf("outbound token: %w", err)
-	}
-	mailboxID := firstToken.OriginMailbox
-	mailbox, err := a.core.GetMailbox(sdk.UnwrapSDKContext(ctx), mailboxID)
-	if err != nil {
-		return nil, fmt.Errorf("outbound mailbox: %w", err)
-	}
-	if uint64(mailbox.MessageSent) < uint64(len(transfers)) {
-		return nil, fmt.Errorf("outbound mailbox nonce is below this transaction's dispatch count")
-	}
-	nonce := mailbox.MessageSent - uint32(len(transfers))
-	dispatches := make([]OutboundDispatch, 0, len(transfers))
-	zero := make([]byte, util.HEX_ADDRESS_LENGTH)
-	for index, transfer := range transfers {
-		token, err := a.warp.HypTokens.Get(ctx, transfer.TokenId.GetInternalId())
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d token: %w", index, err)
-		}
-		if token.OriginMailbox != mailboxID {
-			return nil, fmt.Errorf("outbound transfer %d uses a different mailbox", index)
-		}
-		router, err := a.warp.EnrolledRouters.Get(ctx, collections.Join(token.Id.GetInternalId(), transfer.DestinationDomain))
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d router: %w", index, err)
-		}
-		receiver, err := util.DecodeHexAddress(router.ReceiverContract)
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d receiver: %w", index, err)
-		}
-		payload, err := warptypes.NewWarpPayload(transfer.Recipient.Bytes(), *transfer.Amount.BigInt())
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d payload: %w", index, err)
-		}
-		dispatched := util.HyperlaneMessage{
-			Version: coretypes.MESSAGE_VERSION, Nonce: nonce + uint32(index),
-			Origin: mailbox.LocalDomain, Sender: token.Id,
-			Destination: router.ReceiverDomain, Recipient: receiver, Body: payload.Bytes(),
-		}
-		id := dispatched.Id()
-		if bytes.Equal(id.Bytes(), zero) {
-			return nil, fmt.Errorf("outbound transfer %d produced a zero message_id", index)
-		}
-		has, err := a.core.Messages.Has(ctx, collections.Join(mailboxID.GetInternalId(), id.Bytes()))
-		if err != nil {
-			return nil, fmt.Errorf("outbound transfer %d dispatch lookup: %w", index, err)
-		}
-		if !has {
-			return nil, fmt.Errorf("outbound transfer %d message_id is absent from the upstream Mailbox", index)
-		}
-		if !transfer.Amount.IsUint64() {
-			return nil, fmt.Errorf("outbound transfer %d amount is outside uint64", index)
-		}
-		dispatches = append(dispatches, OutboundDispatch{
-			MessageID: append([]byte(nil), id.Bytes()...), Sender: transfer.Sender,
-			DestinationRecipient: append([]byte(nil), transfer.Recipient.Bytes()...),
-			Denom:                token.OriginDenom, Amount: transfer.Amount.Uint64(),
-		})
-	}
-	return dispatches, nil
 }
 
 func NewUpstreamAdapter(core *corekeeper.Keeper, warp warpkeeper.Keeper) UpstreamAdapter {
@@ -174,7 +86,7 @@ func (a UpstreamAdapter) RemoteRouters(ctx context.Context, tokenID []byte) ([]h
 		if err != nil {
 			return nil, err
 		}
-		contract, err := util.DecodeEthHex(router.ReceiverContract)
+		contract, err := evmRouterFromReceiverContract(router.ReceiverContract)
 		if err != nil {
 			return nil, fmt.Errorf("remote router contract %q: %w", router.ReceiverContract, err)
 		}
@@ -184,6 +96,84 @@ func (a UpstreamAdapter) RemoteRouters(ctx context.Context, tokenID []byte) ([]h
 		})
 	}
 	return out, nil
+}
+
+func (a UpstreamAdapter) IsmFacts(ctx context.Context, ismID []byte) (hubtypes.BridgeUpstreamIsm, error) {
+	id, err := hexAddressFromBytes(ismID)
+	if err != nil {
+		return hubtypes.BridgeUpstreamIsm{}, err
+	}
+	// The ISM store is private to the upstream keeper; its own query server is
+	// the read path it exposes, and it returns the stored object rather than a
+	// copy TrueOpen would have to keep in step.
+	response, err := ismkeeper.NewQueryServerImpl(&a.core.IsmKeeper).Ism(ctx, &ismtypes.QueryIsmRequest{Id: id.String()})
+	if err != nil {
+		return hubtypes.BridgeUpstreamIsm{}, err
+	}
+	ism, ok := response.Ism.GetCachedValue().(ismtypes.HyperlaneInterchainSecurityModule)
+	if !ok {
+		return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM %s did not decode to an upstream ISM", id)
+	}
+	return ismFactsFromModule(id, ism)
+}
+
+// ismFactsFromModule projects one stored ISM. The store is keyed by internal id
+// only while the Mailbox routes verification by the type bits of the full id,
+// so the stored object's own id must equal the requested one or the facts could
+// describe an ISM the Mailbox never dispatches to.
+func ismFactsFromModule(id util.HexAddress, ism ismtypes.HyperlaneInterchainSecurityModule) (hubtypes.BridgeUpstreamIsm, error) {
+	stored, err := ism.GetId()
+	if err != nil {
+		return hubtypes.BridgeUpstreamIsm{}, err
+	}
+	if !stored.Equal(id) {
+		return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM stored under %s carries id %s", id, stored)
+	}
+	multisig, ok := ism.(*ismtypes.MessageIdMultisigISM)
+	if !ok {
+		return hubtypes.BridgeUpstreamIsm{}, nil
+	}
+	validators := make([][]byte, len(multisig.Validators))
+	for index, validator := range multisig.Validators {
+		raw, err := util.DecodeEthHex(validator)
+		if err != nil {
+			return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM validator %d: %w", index, err)
+		}
+		if len(raw) != 20 {
+			return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM validator %d must be a raw20 address", index)
+		}
+		// Upstream verification matches a recovered signer by comparing its
+		// 0x-prefixed hex against the lowercased stored string. Any other spelling
+		// decodes here but can never match a signature, so counting it as a
+		// member would overstate the live set.
+		if strings.ToLower(validator) != util.EncodeEthHex(raw) {
+			return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM validator %d %q is not in the 0x-prefixed form upstream verification matches", index, validator)
+		}
+		validators[index] = raw
+	}
+	return hubtypes.BridgeUpstreamIsm{
+		MessageIDMultisig: true,
+		Owner:             multisig.Owner,
+		Validators:        validators,
+		Threshold:         multisig.Threshold,
+	}, nil
+}
+
+// evmRouterFromReceiverContract reads an enrolled router the way the warp
+// handler does and projects it onto the raw20 the frozen route stores. Warp
+// decodes ReceiverContract as a bytes32 outbound and, inbound, compares it
+// lowercased against message.Sender.String(); only the 0x-prefixed 64-digit
+// form passes both, so any other spelling is refused rather than accepted
+// here and left to fail on the first real message.
+func evmRouterFromReceiverContract(contract string) ([]byte, error) {
+	id, err := util.DecodeHexAddress(contract)
+	if err != nil {
+		return nil, err
+	}
+	if strings.ToLower(contract) != id.String() {
+		return nil, fmt.Errorf("must be the 0x-prefixed bytes32 form the warp handler matches senders against")
+	}
+	return evmAddressFromHyperlane(id)
 }
 
 // hexAddressFromBytes converts a stored raw upstream identifier back into the

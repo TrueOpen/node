@@ -13,7 +13,6 @@ import (
 	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 
 	hlcorekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
-	hlwarpkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/warp/keeper"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -119,7 +118,6 @@ func AppConfig() depinject.Config {
 		depinject.Provide(ProvideGuardedBankKeeper),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
-		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
 		depinject.Provide(ProvideGovernanceContentRuntime),
 		depinject.Provide(ProvideVrfPoPVerifier),
@@ -148,10 +146,10 @@ func New(
 	baseAppOptions ...func(*baseapp.BaseApp),
 ) *App {
 	var (
-		app        = &App{}
-		appBuilder *runtime.AppBuilder
-		bridgeCore *hlcorekeeper.Keeper
-		bridgeWarp hlwarpkeeper.Keeper
+		app         = &App{}
+		appBuilder  *runtime.AppBuilder
+		bridgeCore  *hlcorekeeper.Keeper
+		guardedBank appbridge.GuardedBankKeeper
 
 		// merge the AppConfig and other configuration in one config
 		appConfig = depinject.Configs(
@@ -194,12 +192,11 @@ func New(
 		&app.HubKeeper,
 		&app.TaskKeeper,
 		&bridgeCore,
-		&bridgeWarp,
+		&guardedBank,
 	); err != nil {
 		panic(err)
 	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
-	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)
 
 	// add to default baseapp options
 	// enable optimistic execution
@@ -207,6 +204,9 @@ func New(
 
 	// build app
 	app.App = appBuilder.Build(db, traceStore, baseAppOptions...)
+	if err := app.registerBridgeWarpModule(bridgeCore, guardedBank); err != nil {
+		panic(err)
+	}
 	// Only MsgProcessMessage and MsgRemoteTransfer are callable Hyperlane messages. The circuit
 	// breaker is consulted by the router for every message before its handler
 	// runs, so a closed message has no reachable route even though the upstream

@@ -5,8 +5,6 @@ import (
 	"fmt"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
-
-	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 )
 
 // taskGasPostHandler records reimbursements only after all messages succeeded.
@@ -26,23 +24,6 @@ func (app *App) taskGasPostHandler(
 	// initialized. They are not runtime transactions and cannot be reimbursed.
 	if ctx.BlockHeight() == 0 {
 		return ctx, nil
-	}
-	dispatches, err := app.bridgeUpstream.OutboundDispatches(sdk.WrapSDKContext(ctx), tx.GetMsgs())
-	if err != nil {
-		return ctx, fmt.Errorf("finalize outbound bridge transfer: %w", err)
-	}
-	if len(dispatches) != 0 {
-		finalized := make([]hubkeeper.BridgeTransferContext, len(dispatches))
-		for index, dispatch := range dispatches {
-			finalized[index] = hubkeeper.BridgeTransferContext{
-				Direction: hubkeeper.BridgeOutbound, MessageID: dispatch.MessageID,
-				Counterpart: dispatch.Sender, DestinationRecipient: dispatch.DestinationRecipient,
-				Denom: dispatch.Denom, Amount: dispatch.Amount,
-			}
-		}
-		if err := app.HubKeeper.FinalizePendingOutboundBridgeTransfers(sdk.WrapSDKContext(ctx), finalized); err != nil {
-			return ctx, fmt.Errorf("finalize outbound bridge transfer: %w", err)
-		}
 	}
 	if simulate || len(tx.GetMsgs()) != 1 {
 		return ctx, nil

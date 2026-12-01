@@ -231,6 +231,190 @@ Beyond `chain_id`, these genesis fields may differ per environment:
 A mainnet genesis is signed off by the lead maintainer, the node maintainer and
 security. Devnet and localnet genesis files are self-signed by their operator.
 
+## Bridge genesis
+
+A shared testnet or mainnet opens the canonical USDC bridge at genesis, with
+zero `uusdc`. `noded genesis apply-bridge` writes the whole bridge from one
+input file: the Hyperlane Mailbox, the MessageId multisig ISM over the
+validators' bridge signers (threshold `ceil(2n/3)`, so 3 of 4), the Merkle tree
+hook (required) and a no-op hook (default), the SYNTHETIC warp token with its
+one remote router, and the Hub rows (`validator_bridge_signers`, route,
+signer-set hash, limits, `genesis_allocated = 0`, the ARMED bootstrap and the
+deployment manifest hash). Every owner is the x/gov module account.
+
+The local object IDs are fixed: each object is the first of its kind on an
+empty chain. Print them before the EVM side is deployed, and enroll the EVM
+router against `local_warp_token_id` (it is already a bytes32):
+
+```bash
+noded genesis apply-bridge --print-ids
+```
+
+Run it last, after `collect-gentxs` and any `apply-seed`. The seed must not
+fund `uusdc`, so `config/testnet_genesis_seed.json` is not usable here as it
+stands. The command refuses rather than guesses when:
+
+- any balance or the bank supply holds `uusdc`;
+- the genesis already has a bridge, Hyperlane objects or warp tokens;
+- there are fewer than 4 signers, or the signers do not map one-to-one onto
+  the genesis validators;
+- a signer is duplicated, has `key_version` other than 1, equals its operator
+  address, or has a PoP that does not verify against the genesis `chain_id`;
+- the limits differ from `hub.params.bridge.initial_*`, the bootstrap amount
+  exceeds the inbound limit, `max_gas` exceeds `bridge_bootstrap_max_gas`, or
+  the fee payer has no auth account.
+
+The input file. Every value is an operator decision; the ones below are
+placeholders. Addresses and hashes are `0x` hex. Operators, relayers,
+recipient and fee payer are canonical `trueopen1...` accounts; a signer's
+operator is its validator's operator address in account form.
+
+```json
+{
+  "version": 1,
+  "hyperlane_local_domain": 0,
+  "origin": {
+    "eip155_chain_id": 0,
+    "domain": 0,
+    "token_address": "0x<20 bytes>",
+    "warp_router_address": "0x<20 bytes>",
+    "mailbox_address": "0x<20 bytes>",
+    "ism_address": "0x<20 bytes>",
+    "decimals": 6
+  },
+  "remote_router_gas": "<positive integer>",
+  "limits": {"inbound_limit_per_epoch": "<atomic units>", "outbound_limit_per_epoch": "<atomic units>"},
+  "signers": [
+    {"operator_address": "trueopen1...", "bridge_signer_address": "0x<20 bytes>",
+     "key_version": 1, "pop_signature": "0x<65 bytes R||S||V>",
+     "storage_location": "<checkpoint URI>"}
+  ],
+  "bootstrap": {"message_id": "0x<32 bytes>", "recipient": "trueopen1...",
+                "amount": "<atomic units>", "fee_payer": "trueopen1...", "max_gas": 0},
+  "manifest": {
+    "evm_owner_or_proxy_admin": "0x<20 bytes>",
+    "finality_source": "BRIDGE_ORIGIN_FINALITY_SOURCE_V1_FINALIZED_RPC",
+    "finality_parameter": 0,
+    "relayers": ["trueopen1..."],
+    "evm_mailbox_code_hash": "0x<32 bytes>",
+    "evm_warp_router_code_hash": "0x<32 bytes>",
+    "evm_ism_code_hash": "0x<32 bytes>",
+    "evm_deployment_tx_hash": "0x<32 bytes>",
+    "evm_deployment_block_number": 0,
+    "evm_deployment_block_hash": "0x<32 bytes>",
+    "evm_ingress_pause_controller": "0x<20 bytes>",
+    "evm_ingress_pause_controller_code_hash": "0x<32 bytes>"
+  }
+}
+```
+
+`business_denom` comes from `hub.params.phase0`; the route ID, signer-set
+hash, threshold and manifest hash are derived and never read from the input.
+The signers' `storage_location` is both the manifest agent entry and the
+upstream checkpoint-discovery row, because the public Msg set has no
+`MsgAnnounceValidator`.
+
+Each validator produces its own `signers` entry on the machine that runs its
+signer agent, never on the machine holding its operator key (bridge spec §8).
+The commands take the operator address as text and open no keyring. The key
+file is `0x` hex with mode `0600`, the form the Hyperlane validator agent
+loads; `signer-keygen` never overwrites an existing file.
+
+```bash
+noded bridge signer-keygen --key-file /secure/bridge_signer.key
+noded bridge signer-pop trueopen1<operator> --chain-id "$CHAIN_ID" \
+    --key-file /secure/bridge_signer.key --storage-location s3://<bucket>/<path>
+```
+
+`genesis_signer` in the output is the `signers` entry above, verbatim.
+`proposal` carries the same address and PoP as the base64 bytes a
+`MintBondV1` or `RotateBridgeSignerV1` proposal takes; a rotation signs with
+`--key-version` set to the validator's current version plus one. The command
+refuses a key file other users can read and a signer equal to the operator's
+own address, and checks the PoP with the chain's verifier before printing it.
+
+For a key held in a KMS or HSM, export the digest, sign it there as a low-S
+recoverable secp256k1 signature `R||S||V` with `V` in `{27,28}`, and check the
+result before submitting it. Reviewers can run the same check on a proposal:
+
+```bash
+noded bridge signer-pop trueopen1<operator> --chain-id "$CHAIN_ID" \
+    --signer-address 0x<20 bytes> --digest-only
+noded bridge verify-signer-pop trueopen1<operator> 0x<signer> 0x<pop> --chain-id "$CHAIN_ID"
+```
+
+```bash
+noded genesis apply-bridge bridge.json --home "$HOME_DIR" --dry-run  # check, print, write nothing
+noded genesis apply-bridge bridge.json --home "$HOME_DIR"
+noded genesis validate --home "$HOME_DIR"
+```
+
+Compare the printed `usdc_route_id`, `signer_set_hash`,
+`deployment_manifest_hash`, `ism_validators` and
+`remote_router_receiver_contract` with the EVM read-back. After launch,
+`noded query hub bridge-status` must answer with the same values, `ACTIVE`,
+not frozen, bootstrap `ARMED` and zero bank supply.
+
+### Local bridge network
+
+`scripts/localnet_bridge.sh` builds the same genesis for four validators on
+one machine and drills the bridge through the `noded` CLI, with no EVM. Each
+validator's signer row comes from `noded bridge signer-keygen` and
+`signer-pop` as above; `scripts/bridgedrill` then plays the signer agents,
+building inbound messages with MessageId multisig metadata from those key
+files, which the local ISM accepts exactly as it would a relayed Sepolia
+message.
+
+```bash
+RESET=1 scripts/localnet_bridge.sh   # set up, start, drill; nodes keep running
+scripts/localnet_bridge.sh stop
+```
+
+The drill delivers the genesis-bound first inbound with a zero fee
+(`noded tx hyperlane mailbox process`, bootstrap `ARMED` to `CONSUMED`), an
+ordinary fee-paying inbound, and an outbound `noded tx warp transfer`. Every
+key it creates is a throwaway local key, and the drill reads the signer key
+files directly; nothing it produces may be used on a shared network.
+
+### Local bridge with an EVM chain and real agents
+
+`scripts/localnet_bridge_evm.sh` runs the whole bridge on one machine: anvil
+with the official Hyperlane contracts (deployed by the Hyperlane CLI), the
+four-validator TrueOpen network, four signer agents per origin chain and one
+relayer. It follows the launch order above — signer keys, EVM route with an
+ISM over them, enrollment against `local_warp_token_id`, a real first
+`transferRemote` whose message id is bound in genesis — then lets the relayer
+deliver that bootstrap message at zero fee, restarts it with a normal gas
+price, and checks an ordinary inbound and an outbound back to anvil.
+
+The relayer must be built from the TrueOpen fork of hyperlane-monorepo (branch
+`trueopen/cosmos-evm-signing` on the pinned commit `e3b9c16`). Upstream signs
+cosmos transactions with a cosmos secp256k1 key over `sha256(SignDoc)`;
+TrueOpen accepts only `/cosmos.evm.crypto.v1.ethsecp256k1.PubKey` signers over
+`keccak256(SignDoc)`. The fork adds the chain setting
+`ethSecp256k1PubKeyTypeUrl` that switches to that signing. Use the CLI release
+of the same commit (`@hyperlane-xyz/cli@45.2.0`).
+
+```bash
+cd ../hyperlane-monorepo/rust/main && cargo build --release --bin validator --bin relayer
+AGENT_BIN_DIR=$PWD/target/release RESET=1 scripts/localnet_bridge_evm.sh
+scripts/localnet_bridge_evm.sh stop
+```
+
+What the run established, and what a real deployment must keep:
+
+- TrueOpen-side signer agents never announce: they find their storage
+  location in genesis and skip the refused `MsgAnnounceValidator`. The
+  `storage_location` in each signer row must be byte-for-byte the agent's
+  announcement location (for local storage, `file://<path>`).
+- The relayer caches each validator's announced locations, including an empty
+  answer. Start it only after the EVM-side agents have announced, or it keeps
+  reporting them as unannounced.
+- The first delivery needs `gasPrice` 0 on TrueOpen so the fee matches the
+  zero-fee bootstrap; afterwards the relayer runs with the normal price.
+- The agents' built-in domain table fixes the chain name for known domain ids
+  (31337 is `test4`); a TrueOpen domain must not collide with it.
+
 ## Related
 
 - `upgrade_reset_live_migration.md` — switching environments and handling

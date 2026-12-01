@@ -152,7 +152,8 @@ func (k Keeper) finishBridgeTransfer(ctx context.Context, route types.BridgeRout
 }
 
 // RecordPendingOutboundBridgeTransfer verifies the irreversible burn now, but
-// defers event/accounting until upstream dispatch has produced its real ID.
+// defers event/accounting until the upstream handler has returned its real ID;
+// see SettleOutboundBridgeTransfer.
 func (k Keeper) RecordPendingOutboundBridgeTransfer(
 	ctx context.Context,
 	route types.BridgeRouteState,
@@ -165,39 +166,33 @@ func (k Keeper) RecordPendingOutboundBridgeTransfer(
 	return k.PushPendingOutboundBridgeTransfer(ctx, transfer)
 }
 
-// FinalizePendingOutboundBridgeTransfers binds successful burns to IDs that the
-// application has verified in the upstream Mailbox message set. BaseApp keeps
-// these writes in the same CacheContext as burn and dispatch.
-func (k Keeper) FinalizePendingOutboundBridgeTransfers(ctx context.Context, dispatched []BridgeTransferContext) error {
+// SettleOutboundBridgeTransfer completes the one burn the ledger guard
+// recorded for the MsgRemoteTransfer that has just returned, under the
+// message_id the pinned upstream handler put in its own response. It runs
+// inside that message's execution, so usage, cumulative_burned and the event
+// are in place before the next message of the transaction reads them, and a
+// refusal here rolls back the burn and the dispatch together.
+func (k Keeper) SettleOutboundBridgeTransfer(ctx context.Context, messageID []byte) error {
 	pending, err := k.pendingOutboundBridgeTransfers(ctx)
 	if err != nil {
 		return err
 	}
-	if len(pending) != len(dispatched) {
-		return fmt.Errorf("outbound dispatch count %d does not match pending burn count %d", len(dispatched), len(pending))
+	if len(pending) != 1 {
+		return fmt.Errorf("a remote transfer must settle exactly one guarded burn, found %d", len(pending))
 	}
-	if len(pending) == 0 {
-		return nil
+	if len(messageID) != shared.Hash32KeySize || bytes.Equal(messageID, make([]byte, shared.Hash32KeySize)) {
+		return fmt.Errorf("upstream returned an invalid outbound message_id")
 	}
 	route, err := k.BridgeRoute.Get(ctx)
 	if err != nil {
 		return err
 	}
-	for index := range pending {
-		if len(dispatched[index].MessageID) != shared.Hash32KeySize || bytes.Equal(dispatched[index].MessageID, make([]byte, shared.Hash32KeySize)) {
-			return fmt.Errorf("outbound dispatch %d returned an invalid message_id", index)
-		}
-		if pending[index].Counterpart != dispatched[index].Counterpart ||
-			pending[index].Denom != dispatched[index].Denom || pending[index].Amount != dispatched[index].Amount ||
-			!bytes.Equal(pending[index].DestinationRecipient, dispatched[index].DestinationRecipient) {
-			return fmt.Errorf("outbound dispatch %d does not match its guarded burn", index)
-		}
-		pending[index].MessageID = append([]byte(nil), dispatched[index].MessageID...)
-		if err := k.finishBridgeTransfer(ctx, route, pending[index], false); err != nil {
-			return err
-		}
+	if err := setBridgeIntentCounter(ctx, k, bridgeOutboundPendingPrefix, 0); err != nil {
+		return err
 	}
-	return k.EnsureBridgeSupplyInvariant(ctx)
+	transfer := pending[0]
+	transfer.MessageID = append([]byte(nil), messageID...)
+	return k.finishBridgeTransfer(ctx, route, transfer, true)
 }
 
 // BusinessDenomSupply is the authoritative bank total the guard brackets every

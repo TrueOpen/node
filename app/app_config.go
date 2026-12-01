@@ -40,13 +40,11 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 
-	// Blank imports register the upstream depinject providers; the modules are
-	// mounted by config below, not constructed here.
+	// The blank import registers the upstream core depinject provider; core is
+	// mounted by config below. warp is not: see registerBridgeWarpModule.
 	_ "github.com/bcp-innovations/hyperlane-cosmos/x/core"
-	_ "github.com/bcp-innovations/hyperlane-cosmos/x/warp"
 
 	hlcoremodulev1 "github.com/bcp-innovations/hyperlane-cosmos/api/core/module/v1"
-	hlwarpmodulev1 "github.com/bcp-innovations/hyperlane-cosmos/api/warp/module/v1"
 	hlcoretypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	hlwarptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
 )
@@ -257,19 +255,12 @@ var (
 			// The pinned upstream Hyperlane modules are mounted as-is: Node does
 			// not fork their proto, state or handlers. Their public Msg
 			// surface is narrowed by app/bridge.MsgClosedSet and their ledger
-			// access by app/bridge.GuardedBankKeeper.
+			// access by app/bridge.GuardedBankKeeper. warp is registered by
+			// app.New rather than here, so that its MsgRemoteTransfer handler
+			// can be decorated; see registerBridgeWarpModule.
 			{
 				Name:   hlcoretypes.ModuleName,
 				Config: appconfig.WrapAny(&hlcoremodulev1.Module{}),
-			},
-			{
-				Name: hlwarptypes.ModuleName,
-				// TrueOpen holds the Synthetic side only. A Collateral token here
-				// would put collateral on both sides of the same asset and break the
-				// bridge conservation identity, so it is excluded at the module config.
-				Config: appconfig.WrapAny(&hlwarpmodulev1.Module{
-					EnabledTokens: []int32{int32(hlwarptypes.HYP_TOKEN_TYPE_SYNTHETIC)},
-				}),
 			}},
 	})
 )

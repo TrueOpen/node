@@ -155,8 +155,9 @@ func decodeBridgeTransferIntent(raw []byte) (BridgeTransferContext, error) {
 }
 
 // PushPendingOutboundBridgeTransfer records a burn that passed every pre-ledger
-// guard. The upstream handler assigns its message ID later in the same cached
-// transaction, so accounting is completed by the application post-handler.
+// guard. The upstream handler assigns its message ID only when it returns, so
+// accounting is completed by SettleOutboundBridgeTransfer from the decorated
+// MsgRemoteTransfer handler.
 func (k Keeper) PushPendingOutboundBridgeTransfer(ctx context.Context, transfer BridgeTransferContext) error {
 	if transfer.Direction != BridgeOutbound || transfer.Amount == 0 || transfer.Denom == "" || len(transfer.MessageID) != 0 {
 		return fmt.Errorf("pending outbound bridge transfer is malformed")
