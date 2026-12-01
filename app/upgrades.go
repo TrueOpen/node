@@ -2,12 +2,16 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	storetypes "cosmossdk.io/store/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 // upgrade describes one in-place chain upgrade. It is activated by a passed
@@ -35,7 +39,46 @@ func (app *App) plannedUpgrades() []upgrade {
 		// ADR-0040 anchor audit: task 3 -> 4 (anchor params initialized),
 		// hub 2 -> 3. New task store prefixes live inside the existing store.
 		{name: AnchorAuditUpgradeName},
+		// Verifier-panel audit and two-step anchor sampling, one upgrade:
+		// task 4 -> 5 and hub 3 -> 4. Both migrations commit the parameter
+		// bodies again, because the commitments frame the new fields. New
+		// store prefixes live inside the existing stores.
+		{name: TwoStepSamplingUpgradeName, afterMigrations: func(ctx sdk.Context) error {
+			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
+		}},
 	}
+}
+
+// TwoStepSamplingUpgradeName is the governance plan name of the upgrade to the
+// binary that carries the Verifier-panel audit and two-step anchor sampling.
+// Nothing switches on at the upgrade: every new parameter stays zero until
+// governance sets it, and two-step sampling starts only when its two
+// parameters are set, the VRF beacon is required and a version-2 Profile is
+// registered.
+const TwoStepSamplingUpgradeName = "v0.6.4-two-step-sampling"
+
+// loadedTaskParamsCheck selects the version-4 commitment check only at the
+// state boundary where the scheduled migration has yet to run.
+func (app *App) loadedTaskParamsCheck(ctx sdk.Context) (func(context.Context) error, error) {
+	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
+	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if plan.Name != TwoStepSamplingUpgradeName || plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||
+		app.UpgradeKeeper.IsSkipHeight(plan.Height) || !app.UpgradeKeeper.HasHandler(plan.Name) {
+		return nil, nil
+	}
+	versions, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if versions[tasktypes.ModuleName] == 4 && versions[hubtypes.ModuleName] == 3 {
+		return app.TaskKeeper.EnsurePrePanelParamsVersionInvariant, nil
+	}
+	return nil, nil
 }
 
 // AnchorAuditUpgradeName is the governance plan name that activates the

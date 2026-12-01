@@ -320,6 +320,15 @@ func (app *App) ensureRoleFaultEvidenceScope(ctx context.Context) error {
 			}
 			continue
 		}
+		// The round-divergence fault of a panel member whose revealed verdict a
+		// challenge round overturned is recorded by the Hub's round-effect entry
+		// as a verification-round fault, on the digest of the task's one class
+		// row, which settlement wrote.
+		if bytes.Equal(only.EvidenceDigest, fault.EvidenceDigest) &&
+			fault.ClassificationSource == shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_VERIFICATION_ROUND &&
+			app.TaskKeeper.AnchorPanelOverturnedMember(ctx, fault.TaskId, fault.OperatorAddress) {
+			continue
+		}
 		if !bytes.Equal(only.EvidenceDigest, fault.EvidenceDigest) ||
 			only.ClassificationSource != fault.ClassificationSource {
 			return fmt.Errorf("role fault %s evidence_digest disagrees with the task failure class of task %s",
@@ -672,7 +681,8 @@ func (app *App) ensureBuilderDutyResponsibilities(ctx context.Context) error {
 			return fmt.Errorf("Task %s has a non-canonical infer receipt", taskHex)
 		}
 		if selection.BodyStatus != shared.StoredBodyStatus_STORED_BODY_STATUS_ACTIVE ||
-			selection.SelectedTaskBuilderCount != 3 || len(selection.SelectedTaskBuilders) != 3 ||
+			selection.SelectedTaskBuilderCount == 0 ||
+			selection.SelectedTaskBuilderCount != uint32(len(selection.SelectedTaskBuilders)) ||
 			len(selection.SelectedTaskBuildersHash) != tasktypes.Hash32Len {
 			selections.Close()
 			return fmt.Errorf("Task %s Builder duty selection is not active and complete", taskHex)
@@ -825,8 +835,11 @@ func (app *App) ensureTaskLiabilityReferences(ctx context.Context) error {
 				return fmt.Errorf("reserved worker liability %s/%s has no matching assignment", taskHex, liability.OperatorAddress)
 			}
 		case shared.DutyVerifier:
-			assignment, err := app.TaskKeeper.ReadVerifierAssignment(ctx, tasktypes.NewVerifyRoundKey(taskKey, tasktypes.VerifyRoundV1))
-			if err != nil || !containsSelectedVerifier(assignment.SelectedVerifiers, liability.OperatorAddress) {
+			member, err := app.taskVerifierLiabilityAssigned(ctx, taskKey, liability.OperatorAddress)
+			if err != nil {
+				return err
+			}
+			if !member {
 				return fmt.Errorf("reserved verifier liability %s/%s has no matching assignment", taskHex, liability.OperatorAddress)
 			}
 		default:
@@ -897,6 +910,22 @@ func (app *App) ensureTaskLiabilityReferences(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (app *App) taskVerifierLiabilityAssigned(ctx context.Context, taskKey tasktypes.TaskKey, operator string) (bool, error) {
+	for _, round := range [...]uint32{tasktypes.VerifyRoundV1, tasktypes.ChallengeVerifyRoundV1} {
+		assignment, err := app.TaskKeeper.ReadVerifierAssignment(ctx, tasktypes.NewVerifyRoundKey(taskKey, round))
+		if errors.Is(err, collections.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if containsSelectedVerifier(assignment.SelectedVerifiers, operator) {
+			return true, nil
+		}
+	}
+	return app.anchorPanelMember(ctx, taskKey, operator)
 }
 
 type parameterBucketReferenceKey struct {
@@ -1144,6 +1173,26 @@ func (app *App) ensureTaskReferenceOwnership(ctx context.Context) error {
 		return fmt.Errorf("Task parameter bucket reference points at a missing Hub version")
 	}
 	return nil
+}
+
+// anchorPanelMember reports whether operator was drawn for any panel round of
+// the task's anchor audit.
+func (app *App) anchorPanelMember(ctx context.Context, taskKey tasktypes.TaskKey, operator string) (bool, error) {
+	audit, err := app.TaskKeeper.AnchorAudit.Get(ctx, taskKey)
+	if err != nil {
+		if errors.Is(err, collections.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	for _, round := range audit.PanelRounds {
+		for _, member := range round.Members {
+			if member == operator {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func containsSelectedVerifier(selected []tasktypes.SelectedVerifierV1, operator string) bool {

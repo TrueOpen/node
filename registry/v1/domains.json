@@ -1621,6 +1621,26 @@
       "preimage_diverges_from_contract": false
     },
     {
+      "domain": "TRUEOPEN_ORDER_INPUT_TOKENS_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "order_digest",
+        "input_token_count"
+      ],
+      "registration_review": "https://github.com/TrueOpen/wire/pull/60",
+      "producer": "the user's SDK, using the order signer's key",
+      "consumers": "Builder relays it with MsgRecordDispatch.input_tokens_attestations; Task refuses a receipt whose prompt token count is below the attested count minus input_token_tolerance",
+      "store": "not retained beyond the task's dispatch record",
+      "event": "none",
+      "query": "none",
+      "contract_section": "Public wire domain TRUEOPEN_ORDER_INPUT_TOKENS_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "schema_version is exactly 1. order_digest is the TRUEOPEN_TASK_ORDER_V3 digest of the order. This digest is the attestationDigest field of the OrderInputTokens EIP-712 message. See OrderInputTokensAttestationV1 for the exact typed data and signature scheme."
+    },
+    {
       "domain": "TRUEOPEN_ORDER_OPENING_V2",
       "framing": "H_FIELDS_V1",
       "fields": [
@@ -1948,6 +1968,29 @@
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
       "note": "Verification profile, thresholds, batch verification and metrics frame recursively in proto field-number order; manifest_hash and generation_type are retained execution inputs."
+    },
+    {
+      "domain": "TRUEOPEN_PROOF_VERDICT_RESULT_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "task_id",
+        "verify_round",
+        "verifier_operator_address",
+        "opening_hash",
+        "proof_hash",
+        "verdict",
+        "position_verdicts"
+      ],
+      "producer": "a Verifier assigned to a round of the anchor-audit panel; the Task Keeper recomputes it from the revealed ProofVerdictResultV1",
+      "consumers": "ResultReceiptV3.verifier_value_root on a panel round, and through it TRUEOPEN_RESULT_COMMITMENT_V3",
+      "store": "ResultReceiptState.verifier_value_root and ResultReceiptState.proof_verdict",
+      "event": "-",
+      "query": "QueryTask retained ResultReceipt",
+      "contract_section": "Public wire domain TRUEOPEN_PROOF_VERDICT_RESULT_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "The operator address is a decoded raw20 account address. verify_round and verdict are uint32_be. position_verdicts is a single field: uint32_be(count) followed, in frozen sampling order, by uint64_be(position) || uint32_be(verdict) per entry. The reason strings are informational and stay out of the preimage."
     },
     {
       "domain": "TRUEOPEN_QUERY_RPC_V1",

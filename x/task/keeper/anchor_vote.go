@@ -80,6 +80,8 @@ func (k Keeper) anchorRecountComputeTally(ctx context.Context, taskKey types.Tas
 			tally.PassPower += power
 		case types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT:
 			tally.RejectPower += power
+		case types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE:
+			tally.UnavailablePower += power
 		default:
 			tally.NoVerdictPower += power
 		}
@@ -97,10 +99,20 @@ func anchorQuorum(power, total uint64) bool {
 }
 
 // anchorTimeoutVerdict is the verdict the deadline imposes on an audit that has
-// no final vote: the Worker's own omissions are REJECT, a silent validator set
-// is NO_VERDICT (the Worker is paid, nothing is slashed).
+// no final vote, from the audit row alone: the Worker's own omissions are
+// REJECT, anything else is NO_VERDICT (the Worker is paid, nothing is slashed).
+// anchorSettlementView then applies the deadline rule to the votes
+// (anchorMaterialUnavailable).
 func anchorTimeoutVerdict(state types.AnchorAuditState) (types.AnchorVerdictV1, string) {
 	switch {
+	case isAnchorTwoStep(state) && !anchorListRecorded(state):
+		// Two-step sampling: the selected Worker recorded no commitment list.
+		// The same omission as a missing opening, settled as the same fault.
+		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT, anchorListMissingReason
+	case isAnchorTwoStep(state) && len(state.Positions) == 0:
+		// The list is recorded and the chain drew no positions: the chain's
+		// omission, never the Worker's fault.
+		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, anchorPositionsMissingReson
 	case len(state.Positions) == 0:
 		// Nothing was sampled, so there was nothing to open: never the Worker's fault.
 		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, "no rows were sampled for this audit"
@@ -113,11 +125,20 @@ func anchorTimeoutVerdict(state types.AnchorAuditState) (types.AnchorVerdictV1, 
 	}
 }
 
+// anchorMissingListOutcome reports whether a final audit ended on the missing
+// commitment list of a two-step task: the outcome the EndBlock queue records
+// one block after the list deadline (and settlement at its own height).
+func anchorMissingListOutcome(state types.AnchorAuditState) bool {
+	return isAnchorTwoStep(state) && !anchorListRecorded(state) && state.ResultHeight != 0 &&
+		state.TaskVerdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT &&
+		state.ResultSource == types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_TIMEOUT
+}
+
 func emitAnchorVerdictEvent(ctx context.Context, state types.AnchorAuditState) error {
 	return emitTypedEvent(ctx, &types.EventAnchorVerdictFinalized{
 		TaskId: append([]byte(nil), state.TaskId...), Verdict: state.TaskVerdict, Source: state.ResultSource,
 		PassPower: state.Tally.PassPower, RejectPower: state.Tally.RejectPower, TotalPower: state.Tally.TotalPower,
-		Reason: state.ResultReason,
+		Reason: state.ResultReason, UnavailablePower: state.Tally.UnavailablePower,
 	})
 }
 
@@ -142,8 +163,66 @@ func (k Keeper) anchorSettlementView(ctx context.Context, taskKey types.TaskKey,
 		return nil, nil
 	}
 	deadline := anchorVerdictDeadline(state)
+	// A missing commitment list is the two-step counterpart of a missing
+	// opening and is settled at the same moments. On a PASS round it decides
+	// the task as soon as it is established (the list deadline has passed; the
+	// one-step task waits for its verdict deadline only because an opening
+	// could still arrive). On a round that did not pass, the Worker is not
+	// paid either way and settlement does not wait for the audit: the omission
+	// is applied only by a settlement at or after the verdict deadline,
+	// exactly like a missing opening. Without this a two-step Worker took the
+	// timeout fault from the block after the list deadline, long before its
+	// one-step counterpart would.
+	omissionNotDue := roundVerdict != types.TaskVerdict_TASK_VERDICT_PASS && height < deadline
 	if state.ResultHeight != 0 {
+		if omissionNotDue && anchorMissingListOutcome(state) {
+			// Recorded by the EndBlock queue one block after the list deadline.
+			return nil, nil
+		}
 		return &state, nil
+	}
+	if anchorListDeadlinePassed(state, height) && !omissionNotDue {
+		// Two-step sampling: no list was accepted and none can be any more. The
+		// EndBlock queue records this outcome one block after the list deadline;
+		// settlement reads the same outcome here when that visit has not happened
+		// yet, so it never depends on the queue.
+		state.TaskVerdict, state.ResultReason = anchorTimeoutVerdict(state)
+		state.ResultSource = types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_TIMEOUT
+		return &state, nil
+	}
+	if isAnchorPanelAudit(state) {
+		if index, open := anchorOpenChallengeRound(state); open {
+			round := state.PanelRounds[index]
+			closeHeight := max(deadline, round.VoteDeadlineHeight)
+			if height <= closeHeight {
+				return nil, errorsmod.Wrapf(types.ErrInvalidTaskStatus, "anchor challenge is pending until after height %d", closeHeight)
+			}
+			// A delayed sweep cannot bypass the challenge or its locked funds.
+			// Settlement will close it with the same result from accepted reveals.
+			state.TaskVerdict, _, state.ResultSource = anchorReauditOutcome(state.ProvisionalVerdict, anchorPanelRevealedResult(round))
+			return &state, nil
+		}
+		// A published verdict whose publication window has ended is final even
+		// if the sweep has not recorded it yet.
+		if verdict, source, due := anchorPanelDueVerdict(state, height); due {
+			state.TaskVerdict, state.ResultSource = verdict, source
+			state.ResultReason = "publication window ended without a re-audit"
+			return &state, nil
+		}
+		// Deadline transactions and the worker may share the last block. The
+		// block-end sweep can expire the window after all of its transactions.
+		if height == state.LateDeadlineHeight && anchorLateSubmissionOpen(state, height) {
+			return nil, errorsmod.Wrapf(types.ErrInvalidTaskStatus, "anchor late submission is pending until after height %d", height)
+		}
+		if verdict, source, reason, due := anchorLateDueVerdict(state, height); due {
+			state.TaskVerdict, state.ResultSource, state.ResultReason = verdict, source, reason
+			return &state, nil
+		}
+		if state.LateState == lateStateAwaiting && deadline <= state.LateDeadlineHeight {
+			// A late window that outlasts the verdict deadline is still the
+			// Worker's to use.
+			deadline = state.LateDeadlineHeight
+		}
 	}
 	if height < deadline {
 		if roundVerdict != types.TaskVerdict_TASK_VERDICT_PASS {
@@ -151,9 +230,96 @@ func (k Keeper) anchorSettlementView(ctx context.Context, taskKey types.TaskKey,
 		}
 		return nil, errorsmod.Wrapf(types.ErrInvalidTaskStatus, "anchor audit verdict is pending until height %d", deadline)
 	}
+	if isAnchorPanelAudit(state) {
+		// The whole panel schedule has passed without a final verdict. What the
+		// Worker itself left undone is its omission, as in every audit; anything
+		// else (panels that never formed or never concluded, a stalled sweep) is
+		// not, and ends without a verdict: the Worker is paid and not slashed.
+		state.TaskVerdict, state.ResultReason = anchorTimeoutVerdict(state)
+		state.ResultSource = types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_TIMEOUT
+		if state.TaskVerdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT && len(state.Positions) != 0 {
+			state.ResultReason = "the Verifier panel audit did not conclude before the verdict deadline"
+		}
+		return &state, nil
+	}
 	state.TaskVerdict, state.ResultReason = anchorTimeoutVerdict(state)
 	state.ResultSource = types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_TIMEOUT
+	if state.TaskVerdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT && len(state.WorkerProofHash) == types.Hash32Len {
+		// The Worker recorded an opening and a proof and neither PASS nor REJECT
+		// reached two thirds while the window was open. Read the votes as they
+		// stand now, at current power.
+		unavailable, tally, err := k.anchorMaterialUnavailable(ctx, taskKey)
+		if err != nil {
+			return nil, err
+		}
+		if unavailable {
+			state.Tally = tally
+			state.TaskVerdict = types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT
+			state.ResultSource = types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_MATERIAL_UNAVAILABLE
+			state.ResultReason = fmt.Sprintf("validators could not obtain sound material: unavailable %d / reject %d / pass %d of %d power (%d votes)",
+				tally.UnavailablePower, tally.RejectPower, tally.PassPower, tally.TotalPower, tally.VoteCount)
+		}
+	}
 	return &state, nil
+}
+
+// anchorMaterialUnavailable applies the deadline rule to an audit that no side
+// decided, on the stored votes at the validators' current power:
+//
+//   - PASS above one third: somebody obtained the material and verified it, so
+//     it was obtainable and sound. No fault (NO_VERDICT, the Worker is paid). A
+//     cheater cannot collect PASS votes from honest validators, and a validator
+//     set split by its own network trouble cannot cost an honest Worker.
+//   - otherwise REJECT and UNAVAILABLE together at two thirds: those validators
+//     either obtained material that does not hold or could not obtain any. A
+//     Worker that serves bad material to some and nothing to the rest does not
+//     escape by keeping both counts under two thirds. Keeping sound material
+//     retrievable is the Worker's duty exactly like opening in time, so the
+//     audit ends like a missed deadline (REJECT, timeout fault).
+//   - otherwise nothing is established (NO_VERDICT).
+//
+// It is read at the verdict deadline only: until then a validator may replace
+// UNAVAILABLE with a judgement. An unreadable total (no staking keeper, no
+// bonded power) is "nothing established", never an error that holds settlement.
+func (k Keeper) anchorMaterialUnavailable(ctx context.Context, taskKey types.TaskKey) (bool, types.AnchorVoteTallyV1, error) {
+	if k.stakingKeeper == nil {
+		return false, types.AnchorVoteTallyV1{}, nil
+	}
+	tally, err := k.anchorRecountComputeTally(ctx, taskKey)
+	if err != nil {
+		if errors.Is(err, types.ErrInvariantBroken) {
+			return false, types.AnchorVoteTallyV1{}, nil
+		}
+		return false, types.AnchorVoteTallyV1{}, err
+	}
+	if anchorAboveOneThird(tally.PassPower, tally.TotalPower) {
+		return false, tally, nil
+	}
+	against, overflow := checkedAddUint64(tally.RejectPower, tally.UnavailablePower)
+	if overflow {
+		return false, tally, nil
+	}
+	return anchorQuorum(against, tally.TotalPower), tally, nil
+}
+
+// anchorAboveOneThird reports whether power is strictly more than one third of total.
+func anchorAboveOneThird(power, total uint64) bool {
+	if total == 0 {
+		return false
+	}
+	return sdkmath.NewIntFromUint64(power).MulRaw(3).GT(sdkmath.NewIntFromUint64(total))
+}
+
+// anchorUnavailableVoteOpenHeight is the first height at which an UNAVAILABLE
+// vote is accepted: the second half of the verdict window. Before it a
+// validator that cannot fetch keeps trying; the Worker has the whole proof
+// window and half the verdict window to make its store reachable. Zero means
+// the audit has no such span.
+func anchorUnavailableVoteOpenHeight(state types.AnchorAuditState) uint64 {
+	if state.ProofDeadlineHeight == 0 || state.VerdictDeadlineHeight <= state.ProofDeadlineHeight {
+		return 0
+	}
+	return state.ProofDeadlineHeight + (state.VerdictDeadlineHeight-state.ProofDeadlineHeight)/2
 }
 
 // anchorSettlementHoldHeight is the height a PASS round must wait for before it
@@ -210,11 +376,18 @@ func (m msgServer) SubmitAnchorValidatorVote(ctx context.Context, req *types.Msg
 	}
 	switch req.Verdict {
 	case types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT:
+	case types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE:
+		// Nothing was obtained, so there is no position to judge.
+		if len(req.Verdicts) != 0 {
+			return nil, status.Error(codes.InvalidArgument, "an UNAVAILABLE vote carries no position verdicts")
+		}
 	default:
 		return nil, status.Error(codes.InvalidArgument, "anchor validator vote verdict is invalid")
 	}
 	for _, v := range req.Verdicts {
-		if v.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNSPECIFIED || len(v.Reason) > maxAnchorVerdictReasonBytes {
+		// UNAVAILABLE is a vote value, never the verdict of a position.
+		if v.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNSPECIFIED || v.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE ||
+			len(v.Reason) > maxAnchorVerdictReasonBytes {
 			return nil, status.Error(codes.InvalidArgument, "anchor validator vote position verdict is invalid")
 		}
 	}
@@ -261,6 +434,9 @@ func (m msgServer) SubmitAnchorValidatorVote(ctx context.Context, req *types.Msg
 	if !anchorSelected(state) {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "task was not selected for anchor audit")
 	}
+	if isAnchorPanelAudit(state) {
+		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "this audit is decided by a Verifier panel, not by validator votes")
+	}
 	if len(state.OpeningHash) != types.Hash32Len || !bytes.Equal(state.OpeningHash, req.OpeningHash) {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "vote names a different opening than the chain recorded")
 	}
@@ -276,12 +452,28 @@ func (m msgServer) SubmitAnchorValidatorVote(ctx context.Context, req *types.Msg
 	if deadline := anchorVerdictDeadline(state); deadline != 0 && height >= deadline {
 		return nil, errorsmod.Wrapf(types.ErrInvalidAssignment, "anchor verdict deadline %d has passed", deadline)
 	}
+	if req.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE {
+		// Refused, not stored: an early UNAVAILABLE says nothing about whether
+		// the material will be there when the window closes.
+		opens := anchorUnavailableVoteOpenHeight(state)
+		if opens == 0 || height < opens {
+			return nil, errorsmod.Wrapf(types.ErrInvalidAssignment,
+				"an UNAVAILABLE vote is accepted from height %d, the second half of the verdict window", opens)
+		}
+	}
 	voteKey := collections.Join(taskKey, []byte(valAddr))
 	if existing, err := m.k.AnchorValidatorVote.Get(ctx, voteKey); err == nil {
 		if existing.Verdict == req.Verdict && bytes.Equal(existing.ProofHash, req.ProofHash) {
 			return &types.MsgSubmitAnchorValidatorVoteResponse{TaskVerdict: state.TaskVerdict, Tally: state.Tally, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP}, nil
 		}
-		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "validator already voted on this audit")
+		// One direction only: a validator that could not obtain the material
+		// earlier and has it now may replace UNAVAILABLE with its judgement. A
+		// judgement is never withdrawn.
+		replaces := existing.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE &&
+			(req.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS || req.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT)
+		if !replaces {
+			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "validator already voted on this audit")
+		}
 	} else if !errors.Is(err, collections.ErrNotFound) {
 		return nil, err
 	}
@@ -312,9 +504,11 @@ func (m msgServer) SubmitAnchorValidatorVote(ctx context.Context, req *types.Msg
 		final = types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS
 	case anchorQuorum(tally.RejectPower, tally.TotalPower):
 		final = types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT
-	case tally.PassPower+tally.RejectPower+tally.NoVerdictPower >= tally.TotalPower:
+	case tally.UnavailablePower == 0 && tally.PassPower+tally.RejectPower+tally.NoVerdictPower >= tally.TotalPower:
 		final = types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT // every bonded validator voted; no side reached two thirds
 	}
+	// UNAVAILABLE decides nothing here. It can still be replaced, so it is read
+	// once, at the verdict deadline (anchorMaterialUnavailable).
 	if final != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNSPECIFIED {
 		state.ResultHeight = height
 		state.TaskVerdict = final
@@ -533,9 +727,33 @@ func (k Keeper) cleanupAnchorAudit(ctx context.Context, taskKey types.TaskKey) (
 		}
 		return 0, err
 	}
+	if isAnchorPanelAudit(state) && len(state.WorkerProofHash) == types.Hash32Len {
+		key := collections.Join(types.Hash32Key(state.WorkerProofHash), taskKey)
+		if has, err := k.AnchorProofGroupIndex.Has(ctx, key); err != nil {
+			return 0, err
+		} else if has {
+			return 1, k.AnchorProofGroupIndex.Remove(ctx, key)
+		}
+	}
+	if isAnchorPanelAudit(state) {
+		if deleted, err := k.removeAnchorPanelRoundRow(ctx, taskKey, state); err != nil || deleted {
+			return boolCount(deleted), err
+		}
+		if has, err := k.anchorPanelHasWork(ctx, taskKey, state); err != nil {
+			return 0, err
+		} else if has {
+			return 1, k.retireAnchorPanelWork(ctx, taskKey, state)
+		}
+	}
 	if deleted, err := deleteFirstMapRow(ctx, k.AnchorValidatorVote,
 		collections.NewPrefixedPairRange[types.TaskKey, []byte](taskKey)); err != nil || deleted {
 		return boolCount(deleted), err
+	}
+	// The sampling queue row of a two-step audit goes with the audit.
+	if queued, err := k.AnchorSamplingDueHeight.Has(ctx, taskKey); err != nil {
+		return 0, err
+	} else if queued {
+		return 1, k.clearAnchorSamplingDue(ctx, taskKey)
 	}
 	if len(state.WorkerFaultId) != types.Hash32Len {
 		if err := k.AnchorAudit.Remove(ctx, taskKey); err != nil {

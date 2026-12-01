@@ -442,3 +442,34 @@ func TestCrossModuleReferencesRejectOrphanSettlementAndLiability(t *testing.T) {
 		})
 	}
 }
+
+func TestReservedVerifierLiabilityUsesTheChallengeAssignment(t *testing.T) {
+	application := bootAppMinimal(t)
+	ctx := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1})
+	taskID := bytes.Repeat([]byte{0x46}, tasktypes.Hash32Len)
+	taskKey := tasktypes.NewTaskKey(taskID)
+	operator := sdk.AccAddress(bytes.Repeat([]byte{0x47}, 20)).String()
+	require.NoError(t, application.TaskKeeper.TaskCore.Set(ctx, taskKey, tasktypes.TaskCoreState{
+		TaskId: taskID, TaskPhase: tasktypes.TaskPhase_TASK_PHASE_SETTLING,
+	}))
+	require.NoError(t, application.HubKeeper.WriteTaskLiabilityValue(ctx,
+		hubtypes.NewTaskLiabilityReservationKey(taskID, shared.DutyVerifier, operator),
+		hubtypes.TaskLiabilityReservationState{
+			SchemaVersion: 1, TaskId: taskID, OperatorAddress: operator, Duty: shared.DutyVerifier,
+			BondVersion: 1, CapabilityVersion: 1, ReservedAmount: 1,
+			Status: hubtypes.TaskLiabilityStatusReserved,
+		},
+	))
+	require.ErrorContains(t, application.ensureTaskLiabilityReferences(ctx), "has no matching assignment")
+	const round = tasktypes.ChallengeVerifyRoundV1
+	key := tasktypes.NewVerifyRoundKey(taskKey, round)
+	assignment := tasktypes.VerifierAssignmentState{
+		TaskId: taskID, VerifyRound: round, SelectedVerifierCount: 1,
+		SelectedVerifiers: []tasktypes.SelectedVerifierV1{{OperatorAddress: operator, SlotVersion: 1}},
+	}
+	require.NoError(t, application.TaskKeeper.WriteVerifierAssignment(ctx, key, assignment))
+	require.NoError(t, application.ensureTaskLiabilityReferences(ctx))
+	assignment.SelectedVerifiers[0].OperatorAddress = sdk.AccAddress(bytes.Repeat([]byte{0x48}, 20)).String()
+	require.NoError(t, application.TaskKeeper.WriteVerifierAssignment(ctx, key, assignment))
+	require.ErrorContains(t, application.ensureTaskLiabilityReferences(ctx), "has no matching assignment")
+}
