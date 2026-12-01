@@ -341,7 +341,7 @@ func (f *batchFixture) stageQueued(t *testing.T, tag byte, queuedAt, due uint64)
 	t.Helper()
 	raw := bytes.Repeat([]byte{tag}, 20)
 	operator := sdk.AccAddress(raw).String()
-	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, collections.Join(types.AddrKey(raw), uint64(0)), types.WorkerBatchState{
+	require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, collections.Join(types.AddrKey(raw), uint64(0)), types.WorkerBatchState{
 		OperatorAddress: operator, Status: batchQueued, QueuedHeight: queuedAt, TaskCount: 1,
 		WorkerDue: shared.NewAmount(due), ForfeitedAmount: shared.NewAmount(0),
 	}))
@@ -445,6 +445,7 @@ func TestBatchesSurviveExportAndImport(t *testing.T) {
 	require.Len(t, members, 2)
 
 	require.NoError(t, f.keeper.WorkerBatch.Clear(f.ctx, nil))
+	require.NoError(t, f.keeper.WorkerOpenBatchIndex.Clear(f.ctx, nil))
 	require.NoError(t, f.keeper.WorkerBatchTask.Clear(f.ctx, nil))
 	require.NoError(t, f.keeper.WorkerBatchTaskIndex.Clear(f.ctx, nil))
 	require.NoError(t, f.keeper.WorkerBatchCloseIndex.Clear(f.ctx, nil))
@@ -452,6 +453,9 @@ func TestBatchesSurviveExportAndImport(t *testing.T) {
 
 	genesis := types.GenesisState{Params: f.params, WorkerBatches: batches, WorkerBatchTasks: members}
 	require.NoError(t, f.keeper.rebuildWorkerBatchIndexes(f.ctx, genesis))
+	open, err := f.keeper.WorkerHasOpenObligations(f.ctx, queued)
+	require.NoError(t, err)
+	require.True(t, open, "the unpaid batch is indexed after import")
 	require.ErrorContains(t, f.keeper.rebuildWorkerBatchIndexes(f.ctx, genesis), "duplicate")
 	tasks, err := (queryServer{k: f.keeper}).WorkerBatchTasks(f.ctx, &types.QueryWorkerBatchTasksRequest{OperatorAddress: f.worker, Limit: 1})
 	require.NoError(t, err)
@@ -466,6 +470,34 @@ func TestBatchesSurviveExportAndImport(t *testing.T) {
 
 	orphan := types.WorkerBatchTaskState{OperatorAddress: f.worker, Period: 9, TaskId: bytes.Repeat([]byte{0xb9}, types.Hash32Len)}
 	require.ErrorContains(t, f.keeper.rebuildWorkerBatchIndexes(f.ctx, types.GenesisState{WorkerBatchTasks: []types.WorkerBatchTaskState{orphan}}), "not imported")
+}
+
+func TestUnbondChecksOlderUnpaidBatchAcrossPaidHistory(t *testing.T) {
+	f := initInternalFixture(t)
+	raw := types.AddrKey(bytes.Repeat([]byte{0x63}, 20))
+	worker := sdk.AccAddress(raw).String()
+	for period := uint64(1); period <= 65; period++ {
+		status, settledHeight := batchSettled, period+20
+		if period == 1 {
+			status, settledHeight = batchQueued, 0
+		}
+		require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, collections.Join(raw, period), types.WorkerBatchState{
+			OperatorAddress: worker, Period: period, Status: status,
+			QueuedHeight: period + 10, SettledHeight: settledHeight,
+			WorkerDue: shared.NewAmount(10), ForfeitedAmount: shared.NewAmount(0),
+		}))
+	}
+	open, err := f.keeper.WorkerHasOpenObligations(f.ctx, worker)
+	require.NoError(t, err)
+	require.True(t, open, "paid history must not hide the older unpaid batch")
+	key := collections.Join(raw, uint64(1))
+	batch, err := f.keeper.WorkerBatch.Get(f.ctx, key)
+	require.NoError(t, err)
+	batch.Status, batch.SettledHeight = batchSettled, 100
+	require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, key, batch))
+	open, err = f.keeper.WorkerHasOpenObligations(f.ctx, worker)
+	require.NoError(t, err)
+	require.False(t, open)
 }
 
 // A member task keeps its rows until its batch is paid or forfeited; then its

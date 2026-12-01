@@ -803,8 +803,8 @@ func (p VerificationParamsV1) validateAnchorPanel() error {
 	if p.AnchorPanelThreshold != threshold {
 		return fmt.Errorf("verification.anchor_panel_threshold must be %d for anchor_panel_size %d", threshold, p.AnchorPanelSize)
 	}
-	if p.AnchorPanelVoteWindowBlocks == 0 {
-		return fmt.Errorf("verification.anchor_panel_vote_window_blocks must be greater than 0 in panel mode")
+	if p.AnchorPanelVoteWindowBlocks < 2 {
+		return fmt.Errorf("verification.anchor_panel_vote_window_blocks must be at least 2 in panel mode")
 	}
 	return nil
 }

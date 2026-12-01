@@ -403,7 +403,7 @@ func (c *realPanelChain) seedDispatchedTask(session []byte, sequence uint64, wor
 		}
 		batch.TaskCount++
 		batch.OpenTaskCount++
-		require.NoError(t, tk.WorkerBatch.Set(ctx, batchKey, batch))
+		require.NoError(t, tk.WriteWorkerBatch(ctx, batchKey, batch))
 		require.NoError(t, tk.WorkerBatchTaskIndex.Set(ctx, collections.Join3(tasktypes.AddrKey(workerAddr), period, task.key)))
 		require.NoError(t, tk.WorkerBatchTask.Set(ctx, task.key, tasktypes.WorkerBatchTaskState{
 			OperatorAddress: worker.address, Period: period, TaskId: task.id, WorkerNet: shared.NewAmount(0)}))

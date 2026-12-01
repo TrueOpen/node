@@ -91,8 +91,8 @@ func (k Keeper) WorkerQuotaPeriodBlocks(ctx context.Context) (uint64, error) {
 	return params.Verification.BatchSettlementPeriodBlocks, nil
 }
 
-// WorkerHasOpenObligations reports whether the operator still holds a task
-// that has not reached finality as its Worker.
+// WorkerHasOpenObligations reports whether the operator has an active task,
+// late audit or unsettled batch.
 func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress string) (bool, error) {
 	worker, err := k.sessionAddressToStore("worker obligations", operatorAddress)
 	if err != nil {
@@ -116,24 +116,10 @@ func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress st
 		return waiting, err
 	}
 	// A batch of the Worker that is neither paid nor forfeited.
-	batches, err := k.WorkerBatch.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](types.AddrKey(worker)).Descending())
+	batches, err := k.WorkerOpenBatchIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
 	if err != nil {
 		return false, err
 	}
-	defer batches.Close()
-	for visited := 0; batches.Valid() && visited < workerOpenBatchScanLimit; batches.Next() {
-		visited++
-		batch, err := batches.Value()
-		if err != nil {
-			return false, err
-		}
-		if !workerBatchEnded(batch.Status) {
-			return true, nil
-		}
-	}
-	return false, nil
+	unsettled := batches.Valid()
+	return unsettled, batches.Close()
 }
-
-// workerOpenBatchScanLimit bounds the batches read, latest period first, to
-// decide whether a Worker still has one that is not paid or forfeited.
-const workerOpenBatchScanLimit = 64

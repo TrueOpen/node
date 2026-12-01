@@ -142,6 +142,7 @@ type Keeper struct {
 	WorkerLateIndex        collections.KeySet[types.RoleActiveTaskKey]
 	VerifierAuditStanding  collections.Map[types.AddrKey, types.VerifierAuditStandingState]
 	WorkerBatch            collections.Map[collections.Pair[types.AddrKey, uint64], types.WorkerBatchState]
+	WorkerOpenBatchIndex   collections.KeySet[collections.Pair[types.AddrKey, uint64]]
 	WorkerBatchTask        collections.Map[types.TaskKey, types.WorkerBatchTaskState]
 	WorkerBatchTaskIndex   collections.KeySet[collections.Triple[types.AddrKey, uint64, types.TaskKey]]
 	WorkerBatchCloseIndex  collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
@@ -352,6 +353,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		AnchorProofGroupIndex:               collections.NewKeySet(sb, types.AnchorProofGroupIndexKey, "anchor_proof_group_index", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec)),
 		VerifierAuditStanding:               collections.NewMap(sb, types.VerifierAuditStandingKey, "verifier_audit_standing", types.AddrKeyCodec, codec.CollValue[types.VerifierAuditStandingState](cdc)),
 		WorkerBatch:                         collections.NewMap(sb, types.WorkerBatchKey, "worker_batch", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[types.WorkerBatchState](cdc)),
+		WorkerOpenBatchIndex:                collections.NewKeySet(sb, types.WorkerOpenBatchIndexKey, "worker_open_batch_index", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key)),
 		WorkerBatchTask:                     collections.NewMap(sb, types.WorkerBatchTaskKey, "worker_batch_task", types.Hash32KeyCodec, codec.CollValue[types.WorkerBatchTaskState](cdc)),
 		WorkerBatchTaskIndex:                collections.NewKeySet(sb, types.WorkerBatchTaskIndexKey, "worker_batch_task_index", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
 		WorkerBatchCloseIndex:               collections.NewKeySet(sb, types.WorkerBatchCloseIndexKey, "worker_batch_close_index", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),

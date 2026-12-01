@@ -61,6 +61,18 @@ func workerBatchEnded(status types.WorkerBatchStatusV1) bool {
 	return status == batchSettled || workerBatchForfeited(status)
 }
 
+// WriteWorkerBatch updates the batch and its unsettled-by-Worker index in the
+// caller's transaction. Genesis import also uses this path to rebuild the index.
+func (k Keeper) WriteWorkerBatch(ctx context.Context, key collections.Pair[types.AddrKey, uint64], batch types.WorkerBatchState) error {
+	if err := k.WorkerBatch.Set(ctx, key, batch); err != nil {
+		return err
+	}
+	if workerBatchEnded(batch.Status) {
+		return k.WorkerOpenBatchIndex.Remove(ctx, key)
+	}
+	return k.WorkerOpenBatchIndex.Set(ctx, key)
+}
+
 // workerBatchPayable reports a batch with nothing left to wait for: every
 // member task is final and no withheld forfeiture marks it.
 func workerBatchPayable(batch types.WorkerBatchState) bool {
@@ -105,7 +117,7 @@ func (k Keeper) resolveWithheldForfeiture(ctx context.Context, taskKey types.Tas
 		}); err != nil {
 			return err
 		}
-		return k.WorkerBatch.Set(ctx, key, batch)
+		return k.WriteWorkerBatch(ctx, key, batch)
 	}
 	batch.ForfeitingTaskId = nil
 	if batch.Status == batchClosing && workerBatchPayable(batch) {
@@ -120,7 +132,7 @@ func (k Keeper) resolveWithheldForfeiture(ctx context.Context, taskKey types.Tas
 			return err
 		}
 	}
-	return k.WorkerBatch.Set(ctx, key, batch)
+	return k.WriteWorkerBatch(ctx, key, batch)
 }
 
 // workerBatchID is the 32-byte identifier of a batch in Hub's credit and
@@ -187,7 +199,7 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 	}
 	batch.TaskCount++
 	batch.OpenTaskCount++
-	if err := k.WorkerBatch.Set(ctx, key, batch); err != nil {
+	if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
 		return err
 	}
 	if err := k.WorkerBatchTaskIndex.Set(ctx, collections.Join3(types.AddrKey(raw), period, taskKey)); err != nil {
@@ -352,7 +364,7 @@ func (k Keeper) closeWorkerBatchTask(
 	}
 	batch.WorkerDue = shared.NewAmount(due)
 	batch.ForfeitedAmount = shared.NewAmount(forfeited)
-	return k.WorkerBatch.Set(ctx, key, batch)
+	return k.WriteWorkerBatch(ctx, key, batch)
 }
 
 // unscheduleWorkerBatch takes a batch off the payment queue. Its period-end
@@ -421,7 +433,7 @@ func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, lim
 				return visited, err
 			}
 		}
-		if err := k.WorkerBatch.Set(ctx, key, batch); err != nil {
+		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
 			return visited, err
 		}
 	}
@@ -482,7 +494,7 @@ func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limi
 				return visited, err
 			}
 			batch.QueuedHeight = retryHeight
-			if err := k.WorkerBatch.Set(retry, key, batch); err != nil {
+			if err := k.WriteWorkerBatch(retry, key, batch); err != nil {
 				return visited, err
 			}
 			if err := k.WorkerBatchQueue.Set(retry, collections.Join3(retryHeight, key.K1(), key.K2())); err != nil {
@@ -512,7 +524,7 @@ func (k Keeper) settleQueuedWorkerBatch(ctx context.Context, key collections.Pai
 	}
 	batch.Status = batchSettled
 	batch.SettledHeight = height
-	return k.WorkerBatch.Set(ctx, key, batch)
+	return k.WriteWorkerBatch(ctx, key, batch)
 }
 
 // workerBatchView is a batch as queries report it: a batch that waits for a
@@ -592,7 +604,7 @@ func (k Keeper) rebuildWorkerBatchIndexes(ctx context.Context, genesis types.Gen
 		} else if has {
 			return fmt.Errorf("duplicate worker batch")
 		}
-		if err := k.WorkerBatch.Set(ctx, key, batch); err != nil {
+		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
 			return err
 		}
 		switch batch.Status {

@@ -177,6 +177,7 @@ var (
 	// of each task, the member listing, the batches whose period end is due and
 	// the batches queued for payment.
 	WorkerBatchKey                         = MustVersionedStorePrefix("worker_batch", CurrentStoreSchemaVersion)
+	WorkerOpenBatchIndexKey                = MustVersionedStorePrefix("worker_open_batch_index", CurrentStoreSchemaVersion)
 	WorkerBatchTaskKey                     = MustVersionedStorePrefix("worker_batch_task", CurrentStoreSchemaVersion)
 	WorkerBatchTaskIndexKey                = MustVersionedStorePrefix("worker_batch_task_index", CurrentStoreSchemaVersion)
 	WorkerBatchCloseIndexKey               = MustVersionedStorePrefix("worker_batch_close_index", CurrentStoreSchemaVersion)

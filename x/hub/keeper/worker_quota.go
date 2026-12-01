@@ -65,20 +65,27 @@ func (k Keeper) workerPeriodQuota(ctx context.Context, operatorAddress string, h
 
 // ReserveWorkerQuota books the maximum order value of a task being recorded
 // against the Worker's quota for the task's settlement period. It refuses with
-// ErrWorkerQuotaExceeded when the value does not fit, and does nothing when no
-// quota is configured. A refusal concerns the new record only: nothing
-// already reserved or settled is touched and no fault is recorded.
+// ErrWorkerQuotaExceeded when an enabled quota cannot cover the new value.
+// Track usage even with enforcement off so settlement releases a reservation
+// made at admission if governance enables the quota mid-period.
 func (k Keeper) ReserveWorkerQuota(ctx context.Context, operatorAddress string, period, value, height uint64) error {
 	quota, bps, err := k.workerPeriodQuota(ctx, operatorAddress, height)
-	if err != nil || bps == 0 {
+	if err != nil {
 		return err
 	}
 	row, _, err := k.readWorkerQuota(ctx, operatorAddress, period)
 	if err != nil {
 		return err
 	}
-	if value > types.WorkerQuotaRemaining(quota, row.ReservedValue, row.SettledValue) {
+	if bps != 0 && value > types.WorkerQuotaRemaining(quota, row.ReservedValue, row.SettledValue) {
 		return errorsmod.Wrapf(types.ErrWorkerQuotaExceeded, "operator %s period %d", operatorAddress, period)
+	}
+	used, err := checkedAdd(row.ReservedValue, row.SettledValue)
+	if err != nil {
+		return err
+	}
+	if _, err := checkedAdd(used, value); err != nil {
+		return err
 	}
 	row.ReservedValue += value
 	row.UpdatedHeight = height
@@ -88,17 +95,16 @@ func (k Keeper) ReserveWorkerQuota(ctx context.Context, operatorAddress string, 
 	return k.pruneWorkerQuota(ctx, operatorAddress, period)
 }
 
-// SettleWorkerQuota replaces a final task's reservation by its actual order
-// value. It never fails for a missing or smaller reservation: a task recorded
-// while no quota was configured has none, and its release must not disturb the
-// task's finality.
+// SettleWorkerQuota moves the released reservation to settled usage, capped
+// by the actual order value. A missing row does not create usage at finality.
 func (k Keeper) SettleWorkerQuota(ctx context.Context, operatorAddress string, period, reserved, actual, height uint64) error {
 	row, found, err := k.readWorkerQuota(ctx, operatorAddress, period)
 	if err != nil || !found {
 		return err
 	}
-	row.ReservedValue -= min(row.ReservedValue, reserved)
-	row.SettledValue = saturatingAdd(row.SettledValue, min(actual, reserved))
+	released := min(row.ReservedValue, reserved)
+	row.ReservedValue -= released
+	row.SettledValue += min(actual, released)
 	row.UpdatedHeight = height
 	return k.writeWorkerQuota(ctx, row)
 }

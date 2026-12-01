@@ -401,6 +401,8 @@ func TestAnchorPanelParamsValidation(t *testing.T) {
 		return params.Validate()
 	}
 	require.NoError(t, mutate(func(*types.VerificationParamsV1) {}))
+	require.NoError(t, mutate(func(v *types.VerificationParamsV1) { v.AnchorPanelVoteWindowBlocks = 2 }))
+	require.ErrorContains(t, mutate(func(v *types.VerificationParamsV1) { v.AnchorPanelVoteWindowBlocks = 1 }), "anchor_panel_vote_window_blocks must be at least 2")
 	require.NoError(t, mutate(func(v *types.VerificationParamsV1) { v.AnchorPanelSize, v.AnchorPanelThreshold = 1, 1 }))
 	require.ErrorContains(t, mutate(func(v *types.VerificationParamsV1) { v.AnchorPanelThreshold = 3 }), "anchor_panel_threshold must be 2")
 	for name, change := range map[string]func(*types.VerificationParamsV1){

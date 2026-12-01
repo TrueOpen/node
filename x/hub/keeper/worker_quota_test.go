@@ -56,13 +56,27 @@ func quotaRows(t *testing.T, f *fixture) []types.WorkerQuotaState {
 
 func wholeBondQuota(p *types.ServiceParamsV1) { p.WorkerQuotaPeriodValueBpsOfBond = 10_000 }
 
-// Without a coefficient nothing is reserved, nothing is refused and no row is
-// written, whatever the order value.
-func TestWorkerQuotaIsOffWithoutACoefficient(t *testing.T) {
+func TestWorkerQuotaAccountsWithoutEnforcingWhenCoefficientIsZero(t *testing.T) {
 	f, operator := quotaFixture(t, nil)
 	require.NoError(t, f.keeper.ReserveWorkerQuota(f.ctx, operator, 3, 1<<60, quotaTestHeight))
+	require.Equal(t, uint64(1<<60), quotaRows(t, f)[0].ReservedValue)
 	require.NoError(t, f.keeper.SettleWorkerQuota(f.ctx, operator, 3, 1<<60, 5, quotaTestHeight))
-	require.Empty(t, quotaRows(t, f))
+	require.Equal(t, []types.WorkerQuotaState{{OperatorAddress: operator, Period: 3, SettledValue: 5, UpdatedHeight: quotaTestHeight}}, quotaRows(t, f))
+}
+
+func TestWorkerQuotaActivationPreservesOtherReservations(t *testing.T) {
+	f, operator := quotaFixture(t, nil)
+	const period = uint64(5)
+	const amount = uint64(100)
+	require.NoError(t, f.keeper.ReserveWorkerQuota(f.ctx, operator, period, amount, quotaTestHeight))
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	wholeBondQuota(&params.Service)
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	require.NoError(t, f.keeper.ReserveWorkerQuota(f.ctx, operator, period, amount, quotaTestHeight+1))
+	require.Equal(t, 2*amount, quotaRows(t, f)[0].ReservedValue)
+	require.NoError(t, f.keeper.SettleWorkerQuota(f.ctx, operator, period, amount, 25, quotaTestHeight+2))
+	require.Equal(t, []types.WorkerQuotaState{{OperatorAddress: operator, Period: period, ReservedValue: amount, SettledValue: 25, UpdatedHeight: quotaTestHeight + 2}}, quotaRows(t, f))
 }
 
 func TestWorkerQuotaReserveAndSettle(t *testing.T) {
@@ -92,9 +106,8 @@ func TestWorkerQuotaReserveAndSettle(t *testing.T) {
 	require.ErrorIs(t, f.keeper.ReserveWorkerQuota(f.ctx, operator, 5, 1, quotaTestHeight+4), types.ErrWorkerQuotaExceeded)
 }
 
-// Releasing never fails and never goes below zero: a task recorded before the
-// quota existed has no reservation, and an actual value is capped at the
-// reserved one.
+// Settlement creates no row and cannot credit more than the reservation that
+// was actually released.
 func TestWorkerQuotaSettleIsTotal(t *testing.T) {
 	f, operator := quotaFixture(t, wholeBondQuota)
 	require.NoError(t, f.keeper.SettleWorkerQuota(f.ctx, operator, 9, 500, 100, quotaTestHeight))
@@ -102,7 +115,7 @@ func TestWorkerQuotaSettleIsTotal(t *testing.T) {
 
 	require.NoError(t, f.keeper.ReserveWorkerQuota(f.ctx, operator, 9, 100, quotaTestHeight))
 	require.NoError(t, f.keeper.SettleWorkerQuota(f.ctx, operator, 9, 500, 900, quotaTestHeight+1))
-	require.Equal(t, []types.WorkerQuotaState{{OperatorAddress: operator, Period: 9, SettledValue: 500, UpdatedHeight: quotaTestHeight + 1}}, quotaRows(t, f))
+	require.Equal(t, []types.WorkerQuotaState{{OperatorAddress: operator, Period: 9, SettledValue: 100, UpdatedHeight: quotaTestHeight + 1}}, quotaRows(t, f))
 }
 
 // A slash lowers the quota for new orders. Orders already recorded keep their
