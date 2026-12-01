@@ -66,10 +66,26 @@ func bridgeGenesisFixture(t *testing.T, chainID string) (types.BridgeGenesisV1, 
 			CumulativeBridgeMinted: shared.NewAmount(0),
 			CumulativeBridgeBurned: shared.NewAmount(0),
 		},
-		Bootstrap: types.BridgeBootstrapGenesisV1{
-			Mode: types.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_DISABLED,
-		},
+		// Zero allocation must pair with an ARMED bootstrap (I-BRIDGE-3).
+		Bootstrap: armedBridgeBootstrapGenesis(route.UsdcRouteId, signers[0].OperatorAddress, signers[1].OperatorAddress),
 	}, signers
+}
+
+func armedBridgeBootstrapGenesis(routeID []byte, recipient, feePayer string) types.BridgeBootstrapGenesisV1 {
+	amount := shared.NewAmount(1)
+	return types.BridgeBootstrapGenesisV1{
+		Mode:       types.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED,
+		XMessageId: &types.BridgeBootstrapGenesisV1_MessageId{MessageId: bytes.Repeat([]byte{0xb1}, 32)},
+		XRouteId:   &types.BridgeBootstrapGenesisV1_RouteId{RouteId: append([]byte(nil), routeID...)},
+		XRecipient: &types.BridgeBootstrapGenesisV1_Recipient{Recipient: recipient},
+		Amount:     &amount,
+		XFeePayer:  &types.BridgeBootstrapGenesisV1_FeePayer{FeePayer: feePayer},
+		XMaxGas:    &types.BridgeBootstrapGenesisV1_MaxGas{MaxGas: 1},
+	}
+}
+
+var disabledBridgeBootstrapGenesis = types.BridgeBootstrapGenesisV1{
+	Mode: types.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_DISABLED,
 }
 
 func hubGenesisWithBridge(t *testing.T, chainID string) *types.GenesisState {
@@ -95,6 +111,7 @@ func TestBridgeGenesisBindsCanonicalDenomAndInitialSupply(t *testing.T) {
 
 	mismatchedSupply := hubGenesisWithBridge(t, chainID)
 	mismatchedSupply.Bridge.Supply.GenesisAllocated = shared.NewAmount(10)
+	mismatchedSupply.Bridge.Bootstrap = disabledBridgeBootstrapGenesis
 	f = initFixture(t)
 	require.ErrorContains(t, f.keeper.InitGenesis(f.ctx, *mismatchedSupply), "bridge genesis supply invariant")
 
@@ -102,6 +119,7 @@ func TestBridgeGenesisBindsCanonicalDenomAndInitialSupply(t *testing.T) {
 	validExport.Bridge.Supply.GenesisAllocated = shared.NewAmount(100)
 	validExport.Bridge.Supply.CumulativeBridgeMinted = shared.NewAmount(20)
 	validExport.Bridge.Supply.CumulativeBridgeBurned = shared.NewAmount(110)
+	validExport.Bridge.Bootstrap = disabledBridgeBootstrapGenesis
 	f = initFixture(t)
 	f.bank.add(bridgeHolder, validExport.Bridge.Route.BusinessDenom, 10)
 	require.NoError(t, f.keeper.InitGenesis(f.ctx, *validExport))

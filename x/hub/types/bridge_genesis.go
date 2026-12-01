@@ -44,9 +44,6 @@ func ValidateBridgeGenesis(chainID string, genesis BridgeGenesisV1, signers []Va
 		return err
 	}
 
-	if err := validateBridgeSignerProjection(chainID, genesis, signers); err != nil {
-		return err
-	}
 	switch genesis.Lifecycle {
 	case BridgeLifecycleV1_BRIDGE_LIFECYCLE_V1_ACTIVE:
 		if genesis.Cutover != nil {
@@ -68,6 +65,9 @@ func ValidateBridgeGenesis(chainID string, genesis BridgeGenesisV1, signers []Va
 	if err := validateBridgeCutoverGenesis(genesis.Cutover, params); err != nil {
 		return err
 	}
+	if err := validateBridgeSignerProjection(chainID, genesis, signers); err != nil {
+		return err
+	}
 	if err := validateBridgeLimitGenesis(genesis.Limits, genesis.PendingLimit, params); err != nil {
 		return err
 	}
@@ -77,7 +77,37 @@ func ValidateBridgeGenesis(chainID string, genesis BridgeGenesisV1, signers []Va
 	if err := validateBridgeBootstrapGenesis(chainID, genesis); err != nil {
 		return err
 	}
+	if err := RequireBridgeBootstrapAllocation(genesis.Bootstrap.Mode, genesis.Supply.GenesisAllocated); err != nil {
+		return err
+	}
 	return validateBridgeUsageGenesis(genesis.Usages)
+}
+
+// RequireBridgeBootstrapAllocation is I-BRIDGE-3. The bootstrap mode and the
+// genesis allocation are two answers to one question — where does the first
+// business_denom come from — so they must agree in both directions: a
+// pre-allocated network has no use for the fee exemption and runs DISABLED,
+// while ARMED and the CONSUMED it turns into are only for a chain whose every
+// voucher came across the bridge. It is decided from state alone, never from a
+// local notion of network kind.
+func RequireBridgeBootstrapAllocation(mode BridgeBootstrapModeV1, genesisAllocated shared.Amount) error {
+	allocated, err := shared.ParseAmount(genesisAllocated)
+	if err != nil {
+		return fmt.Errorf("I-BRIDGE-3: genesis_allocated: %w", err)
+	}
+	switch mode {
+	case BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_DISABLED:
+		if allocated == 0 {
+			return fmt.Errorf("I-BRIDGE-3 broken: a DISABLED bootstrap requires a positive genesis_allocated")
+		}
+	case BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED, BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_CONSUMED:
+		if allocated != 0 {
+			return fmt.Errorf("I-BRIDGE-3 broken: an %s bootstrap requires genesis_allocated to be 0, not %d", mode, allocated)
+		}
+	default:
+		return fmt.Errorf("I-BRIDGE-3 broken: bridge bootstrap mode %s is not DISABLED, ARMED or CONSUMED", mode)
+	}
+	return nil
 }
 
 func requireBridgeGenesisHash(field string, value []byte) error {
@@ -89,7 +119,18 @@ func requireBridgeGenesisHash(field string, value []byte) error {
 // signer-set hash must be the hash of the Validator bridge signer table, and the
 // confirmed EVM hash must equal it. The bridge may run only when all three
 // views agree, and at Genesis the third view is the confirmed deployment.
+//
+// An exported PENDING_EVM_CONFIRMATION chain is the exception, and the document
+// itself says so: Begin already applied the signer changes and repointed the
+// Mailbox, but the committed signer fields keep the previous set until unfreeze
+// promotes the cutover. There the rows must project onto the cutover's next
+// set, and the committed fields are checked only as the last state in which
+// I-BRIDGE-1 held. Requiring them to equal the rows would make every
+// mid-cutover export unimportable.
 func validateBridgeSignerProjection(chainID string, genesis BridgeGenesisV1, signers []ValidatorBridgeSignerState) error {
+	if genesis.Lifecycle == BridgeLifecycleV1_BRIDGE_LIFECYCLE_V1_PENDING_EVM_CONFIRMATION {
+		return validatePendingBridgeSignerProjection(chainID, genesis, signers)
+	}
 	if uint32(len(signers)) != genesis.SignerCount {
 		return fmt.Errorf("bridge signer_count %d does not match the %d validator_bridge_signers rows", genesis.SignerCount, len(signers))
 	}
@@ -112,6 +153,48 @@ func validateBridgeSignerProjection(chainID string, genesis BridgeGenesisV1, sig
 	}
 	if !bytes.Equal(genesis.ConfirmedEvmSignerSetHash, projection[:]) {
 		return fmt.Errorf("confirmed_evm_signer_set_hash does not equal the local projection (I-BRIDGE-1)")
+	}
+	return nil
+}
+
+// validatePendingBridgeSignerProjection checks a mid-cutover document. The
+// cutover row has already been shape-checked by validateBridgeCutoverGenesis.
+func validatePendingBridgeSignerProjection(chainID string, genesis BridgeGenesisV1, signers []ValidatorBridgeSignerState) error {
+	cutover := genesis.Cutover
+	// The committed fields are the previous set. Only unfreeze ever writes them,
+	// and it writes local and confirmed EVM together after I-BRIDGE-1 held, so
+	// they must still be a well-formed set that agrees with itself.
+	if err := RequireBridgeSignerCount(genesis.SignerCount); err != nil {
+		return err
+	}
+	derived, err := BridgeThresholdV1(genesis.SignerCount)
+	if err != nil {
+		return err
+	}
+	if genesis.Threshold != derived {
+		return fmt.Errorf("bridge threshold %d is not the derived ceil(2n/3) value %d", genesis.Threshold, derived)
+	}
+	if err := requireBridgeGenesisHash("local_signer_set_hash", genesis.LocalSignerSetHash); err != nil {
+		return err
+	}
+	if !bytes.Equal(genesis.ConfirmedEvmSignerSetHash, genesis.LocalSignerSetHash) {
+		return fmt.Errorf("confirmed_evm_signer_set_hash does not equal the committed local_signer_set_hash (I-BRIDGE-1)")
+	}
+	// The rows already carry Begin's signer changes, so they are the next set.
+	if uint32(len(signers)) != cutover.NextSignerCount {
+		return fmt.Errorf("cutover next_signer_count %d does not match the %d validator_bridge_signers rows", cutover.NextSignerCount, len(signers))
+	}
+	projection, err := BridgeSignerProjection(chainID, signers)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(cutover.NextSignerSetHash, projection[:]) {
+		return fmt.Errorf("cutover next_signer_set_hash is not the hash of the validator_bridge_signers projection")
+	}
+	// ConfirmBridgeCutover only records an EVM set equal to the next set, so a
+	// tail that names anything else was never a reachable state.
+	if cutover.XConfirmedEvmSignerSetHash != nil && !bytes.Equal(cutover.GetConfirmedEvmSignerSetHash(), projection[:]) {
+		return fmt.Errorf("cutover confirmed_evm_signer_set_hash does not equal the next signer set (I-BRIDGE-1)")
 	}
 	return nil
 }

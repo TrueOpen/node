@@ -97,8 +97,17 @@ func installBridge(t *testing.T, f *fixture, inboundLimit, outboundLimit uint64)
 		GenesisAllocated: shared.NewAmount(0), CumulativeBridgeMinted: shared.NewAmount(0),
 		CumulativeBridgeBurned: shared.NewAmount(0),
 	}))
+	// Zero allocation pairs with an ARMED bootstrap (I-BRIDGE-3). The binding
+	// names a message no test transfer uses, so it never fires by accident.
+	amount := shared.NewAmount(1)
 	require.NoError(t, f.keeper.WriteBridgeBootstrapValue(f.ctx, types.BridgeBootstrapState{
-		Mode: types.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_DISABLED,
+		Mode:       types.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED,
+		XMessageId: &types.BridgeBootstrapState_MessageId{MessageId: bytes.Repeat([]byte{0xb1}, 32)},
+		XRouteId:   &types.BridgeBootstrapState_RouteId{RouteId: append([]byte(nil), route.UsdcRouteId...)},
+		XRecipient: &types.BridgeBootstrapState_Recipient{Recipient: signers[0].OperatorAddress},
+		Amount:     &amount,
+		XFeePayer:  &types.BridgeBootstrapState_FeePayer{FeePayer: signers[1].OperatorAddress},
+		XMaxGas:    &types.BridgeBootstrapState_MaxGas{MaxGas: 1},
 	}))
 	attachMatchingBridgeUpstream(t, f)
 }
@@ -357,6 +366,9 @@ func TestBridgeOutboundMayBurnGenesisAllocatedSupply(t *testing.T) {
 		GenesisAllocated:       shared.NewAmount(100),
 		CumulativeBridgeMinted: shared.NewAmount(0),
 		CumulativeBridgeBurned: shared.NewAmount(0),
+	}))
+	require.NoError(t, f.keeper.WriteBridgeBootstrapValue(f.ctx, types.BridgeBootstrapState{
+		Mode: types.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_DISABLED,
 	}))
 
 	require.NoError(t, runBridgeTransfer(t, f, bridgeTransfer(keeper.BridgeOutbound, 60, 0x21)))

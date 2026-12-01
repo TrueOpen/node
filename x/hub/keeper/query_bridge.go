@@ -31,13 +31,19 @@ func (q queryServer) BridgeStatus(ctx context.Context, req *types.QueryBridgeSta
 		}
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	signerSet, err := q.k.BridgeSignerSet.Get(ctx)
-	if err != nil {
-		return nil, status.Error(codes.Internal, "bridge signer set is unavailable")
-	}
 	control, err := q.k.BridgeControl.Get(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "bridge control state is unavailable")
+	}
+	// The signer fields report the lifecycle's live view: mid-cutover the local
+	// slots are the ISM the Mailbox actually verifies with, and the confirmed
+	// EVM slots stay on the last x/gov-confirmed deployment. The wire view has
+	// no separate pending slots, so the committed-but-superseded local values
+	// are not shown here; lifecycle, frozen and cutover_proposal_id say which
+	// stage is being reported.
+	signers, err := q.k.liveBridgeSignerView(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
 	}
 	limit, err := q.k.BridgeLimit.Get(ctx)
 	if err != nil {
@@ -70,11 +76,11 @@ func (q queryServer) BridgeStatus(ctx context.Context, req *types.QueryBridgeSta
 		LocalMailboxId:            append([]byte(nil), route.LocalMailboxId...),
 		LocalWarpTokenId:          append([]byte(nil), route.LocalWarpTokenId...),
 		LocalOriginDenom:          route.LocalOriginDenom,
-		LocalIsmId:                append([]byte(nil), signerSet.LocalIsmId...),
-		LocalSignerSetHash:        append([]byte(nil), signerSet.LocalSignerSetHash...),
-		ConfirmedEvmIsmAddress:    append([]byte(nil), signerSet.ConfirmedEvmIsmAddress...),
-		ConfirmedEvmSignerSetHash: append([]byte(nil), signerSet.ConfirmedEvmSignerSetHash...),
-		Threshold:                 signerSet.Threshold, SignerCount: signerSet.SignerCount,
+		LocalIsmId:                append([]byte(nil), signers.local.LocalIsmID...),
+		LocalSignerSetHash:        append([]byte(nil), signers.local.SignerSetHash...),
+		ConfirmedEvmIsmAddress:    append([]byte(nil), signers.confirmedEvmIsmAddress...),
+		ConfirmedEvmSignerSetHash: append([]byte(nil), signers.confirmedEvmSignerSetHash...),
+		Threshold:                 signers.local.Threshold, SignerCount: signers.local.SignerCount,
 		DeploymentManifestHash:      append([]byte(nil), control.DeploymentManifestHash...),
 		ActiveInboundLimitPerEpoch:  limit.InboundLimitPerEpoch,
 		ActiveOutboundLimitPerEpoch: limit.OutboundLimitPerEpoch,
@@ -146,27 +152,25 @@ func (q queryServer) BridgeStatus(ctx context.Context, req *types.QueryBridgeSta
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 
-	view.InvariantBridge_1Ok = q.k.bridgeSignerInvariantHolds(ctx, signerSet)
+	view.InvariantBridge_1Ok = q.k.bridgeSignerInvariantHolds(ctx, signers)
 	view.InvariantBridge_2Ok = q.k.EnsureBridgeSupplyInvariant(ctx) == nil
-	// I-BRIDGE-3 is "outside localnet, genesis_allocated must be 0". The query
-	// reports the checkable half — whether any supply was allocated outside the
-	// bridge — and leaves the network-class judgement to the reader.
-	genesisAllocated, parseErr := shared.ParseAmount(supply.GenesisAllocated)
-	view.InvariantBridge_3Ok = parseErr == nil && genesisAllocated == 0
+	view.InvariantBridge_3Ok = types.RequireBridgeBootstrapAllocation(bootstrap.Mode, supply.GenesisAllocated) == nil
 
 	return &types.QueryBridgeStatusResponse{Status: view}, nil
 }
 
 // bridgeSignerInvariantHolds recomputes I-BRIDGE-1 without failing the query: a
-// broken invariant is a reportable fact here, not a query error.
-func (k Keeper) bridgeSignerInvariantHolds(ctx context.Context, signerSet types.BridgeSignerSetState) bool {
-	if types.RequireBridgeSignerCount(signerSet.SignerCount) != nil {
+// broken invariant is a reportable fact here, not a query error. Between Begin
+// and Confirm it is false by construction, because the confirmed EVM set is
+// still the previous one; that is the state the freeze exists to cover.
+func (k Keeper) bridgeSignerInvariantHolds(ctx context.Context, signers bridgeSignerView) bool {
+	if types.RequireBridgeSignerCount(signers.local.SignerCount) != nil {
 		return false
 	}
 	projection, err := k.BridgeSignerProjectionHash(ctx)
 	if err != nil {
 		return false
 	}
-	return string(signerSet.LocalSignerSetHash) == string(projection[:]) &&
-		string(signerSet.ConfirmedEvmSignerSetHash) == string(projection[:])
+	return string(signers.local.SignerSetHash) == string(projection[:]) &&
+		string(signers.confirmedEvmSignerSetHash) == string(projection[:])
 }

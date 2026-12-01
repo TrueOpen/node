@@ -113,8 +113,9 @@ func (k Keeper) completeBridgeCutoverOnUnfreeze(ctx context.Context) error {
 }
 
 // requireBridgeInvariantsForUnfreeze re-reads the authoritative rows rather than
-// trusting what the cutover claimed: ACTIVE is only permitted once I-BRIDGE-1
-// and the supply identity both hold against live state.
+// trusting what the cutover claimed: ACTIVE is only permitted once I-BRIDGE-1,
+// the supply identity and the bootstrap/allocation pairing all hold against
+// live state.
 func (k Keeper) requireBridgeInvariantsForUnfreeze(ctx context.Context) error {
 	signerSet, err := k.BridgeSignerSet.Get(ctx)
 	if err != nil {
@@ -134,7 +135,21 @@ func (k Keeper) requireBridgeInvariantsForUnfreeze(ctx context.Context) error {
 	if err := k.ValidateBridgeUpstream(ctx); err != nil {
 		return fmt.Errorf("cannot unfreeze: live Hyperlane state is not canonical: %w", err)
 	}
-	return k.EnsureBridgeSupplyInvariant(ctx)
+	if err := k.EnsureBridgeSupplyInvariant(ctx); err != nil {
+		return err
+	}
+	supply, err := k.BridgeSupply.Get(ctx)
+	if err != nil {
+		return err
+	}
+	bootstrap, err := k.ReadBridgeBootstrapValue(ctx)
+	if err != nil {
+		return err
+	}
+	if err := types.RequireBridgeBootstrapAllocation(bootstrap.Mode, supply.GenesisAllocated); err != nil {
+		return fmt.Errorf("cannot unfreeze: %w", err)
+	}
+	return nil
 }
 
 // ExecuteSetBridgeLimitV1 schedules the next epoch's limits. It never
@@ -497,6 +512,13 @@ func (k Keeper) ExecuteBeginBridgeCutoverV1(
 	control.UpdatedHeight = height
 	if err := k.BridgeControl.Set(ctx, control); err != nil {
 		return err
+	}
+	// Re-read the upstream objects through the PENDING view before anything is
+	// announced: the Mailbox must now point at next_local_ism_id and that ISM's
+	// actual members and threshold must hash to the next set. A failure discards
+	// the whole proposal cache, including the ISM the caller just created.
+	if err := k.ValidateBridgeUpstream(ctx); err != nil {
+		return fmt.Errorf("the repointed local ISM does not carry the next signer set: %w", err)
 	}
 	mustEmitHubEvent(ctx, &types.EventBridgeCutoverBegun{
 		ProposalId: action.ProposalId, LocalIsmId: cutover.NextLocalIsmId,
