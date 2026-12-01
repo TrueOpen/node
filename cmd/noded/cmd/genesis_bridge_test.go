@@ -21,7 +21,6 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
 	sdked25519 "github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
-	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/runtime"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
@@ -32,6 +31,7 @@ import (
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+	"github.com/cosmos/evm/crypto/ethsecp256k1"
 	dcrsecp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	dcrecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/stretchr/testify/require"
@@ -257,7 +257,7 @@ func TestApplyGenesisBridgeRefusesUnsafeInput(t *testing.T) {
 		{
 			name: "signer operator is not a genesis validator",
 			mutate: func(t *testing.T, fixture *genesisBridgeFixture) {
-				stranger := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+				stranger := sdk.AccAddress(bytes.Repeat([]byte{0x66}, 20)).String()
 				fixture.input.Signers[0].OperatorAddress = stranger
 				fixture.input.Signers[0].PopSignature = genesisBridgeTestPoP(t, genesisBridgeTestSignerKey(0), genesisBridgeTestChainID, stranger)
 			},
@@ -303,7 +303,7 @@ func TestApplyGenesisBridgeRefusesUnsafeInput(t *testing.T) {
 		{
 			name: "fee payer without an auth account",
 			mutate: func(t *testing.T, fixture *genesisBridgeFixture) {
-				fixture.input.Bootstrap.FeePayer = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+				fixture.input.Bootstrap.FeePayer = sdk.AccAddress(bytes.Repeat([]byte{0x67}, 20)).String()
 			},
 			want: "has no genesis auth account",
 		},
@@ -391,6 +391,7 @@ func TestGenesisValidatorOperatorsReadsGentxs(t *testing.T) {
 
 type genesisBridgeFixture struct {
 	app         *nodeapp.App
+	payerKey    *ethsecp256k1.PrivKey
 	genesis     []byte
 	input       genesisBridgeInput
 	validators  *cmttypes.ValidatorSet
@@ -415,7 +416,10 @@ func newGenesisBridgeFixture(t *testing.T, chainID string) *genesisBridgeFixture
 		validators = append(validators, cmttypes.NewValidator(ed25519.GenPrivKey().PubKey(), 1))
 	}
 	validatorSet := cmttypes.NewValidatorSet(validators)
-	payerKey := secp256k1.GenPrivKey()
+	// TrueOpen accepts only eth_secp256k1 signers, and the end-to-end test
+	// signs real transactions with this key.
+	payerKey, err := ethsecp256k1.GenerateKey()
+	require.NoError(t, err)
 	payer := authtypes.NewBaseAccount(payerKey.PubKey().Address().Bytes(), payerKey.PubKey(), 0, 0)
 	appState, err := simtestutil.GenesisStateWithValSet(application.AppCodec(), application.DefaultGenesis(), validatorSet,
 		[]authtypes.GenesisAccount{payer}, banktypes.Balance{
@@ -449,7 +453,7 @@ func newGenesisBridgeFixture(t *testing.T, chainID string) *genesisBridgeFixture
 		signers = append(signers, genesisBridgeTestSigner(t, chainID, index, operator))
 	}
 	fixture := &genesisBridgeFixture{
-		app: application, genesis: document, validators: validatorSet,
+		app: application, payerKey: payerKey, genesis: document, validators: validatorSet,
 		extraSigner: genesisBridgeTestSigner(t, chainID, 4, sdk.AccAddress(bytes.Repeat([]byte{0x77}, 20)).String()),
 		input: genesisBridgeInput{
 			Version:              genesisBridgeInputVersion,
