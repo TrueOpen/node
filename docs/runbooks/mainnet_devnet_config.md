@@ -231,6 +231,101 @@ Beyond `chain_id`, these genesis fields may differ per environment:
 A mainnet genesis is signed off by the lead maintainer, the node maintainer and
 security. Devnet and localnet genesis files are self-signed by their operator.
 
+## Bridge genesis
+
+A shared testnet or mainnet opens the canonical USDC bridge at genesis, with
+zero `uusdc`. `noded genesis apply-bridge` writes the whole bridge from one
+input file: the Hyperlane Mailbox, the MessageId multisig ISM over the
+validators' bridge signers (threshold `ceil(2n/3)`, so 3 of 4), the Merkle tree
+hook (required) and a no-op hook (default), the SYNTHETIC warp token with its
+one remote router, and the Hub rows (`validator_bridge_signers`, route,
+signer-set hash, limits, `genesis_allocated = 0`, the ARMED bootstrap and the
+deployment manifest hash). Every owner is the x/gov module account.
+
+The local object IDs are fixed: each object is the first of its kind on an
+empty chain. Print them before the EVM side is deployed, and enroll the EVM
+router against `local_warp_token_id` (it is already a bytes32):
+
+```bash
+noded genesis apply-bridge --print-ids
+```
+
+Run it last, after `collect-gentxs` and any `apply-seed`. The seed must not
+fund `uusdc`, so `config/testnet_genesis_seed.json` is not usable here as it
+stands. The command refuses rather than guesses when:
+
+- any balance or the bank supply holds `uusdc`;
+- the genesis already has a bridge, Hyperlane objects or warp tokens;
+- there are fewer than 4 signers, or the signers do not map one-to-one onto
+  the genesis validators;
+- a signer is duplicated, has `key_version` other than 1, equals its operator
+  address, or has a PoP that does not verify against the genesis `chain_id`;
+- the limits differ from `hub.params.bridge.initial_*`, the bootstrap amount
+  exceeds the inbound limit, `max_gas` exceeds `bridge_bootstrap_max_gas`, or
+  the fee payer has no auth account.
+
+The input file. Every value is an operator decision; the ones below are
+placeholders. Addresses and hashes are `0x` hex. Operators, relayers,
+recipient and fee payer are canonical `trueopen1...` accounts; a signer's
+operator is its validator's operator address in account form.
+
+```json
+{
+  "version": 1,
+  "hyperlane_local_domain": 0,
+  "origin": {
+    "eip155_chain_id": 0,
+    "domain": 0,
+    "token_address": "0x<20 bytes>",
+    "warp_router_address": "0x<20 bytes>",
+    "mailbox_address": "0x<20 bytes>",
+    "ism_address": "0x<20 bytes>",
+    "decimals": 6
+  },
+  "remote_router_gas": "<positive integer>",
+  "limits": {"inbound_limit_per_epoch": "<atomic units>", "outbound_limit_per_epoch": "<atomic units>"},
+  "signers": [
+    {"operator_address": "trueopen1...", "bridge_signer_address": "0x<20 bytes>",
+     "key_version": 1, "pop_signature": "0x<65 bytes R||S||V>",
+     "storage_location": "<checkpoint URI>"}
+  ],
+  "bootstrap": {"message_id": "0x<32 bytes>", "recipient": "trueopen1...",
+                "amount": "<atomic units>", "fee_payer": "trueopen1...", "max_gas": 0},
+  "manifest": {
+    "evm_owner_or_proxy_admin": "0x<20 bytes>",
+    "finality_source": "BRIDGE_ORIGIN_FINALITY_SOURCE_V1_FINALIZED_RPC",
+    "finality_parameter": 0,
+    "relayers": ["trueopen1..."],
+    "evm_mailbox_code_hash": "0x<32 bytes>",
+    "evm_warp_router_code_hash": "0x<32 bytes>",
+    "evm_ism_code_hash": "0x<32 bytes>",
+    "evm_deployment_tx_hash": "0x<32 bytes>",
+    "evm_deployment_block_number": 0,
+    "evm_deployment_block_hash": "0x<32 bytes>",
+    "evm_ingress_pause_controller": "0x<20 bytes>",
+    "evm_ingress_pause_controller_code_hash": "0x<32 bytes>"
+  }
+}
+```
+
+`business_denom` comes from `hub.params.phase0`; the route ID, signer-set
+hash, threshold and manifest hash are derived and never read from the input.
+The signers' `storage_location` is both the manifest agent entry and the
+upstream checkpoint-discovery row, because the public Msg set has no
+`MsgAnnounceValidator`.
+
+```bash
+noded genesis apply-bridge bridge.json --home "$HOME_DIR" --dry-run  # check, print, write nothing
+noded genesis apply-bridge bridge.json --home "$HOME_DIR"
+noded genesis validate --home "$HOME_DIR"
+```
+
+Compare the printed `usdc_route_id`, `signer_set_hash`,
+`deployment_manifest_hash`, `ism_validators` and
+`remote_router_receiver_contract` with the EVM read-back. After launch,
+`noded query hub bridge-status` must answer with the same values, `ACTIVE`,
+not frozen, bootstrap `ARMED` and zero bank supply.
+
 ## Related
 
 - `upgrade_reset_live_migration.md` — switching environments and handling
