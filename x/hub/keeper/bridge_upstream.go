@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
 	"github.com/TrueOpen/node/x/hub/types"
@@ -62,5 +63,9 @@ func (k Keeper) ValidateBridgeUpstream(ctx context.Context) error {
 		// owners are required to be that same account.
 		authority = expected
 	}
-	return types.ValidateBridgeUpstream(ctx, k.bridgeUpstream.upstream, route, signerSet.LocalIsmId, authority)
+	return types.ValidateBridgeUpstream(ctx, k.bridgeUpstream.upstream, sdk.UnwrapSDKContext(ctx).ChainID(), route,
+		types.BridgeUpstreamSignerSet{
+			LocalIsmID: signerSet.LocalIsmId, SignerSetHash: signerSet.LocalSignerSetHash,
+			Threshold: signerSet.Threshold, SignerCount: signerSet.SignerCount,
+		}, authority)
 }

@@ -9,6 +9,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
+	ismkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/keeper"
+	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	corekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
 	warpkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/warp/keeper"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
@@ -94,6 +96,67 @@ func (a UpstreamAdapter) RemoteRouters(ctx context.Context, tokenID []byte) ([]h
 		})
 	}
 	return out, nil
+}
+
+func (a UpstreamAdapter) IsmFacts(ctx context.Context, ismID []byte) (hubtypes.BridgeUpstreamIsm, error) {
+	id, err := hexAddressFromBytes(ismID)
+	if err != nil {
+		return hubtypes.BridgeUpstreamIsm{}, err
+	}
+	// The ISM store is private to the upstream keeper; its own query server is
+	// the read path it exposes, and it returns the stored object rather than a
+	// copy TrueOpen would have to keep in step.
+	response, err := ismkeeper.NewQueryServerImpl(&a.core.IsmKeeper).Ism(ctx, &ismtypes.QueryIsmRequest{Id: id.String()})
+	if err != nil {
+		return hubtypes.BridgeUpstreamIsm{}, err
+	}
+	ism, ok := response.Ism.GetCachedValue().(ismtypes.HyperlaneInterchainSecurityModule)
+	if !ok {
+		return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM %s did not decode to an upstream ISM", id)
+	}
+	return ismFactsFromModule(id, ism)
+}
+
+// ismFactsFromModule projects one stored ISM. The store is keyed by internal id
+// only while the Mailbox routes verification by the type bits of the full id,
+// so the stored object's own id must equal the requested one or the facts could
+// describe an ISM the Mailbox never dispatches to.
+func ismFactsFromModule(id util.HexAddress, ism ismtypes.HyperlaneInterchainSecurityModule) (hubtypes.BridgeUpstreamIsm, error) {
+	stored, err := ism.GetId()
+	if err != nil {
+		return hubtypes.BridgeUpstreamIsm{}, err
+	}
+	if !stored.Equal(id) {
+		return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM stored under %s carries id %s", id, stored)
+	}
+	multisig, ok := ism.(*ismtypes.MessageIdMultisigISM)
+	if !ok {
+		return hubtypes.BridgeUpstreamIsm{}, nil
+	}
+	validators := make([][]byte, len(multisig.Validators))
+	for index, validator := range multisig.Validators {
+		raw, err := util.DecodeEthHex(validator)
+		if err != nil {
+			return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM validator %d: %w", index, err)
+		}
+		if len(raw) != 20 {
+			return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM validator %d must be a raw20 address", index)
+		}
+		// Upstream verification matches a recovered signer by comparing its
+		// 0x-prefixed hex against the lowercased stored string. Any other spelling
+		// decodes here but can never match a signature, so counting it as a
+		// member would overstate the live set.
+		if strings.ToLower(validator) != util.EncodeEthHex(raw) {
+			return hubtypes.BridgeUpstreamIsm{}, fmt.Errorf("ISM validator %d %q is not in the 0x-prefixed form upstream verification matches", index, validator)
+		}
+		validators[index] = raw
+	}
+	return hubtypes.BridgeUpstreamIsm{
+		MessageIDMultisig: true,
+		Owner:             multisig.Owner,
+		Validators:        validators,
+		Threshold:         multisig.Threshold,
+	}, nil
 }
 
 // evmRouterFromReceiverContract reads an enrolled router the way the warp

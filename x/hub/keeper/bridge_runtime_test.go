@@ -2,6 +2,7 @@ package keeper_test
 
 import (
 	"bytes"
+	"sort"
 	"testing"
 
 	dcrsecp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -102,14 +103,18 @@ func installBridge(t *testing.T, f *fixture, inboundLimit, outboundLimit uint64)
 	attachMatchingBridgeUpstream(t, f)
 }
 
-func attachMatchingBridgeUpstream(t *testing.T, f *fixture) {
+// attachMatchingBridgeUpstream installs a fake whose Mailbox points at the
+// committed local ISM and whose ISM members are the current Validator bridge
+// signer rows. The returned pointer is what the keeper reads, so a test can
+// drift one upstream fact at a time.
+func attachMatchingBridgeUpstream(t *testing.T, f *fixture) *matchingBridgeUpstream {
 	t.Helper()
 	route, err := f.keeper.BridgeRoute.Get(f.ctx)
 	require.NoError(t, err)
 	signerSet, err := f.keeper.BridgeSignerSet.Get(f.ctx)
 	require.NoError(t, err)
 	gov := sdk.AccAddress(authtypes.NewModuleAddress(types.GovModuleName)).String()
-	_ = f.keeper.WithBridgeUpstream(matchingBridgeUpstream{
+	upstream := &matchingBridgeUpstream{
 		mailbox: types.BridgeUpstreamMailbox{
 			LocalDomain: route.HyperlaneLocalDomain,
 			DefaultIsm:  signerSet.LocalIsmId,
@@ -123,7 +128,35 @@ func attachMatchingBridgeUpstream(t *testing.T, f *fixture) {
 			DestinationDomain: route.OriginDomain,
 			ReceiverContract:  route.OriginWarpRouterAddress,
 		},
-	})
+		isms: map[string]types.BridgeUpstreamIsm{
+			string(signerSet.LocalIsmId): bridgeIsmFromSignerRows(t, f),
+		},
+	}
+	_ = f.keeper.WithBridgeUpstream(upstream)
+	return upstream
+}
+
+// bridgeIsmFromSignerRows is the MessageIdMultisig ISM BeginBridgeCutover would
+// create for the current Validator bridge signer rows.
+func bridgeIsmFromSignerRows(t *testing.T, f *fixture) types.BridgeUpstreamIsm {
+	t.Helper()
+	rows, err := f.keeper.ValidatorBridgeSigner.Iterate(f.ctx, nil)
+	require.NoError(t, err)
+	values, err := rows.Values()
+	require.NoError(t, err)
+	validators := make([][]byte, 0, len(values))
+	for _, signer := range values {
+		validators = append(validators, append([]byte(nil), signer.BridgeSignerAddressRaw20...))
+	}
+	sort.Slice(validators, func(i, j int) bool { return bytes.Compare(validators[i], validators[j]) < 0 })
+	threshold, err := types.BridgeThresholdV1(uint32(len(validators)))
+	require.NoError(t, err)
+	return types.BridgeUpstreamIsm{
+		MessageIDMultisig: true,
+		Owner:             sdk.AccAddress(authtypes.NewModuleAddress(types.GovModuleName)).String(),
+		Validators:        validators,
+		Threshold:         threshold,
+	}
 }
 
 // runBridgeTransfer mirrors the production bracket exactly: the guard refuses
@@ -254,26 +287,10 @@ func TestBridgeLiveUpstreamDriftBlocksTransferQueryAndUnfreeze(t *testing.T) {
 	f := initFixture(t)
 	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(1))
 	installBridge(t, f, 1_000, 1_000)
-	route, err := f.keeper.BridgeRoute.Get(f.ctx)
-	require.NoError(t, err)
-	gov := sdk.AccAddress(authtypes.NewModuleAddress(types.GovModuleName)).String()
-	_ = f.keeper.WithBridgeUpstream(matchingBridgeUpstream{
-		mailbox: types.BridgeUpstreamMailbox{
-			LocalDomain: route.HyperlaneLocalDomain,
-			DefaultIsm:  bytes.Repeat([]byte{0xff}, 32),
-			Owner:       gov,
-		},
-		token: types.BridgeUpstreamToken{
-			Synthetic: true, OriginMailbox: route.LocalMailboxId,
-			OriginDenom: route.BusinessDenom, Owner: gov,
-		},
-		router: types.BridgeUpstreamRemoteRouter{
-			DestinationDomain: route.OriginDomain,
-			ReceiverContract:  route.OriginWarpRouterAddress,
-		},
-	})
+	upstream := attachMatchingBridgeUpstream(t, f)
+	upstream.mailbox.DefaultIsm = bytes.Repeat([]byte{0xff}, 32)
 
-	_, err = f.keeper.PrepareBridgeTransfer(f.ctx, bridgeTransfer(keeper.BridgeInbound, 1, 0x11))
+	_, err := f.keeper.PrepareBridgeTransfer(f.ctx, bridgeTransfer(keeper.BridgeInbound, 1, 0x11))
 	require.ErrorContains(t, err, "default ISM")
 
 	query := keeper.NewQueryServerImpl(f.keeper)
