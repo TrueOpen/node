@@ -7,6 +7,8 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/wire/dispatch"
+
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -97,7 +99,7 @@ func frozenVerifierWeight(snapshot hubtypes.CandidatePoolSnapshotState, member h
 	if err != nil {
 		return frozenVerifierFacts{}, err
 	}
-	weight, err := shared.CandidateWeightV2PPM(effectiveBond, minStake, hubtypes.CandidateStakeCapMultiplier, snapshot.ScoreFloorPpm,
+	weight, err := dispatch.CandidateWeightV2(effectiveBond, minStake, snapshot.ScoreFloorPpm,
 		performance, penalty, w.VerifierStakeWeightPpm, w.VerifierPerformanceWeightPpm, w.CandidateWeightPpmMax)
 	if err != nil {
 		return frozenVerifierFacts{}, err

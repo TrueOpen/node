@@ -96,6 +96,232 @@
       "public_key_hex": "031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
     }
   ],
+  "candidate_weight_v2": {
+    "cases": [
+      {
+        "active_bond": 0,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "no bond scores the floor",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 500000
+      },
+      {
+        "active_bond": 1001,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "bond below the reference floors every step",
+        "penalty_factor_ppm": 850000,
+        "performance_ppm": 777777,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 529000
+      },
+      {
+        "active_bond": 3000,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "bond equal to the reference caps the stake score",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 900000
+      },
+      {
+        "active_bond": 9000,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "bond above the reference stays capped",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 900000
+      },
+      {
+        "active_bond": 1500,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "uneven split between stake and performance",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 700000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 300000,
+        "weight": 740000
+      },
+      {
+        "active_bond": 0,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "cheat factor on the lowest scores",
+        "penalty_factor_ppm": 500000,
+        "performance_ppm": 200000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 100000
+      },
+      {
+        "active_bond": 0,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "floor times cheat at the scale gives the minimum weight of one",
+        "penalty_factor_ppm": 1000,
+        "performance_ppm": 1000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 1000,
+        "stake_weight_ppm": 500000,
+        "weight": 1
+      },
+      {
+        "active_bond": 18446744073709551615,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 9223372036854775808,
+        "name": "maximum bond with a reference above 64 bits",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 766666
+      },
+      {
+        "active_bond": 18446744073709551615,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 18446744073709551615,
+        "name": "maximum bond and minimum stake",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 633333
+      },
+      {
+        "active_bond": 18446744073709551615,
+        "error": false,
+        "maximum_ppm": 1000000,
+        "min_stake": 1,
+        "name": "maximum bond over a small reference is capped",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 900000
+      },
+      {
+        "active_bond": 0,
+        "error": true,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "weight that rounds to zero is an error",
+        "penalty_factor_ppm": 999,
+        "performance_ppm": 1000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 1000,
+        "stake_weight_ppm": 500000,
+        "weight": 0
+      },
+      {
+        "active_bond": 3000,
+        "error": true,
+        "maximum_ppm": 899999,
+        "min_stake": 1000,
+        "name": "weight above the maximum is an error",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 0
+      },
+      {
+        "active_bond": 0,
+        "error": true,
+        "maximum_ppm": 1000000,
+        "min_stake": 0,
+        "name": "zero minimum stake is an error",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 0
+      },
+      {
+        "active_bond": 0,
+        "error": true,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "zero performance is an error",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 0,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 0
+      },
+      {
+        "active_bond": 0,
+        "error": true,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "zero penalty factor is an error",
+        "penalty_factor_ppm": 0,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500000,
+        "weight": 0
+      },
+      {
+        "active_bond": 0,
+        "error": true,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "floor at the scale is an error",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 1000000,
+        "stake_weight_ppm": 500000,
+        "weight": 0
+      },
+      {
+        "active_bond": 0,
+        "error": true,
+        "maximum_ppm": 1000000,
+        "min_stake": 1000,
+        "name": "split not summing to the scale is an error",
+        "penalty_factor_ppm": 1000000,
+        "performance_ppm": 800000,
+        "performance_weight_ppm": 500000,
+        "score_floor_ppm": 200000,
+        "stake_weight_ppm": 500001,
+        "weight": 0
+      }
+    ],
+    "stake_cap_multiplier": 3
+  },
   "epoch_seed_derivation": {
     "alpha_hex": "b6c101e08579bf00a0b2ee31c3375cead347463bc3d323f5317ef5a35d9add50",
     "alpha_vector": "task_v1_dispatchvrfinputv1",
@@ -195,8 +421,56 @@
     "All private keys used for test signatures are public fixture keys, never operational credentials.",
     "Addresses in protobuf are canonical Bech32 strings; every canonical frame uses the decoded 20 bytes.",
     "These are byte-projection vectors, not claims of successful funded Task admission.",
-    "Availability rosters filter an immutable full-pool order and never reseed it."
+    "Availability rosters filter an immutable full-pool order and never reseed it.",
+    "candidate_weight_v2 uses uint64 bonds and minimum stakes; an error case lists weight 0.",
+    "partitioned_weighted_order draws the whole pool, then moves members with no bond (staked false) behind the bonded ones, keeping draw order in each class."
   ],
+  "partitioned_weighted_order": {
+    "chain_id": "trueopen-phase1-vector-1",
+    "max_attempts": 64,
+    "members": [
+      {
+        "slot": 2,
+        "staked": true,
+        "weight": 40
+      },
+      {
+        "slot": 5,
+        "staked": false,
+        "weight": 10
+      },
+      {
+        "slot": 9,
+        "staked": true,
+        "weight": 25
+      },
+      {
+        "slot": 11,
+        "staked": false,
+        "weight": 5
+      },
+      {
+        "slot": 14,
+        "staked": true,
+        "weight": 20
+      }
+    ],
+    "order": [
+      5,
+      9,
+      2,
+      14,
+      11
+    ],
+    "partitioned_order": [
+      9,
+      2,
+      14,
+      5,
+      11
+    ],
+    "randomness": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+  },
   "schema": "trueopen.dispatch.v1",
   "vectors": [
     {

@@ -3591,7 +3591,10 @@ func (m *EventCandidateSlotEvicted) GetReason() CandidateSlotEvictReason {
 }
 
 // EventJailMigrated is event code 149: the legacy jail counters of one node
-// were cleared after the weight rule moved to 2.
+// were cleared after the weight rule moved to 2. The upgrade that introduces
+// penalty states seeds each node's jail tier from its jail count without
+// emitting EventPenaltyChanged; a reader takes those tiers from the
+// PenaltyState query.
 type EventJailMigrated struct {
 	Operator     string `protobuf:"bytes,1,opt,name=operator,proto3" json:"operator,omitempty"`
 	OldJailCount uint32 `protobuf:"varint,2,opt,name=old_jail_count,json=oldJailCount,proto3" json:"old_jail_count,omitempty"`

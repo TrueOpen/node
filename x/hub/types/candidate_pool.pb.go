@@ -608,7 +608,9 @@ type CandidatePoolSnapshotState struct {
 	WorkerPerformanceWeightPpm uint32 `protobuf:"varint,18,opt,name=worker_performance_weight_ppm,json=workerPerformanceWeightPpm,proto3" json:"worker_performance_weight_ppm,omitempty"`
 	// Weight rule frozen on activation from Hub params: 1 = the original
 	// formula, 2 = stake score with floor, method-version-2 performance and
-	// per-duty penalty factors. READY headers leave it 0.
+	// per-duty penalty factors. READY headers leave it 0. The upgrade that
+	// introduces the field gives every header activated before it rule 1 and
+	// the score floor, so an activated header never reads 0.
 	WeightRuleVersion uint32 `protobuf:"varint,19,opt,name=weight_rule_version,json=weightRuleVersion,proto3" json:"weight_rule_version,omitempty"`
 	// Frozen on activation from Hub params. When true, dispatch order and
 	// Verifier selection put bonded members ahead of members with no bond.

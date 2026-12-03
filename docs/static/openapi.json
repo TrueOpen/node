@@ -641,7 +641,7 @@
       "type": "object"
     },
     "hub.v1.CandidatePoolSnapshotMemberViewV1": {
-      "description": "CandidatePoolSnapshotMemberViewV1 reads only the frozen snapshot. With a\nmodel/profile selector, fields 6/7 are projections of the matching profiles[]\nentry, not independent live facts; candidate_weight uses that same entry and\nthe frozen member inputs and the snapshot header's Worker coefficients.\nNever substitute current Task parameters. No match means\nprofile_support_fresh=false and zero\ncandidate_weight/min_stake_snapshot. Missing weight_inputs on an in-pool member\nis an invalid snapshot, not permission to read current bond/support state.",
+      "description": "CandidatePoolSnapshotMemberViewV1 reads only the frozen snapshot. With a\nmodel/profile selector, fields 6/7 are projections of the matching profiles[]\nentry, not independent live facts; candidate_weight uses that same entry and\nthe frozen member inputs and the snapshot header's Worker coefficients.\nNever substitute current Task parameters. No match means\nprofile_support_fresh=false and zero\ncandidate_weight/min_stake_snapshot. Missing weight_inputs on an in-pool member\nis an invalid snapshot, not permission to read current bond/support state.\n\ncandidate_weight follows the formula of the header's weight_rule_version\n(rule 2: dispatch.CandidateWeightV2). It is zero when the member is\nunbonding or tombstoned, the profile is not inference-capable or its support\nis not fresh, or, unless the header's stakeless_admission is true, the\nactive or available bond is below the profile's min_stake_snapshot; under\nrule 1 also when candidate_jail_factor_ppm is zero. Otherwise it is at least\n1, so a non-zero weight still marks an eligible Worker under both rules.",
       "properties": {
         "binding_hash": {
           "format": "trueopen-hash32",
@@ -811,7 +811,7 @@
           "type": "integer"
         },
         "worker_performance_ppm": {
-          "description": "Method-version-2 performance scores of this member in the bucket, newbie\nadjustment applied, frozen at capture. Zero for a duty the member cannot\nserve. Written from the shadow period on; read only when the snapshot\nheader's weight_rule_version is 2.",
+          "description": "Method-version-2 performance scores of this member in the bucket, newbie\nadjustment applied, frozen at capture. Zero for a duty the member cannot\nserve: the Worker score needs inference_capable; the Verifier score needs\nverification capability in a logprob bucket and audit capability in an\nanchor-audit bucket, whose tasks draw no logprob Verifier. Written from the\nshadow period on; read only when the snapshot header's weight_rule_version\nis 2.",
           "format": "int64",
           "type": "integer"
         }
@@ -819,7 +819,7 @@
       "type": "object"
     },
     "hub.v1.CandidateSlotWaitlistState": {
-      "description": "CandidateSlotWaitlistState is one node waiting for a candidate slot\n(key = class, rank_key, operator_address). Class 0 is bonded, ranked by\nMaxUint64 - bond; class 1 has no bond, ranked by enqueue sequence.",
+      "description": "CandidateSlotWaitlistState is one node waiting for a candidate slot\n(key = class, rank_key, operator_address). Class 0 is bonded, ranked by\nMaxUint64 - bond; class 1 has no bond, ranked by enqueue sequence. The Hub\nkeeps every amount within uint64 and rejects a larger Amount on input, so\nthe rank never saturates.",
       "properties": {
         "class": {
           "format": "int64",
@@ -861,6 +861,7 @@
           "type": "integer"
         },
         "performance_score_ppm": {
+          "description": "Weight rule 1 inputs. They stay 1,000,000 and method version 1 under every\nrule; rule 2 reads the per-profile scores and per-duty penalty factors\ninstead, and does not read candidate_jail_factor_ppm.",
           "format": "int64",
           "type": "integer"
         },
@@ -1052,7 +1053,7 @@
       "type": "object"
     },
     "hub.v1.DispatchWeightParamsV1": {
-      "description": "DispatchWeightParamsV1 governs candidate weights, method-version-2\nperformance scores, per-duty penalty factors and admission without a bond.\nweight_rule_version only moves from 1 to 2 and stakeless_admission only from\nfalse to true; stakeless_admission true requires weight_rule_version 2. Both\nare frozen into each candidate pool snapshot header on activation.",
+      "description": "DispatchWeightParamsV1 governs candidate weights, method-version-2\nperformance scores, per-duty penalty factors and admission without a bond.\nweight_rule_version only moves from 1 to 2 and stakeless_admission only from\nfalse to true; stakeless_admission true requires weight_rule_version 2. Both\nare frozen into each candidate pool snapshot header on activation.\n\nThe group has no unset state: counting runs from the upgrade under rule 1,\nso the scores have history before rule 2 is switched on. The values the\nupgrade writes are starting points that governance calibrates, not fixed\nnetwork constants.",
       "properties": {
         "anchor_verifier_effective_week_min_settled": {
           "format": "int64",
@@ -1139,7 +1140,7 @@
           "type": "integer"
         },
         "score_floor_ppm": {
-          "description": "Lowest score of every item; a score is floor + (1e6 - floor) * ratio / 1e6.",
+          "description": "Lowest score of every item; a score is floor + (1e6 - floor) * ratio / 1e6.\nIn 1..999,999, and score_floor_ppm * penalty_cheat_ppm \u003e= 1,000,000 so the\nlowest possible weight, floor * cheat / 1e6, is at least 1.",
           "format": "int64",
           "type": "integer"
         },
@@ -1809,6 +1810,7 @@
           "type": "string"
         },
         "support_active": {
+          "description": "Counted toward the model's ACTIVE threshold and reward eligibility. With\nstakeless admission candidacy no longer requires it.",
           "type": "boolean"
         },
         "support_fresh_until_epoch": {
@@ -1827,7 +1829,7 @@
     },
     "hub.v1.ModelSupportSuspendReason": {
       "default": "MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED",
-      "description": "ModelSupportSuspendReason distinguishes a suspended declaration from one\nthat has not yet been activated by a task.\n\n - MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED: Never written.\n - MODEL_SUPPORT_SUSPEND_REASON_NONE: The declaration is not suspended.\n - MODEL_SUPPORT_SUSPEND_REASON_JAIL: The operator is jailed.\n - MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN: The effective bond is below the active model threshold.\n - MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED: A raised model threshold became effective before the bond caught up.",
+      "description": "ModelSupportSuspendReason distinguishes a suspended declaration from one\nthat has not yet been activated by a task.\n\n - MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED: Never written.\n - MODEL_SUPPORT_SUSPEND_REASON_NONE: The declaration is not suspended.\n - MODEL_SUPPORT_SUSPEND_REASON_JAIL: The operator is jailed. Not produced once weight_rule_version is 2.\n - MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN: The effective bond is below the active model threshold.\n - MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED: A raised model threshold became effective before the bond caught up.",
       "enum": [
         "MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED",
         "MODEL_SUPPORT_SUSPEND_REASON_NONE",
@@ -3296,7 +3298,7 @@
     },
     "hub.v1.ServiceBondStatus": {
       "default": "SERVICE_BOND_STATUS_UNSPECIFIED",
-      "description": "ServiceBondStatus is the operator-global service bond lifecycle.\n\n - SERVICE_BOND_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nSERVICE_BOND_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_REGISTERED: Bond row created but not yet effective.\nSERVICE_BOND_STATUS_REGISTERED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_ACTIVE: Bond is effective and may back duties.\nSERVICE_BOND_STATUS_ACTIVE identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_JAILED: Recoverable jail: candidate eligibility follows the nonzero jail factor.\nSERVICE_BOND_STATUS_JAILED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_UNBONDING: Operator is unbonding to zero.\nSERVICE_BOND_STATUS_UNBONDING identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_EXITED: Bond reached zero with no outstanding liability.\nSERVICE_BOND_STATUS_EXITED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_TOMBSTONED: Permanently excluded.\nSERVICE_BOND_STATUS_TOMBSTONED identifies the corresponding protocol value.",
+      "description": "ServiceBondStatus is the operator-global service bond lifecycle.\n\n - SERVICE_BOND_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nSERVICE_BOND_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_REGISTERED: Bond row created but not yet effective.\nSERVICE_BOND_STATUS_REGISTERED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_ACTIVE: Bond is effective and may back duties.\nSERVICE_BOND_STATUS_ACTIVE identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_JAILED: Recoverable jail: candidate eligibility follows the nonzero jail factor.\nNot produced once weight_rule_version is 2, which replaces jail with\nper-duty penalty states and clears existing jails (EventJailMigrated).\nSERVICE_BOND_STATUS_JAILED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_UNBONDING: Operator is unbonding to zero.\nSERVICE_BOND_STATUS_UNBONDING identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_EXITED: Bond reached zero with no outstanding liability. With stakeless admission\nthis also covers a node with no bond that was exited after staying idle\n(EventServiceAutoExited).\nSERVICE_BOND_STATUS_EXITED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_TOMBSTONED: Permanently excluded.\nSERVICE_BOND_STATUS_TOMBSTONED identifies the corresponding protocol value.",
       "enum": [
         "SERVICE_BOND_STATUS_UNSPECIFIED",
         "SERVICE_BOND_STATUS_REGISTERED",

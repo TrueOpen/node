@@ -882,7 +882,9 @@ func (m *JailMigrationCursorState) GetNextOperatorAddress() string {
 
 // CandidateSlotWaitlistState is one node waiting for a candidate slot
 // (key = class, rank_key, operator_address). Class 0 is bonded, ranked by
-// MaxUint64 - bond; class 1 has no bond, ranked by enqueue sequence.
+// MaxUint64 - bond; class 1 has no bond, ranked by enqueue sequence. The Hub
+// keeps every amount within uint64 and rejects a larger Amount on input, so
+// the rank never saturates.
 type CandidateSlotWaitlistState struct {
 	Class           uint32 `protobuf:"varint,1,opt,name=class,proto3" json:"class,omitempty"`
 	RankKey         uint64 `protobuf:"varint,2,opt,name=rank_key,json=rankKey,proto3" json:"rank_key,omitempty"`

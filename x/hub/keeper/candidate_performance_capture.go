@@ -48,15 +48,25 @@ func (k Keeper) capturePerformanceFacts(ctx context.Context, params types.HubPar
 				return err
 			}
 		}
-		// An anchor-audit bucket is served by panel members, who need the
-		// audit capability rather than the logprob one.
-		if capability.VerificationCapability || (anchor && capability.AuditCapability) {
+		if servesVerifierDuty(capability, anchor) {
 			if input.VerifierPerformancePpm, err = k.capturedScore(ctx, params, operator, bucket, shared.DutyVerifier, anchor, epoch, today); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// servesVerifierDuty reports whether a node can be drawn for the Verifier duty
+// of a bucket. The duty follows the bucket's verification mode: a logprob
+// bucket draws Verifiers with the verification capability, and an anchor-audit
+// bucket draws only panel members, who need the audit capability. Scoring the
+// other capability would count members the bucket never draws.
+func servesVerifierDuty(capability types.ModelCapabilityState, anchor bool) bool {
+	if anchor {
+		return capability.AuditCapability
+	}
+	return capability.VerificationCapability
 }
 
 func (k Keeper) capturedScore(ctx context.Context, params types.HubParamsV2, operator string, bucket []byte, duty shared.Duty, anchor bool, epoch, today uint64) (uint32, error) {

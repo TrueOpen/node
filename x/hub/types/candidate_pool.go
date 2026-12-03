@@ -5,10 +5,7 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
-const (
-	CandidateWeightScale        = uint64(1_000_000)
-	CandidateStakeCapMultiplier = uint64(3)
-)
+const CandidateWeightScale = uint64(1_000_000)
 
 // ValidateWorkerWeightPolicy checks retained scoring facts independently of live params.
 // A never-activated READY snapshot may expire without acquiring a policy.

@@ -35,21 +35,25 @@
   one-way switches, `weight_rule_version` (1 -> 2) and `stakeless_admission`
   (false -> true); both start off, so no weight or admission changes at the
   upgrade.
-  - The 4 -> 5 migration sets the group's defaults, turns a jail count of 1 or
-    2 into a penalty tier for both duties, builds the slot indexes, starts
-    every node's activity clock and freezes rule 1 into activated snapshot
-    headers.
+  - The 4 -> 5 migration sets the group's defaults and recommits the Hub
+    params under the next version (the commitment now frames the group), turns
+    a jail count of 1 or 2 into a penalty tier for both duties, builds the slot
+    indexes, starts every node's activity clock and freezes rule 1 into
+    activated snapshot headers.
   - Hub counts dispatches, rejects (with a one-for-one offset of NO_CAPACITY
     rejects against recent accepts), Verifier windows and hand-raises,
     selections, reliable results, settlements and speed per node, bucket and
     duty in 7-day rings and a 30-day reliability ring, and freezes four-item
-    performance scores and per-duty penalty factors into every snapshot.
+    performance scores and per-duty penalty factors into every snapshot. A
+    Verifier score is captured for the capability the bucket draws:
+    verification in a logprob bucket, audit in an anchor-audit bucket.
     Penalty tiers and the cheat mark recover through fault-free released
     duties. Task-side counts run in their own cache: a failed count is logged
     and never refuses a record or stalls a task.
   - Rule 2 scores stake against three times the profile minimum with the
     frozen score floor, uses the frozen performance scores and replaces the
-    jail factor with the penalty factor; legacy jail counters are cleared in
+    jail factor with the penalty factor, through Wire's shared
+    `dispatch.CandidateWeightV2`; legacy jail counters are cleared in
     bounded EndBlock steps once it is on.
   - Stakeless admission lets nodes register and serve without a bond, within
     an unbonded slot share, an in-flight cap and an inactivity exit. Slots go
@@ -66,6 +70,10 @@
     events 146-150; reject code 39 for a dispatch attempt whose reject reason
     does not match its outcome. The dispatch record store keeps each round's
     pass and each attempt's reject reason.
+  - Dispatch records frame each attempt's reject reason and each round's pass
+    from the upgrade height, so Builders switch at that height; a record
+    signed earlier no longer verifies and cannot back a rebuttal or a double
+    dispatch challenge afterwards.
 - Pin the Wire revision that publishes fee rule 3, the dispatch weight
   contract and the node inventory report; Node registers the inventory report
   domains and does not use them.

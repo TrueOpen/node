@@ -2,6 +2,9 @@ package types
 
 import (
 	"fmt"
+
+	"github.com/TrueOpen/wire/dispatch"
+
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
@@ -51,7 +54,7 @@ func FrozenWorkerCandidateWeight(snapshot CandidatePoolSnapshotState, inputs *Ca
 		if inputs.WorkerPenaltyFactorPpm == 0 || profile.WorkerPerformancePpm == 0 {
 			return 0, fmt.Errorf("candidate rule 2 facts are missing")
 		}
-		return shared.CandidateWeightV2PPM(active, minimum, CandidateStakeCapMultiplier, snapshot.ScoreFloorPpm,
+		return dispatch.CandidateWeightV2(active, minimum, snapshot.ScoreFloorPpm,
 			profile.WorkerPerformancePpm, inputs.WorkerPenaltyFactorPpm,
 			snapshot.WorkerStakeWeightPpm, snapshot.WorkerPerformanceWeightPpm, uint32(CandidateWeightScale))
 	}

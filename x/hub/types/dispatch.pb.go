@@ -232,8 +232,11 @@ type CandidateProfileWeightInputV1 struct {
 	BucketId []byte `protobuf:"bytes,6,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	// Method-version-2 performance scores of this member in the bucket, newbie
 	// adjustment applied, frozen at capture. Zero for a duty the member cannot
-	// serve. Written from the shadow period on; read only when the snapshot
-	// header's weight_rule_version is 2.
+	// serve: the Worker score needs inference_capable; the Verifier score needs
+	// verification capability in a logprob bucket and audit capability in an
+	// anchor-audit bucket, whose tasks draw no logprob Verifier. Written from the
+	// shadow period on; read only when the snapshot header's weight_rule_version
+	// is 2.
 	WorkerPerformancePpm   uint32 `protobuf:"varint,7,opt,name=worker_performance_ppm,json=workerPerformancePpm,proto3" json:"worker_performance_ppm,omitempty"`
 	VerifierPerformancePpm uint32 `protobuf:"varint,8,opt,name=verifier_performance_ppm,json=verifierPerformancePpm,proto3" json:"verifier_performance_ppm,omitempty"`
 }
@@ -329,11 +332,14 @@ func (m *CandidateProfileWeightInputV1) GetVerifierPerformancePpm() uint32 {
 
 // CandidateWeightInputsV1 defines the canonical CandidateWeightInputsV1 fields.
 type CandidateWeightInputsV1 struct {
-	ActiveBond               types.Amount `protobuf:"bytes,1,opt,name=active_bond,json=activeBond,proto3" json:"active_bond"`
-	AvailableBond            types.Amount `protobuf:"bytes,2,opt,name=available_bond,json=availableBond,proto3" json:"available_bond"`
-	PerformanceScorePpm      uint32       `protobuf:"varint,3,opt,name=performance_score_ppm,json=performanceScorePpm,proto3" json:"performance_score_ppm,omitempty"`
-	PerformanceMethodVersion uint32       `protobuf:"varint,4,opt,name=performance_method_version,json=performanceMethodVersion,proto3" json:"performance_method_version,omitempty"`
-	CandidateJailFactorPpm   uint32       `protobuf:"varint,5,opt,name=candidate_jail_factor_ppm,json=candidateJailFactorPpm,proto3" json:"candidate_jail_factor_ppm,omitempty"`
+	ActiveBond    types.Amount `protobuf:"bytes,1,opt,name=active_bond,json=activeBond,proto3" json:"active_bond"`
+	AvailableBond types.Amount `protobuf:"bytes,2,opt,name=available_bond,json=availableBond,proto3" json:"available_bond"`
+	// Weight rule 1 inputs. They stay 1,000,000 and method version 1 under every
+	// rule; rule 2 reads the per-profile scores and per-duty penalty factors
+	// instead, and does not read candidate_jail_factor_ppm.
+	PerformanceScorePpm      uint32 `protobuf:"varint,3,opt,name=performance_score_ppm,json=performanceScorePpm,proto3" json:"performance_score_ppm,omitempty"`
+	PerformanceMethodVersion uint32 `protobuf:"varint,4,opt,name=performance_method_version,json=performanceMethodVersion,proto3" json:"performance_method_version,omitempty"`
+	CandidateJailFactorPpm   uint32 `protobuf:"varint,5,opt,name=candidate_jail_factor_ppm,json=candidateJailFactorPpm,proto3" json:"candidate_jail_factor_ppm,omitempty"`
 	// Member-wide summary only. Dispatch for a profile uses that profile's flag.
 	InferenceCapable bool                             `protobuf:"varint,6,opt,name=inference_capable,json=inferenceCapable,proto3" json:"inference_capable,omitempty"`
 	Unbonding        bool                             `protobuf:"varint,7,opt,name=unbonding,proto3" json:"unbonding,omitempty"`
@@ -473,6 +479,14 @@ func (m *CandidateWeightInputsV1) GetStaked() bool {
 // profile_support_fresh=false and zero
 // candidate_weight/min_stake_snapshot. Missing weight_inputs on an in-pool member
 // is an invalid snapshot, not permission to read current bond/support state.
+//
+// candidate_weight follows the formula of the header's weight_rule_version
+// (rule 2: dispatch.CandidateWeightV2). It is zero when the member is
+// unbonding or tombstoned, the profile is not inference-capable or its support
+// is not fresh, or, unless the header's stakeless_admission is true, the
+// active or available bond is below the profile's min_stake_snapshot; under
+// rule 1 also when candidate_jail_factor_ppm is zero. Otherwise it is at least
+// 1, so a non-zero weight still marks an eligible Worker under both rules.
 type CandidatePoolSnapshotMemberViewV1 struct {
 	InPool      bool   `protobuf:"varint,1,opt,name=in_pool,json=inPool,proto3" json:"in_pool,omitempty"`
 	Slot        uint32 `protobuf:"varint,2,opt,name=slot,proto3" json:"slot,omitempty"`

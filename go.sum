@@ -743,6 +743,10 @@ github.com/TrueOpen/wire v0.6.3-0.20261203093609-392215ab7e9a h1:MOdAWgjISRyE8Ch
 github.com/TrueOpen/wire v0.6.3-0.20261203093609-392215ab7e9a/go.mod h1:CHGgSYdH+0kK6yMcyk6obRVBX2r3wPvGzvlrudSPsgU=
 github.com/TrueOpen/wire v0.6.3-0.20261203110518-5cf92710b4bb h1:fVzeVk+l+ve5cmOLvZx9D7dq9gM8Ue1bsUxhCVtH9FI=
 github.com/TrueOpen/wire v0.6.3-0.20261203110518-5cf92710b4bb/go.mod h1:CHGgSYdH+0kK6yMcyk6obRVBX2r3wPvGzvlrudSPsgU=
+github.com/TrueOpen/wire v0.6.3-0.20261203134552-5bc37dd0cfb6 h1:AZaYQuuQ5DDDswmeLPC7glMgZmlQe/lcmGb0CWaHDtQ=
+github.com/TrueOpen/wire v0.6.3-0.20261203134552-5bc37dd0cfb6/go.mod h1:CHGgSYdH+0kK6yMcyk6obRVBX2r3wPvGzvlrudSPsgU=
+github.com/TrueOpen/wire v0.6.3-0.20261203135305-175fff9d5b22 h1:8SylRe5OqaECLfv70vE97JvI/qWs2C9UX0HQOv9rv5k=
+github.com/TrueOpen/wire v0.6.3-0.20261203135305-175fff9d5b22/go.mod h1:CHGgSYdH+0kK6yMcyk6obRVBX2r3wPvGzvlrudSPsgU=
 github.com/VictoriaMetrics/fastcache v1.12.2 h1:N0y9ASrJ0F6h0QaC3o6uJb3NIZ9VKLjCM7NQbSmF7WI=
 github.com/VictoriaMetrics/fastcache v1.12.2/go.mod h1:AmC+Nzz1+3G2eCPapF6UcsnkThDcMsQicp4xDukwJYI=
 github.com/VividCortex/gohistogram v1.0.0 h1:6+hBz+qvs0JOrrNhhmR7lFxo5sINxBCGXrdtl/UvroE=

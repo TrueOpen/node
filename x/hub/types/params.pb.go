@@ -2023,10 +2023,17 @@ func (m *BridgeParamsV1) GetBridgeBootstrapMaxGas() uint64 {
 // weight_rule_version only moves from 1 to 2 and stakeless_admission only from
 // false to true; stakeless_admission true requires weight_rule_version 2. Both
 // are frozen into each candidate pool snapshot header on activation.
+//
+// The group has no unset state: counting runs from the upgrade under rule 1,
+// so the scores have history before rule 2 is switched on. The values the
+// upgrade writes are starting points that governance calibrates, not fixed
+// network constants.
 type DispatchWeightParamsV1 struct {
 	WeightRuleVersion  uint32 `protobuf:"varint,1,opt,name=weight_rule_version,json=weightRuleVersion,proto3" json:"weight_rule_version,omitempty"`
 	StakelessAdmission bool   `protobuf:"varint,2,opt,name=stakeless_admission,json=stakelessAdmission,proto3" json:"stakeless_admission,omitempty"`
 	// Lowest score of every item; a score is floor + (1e6 - floor) * ratio / 1e6.
+	// In 1..999,999, and score_floor_ppm * penalty_cheat_ppm >= 1,000,000 so the
+	// lowest possible weight, floor * cheat / 1e6, is at least 1.
 	ScoreFloorPpm uint32 `protobuf:"varint,3,opt,name=score_floor_ppm,json=scoreFloorPpm,proto3" json:"score_floor_ppm,omitempty"`
 	// Worker performance items; the four sum to 1,000,000.
 	WorkerRejectWeightPpm    uint32 `protobuf:"varint,4,opt,name=worker_reject_weight_ppm,json=workerRejectWeightPpm,proto3" json:"worker_reject_weight_ppm,omitempty"`
