@@ -16,6 +16,9 @@ message TaskLiabilityStoreState {
   bytes candidate_pool_snapshot_id = 9;
   uint32 slot = 10;
   uint64 slot_version = 11;
+  // The Verifier duty of an anchor-audit panel member; selects the penalty
+  // recovery units its fault-free release earns.
+  bool audit_panel = 12;
 }
 
 // ServiceKeyResponsibilityStoreState stores the operator as codec bytes.

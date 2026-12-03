@@ -169,6 +169,7 @@ func (k Keeper) GetHubParams(ctx sdk.Context) types.HubParamsSnapshot {
 		return types.HubParamsSnapshot{}
 	}
 	return types.HubParamsSnapshot{
+		DispatchWeight:    params.DispatchWeight,
 		EpochLengthBlocks: normalizedEpochLengthBlocks(params), DeltaWBlocks: params.Epoch.DeltaWBlocks,
 		ServiceUnbondingPeriodBlocks:          params.Service.ServiceUnbondingPeriodBlocks,
 		UnbondingSlashSafetyMarginBlocks:      params.Service.UnbondingSlashSafetyMarginBlocks,
@@ -190,7 +191,7 @@ func (k Keeper) GetHubParams(ctx sdk.Context) types.HubParamsSnapshot {
 	}
 }
 
-func (k Keeper) GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, orderValue uint64) (types.ServiceBondSnapshot, bool) {
+func (k Keeper) GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, orderValue uint64, stakeless bool) (types.ServiceBondSnapshot, bool) {
 	if orderValue == 0 {
 		return types.ServiceBondSnapshot{}, false
 	}
@@ -216,14 +217,21 @@ func (k Keeper) GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, order
 	if err != nil {
 		return types.ServiceBondSnapshot{}, false
 	}
-	requiredLiability, err := types.RequiredTaskLiability(
-		effectiveBond, orderValue, orderCoverageBps, slashBps, minLiability,
+	requiredLiability, err := types.RequiredTaskLiabilityForMode(
+		stakeless, effectiveBond, orderValue, orderCoverageBps, slashBps, minLiability,
 	)
 	if err != nil {
 		return types.ServiceBondSnapshot{}, false
 	}
+	inflight := uint32(0)
+	if node, found, err := k.loadCortexNode(ctx, state.OperatorAddress); err != nil {
+		return types.ServiceBondSnapshot{}, false
+	} else if found {
+		inflight = node.ActiveTaskLiabilityCount
+	}
 	return types.ServiceBondSnapshot{
-		OperatorAddress: state.OperatorAddress, Status: state.Status,
+		ActiveTaskLiabilityCount: inflight,
+		OperatorAddress:          state.OperatorAddress, Status: state.Status,
 		Amount:     sdk.NewCoin(params.Phase0.BusinessDenom, sdkmath.NewIntFromUint64(state.ActiveBond)),
 		ActiveBond: state.ActiveBond, EffectiveActiveBond: effectiveBond, AvailableBond: availableBond,
 		RequiredTaskLiability: requiredLiability,

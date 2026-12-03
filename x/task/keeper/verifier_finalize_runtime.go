@@ -513,6 +513,7 @@ func (k Keeper) finalizeVerifierLegalSetAtHeight(
 		return false, visited, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	union.XVerifierLegalSetHash = &types.TaskStageHandraiseUnionState_VerifierLegalSetHash{VerifierLegalSetHash: legalSetHash[:]}
+	k.recordVerifierWindowPerformance(cache, window.TaskId, members, allFacts, currentHeight)
 	cursor.Status = types.FinalizeCursorStatusV1_FINALIZE_CURSOR_STATUS_V1_WAITING_RANDOMNESS
 	core.VerificationStatus = types.VerificationStatus_VERIFICATION_STATUS_VERIFIER_SELECTION_PENDING
 	core.UpdatedHeight = currentHeight

@@ -110,8 +110,12 @@ func (k Keeper) finalizeVerifierAssignmentAtHeight(
 		commitDeadline = window.AssignmentDeadlineHeight
 		verifyDeadline = round.RoundCloseDeadlineHeight
 	}
+	unbonded, err := k.snapshotUnbondedSlots(cache, window.CandidatePoolSnapshotId, factSlots(facts))
+	if err != nil {
+		return false, rowBytes, err
+	}
 	assignment, err := buildVerifierAssignment(
-		cacheCtx.ChainID(), window, union, members, facts, beacon.Randomness,
+		cacheCtx.ChainID(), window, union, members, facts, unbonded, beacon.Randomness,
 		selectedCount, uint64(params.Weights.MaxWeightedDrawAttemptsPerSelection),
 		currentHeight, commitDeadline, verifyDeadline,
 	)

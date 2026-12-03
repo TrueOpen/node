@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -83,6 +84,53 @@ func anchorPanelTally(round types.AnchorPanelRoundState) (pass, reject, unavaila
 		}
 	}
 	return pass, reject, unavailable
+}
+
+// anchorPanelRejectBackers is how many REJECT results of members whose bond
+// met the minimum stake when drawn a REJECT conclusion needs.
+const anchorPanelRejectBackers = 2
+
+// anchorPanelRejectBacked reports whether enough members that revealed REJECT
+// had met the minimum stake when drawn. A round drawn before the per-member
+// record existed required the minimum stake of every member.
+func anchorPanelRejectBacked(round types.AnchorPanelRoundState) bool {
+	backed := 0
+	for i, member := range round.Members {
+		vote, ok := anchorPanelVoteOf(round, member)
+		if !ok || vote.Verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT {
+			continue
+		}
+		if len(round.MemberMinStakeMet) == 0 || i < len(round.MemberMinStakeMet) && round.MemberMinStakeMet[i] {
+			backed++
+		}
+	}
+	return backed >= anchorPanelRejectBackers
+}
+
+// anchorPanelMinStakeMet lists, in member order, whether each drawn member's
+// frozen effective bond reached the task's minimum stake.
+func anchorPanelMinStakeMet(members []string, facts []types.TaskCandidateFactState) ([]bool, error) {
+	byOperator := make(map[string]types.TaskCandidateFactState, len(facts))
+	for _, fact := range facts {
+		byOperator[fact.OperatorAddress] = fact
+	}
+	met := make([]bool, len(members))
+	for i, member := range members {
+		fact, ok := byOperator[member]
+		if !ok {
+			return nil, fmt.Errorf("drawn panel member has no candidate fact")
+		}
+		active, err := shared.ParseAmount(fact.ActiveBondSnapshot)
+		if err != nil {
+			return nil, err
+		}
+		minimum, err := shared.ParseAmount(fact.MinStakeSnapshot)
+		if err != nil {
+			return nil, err
+		}
+		met[i] = active >= minimum
+	}
+	return met, nil
 }
 
 // anchorPanelStepAfter maps a closed round to what follows it.

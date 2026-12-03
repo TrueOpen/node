@@ -844,7 +844,7 @@ func TestSettlementPlanVerifyShareFollowsTheMode(t *testing.T) {
 // an anchor-only task never asks for a second one.
 func TestSingleDeclaredSupporterIsACandidateOnARegisteredModel(t *testing.T) {
 	declared := hubtypes.ModelSupportSnapshot{DeclaredSupport: true}
-	require.True(t, candidateModelSupportAllowed(hubtypes.ModelStatusRegistered, declared, hubtypes.ServiceBondSnapshot{}))
+	require.True(t, candidateModelSupportAllowed(hubtypes.ModelStatusRegistered, declared, hubtypes.ServiceBondSnapshot{}, false))
 	require.True(t, isParentModelOpenForProfile(hubtypes.ModelStatusRegistered))
 
 	// The fixture's candidate pool holds no eligible Verifier at all.

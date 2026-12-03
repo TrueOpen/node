@@ -27,6 +27,7 @@ func (k Keeper) taskLiabilityToStore(state types.TaskLiabilityReservationState) 
 		CandidatePoolSnapshotId: append([]byte(nil), state.CandidatePoolSnapshotId...),
 		Slot:                    state.Slot,
 		SlotVersion:             state.SlotVersion,
+		AuditPanel:              state.AuditPanel,
 	}, nil
 }
 
@@ -47,6 +48,7 @@ func (k Keeper) ProjectTaskLiabilityStore(stored internaltypes.TaskLiabilityStor
 		CandidatePoolSnapshotId: append([]byte(nil), stored.CandidatePoolSnapshotId...),
 		Slot:                    stored.Slot,
 		SlotVersion:             stored.SlotVersion,
+		AuditPanel:              stored.AuditPanel,
 	}, nil
 }
 

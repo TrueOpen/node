@@ -326,7 +326,7 @@ func (c *realPanelChain) seedDispatchedTask(session []byte, sequence uint64, wor
 		workerMax := realMaxTokens * realPriceBid / 1_000_000
 		verifyMax := workerMax * uint64(realVerifyRatio) / 10_000
 		orderValue := workerMax + verifyMax
-		bond, ok := hub.GetServiceBond(ctx, workerAddr, orderValue)
+		bond, ok := hub.GetServiceBond(ctx, workerAddr, orderValue, false)
 		require.True(t, ok)
 		capability, ok := hub.GetModelCapability(ctx, workerAddr, c.modelID)
 		require.True(t, ok)
@@ -805,7 +805,7 @@ func (c *realPanelChain) balance(address string) uint64 {
 
 func (c *realPanelChain) bond(address string) hubtypes.ServiceBondSnapshot {
 	c.t.Helper()
-	bond, ok := c.app.HubKeeper.GetServiceBond(c.ctx(), sdk.MustAccAddressFromBech32(address), 1)
+	bond, ok := c.app.HubKeeper.GetServiceBond(c.ctx(), sdk.MustAccAddressFromBech32(address), 1, false)
 	require.True(c.t, ok)
 	return bond
 }

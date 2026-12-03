@@ -65,7 +65,7 @@ func (legacyHandraiseHubStub) GetModelSupport(_ sdk.Context, address sdk.AccAddr
 	}, true
 }
 
-func (legacyHandraiseHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (legacyHandraiseHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	return hubtypes.ServiceBondSnapshot{
 		OperatorAddress: address.String(), Status: hubtypes.ServiceBondStatusActive,
 		ActiveBond: 1_000_000, EffectiveActiveBond: 1_000_000, AvailableBond: 900_000,

@@ -76,7 +76,7 @@ func TestModelSupportCandidateGateUsesModelStatusAndNarrowSuspensionExceptions(t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, candidateModelSupportAllowed(tc.modelStatus, tc.support,
-				hubtypes.ServiceBondSnapshot{Status: tc.bondStatus}))
+				hubtypes.ServiceBondSnapshot{Status: tc.bondStatus}, false))
 		})
 	}
 }

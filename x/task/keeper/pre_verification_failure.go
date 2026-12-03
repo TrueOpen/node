@@ -182,6 +182,14 @@ func (k Keeper) applyPreVerificationFailure(
 			return preVerificationFailureResult{}, fmt.Errorf("Hub returned a non-canonical worker timeout fault")
 		}
 		faults = append(faults, fault)
+		// A missed receipt counts as one reject of the winner.
+		k.notePerformance(ctx, "infer timeout", func(ctx context.Context) error {
+			bucket, _, err := k.taskPerformanceBucket(ctx, core.ModelId, core.ProfileVersion)
+			if err != nil {
+				return err
+			}
+			return k.hubKeeper.RecordInferTimeoutReject(ctx, assignment.WinnerWorker, bucket, currentHeight)
+		})
 	}
 	faultSummaryHash, err := preVerificationFaultSummaryHash(
 		sdk.UnwrapSDKContext(ctx).ChainID(), core.TaskId, faults,

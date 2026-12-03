@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 140 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 147 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -56,6 +56,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Query` | [`CandidatePoolMembers`](#rpc-hub-candidatepoolmembers) | `/TrueOpen/hub/v1/candidate_pool/snapshot/{snapshot_id}/members` |
 | `hub` | `Query` | [`CandidatePoolSnapshot`](#rpc-hub-candidatepoolsnapshot) | `/TrueOpen/hub/v1/candidate_pool/snapshot/{snapshot_id}` |
 | `hub` | `Query` | [`CandidatePoolSnapshotMember`](#rpc-hub-candidatepoolsnapshotmember) | `/TrueOpen/trueopenhub/v1/candidate_pool/{snapshot_id}/member_by_operator/{operator_address}` |
+| `hub` | `Query` | [`CandidateSlotWaitlist`](#rpc-hub-candidateslotwaitlist) | `/TrueOpen/hub/v1/candidate_slot_waitlist` |
 | `hub` | `Query` | [`CompetitionEpoch`](#rpc-hub-competitionepoch) | `/TrueOpen/hub/v1/competition_epoch/{reward_bucket}/{epoch}` |
 | `hub` | `Query` | [`CortexNode`](#rpc-hub-cortexnode) | `/TrueOpen/hub/v1/cortex_node/{operator_address}` |
 | `hub` | `Query` | [`CurrentCandidatePool`](#rpc-hub-currentcandidatepool) | `/TrueOpen/hub/v1/candidate_pool/current` |
@@ -71,6 +72,12 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Query` | [`ModelSupport`](#rpc-hub-modelsupport) | `/TrueOpen/hub/v1/model_support/{operator_address}/{model_id}` |
 | `hub` | `Query` | [`Models`](#rpc-hub-models) | `/TrueOpen/hub/v1/models` |
 | `hub` | `Query` | [`Params`](#rpc-hub-params) | `/TrueOpen/hub/v1/params` |
+| `hub` | `Query` | [`PenaltyState`](#rpc-hub-penaltystate) | `/TrueOpen/hub/v1/penalty_state/{operator_address}` |
+| `hub` | `Query` | [`PerformanceBucketID`](#rpc-hub-performancebucketid) | `/TrueOpen/hub/v1/performance_bucket_id/{model_id}/{profile_version}` |
+| `hub` | `Query` | [`PerformanceBucketTotals`](#rpc-hub-performancebuckettotals) | `/TrueOpen/hub/v1/performance_bucket_totals/{bucket_id}` |
+| `hub` | `Query` | [`PerformanceCounter`](#rpc-hub-performancecounter) | `/TrueOpen/hub/v1/performance_counter/{operator_address}/{bucket_id}` |
+| `hub` | `Query` | [`PerformanceScorePreview`](#rpc-hub-performancescorepreview) | `/TrueOpen/hub/v1/performance_score_preview/{operator_address}/{model_id}/{profile_version}` |
+| `hub` | `Query` | [`PerformanceScores`](#rpc-hub-performancescores) | `/TrueOpen/hub/v1/performance_scores` |
 | `hub` | `Query` | [`Profile`](#rpc-hub-profile) | `/TrueOpen/hub/v1/profile/{model_id}/{profile_version}` |
 | `hub` | `Query` | [`RewardEpochAudit`](#rpc-hub-rewardepochaudit) | `/TrueOpen/hub/v1/reward_epoch_audit/{source_epoch}/{reward_bucket}` |
 | `hub` | `Query` | [`RewardEpochCursor`](#rpc-hub-rewardepochcursor) | `/TrueOpen/hub/v1/reward_epoch_cursor/{epoch}/{reward_bucket}` |
@@ -692,6 +699,7 @@ Request parameters:
 | `params.phase0` | `hub.v1.Phase0ParamsV1` object | phase0; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
 | `params.bridge` | `hub.v1.BridgeParamsV1` object | bridge; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
 | `params.model` | `hub.v1.ModelParamsV1` object | model; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `params.dispatch_weight` | `hub.v1.DispatchWeightParamsV1` object | dispatch weight; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
 | `authority` | `string` | authority; this field is part of the protocol state or of the request. | Read the authority address from the on-chain governance module configuration; an ordinary account cannot choose its own. | Must be exactly the module authority, otherwise the governance parameter or state update is rejected. |
 
 Response fields:
@@ -1088,6 +1096,9 @@ Response fields:
 | `snapshot.pruned_height` | `uint64` / JSON decimal string | pruned height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `snapshot.worker_stake_weight_ppm` | `uint32` | The epoch header's immutable Worker scoring policy; both zero before activation. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `snapshot.worker_performance_weight_ppm` | `uint32` | worker performance weight ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `snapshot.weight_rule_version` | `uint32` | The header's frozen weight rule, admission mode and score floor; all zero before activation. Builders read stakeless_admission to group the drawn order by dispatch class. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `snapshot.stakeless_admission` | `bool` | stakeless admission; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `snapshot.score_floor_ppm` | `uint32` | score floor ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-candidatepoolsnapshotmember"></a> `hub.CandidatePoolSnapshotMember`
 
@@ -1120,6 +1131,31 @@ Response fields:
 | `member.profile_support_fresh` | `bool` | profile support fresh; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `member.min_stake_snapshot` | `shared.v1.Amount` object | min stake snapshot; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `member.candidate_weight` | `uint64` / JSON decimal string | candidate weight; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-candidateslotwaitlist"></a> `hub.CandidateSlotWaitlist`
+
+- gRPC: `/hub.v1.Query/CandidateSlotWaitlist`
+- REST: `GET /TrueOpen/hub/v1/candidate_slot_waitlist`
+- Request/response: `hub.v1.QueryCandidateSlotWaitlistRequest` -> `hub.v1.QueryCandidateSlotWaitlistResponse`
+- Purpose: Reads the authoritative on-chain state behind `CandidateSlotWaitlist`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `page` | `shared.v1.QueryPageRequestV1` object | The batch page or the pagination cursor. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `page.page_token` | `bytes` / base64 string | page_token is empty on the first page and otherwise a canonical PageTokenV1. It is an opaque variable-length cursor blob, not a Hash32, so REST projects it as ProtoJSON Base64. | Encoded deterministically according to the corresponding protocol structure; REST/JSON uses base64. | Checked for non-emptiness/length/ceiling, plus hash, signature, Merkle proof or canonical encoding verification where applicable. |
+| `page.limit` | `uint32` | The ceiling on a single query/processing pass, which prevents unbounded gas and responses. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `entries` | array<`hub.v1.CandidateSlotWaitlistState` object> | entries list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `page` | `shared.v1.QueryPageResponseV1` object | The batch page or the pagination cursor. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `page.next_page_token` | `bytes` / base64 string | next_page_token is empty when the walk is complete. Same opaque PageTokenV1 blob as page_token, so REST projects it as ProtoJSON Base64. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-competitionepoch"></a> `hub.CompetitionEpoch`
 
@@ -1225,6 +1261,9 @@ Response fields:
 | `snapshot.pruned_height` | `uint64` / JSON decimal string | pruned height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `snapshot.worker_stake_weight_ppm` | `uint32` | The epoch header's immutable Worker scoring policy; both zero before activation. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `snapshot.worker_performance_weight_ppm` | `uint32` | worker performance weight ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `snapshot.weight_rule_version` | `uint32` | The header's frozen weight rule, admission mode and score floor; all zero before activation. Builders read stakeless_admission to group the drawn order by dispatch class. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `snapshot.stakeless_admission` | `bool` | stakeless admission; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `snapshot.score_floor_ppm` | `uint32` | score floor ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-currentservicekey"></a> `hub.CurrentServiceKey`
 
@@ -1625,10 +1664,169 @@ Response fields:
 | `params.phase0` | `hub.v1.Phase0ParamsV1` object | phase0; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `params.bridge` | `hub.v1.BridgeParamsV1` object | bridge; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `params.model` | `hub.v1.ModelParamsV1` object | model; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `params.dispatch_weight` | `hub.v1.DispatchWeightParamsV1` object | dispatch weight; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `meta` | `hub.v1.HubParamsMetaState` object | meta carries this module's own params version/hash/updated height. Params ownership stays per module: a client that needs a joint view calls hub.v1.Query/Params and task.v1.Query/Params at the same x-cosmos-block-height. Wire adds no app-level package importing both. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `meta.params_version` | `uint64` / JSON decimal string | params version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `meta.params_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | params hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `meta.updated_height` | `uint64` / JSON decimal string | updated height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-penaltystate"></a> `hub.PenaltyState`
+
+- gRPC: `/hub.v1.Query/PenaltyState`
+- REST: `GET /TrueOpen/hub/v1/penalty_state/{operator_address}`
+- Request/response: `hub.v1.QueryPenaltyStateRequest` -> `hub.v1.QueryPenaltyStateResponse`
+- Purpose: Reads the authoritative on-chain state behind `PenaltyState`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `states` | array<`hub.v1.PenaltyState` object> | states list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `worker_penalty_factor_ppm` | `uint32` | worker penalty factor ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `verifier_penalty_factor_ppm` | `uint32` | verifier penalty factor ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-performancebucketid"></a> `hub.PerformanceBucketID`
+
+- gRPC: `/hub.v1.Query/PerformanceBucketID`
+- REST: `GET /TrueOpen/hub/v1/performance_bucket_id/{model_id}/{profile_version}`
+- Request/response: `hub.v1.QueryPerformanceBucketIDRequest` -> `hub.v1.QueryPerformanceBucketIDResponse`
+- Purpose: Reads the authoritative on-chain state behind `PerformanceBucketID`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `profile_version` | `uint32` | The frozen version of a model's Integration Profile. | Read the frozen version returned by a preceding Query; when creating a new version, increment monotonically from the existing maximum. | The version must be non-zero (except on compatibility paths where the protocol permits zero), and a referenced version must exist and agree with the task snapshot. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `bucket_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket id; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `verification_mode` | `uint32` | verification mode; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-performancebuckettotals"></a> `hub.PerformanceBucketTotals`
+
+- gRPC: `/hub.v1.Query/PerformanceBucketTotals`
+- REST: `GET /TrueOpen/hub/v1/performance_bucket_totals/{bucket_id}`
+- Request/response: `hub.v1.QueryPerformanceBucketTotalsRequest` -> `hub.v1.QueryPerformanceBucketTotalsResponse`
+- Purpose: Reads the authoritative on-chain state behind `PerformanceBucketTotals`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `bucket_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket id; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `duty` | `shared.v1.Duty` enum | The Cortex service duty domain (Worker/Verifier), which is also part of the service key verification domain. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `totals` | `hub.v1.PerformanceBucketTotalsState` object | totals; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `totals.bucket_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket id; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `totals.duty` | `shared.v1.Duty` enum | The Cortex service duty domain (Worker/Verifier), which is also part of the service key verification domain. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `totals.days` | array<`hub.v1.BucketDayV1` object> | Exactly 7 slots. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `current_day` | `uint64` / JSON decimal string | The counting day at the query height; sum only slots dated in [current_day - 6, current_day]. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-performancecounter"></a> `hub.PerformanceCounter`
+
+- gRPC: `/hub.v1.Query/PerformanceCounter`
+- REST: `GET /TrueOpen/hub/v1/performance_counter/{operator_address}/{bucket_id}`
+- Request/response: `hub.v1.QueryPerformanceCounterRequest` -> `hub.v1.QueryPerformanceCounterResponse`
+- Purpose: Reads the authoritative on-chain state behind `PerformanceCounter`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+| `bucket_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket id; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `duty` | `shared.v1.Duty` enum | The Cortex service duty domain (Worker/Verifier), which is also part of the service key verification domain. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `counter` | `hub.v1.PerformanceCounterState` object | counter; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `counter.schema_version` | `uint32` | schema version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `counter.operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `counter.bucket_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket id; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `counter.duty` | `shared.v1.Duty` enum | The Cortex service duty domain (Worker/Verifier), which is also part of the service key verification domain. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `counter.days` | array<`hub.v1.PerformanceDayV1` object> | Exactly 7 slots. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `counter.reliability_days` | array<`hub.v1.ReliabilityDayV1` object> | Exactly 30 slots for Verifier rows; empty for Worker rows. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `counter.total_settled` | `uint64` / JSON decimal string | Lifetime settled count in this bucket; drives newbie protection. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `counter.week` | `uint64` / JSON decimal string | Current week (day / 7) and its settled count. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `counter.week_settled` | `uint32` | week settled; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `counter.effective_weeks` | `uint32` | effective weeks; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `current_day` | `uint64` / JSON decimal string | The counting day at the query height. Slots are not cleared when a row goes idle, so a reader sums only slots dated in [current_day - 6, current_day] (reliability: [current_day - 29, current_day]). | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-performancescorepreview"></a> `hub.PerformanceScorePreview`
+
+- gRPC: `/hub.v1.Query/PerformanceScorePreview`
+- REST: `GET /TrueOpen/hub/v1/performance_score_preview/{operator_address}/{model_id}/{profile_version}`
+- Request/response: `hub.v1.QueryPerformanceScorePreviewRequest` -> `hub.v1.QueryPerformanceScorePreviewResponse`
+- Purpose: Reads the authoritative on-chain state behind `PerformanceScorePreview`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+| `model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `profile_version` | `uint32` | The frozen version of a model's Integration Profile. | Read the frozen version returned by a preceding Query; when creating a new version, increment monotonically from the existing maximum. | The version must be non-zero (except on compatibility paths where the protocol permits zero), and a referenced version must exist and agree with the task snapshot. |
+| `duty` | `shared.v1.Duty` enum | The Cortex service duty domain (Worker/Verifier), which is also part of the service key verification domain. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `bucket_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket id; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `item_scores_ppm` | array<`uint32`> | Four item scores with the floor applied, in order reject rate, speed, volume, seniority for a Worker and reliability, response, audited volume, seniority for a Verifier. Their weighted sum is performance_ppm. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `performance_ppm` | `uint32` | performance ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `newbie_adjusted_ppm` | `uint32` | newbie adjusted ppm; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-performancescores"></a> `hub.PerformanceScores`
+
+- gRPC: `/hub.v1.Query/PerformanceScores`
+- REST: `GET /TrueOpen/hub/v1/performance_scores`
+- Request/response: `hub.v1.QueryPerformanceScoresRequest` -> `hub.v1.QueryPerformanceScoresResponse`
+- Purpose: Reads the authoritative on-chain state behind `PerformanceScores`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `page` | `shared.v1.QueryPageRequestV1` object | The batch page or the pagination cursor. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `page.page_token` | `bytes` / base64 string | page_token is empty on the first page and otherwise a canonical PageTokenV1. It is an opaque variable-length cursor blob, not a Hash32, so REST projects it as ProtoJSON Base64. | Encoded deterministically according to the corresponding protocol structure; REST/JSON uses base64. | Checked for non-emptiness/length/ceiling, plus hash, signature, Merkle proof or canonical encoding verification where applicable. |
+| `page.limit` | `uint32` | The ceiling on a single query/processing pass, which prevents unbounded gas and responses. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `entries` | array<`hub.v1.PerformanceScoreEntryV1` object> | entries list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `page` | `shared.v1.QueryPageResponseV1` object | The batch page or the pagination cursor. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `page.next_page_token` | `bytes` / base64 string | next_page_token is empty when the walk is complete. Same opaque PageTokenV1 blob as page_token, so REST projects it as ProtoJSON Base64. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-profile"></a> `hub.Profile`
 

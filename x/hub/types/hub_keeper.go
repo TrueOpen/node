@@ -27,6 +27,9 @@ type ProfileStateSnapshot struct {
 }
 
 type HubParamsSnapshot struct {
+	// DispatchWeight is the live parameter group; dispatch reads the rule and
+	// admission mode frozen in its snapshot instead.
+	DispatchWeight                        DispatchWeightParamsV1
 	EpochLengthBlocks                     uint64
 	DeltaWBlocks                          uint64
 	ServiceUnbondingPeriodBlocks          uint64
@@ -116,6 +119,9 @@ type ServiceBondSnapshot struct {
 	// DispatchPaused mirrors the bond: a paused Worker takes no new order.
 	DispatchPaused bool
 	PauseReasons   uint32
+	// ActiveTaskLiabilityCount is the node's in-flight duties, the bound on a
+	// node without a bond under stakeless admission.
+	ActiveTaskLiabilityCount uint32
 }
 
 type CurrentServiceKeySnapshot struct {
@@ -288,7 +294,15 @@ type HubKeeper interface {
 	GetEndBlockBudget(ctx context.Context, height uint64) (EndBlockBudgetSnapshot, error)
 	ConsumeEndBlockBudget(ctx context.Context, height, visitedItems, serializedBytes uint64) error
 
-	GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, orderValue uint64) (ServiceBondSnapshot, bool)
+	// GetServiceBond computes the duty's reservation under the admission mode
+	// frozen in the snapshot the duty was drawn from.
+	GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, orderValue uint64, stakeless bool) (ServiceBondSnapshot, bool)
+	RecordDispatchAttempts(ctx context.Context, fact DispatchAttemptsFact) error
+	RecordDispatchIneligible(ctx context.Context, operator string, bucketID []byte, height uint64) error
+	RecordInferTimeoutReject(ctx context.Context, operator string, bucketID []byte, height uint64) error
+	RecordVerifierWindow(ctx context.Context, fact VerifierWindowFact) error
+	RecordSettlementPerformance(ctx context.Context, fact SettlementPerformanceFact) error
+	NoteAnchorPrep(ctx context.Context, operator string, from, until uint64) error
 	GetServiceBondFacts(ctx sdk.Context, operatorAddress string) ServiceBondFacts
 	GetRoleScoringSnapshot(ctx sdk.Context, roleAddress sdk.AccAddress, role string) (RoleScoringSnapshot, error)
 	ReserveTaskLiabilityFromFrozenFact(ctx context.Context, req FrozenFactLiabilityRequest) (TaskLiabilityReservationState, error)
@@ -302,6 +316,8 @@ type HubKeeper interface {
 	ApplyRoundEconomicEffect(ctx context.Context, req RoundEconomicEffectApplyRequest) (RoundEconomicEffectApplyReceipt, error)
 	ReleaseTaskLiabilities(ctx context.Context, sessionID, taskID string, height uint64) error
 	ReserveWorkerQuota(ctx context.Context, operatorAddress string, period, value, height uint64) error
+	RecordWorkerQuotaUsage(ctx context.Context, operatorAddress string, period, value, height uint64) error
+	WorkerQuotaUsedUp(ctx context.Context, operatorAddress string, period, value, height uint64) (bool, error)
 	SettleWorkerQuota(ctx context.Context, operatorAddress string, period, reserved, actual, height uint64) error
 	DeleteOneRoundSlashSummary(ctx context.Context, taskID, roundID []byte) (bool, error)
 	HasTaskRoleFaults(ctx context.Context, taskID []byte) (bool, error)

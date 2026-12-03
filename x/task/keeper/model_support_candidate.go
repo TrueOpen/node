@@ -9,6 +9,7 @@ func candidateModelSupportAllowed(
 	modelStatus hubtypes.ModelProfileStatus,
 	support hubtypes.ModelSupportSnapshot,
 	bond hubtypes.ServiceBondSnapshot,
+	stakeless bool,
 ) bool {
 	if !support.DeclaredSupport {
 		return false
@@ -39,6 +40,10 @@ func candidateModelSupportAllowed(
 			support.ActivationKind == hubtypes.ModelSupportActivationKind_MODEL_SUPPORT_ACTIVATION_KIND_NONE
 	case hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED:
 		return true
+	case hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN:
+		// With stakeless admission the support minimum only decides who counts
+		// toward an ACTIVE model; a bond below it still serves.
+		return stakeless
 	default:
 		return false
 	}

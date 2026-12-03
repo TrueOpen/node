@@ -868,6 +868,7 @@ func (k Keeper) applySettlementPlan(
 	if err := k.recordTaskSupportCompletions(ctx, inputs, facts, finalityHeight); err != nil {
 		return types.TaskSettlementState{}, err
 	}
+	k.recordSettlementPerformance(ctx, inputs, facts, plan, height)
 	items, err := types.SettlementItems(plan, inputs.Assignment.WinnerWorker, inputs.Core.UserAddress, batched)
 	if err != nil {
 		return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())

@@ -135,23 +135,21 @@ func (k Keeper) authorizeDispatchResponse(ctx context.Context, builder string, t
 
 func signedDispatchAttempts(record *types.DispatchRecordV1) ([]*types.DispatchAttemptV1, error) {
 	var attempts []*types.DispatchAttemptV1
-	var previous uint32
 	for _, round := range record.Rounds {
 		if round == nil {
 			return nil, fmt.Errorf("dispatch record has a nil round")
 		}
 		for _, attempt := range round.Attempts {
-			if attempt == nil || attempt.Member == nil || len(attempt.DispatchTicketHash) != types.Hash32Len || len(attempt.RejectDigestOrZero32) != types.Hash32Len || len(attempts) != 0 && attempt.Rank <= previous {
-				return nil, fmt.Errorf("dispatch attempts are invalid or ranks are not strictly increasing")
+			if attempt == nil || attempt.Member == nil || len(attempt.DispatchTicketHash) != types.Hash32Len || len(attempt.RejectDigestOrZero32) != types.Hash32Len {
+				return nil, fmt.Errorf("dispatch attempts are invalid")
 			}
 			if attempt.Outcome < types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED || attempt.Outcome > types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_REVOKED {
 				return nil, fmt.Errorf("dispatch attempt outcome is unknown")
 			}
-			previous = attempt.Rank
 			attempts = append(attempts, attempt)
 		}
 	}
-	return attempts, nil
+	return attempts, validateDispatchRanks(record)
 }
 
 func (k Keeper) verifyDispatchRebuttal(ctx context.Context, claim types.DispatchCompensationClaimState, record *types.DispatchRecordV1) (*types.DispatchAttemptV1, error) {

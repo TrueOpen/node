@@ -41,7 +41,7 @@ func TestCandidateBuildSurvivesSlashBelowReservedLiability(t *testing.T) {
 				_, err = f.keeper.ProcessDirtyCandidatePools(f.ctx, height, 8)
 				require.NoErrorf(t, err, "candidate build must advance at height %d", height)
 			}
-			snapshot, found := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), sdk.MustAccAddressFromBech32(operator.Address), 1)
+			snapshot, found := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), sdk.MustAccAddressFromBech32(operator.Address), 1, false)
 			require.True(t, found)
 			require.Zero(t, snapshot.AvailableBond)
 			member, err := f.keeper.ReadCandidatePoolMember(f.ctx, hubtypes.NewCandidatePoolMemberKey(1, request.Slot))

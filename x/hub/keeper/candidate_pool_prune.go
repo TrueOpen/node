@@ -179,6 +179,11 @@ func (k Keeper) activateReadyCandidatePool(ctx context.Context, height, limit ui
 		}
 		snapshot.WorkerStakeWeightPpm = policy.StakeWeightPPM
 		snapshot.WorkerPerformanceWeightPpm = policy.PerformanceWeightPPM
+		// The rule, the admission mode and the score floor are frozen with the
+		// policy so later parameter updates cannot change recomputed weights.
+		snapshot.WeightRuleVersion = params.DispatchWeight.WeightRuleVersion
+		snapshot.StakelessAdmission = params.DispatchWeight.StakelessAdmission
+		snapshot.ScoreFloorPpm = params.DispatchWeight.ScoreFloorPpm
 		snapshot.PublishedHeight = height
 		if err := k.CandidatePoolSnapshot.Set(ctx, indexKey.K2(), snapshot); err != nil {
 			return visited, err

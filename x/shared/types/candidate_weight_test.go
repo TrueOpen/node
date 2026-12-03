@@ -68,3 +68,33 @@ func TestWorkerCandidateWeightPolicyBoundaries(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestCandidateWeightV2PPM(t *testing.T) {
+	// Reference bond 3 * 100; floor 0.2; stake 30%, performance 70%.
+	cases := []struct {
+		name                  string
+		bond, minStake        uint64
+		floor, perf, penalty  uint32
+		stakeWeight, maxValue uint32
+		want                  uint32
+		ok                    bool
+	}{
+		{"no bond keeps the floor", 0, 100, 200_000, 1_000_000, 1_000_000, 300_000, 1_000_000, 760_000, true},
+		{"half the reference bond", 150, 100, 200_000, 1_000_000, 1_000_000, 300_000, 1_000_000, 880_000, true},
+		{"bond above the reference is capped", 1_000, 100, 200_000, 1_000_000, 1_000_000, 300_000, 1_000_000, 1_000_000, true},
+		{"penalty scales the mix", 1_000, 100, 200_000, 1_000_000, 500_000, 300_000, 1_000_000, 500_000, true},
+		{"zero performance keeps the stake share", 0, 100, 200_000, 0, 1_000_000, 300_000, 1_000_000, 60_000, true},
+		{"weight above the maximum", 0, 100, 200_000, 1_000_000, 1_000_000, 300_000, 700_000, 0, false},
+		{"zero minimum stake", 0, 0, 200_000, 1_000_000, 1_000_000, 300_000, 1_000_000, 0, false},
+		{"zero floor", 0, 100, 0, 1_000_000, 1_000_000, 300_000, 1_000_000, 0, false},
+		{"zero penalty factor", 0, 100, 200_000, 1_000_000, 0, 300_000, 1_000_000, 0, false},
+		{"reference past 64 bits keeps full width", 1 << 62, 1 << 62, 200_000, 1_000_000, 1_000_000, 300_000, 1_000_000, 839_999, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := CandidateWeightV2PPM(tc.bond, tc.minStake, 3, tc.floor, tc.perf, tc.penalty, tc.stakeWeight, 1_000_000-tc.stakeWeight, tc.maxValue)
+			require.Equal(t, tc.ok, err == nil, "err=%v", err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

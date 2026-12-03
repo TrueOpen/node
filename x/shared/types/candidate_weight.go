@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"math/big"
 	"math/bits"
 )
 
@@ -52,6 +53,42 @@ func CandidateWeightPPM(activeBond, minStake uint64, performance, jailFactor, st
 	}
 	weighted := (stakeScore*uint64(stakeWeight) + uint64(performance)*uint64(performanceWeight)) / candidateWeightScalePPM
 	weight := weighted * uint64(jailFactor) / candidateWeightScalePPM
+	if weight == 0 || weight > uint64(maximum) {
+		return 0, fmt.Errorf("candidate weight is outside the registered range")
+	}
+	return uint32(weight), nil
+}
+
+// CandidateWeightV2PPM scores stake against the reference bond
+// stakeCapMultiplier * minStake with a floor, so a node without a bond keeps
+// the floor score. performance and penaltyFactor are frozen snapshot values.
+// Keeper and dispatch Builders must agree bit for bit, so every step floors.
+func CandidateWeightV2PPM(activeBond, minStake, stakeCapMultiplier uint64, scoreFloor, performance, penaltyFactor, stakeWeight, performanceWeight, maximum uint32) (uint32, error) {
+	if minStake == 0 || stakeCapMultiplier == 0 || scoreFloor == 0 || uint64(scoreFloor) >= candidateWeightScalePPM ||
+		uint64(performance) > candidateWeightScalePPM || penaltyFactor == 0 || uint64(penaltyFactor) > candidateWeightScalePPM ||
+		uint64(stakeWeight)+uint64(performanceWeight) != candidateWeightScalePPM || maximum == 0 || uint64(maximum) > candidateWeightScalePPM {
+		return 0, fmt.Errorf("candidate weight v2 inputs are invalid")
+	}
+	// r = min(floor(activeBond * 1e6 / (stakeCapMultiplier * minStake)), 1e6)
+	// with both products at full width.
+	referenceHigh, reference := bits.Mul64(minStake, stakeCapMultiplier)
+	var ratio uint64
+	if referenceHigh == 0 {
+		high, low := bits.Mul64(activeBond, candidateWeightScalePPM)
+		if high >= reference {
+			ratio = candidateWeightScalePPM
+		} else {
+			quotient, _ := bits.Div64(high, low, reference)
+			ratio = min(quotient, candidateWeightScalePPM)
+		}
+	} else {
+		numerator := new(big.Int).Mul(new(big.Int).SetUint64(activeBond), new(big.Int).SetUint64(candidateWeightScalePPM))
+		denominator := new(big.Int).Mul(new(big.Int).SetUint64(minStake), new(big.Int).SetUint64(stakeCapMultiplier))
+		ratio = min(numerator.Quo(numerator, denominator).Uint64(), candidateWeightScalePPM)
+	}
+	stakeScore := uint64(scoreFloor) + (candidateWeightScalePPM-uint64(scoreFloor))*ratio/candidateWeightScalePPM
+	mixed := (uint64(stakeWeight)*stakeScore + uint64(performanceWeight)*uint64(performance)) / candidateWeightScalePPM
+	weight := mixed * uint64(penaltyFactor) / candidateWeightScalePPM
 	if weight == 0 || weight > uint64(maximum) {
 		return 0, fmt.Errorf("candidate weight is outside the registered range")
 	}

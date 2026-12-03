@@ -259,6 +259,11 @@ func (k Keeper) sampleAnchorAudit(ctx context.Context, assignment types.Verifier
 		sdk.UnwrapSDKContext(ctx).Logger().Error("anchor audit skipped: the task's locked Profile is unavailable at sampling", "task", fmt.Sprintf("%x", assignment.TaskId))
 		return nil
 	}
+	// The Worker prepares the opening until its proof deadline; orders
+	// recorded meanwhile carry no speed value.
+	k.notePerformance(ctx, "anchor preparation", func(ctx context.Context) error {
+		return k.hubKeeper.NoteAnchorPrep(ctx, receipt.WinnerWorker, height, proofDeadline)
+	})
 	if mode != anchorSamplingModeTwoStep {
 		state.Positions = anchorSamplePositions(assignment.TaskId, assignment.SelectionRandomnessBeacon, rows, anchorSamplePositionsV0)
 		if isAnchorPanelAudit(state) && v.AnchorLateWindowBlocks != 0 {

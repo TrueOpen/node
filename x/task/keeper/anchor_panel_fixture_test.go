@@ -209,7 +209,7 @@ func (s panelHubStub) GetModelSupport(_ sdk.Context, address sdk.AccAddress, mod
 	}, true
 }
 
-func (s panelHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (s panelHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	bond := uint64(1_000_000)
 	if s.state.lowBond[address.String()] {
 		bond = 0

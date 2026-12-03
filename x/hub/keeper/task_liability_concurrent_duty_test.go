@@ -40,7 +40,7 @@ func TestFrozenTaskLiabilityAdmitsConcurrentDuties(t *testing.T) {
 	_, err = f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, first)
 	require.NoError(t, err)
 
-	bond, ok := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), address, second.OrderValue)
+	bond, ok := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), address, second.OrderValue, false)
 	require.True(t, ok)
 	require.Less(t, bond.AvailableBond, second.AvailableBondSnapshot,
 		"the first duty must make the second fact's snapshot stale")

@@ -1868,6 +1868,23 @@
       "note": "QueryReferenceBucket was removed with the governed ReferenceBucket pricing path; TimeoutBucket is the only remaining parameter bucket consumer."
     },
     {
+      "domain": "TRUEOPEN_PERF_BUCKET_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "model_id",
+        "resource_tier",
+        "verification_mode"
+      ],
+      "producer": "Hub Keeper (performance bucket of a profile: model, resource tier, verification mode)",
+      "consumers": "candidate pool capture, performance counters, dispatch Builders reading frozen scores",
+      "store": "PerformanceCounterState and PerformanceBucketTotalsState keys; CandidateProfileWeightInputV1.bucket_id",
+      "event": "-",
+      "query": "QueryPerformanceBucketID",
+      "contract_section": "Public wire domain TRUEOPEN_PERF_BUCKET_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false
+    },
+    {
       "domain": "TRUEOPEN_PREFILL_TOKEN_METRIC_LEAF_V3",
       "framing": "H_FIELDS_V1",
       "fields": [
@@ -2070,6 +2087,10 @@
           ]
         },
         {
+          "key": "/hub.v1.Query/CandidateSlotWaitlist",
+          "note": "Discovery RPCs take only page, so the selector binds chain_id and the RPC digest without a placeholder input."
+        },
+        {
           "key": "/hub.v1.Query/EmergencyFreezeVotes",
           "fields": [
             "freeze_signal_id"
@@ -2085,6 +2106,10 @@
         },
         {
           "key": "/hub.v1.Query/Models",
+          "note": "Discovery RPCs take only page, so the selector binds chain_id and the RPC digest without a placeholder input."
+        },
+        {
+          "key": "/hub.v1.Query/PerformanceScores",
           "note": "Discovery RPCs take only page, so the selector binds chain_id and the RPC digest without a placeholder input."
         },
         {

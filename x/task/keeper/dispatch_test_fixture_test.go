@@ -177,7 +177,7 @@ func (h *dispatchTestHub) GetProfileState(sdk.Context, []byte, uint32) (hubtypes
 func (h *dispatchTestHub) GetParameterBucketVersion(context.Context, shared.BucketKind, string, uint64) (hubtypes.ParameterBucketVersionState, error) {
 	return hubtypes.ParameterBucketVersionState{Version: 9, EffectiveHeight: 1, TimeoutEntries: hubtypes.TimeoutBucketEntriesV1{Entries: []hubtypes.TimeoutBucketEntryV1{{UpperWorkUnitsInclusive: 10000, TimeoutBlocks: 40}}}}, nil
 }
-func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, _ sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, _ sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	status := h.bondStatus
 	if status == hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_UNSPECIFIED {
 		status = hubtypes.ServiceBondStatusActive
@@ -276,7 +276,7 @@ func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*
 	f.worker, err = f.keeper.addressCodec.BytesToString(worker[:])
 	require.NoError(t, err)
 	f.hub.keys[f.worker] = workerKey
-	f.hub.pool = hubtypes.CandidatePoolSnapshotState{SchemaVersion: 1, Epoch: 1, SnapshotId: bytes32(0x47), PoolHash: bytes32(0x48), Status: hubtypes.CandidatePoolSnapshotStatus_CANDIDATE_POOL_SNAPSHOT_STATUS_ACTIVE, SlotCapacity: 8, ActiveCount: 1, ActiveBitmapHash: bytes32(0x49), MemberSetHash: bytes32(0x50), EffectiveHeight: 120, PublishedHeight: 120, ExpiresHeight: 240, WorkerStakeWeightPpm: 300_000, WorkerPerformanceWeightPpm: 700_000}
+	f.hub.pool = hubtypes.CandidatePoolSnapshotState{SchemaVersion: 1, Epoch: 1, SnapshotId: bytes32(0x47), PoolHash: bytes32(0x48), Status: hubtypes.CandidatePoolSnapshotStatus_CANDIDATE_POOL_SNAPSHOT_STATUS_ACTIVE, SlotCapacity: 8, ActiveCount: 1, ActiveBitmapHash: bytes32(0x49), MemberSetHash: bytes32(0x50), EffectiveHeight: 120, PublishedHeight: 120, ExpiresHeight: 240, WeightRuleVersion: hubtypes.WeightRuleVersionV1, ScoreFloorPpm: hubtypes.DefaultDispatchWeightParams().ScoreFloorPpm, WorkerStakeWeightPpm: 300_000, WorkerPerformanceWeightPpm: 700_000}
 	f.hub.member = hubtypes.CandidatePoolMemberState{Epoch: 1, Slot: 1, SlotVersion: 1, OperatorAddress: f.worker, BindingHash: bytes32(0x52), WeightInputs: &hubtypes.CandidateWeightInputsV1{ActiveBond: shared.NewAmount(4_000_000), AvailableBond: shared.NewAmount(4_000_000), PerformanceScorePpm: 1_000_000, PerformanceMethodVersion: 1, CandidateJailFactorPpm: 1_000_000, InferenceCapable: true, Profiles: []*hubtypes.CandidateProfileWeightInputV1{{ModelId: bytes32(0x55), ProfileVersion: 1, ProfileSupportFresh: true, InferenceCapable: true, MinStakeSnapshot: shared.NewAmount(1_000_000)}}}}
 	f.keeper.hubKeeper = f.hub
 	delegate := shared.EVMAddressFromSecp256k1PublicKey(f.delegateKey.PubKey())

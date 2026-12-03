@@ -104,6 +104,13 @@ func (k Keeper) finishValueEvidenceFault(ctx context.Context, row types.RoleFaul
 	if after.JailCount > before.JailCount {
 		row.JailDelta = 1
 	}
+	trigger, err := types.PenaltyForValueEvidence(row.FaultClass)
+	if err != nil {
+		return row, err
+	}
+	if err := k.applyPenalty(ctx, row.OperatorAddress, row.Duty, types.PenaltyEventCheat, trigger, height); err != nil {
+		return row, err
+	}
 	return row, k.WriteRoleFaultValue(ctx, row.FaultId, row)
 }
 

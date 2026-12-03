@@ -27,7 +27,7 @@ type jailAdmissionHubStub struct {
 	jailCount  uint64
 }
 
-func (s jailAdmissionHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (s jailAdmissionHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	return hubtypes.ServiceBondSnapshot{
 		OperatorAddress: address.String(), Status: s.bondStatus,
 		ActiveBond: 3_000_000, EffectiveActiveBond: 3_000_000, AvailableBond: 3_000_000,

@@ -80,6 +80,7 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 			attempt := entry.Record.Rounds[0].Attempts[0]
 			attempt.Outcome = types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_REJECTED
 			attempt.RejectDigestOrZero32 = digest[:]
+			attempt.RejectReason = reject.RejectReason
 			if tc.unknownRecord {
 				entry.Record.ServiceAuthorizationNonce = 3
 			}

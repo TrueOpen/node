@@ -117,6 +117,7 @@ const (
 	DomainOrderInputTokensV1              = "TRUEOPEN_ORDER_INPUT_TOKENS_V1"
 	DomainOrderOpeningV2                  = "TRUEOPEN_ORDER_OPENING_V2"
 	DomainPaidRolesV1                     = "TRUEOPEN_PAID_ROLES_V1"
+	DomainPerfBucketV1                    = "TRUEOPEN_PERF_BUCKET_V1"
 	DomainParameterBucketV1               = "TRUEOPEN_PARAMETER_BUCKET_V1"
 	DomainPrefillTokenMetricLeafV2        = "TRUEOPEN_PREFILL_TOKEN_METRIC_LEAF_V2"
 	DomainPrefillTokenMetricRootV2        = "TRUEOPEN_PREFILL_TOKEN_METRIC_ROOT_V2"

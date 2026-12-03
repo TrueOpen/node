@@ -952,6 +952,13 @@ func (m *TaskAssignmentState) GetDispatchTicketHash() []byte {
 // candidate weight zero and block selection, so it must never be written.
 // A future feed requires a new method version and an explicit score source;
 // version 1 must not be reinterpreted.
+//
+// Under weight rule 2 (the snapshot header's weight_rule_version is 2) a
+// Verifier fact freezes performance_method_version=2 with the score source
+// being the snapshot member: performance_score_snapshot_ppm is the
+// verifier_performance_ppm of the task's profile and
+// candidate_jail_factor_snapshot_ppm carries the member's
+// verifier_penalty_factor_ppm. Neither may be zero.
 // TaskCandidateFactState defines the TaskCandidateFactState wire type.
 type TaskCandidateFactState struct {
 	SchemaVersion                  uint32             `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
@@ -1699,7 +1706,6 @@ type TaskCandidateFinalizeCursorState struct {
 	MaterializedCount uint32             `protobuf:"varint,6,opt,name=materialized_count,json=materializedCount,proto3" json:"materialized_count,omitempty"`
 	RunningCommitment []byte             `protobuf:"bytes,7,opt,name=running_commitment,json=runningCommitment,proto3" json:"running_commitment,omitempty"`
 	// Types that are valid to be assigned to XRandomnessHeight:
-	//
 	//	*TaskCandidateFinalizeCursorState_RandomnessHeight
 	XRandomnessHeight isTaskCandidateFinalizeCursorState_XRandomnessHeight `protobuf_oneof:"_randomness_height"`
 	Status            FinalizeCursorStatusV1                               `protobuf:"varint,9,opt,name=status,proto3,enum=task.v1.FinalizeCursorStatusV1" json:"status,omitempty"`

@@ -1137,7 +1137,13 @@ func (k Keeper) requireSupportScope(ctx context.Context, operatorAddress string,
 	if !types.IsCandidateEligibleBondStatus(bond.Status) {
 		return types.ModelState{}, fmt.Errorf("service bond status %s is not eligible", bond.Status)
 	}
-	if effectiveCandidateBond(bond, currentEpoch) < model.SupportMinStake {
+	stakeless, err := k.stakelessAdmission(ctx)
+	if err != nil {
+		return types.ModelState{}, err
+	}
+	// With stakeless admission support_min_stake only decides who counts
+	// toward an ACTIVE model; it no longer gates a declaration.
+	if !stakeless && effectiveCandidateBond(bond, currentEpoch) < model.SupportMinStake {
 		return types.ModelState{}, fmt.Errorf("effective active bond is below model support_min_stake")
 	}
 	return model, nil
