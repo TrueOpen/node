@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -114,6 +115,16 @@ func (m *msgServer) createIsolatedSession(ctx context.Context, req *types.MsgCre
 		return nil, err
 	} else if hasNonce {
 		return nil, types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address already has session history")
+	}
+	if hasOwned, err := m.k.hasAnySessionByOwner(ctx, ownerAccAddr); err != nil {
+		return nil, err
+	} else if hasOwned {
+		return nil, types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address already owns an active session")
+	}
+	if hasFunded, err := m.k.hasAnySessionByFunder(ctx, ownerAccAddr); err != nil {
+		return nil, err
+	} else if hasFunded {
+		return nil, types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is an active session funder or refund target")
 	}
 
 	existing := m.k.authKeeper.GetAccount(ctx, ownerAccAddr)
@@ -413,5 +424,32 @@ func (k Keeper) requireAddressFreeOfProtocolRoles(ctx context.Context, ownerAccA
 			return types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is already bound to a hub participant or service role")
 		}
 	}
+	if k.distrWithdrawChecker != nil {
+		used, err := k.distrWithdrawChecker.IsDistributionWithdrawAddress(ctx, ownerAccAddr)
+		if err != nil {
+			return err
+		}
+		if used {
+			return types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is registered as a distribution withdraw address")
+		}
+	}
 	return nil
+}
+
+func (k Keeper) hasAnySessionByOwner(ctx context.Context, addr []byte) (bool, error) {
+	iter, err := k.SessionByOwnerIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](addr))
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	return iter.Valid(), nil
+}
+
+func (k Keeper) hasAnySessionByFunder(ctx context.Context, addr []byte) (bool, error) {
+	iter, err := k.SessionByFunderIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](addr))
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	return iter.Valid(), nil
 }

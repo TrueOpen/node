@@ -43,6 +43,7 @@ type Keeper struct {
 	bankKeeper            types.BankKeeper
 	hubKeeper             types.HubKeeper
 	stakingKeeper         types.StakingKeeper // ADR-0040 v4: nil until the app binds it; validator votes then refuse
+	distrWithdrawChecker  types.DistributionWithdrawAddrChecker
 
 	Schema     collections.Schema
 	Params     collections.Item[types.TaskParamsV1]
@@ -438,5 +439,12 @@ func (k Keeper) IsIsolatedOwnerAccount(ctx context.Context, addr sdk.AccAddress)
 // votes (ADR-0040 v4). Tests that never vote may leave it unbound.
 func (k Keeper) WithStakingKeeper(stakingKeeper types.StakingKeeper) Keeper {
 	k.stakingKeeper = stakingKeeper
+	return k
+}
+
+// WithDistributionWithdrawAddrChecker binds the optional x/distribution lookup
+// used when creating an isolated session owner account.
+func (k Keeper) WithDistributionWithdrawAddrChecker(checker types.DistributionWithdrawAddrChecker) Keeper {
+	k.distrWithdrawChecker = checker
 	return k
 }

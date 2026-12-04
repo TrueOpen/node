@@ -674,6 +674,73 @@ func TestIsolatedSessionAuditRegressions(t *testing.T) {
 		_, err = ms.CreateIsolatedSession(f.ctx, req)
 		require.ErrorIs(t, err, types.ErrIsolatedOwnerAccountAlreadyExists)
 	})
+
+	t.Run("genesis_funder_without_prior_tx_cannot_be_adopted_as_isolated_owner", func(t *testing.T) {
+		f, auth, bank := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
+
+		// Unsigned funder key (no pubkey, seq 0, no SessionNonce) funded an isolated session via Genesis.
+		unsignedFunderPriv := secp.PrivKeyFromBytes(bytes32(0x57))
+		unsignedFunderPub := unsignedFunderPriv.PubKey().SerializeCompressed()
+		_, unsignedFunderAcc, err := types.ParseIsolatedOwnerPubKey(unsignedFunderPub)
+		require.NoError(t, err)
+		unsignedFunderStr, err := f.keeper.addressCodec.BytesToString(unsignedFunderAcc)
+		require.NoError(t, err)
+		require.NoError(t, bank.setBalance(f.ctx, unsignedFunderAcc, 5_000_000))
+
+		// Create an isolated session funded by unsignedFunderAcc, then simulate a genesis export/import
+		// where unsignedFunderAcc has no auth pubkey, seq 0, and no SessionNonce.
+		firstIsoPriv := secp.PrivKeyFromBytes(bytes32(0x58))
+		firstReq, _ := buildIsolatedCreateRequest(t, f, unsignedFunderStr, unsignedFunderAcc, firstIsoPriv, initialDeposit, adminReserve, nil)
+		_, err = ms.CreateIsolatedSession(f.ctx, firstReq)
+		require.NoError(t, err)
+
+		exported, err := f.keeper.ExportGenesis(f.ctx)
+		require.NoError(t, err)
+		fresh := initInternalFixture(t)
+		require.NoError(t, fresh.keeper.Params.Remove(fresh.ctx))
+		fresh.keeper.hubKeeper = f.hub
+		fresh.keeper.authKeeper = newIsolatedAuthStore()
+		freshBank := &isolatedBankMock{dispatchTestBank: f.bank, blocked: map[string]bool{}}
+		fresh.keeper.bankKeeper = freshBank
+		fresh.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(fresh.ctx).WithChainID("dispatch-test").WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight() + 1))
+		require.NoError(t, fresh.keeper.InitGenesis(fresh.ctx, *exported))
+
+		// Now another funder tries to adopt unsignedFunderAcc as a new isolated owner:
+		// SessionByFunderIndex must block it so the original session's refund can never break EndBlock.
+		freshMS := NewMsgServerImpl(fresh.keeper)
+		adoptReq, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, unsignedFunderPriv, initialDeposit, adminReserve, nil)
+		_, err = freshMS.CreateIsolatedSession(fresh.ctx, adoptReq)
+		require.ErrorIs(t, err, types.ErrIsolatedOwnerAccountAlreadyExists)
+		_ = auth
+	})
+
+	t.Run("genesis_rejects_gas_reimbursement_with_isolated_owner_fee_payer", func(t *testing.T) {
+		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
+		isoPriv := secp.PrivKeyFromBytes(bytes32(0x59))
+		req, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, nil)
+		resp, err := ms.CreateIsolatedSession(f.ctx, req)
+		require.NoError(t, err)
+
+		exported, err := f.keeper.ExportGenesis(f.ctx)
+		require.NoError(t, err)
+		bad := *exported
+		bad.TaskGasReimbursements = []types.TaskGasReimbursementV1{{
+			TaskId:            bytes32(0x88),
+			TxHash:            bytes32(0x89),
+			ItemIndex:         0,
+			ReimbursementKind: types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD,
+			FeePayer:          resp.OwnerAddress,
+			GasBasis:          21_000,
+			ActualFeePaid:     shared.NewAmount(21_000),
+			NecessaryFee:      shared.NewAmount(21_000),
+			ReimbursedAmount:  shared.NewAmount(21_000),
+			FeePolicyVersion:  1,
+			AcceptedHeight:    1,
+		}}
+		require.ErrorContains(t, bad.Validate(), "gas reimbursement fee_payer")
+	})
 }
 
 func sha256Sum32(data []byte) []byte {

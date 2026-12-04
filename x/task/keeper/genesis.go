@@ -528,6 +528,15 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 		}
 	}
 	for _, state := range genesis.TaskGasReimbursements {
+		feePayerRaw, _, err := k.canonicalAddress("gas reimbursement fee_payer", state.FeePayer)
+		if err != nil {
+			return err
+		}
+		if restricted, err := k.IsIsolatedOwnerAccount(ctx, sdk.AccAddress(feePayerRaw)); err != nil {
+			return err
+		} else if restricted {
+			return fmt.Errorf("gas reimbursement fee_payer %s cannot be an isolated owner account", state.FeePayer)
+		}
 		taskID, err := genesisHashKey("gas reimbursement task_id", state.TaskId)
 		if err != nil {
 			return err

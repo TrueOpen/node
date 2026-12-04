@@ -60,3 +60,12 @@ type BeaconVRFRequirement interface {
 type HubParticipantAddressChecker interface {
 	IsRegisteredParticipantOrServiceAddress(ctx context.Context, addr sdk.AccAddress) (bool, error)
 }
+
+// DistributionWithdrawAddrChecker reports whether an account address is
+// referenced in x/distribution's custom delegator withdraw address mapping
+// (either as delegator or as withdraw destination). Supplied by app wiring so
+// isolated session owner creation checks distribution role collisions inside
+// message execution under full gas metering.
+type DistributionWithdrawAddrChecker interface {
+	IsDistributionWithdrawAddress(ctx context.Context, addr sdk.AccAddress) (bool, error)
+}

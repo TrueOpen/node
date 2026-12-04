@@ -118,6 +118,13 @@ func validateSessionRows(gs GenesisState) error {
 			}
 		}
 	}
+	for _, gas := range gs.TaskGasReimbursements {
+		if gas.FeePayer != "" {
+			if _, isolated := seenIsolatedOwners[gas.FeePayer]; isolated {
+				return fmt.Errorf("gas reimbursement fee_payer %s cannot be an isolated owner account", gas.FeePayer)
+			}
+		}
+	}
 
 	streams := map[string]struct{}{}
 	streamStates := map[string]StreamState{}

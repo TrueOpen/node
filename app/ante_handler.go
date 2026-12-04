@@ -34,10 +34,12 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewSigGasConsumeDecorator(app.AuthKeeper, trueopenSignatureGasConsumer),
 		strictVerifier,
 		ante.NewIncrementSequenceDecorator(app.AuthKeeper),
+		// Runs inside SetUpContextDecorator's OutOfGas recovery scope so all
+		// store lookups remain accounted in transaction and block gas.
+		newIsolatedOwnerAnteGuard(app.TaskKeeper),
 	)
 	bootstrap := appbridge.NewBootstrapFeeExemption(app.HubKeeper)
 	stakingGuard := appbridge.NewStakingExitGuard(app.StakingKeeper)
-	isolatedOwnerGuard := newIsolatedOwnerAnteGuard(app.TaskKeeper, app.DistrKeeper)
 	decorator := appbridge.NewBridgeDecorator(app.HubKeeper)
 	terminal := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil }
 	app.SetAnteHandler(func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
@@ -47,11 +49,10 @@ func (app *App) installBridgeAnteHandler() error {
 		if err != nil {
 			return ctx, err
 		}
-		// Read-only guards run ahead of the writing BridgeDecorator so a rejected
-		// transaction never leaves bridge intents behind in the transient store.
-		ctx, err = stakingGuard.AnteHandle(ctx, tx, simulate, func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
-			return isolatedOwnerGuard.AnteHandle(ctx, tx, simulate, terminal)
-		})
+		// The exit guard only rejects and writes nothing, so it goes ahead of the
+		// writing decorator: a transaction it turns away never leaves bridge
+		// intents behind in the transient store.
+		ctx, err = stakingGuard.AnteHandle(ctx, tx, simulate, terminal)
 		if err != nil {
 			return ctx, err
 		}

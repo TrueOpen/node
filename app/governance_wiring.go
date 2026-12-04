@@ -103,7 +103,7 @@ func ProvideGovernanceContentRuntime(
 	core *hlcorekeeper.Keeper,
 ) hubkeeper.GovernanceContentRuntime {
 	return &governanceRuntime{
-		gov: gov, hub: hub, task: task, distr: distr, staking: staking, slashing: slashing, bank: bank,
+		gov: gov, hub: hub.WithIsolatedOwnerChecker(task), task: task, distr: distr, staking: staking, slashing: slashing, bank: bank,
 		bridge: appbridge.NewBridgeAdmin(core),
 	}
 }
@@ -437,14 +437,16 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 		return err
 	}
 	// If the validator's distribution withdraw address was ever pointed at a
-	// restricted isolated owner account, reset it back to the validator's own
-	// operator address so staking.Undelegate reward payout cannot be blocked.
+	// restricted isolated owner account, remove the custom withdraw-address
+	// override directly (independent of x/distribution's WithdrawAddrEnabled
+	// user parameter) so staking.Undelegate reward payout reverts to the
+	// validator's own operator address and cannot be blocked.
 	if withdrawAddr, err := r.distr.GetDelegatorWithdrawAddr(ctx, target); err != nil {
 		return err
 	} else if restricted, err := r.task.IsIsolatedOwnerAccount(ctx, withdrawAddr); err != nil {
 		return err
 	} else if restricted {
-		if err := r.distr.SetWithdrawAddr(ctx, target, target); err != nil {
+		if err := r.distr.DeleteDelegatorWithdrawAddr(ctx, target, withdrawAddr); err != nil {
 			return err
 		}
 	}

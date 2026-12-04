@@ -407,8 +407,11 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountAlreadyExists)
 
 	// 5. Ante guard rejects MsgSetWithdrawAddress pointing to an isolated owner,
-	//    and rejects MsgCreateIsolatedSession for an existing distribution withdraw address.
-	guard := newIsolatedOwnerAnteGuard(application.TaskKeeper, application.DistrKeeper)
+	//    AND rejects multi-message DIRECT txs combining MsgCreateIsolatedSession +
+	//    MsgSetWithdrawAddress in either order. Existing withdraw-address collisions
+	//    for MsgCreateIsolatedSession are rejected at message-execution time under
+	//    full gas metering via TaskKeeper's wired DistributionWithdrawAddrChecker.
+	guard := newIsolatedOwnerAnteGuard(application.TaskKeeper)
 	noopNext := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil }
 
 	setWithdrawTx := application.TxConfig().NewTxBuilder()
@@ -423,33 +426,89 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	freshPub := freshPriv.PubKey().SerializeCompressed()
 	_, freshAcc, err := tasktypes.ParseIsolatedOwnerPubKey(freshPub)
 	require.NoError(t, err)
+
+	// Same-tx race: [MsgSetWithdrawAddress(funder -> freshAcc), MsgCreateIsolatedSession(freshAcc)]
+	raceOrder1 := application.TxConfig().NewTxBuilder()
+	require.NoError(t, raceOrder1.SetMsgs(
+		&distrtypes.MsgSetWithdrawAddress{
+			DelegatorAddress: funderAddr.String(),
+			WithdrawAddress:  freshAcc.String(),
+		},
+		&tasktypes.MsgCreateIsolatedSession{
+			FunderAddress: funderAddr.String(),
+			OwnerPubkey:   freshPub,
+		},
+	))
+	_, err = guard.AnteHandle(ctx, raceOrder1.GetTx(), false, noopNext)
+	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountRestricted)
+
+	// Reverse same-tx race: [MsgCreateIsolatedSession(freshAcc), MsgSetWithdrawAddress(funder -> freshAcc)]
+	raceOrder2 := application.TxConfig().NewTxBuilder()
+	require.NoError(t, raceOrder2.SetMsgs(
+		&tasktypes.MsgCreateIsolatedSession{
+			FunderAddress: funderAddr.String(),
+			OwnerPubkey:   freshPub,
+		},
+		&distrtypes.MsgSetWithdrawAddress{
+			DelegatorAddress: funderAddr.String(),
+			WithdrawAddress:  freshAcc.String(),
+		},
+	))
+	_, err = guard.AnteHandle(ctx, raceOrder2.GetTx(), false, noopNext)
+	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountRestricted)
+
+	// Existing custom withdraw address rejected inside CreateIsolatedSession msg execution.
 	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, funderAddr, freshAcc))
-	createWithDistrCollision := application.TxConfig().NewTxBuilder()
-	require.NoError(t, createWithDistrCollision.SetMsgs(&tasktypes.MsgCreateIsolatedSession{
-		FunderAddress: funderAddr.String(),
-		OwnerPubkey:   freshPub,
-	}))
-	_, err = guard.AnteHandle(ctx, createWithDistrCollision.GetTx(), false, noopNext)
+	freshDigest, err := tasktypes.IsolatedSessionOwnerProofDigest(tasktypes.IsolatedSessionOwnerProofInput{
+		ChainID:        SimAppChainID,
+		OwnerPubkey:    freshPub,
+		OwnerAddress:   freshAcc,
+		FunderKind:     tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT,
+		FunderAccount:  funderAddr,
+		RefundKind:     tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT,
+		RefundTarget:   funderAddr,
+		InitialBuilder: builderRaw,
+		InitialDeposit: initialDeposit,
+		AdminReserve:   adminReserve,
+	})
+	require.NoError(t, err)
+	freshSig := append([]byte(nil), ecdsa.SignCompact(freshPriv, freshDigest[:], false)[1:]...)
+	_, err = ms.CreateIsolatedSession(ctx, &tasktypes.MsgCreateIsolatedSession{
+		FunderAddress:       funderAddr.String(),
+		OwnerPubkey:         freshPub,
+		OwnerProofSignature: freshSig,
+		RefundTarget: tasktypes.SessionRefundTargetV1{
+			Kind:        tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT,
+			Destination: &tasktypes.SessionRefundTargetV1_AccountAddress{AccountAddress: funderAddr.String()},
+		},
+		InitialDeposit: shared.NewAmount(initialDeposit),
+		AdminReserve:   shared.NewAmount(adminReserve),
+		InitialBuilder: initialBuilder,
+	})
 	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountAlreadyExists)
+	require.NoError(t, application.DistrKeeper.DeleteDelegatorWithdrawAddr(ctx, funderAddr, freshAcc))
 
 	// 6. EnsureCrossModuleReferences rejects a forced distribution-withdraw collision
 	//    and passes again once cleared.
 	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, funderAddr, ownerAcc))
 	require.ErrorContains(t, application.EnsureCrossModuleReferences(ctx), "distribution withdraw address")
-	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, funderAddr, funderAddr))
+	require.NoError(t, application.DistrKeeper.DeleteDelegatorWithdrawAddr(ctx, funderAddr, ownerAcc))
 	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
 
-	// 7. Governance executeMintBond rejects isolated owner target, and executeBurnBond
-	//    automatically resets a poisoned withdraw address before undelegating.
-	govRT := &governanceRuntime{
-		gov:      application.GovKeeper,
-		hub:      application.HubKeeper,
-		task:     application.TaskKeeper,
-		distr:    application.DistrKeeper,
-		staking:  application.StakingKeeper,
-		slashing: application.SlashingKeeper,
-		bank:     application.BankKeeper,
-	}
+	// 7. Real ProvideGovernanceContentRuntime wires IsolatedOwnerChecker into Hub:
+	//    - executeMintBond rejects isolated owner target;
+	//    - ExecuteRotateBridgeSignerV1 on the runtime's hub rejects rotating to an isolated owner;
+	//    - executeBurnBond removes a poisoned withdraw address EVEN WHEN WithdrawAddrEnabled == false.
+	govRT := ProvideGovernanceContentRuntime(
+		application.GovKeeper,
+		application.HubKeeper,
+		application.TaskKeeper,
+		application.DistrKeeper,
+		application.StakingKeeper,
+		application.SlashingKeeper,
+		application.BankKeeper,
+		nil,
+	).(*governanceRuntime)
 	err = govRT.executeMintBond(ctx, hubtypes.MintBondV1{
 		ProposalId:               1,
 		TargetOperator:           ownerAcc.String(),
@@ -461,8 +520,10 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	require.ErrorContains(t, err, "isolated session owner")
 
 	// Mint a real self-delegated validator (whose x/auth account has no pubkey and
-	// sequence 0 yet), verify CreateIsolatedSession refuses to adopt it, then poison
-	// its withdraw address to ownerAcc and verify executeBurnBond resets and exits cleanly.
+	// sequence 0 yet), verify CreateIsolatedSession refuses to adopt it, verify
+	// RotateBridgeSignerV1 rejects rotating its bridge signer to ownerAcc, then
+	// disable WithdrawAddrEnabled and verify executeBurnBond still resets a
+	// poisoned withdraw address and exits cleanly.
 	valPriv := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x65}, 32))
 	valPub := valPriv.PubKey().SerializeCompressed()
 	_, valAcc, err := tasktypes.ParseIsolatedOwnerPubKey(valPub)
@@ -495,6 +556,28 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// RotateBridgeSignerV1 through the real governance runtime's hub keeper must reject ownerAcc.
+	ownerECDSA, err := ethcrypto.ToECDSA(ownerPrivBytes)
+	require.NoError(t, err)
+	rotPopDigest, err := hubtypes.BridgeSignerPoPDigest(SimAppChainID, valAcc.String(), ownerAcc, 2)
+	require.NoError(t, err)
+	rotPopSig, err := ethcrypto.Sign(rotPopDigest[:], ownerECDSA)
+	require.NoError(t, err)
+	rotPopSig[64] += 27
+	err = govRT.hub.ExecuteRotateBridgeSignerV1(ctx, hubkeeper.AcceptedGovernanceActionContext{
+		AuthorityAddress: application.GovKeeper.GetAuthority(),
+		ProposalID:       4,
+		ItemIndex:        0,
+		Accepted:         true,
+	}, hubtypes.RotateBridgeSignerV1{
+		ProposalId:                   4,
+		TargetOperator:               valAcc.String(),
+		ExpectedKeyVersion:           1,
+		NextBridgeSignerAddressRaw20: ownerAcc,
+		NextBridgeSignerPopSignature: rotPopSig,
+	})
+	require.ErrorContains(t, err, "isolated session owner")
+
 	// Attempting to adopt the newly minted validator (no pubkey / seq 0) must be rejected.
 	valAdoptDigest, err := tasktypes.IsolatedSessionOwnerProofDigest(tasktypes.IsolatedSessionOwnerProofInput{
 		ChainID:        SimAppChainID,
@@ -524,7 +607,8 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	})
 	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountAlreadyExists)
 
-	// Poison validator's withdraw address to ownerAcc and prove BurnBondV1 recovers cleanly.
+	// Poison validator's withdraw address to ownerAcc, disable WithdrawAddrEnabled,
+	// and prove BurnBondV1 still removes the custom override and recovers cleanly.
 	mintedVal, err := application.StakingKeeper.GetValidator(ctx, sdk.ValAddress(valAcc))
 	require.NoError(t, err)
 	mintedConsAddr, err := mintedVal.GetConsAddr()
@@ -535,6 +619,11 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 		slashingtypes.NewValidatorSigningInfo(sdk.ConsAddress(mintedConsAddr), 0, 0, time.Unix(0, 0).UTC(), false, 0),
 	))
 	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, valAcc, ownerAcc))
+	distrParams, err := application.DistrKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	distrParams.WithdrawAddrEnabled = false
+	require.NoError(t, application.DistrKeeper.Params.Set(ctx, distrParams))
+
 	err = govRT.executeBurnBond(ctx, hubtypes.BurnBondV1{
 		ProposalId:     3,
 		TargetOperator: valAcc.String(),
@@ -542,5 +631,5 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	require.NoError(t, err)
 	resetAddr, err := application.DistrKeeper.GetDelegatorWithdrawAddr(ctx, valAcc)
 	require.NoError(t, err)
-	require.Equal(t, valAcc, resetAddr, "BurnBondV1 must reset isolated withdraw address to validator operator")
+	require.Equal(t, valAcc, resetAddr, "BurnBondV1 must reset isolated withdraw address to validator operator even when WithdrawAddrEnabled is false")
 }
