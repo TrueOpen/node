@@ -143,6 +143,19 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 		if err != nil {
 			return err
 		}
+		if state.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+			// Both fees are credited through the Hub, which accepts only this
+			// chain's canonical addresses: any other form would leave the task
+			// unable to settle.
+			for _, payee := range []struct{ name, value string }{
+				{"task budget routing_fee_payee", state.RoutingFeePayee},
+				{"task budget model_revenue_payee", state.ModelRevenuePayee},
+			} {
+				if _, canonical, err := k.canonicalAddress(payee.name, payee.value); err != nil || canonical != payee.value {
+					return fmt.Errorf("%s must be a canonical address of this chain", payee.name)
+				}
+			}
+		}
 		if err := setUnique(ctx, k.TaskBudget, key, state, "task budget"); err != nil {
 			return err
 		}

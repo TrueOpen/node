@@ -222,6 +222,10 @@ type Keeper struct {
 	CandidateSlotWaitlist           collections.Map[types.CandidateSlotWaitlistKeyTriple, types.CandidateSlotWaitlistState]
 	CandidateSlotWaitlistByOperator collections.Map[string, types.CandidateSlotWaitlistState]
 	CandidateSlotSeq                collections.Item[types.CandidateSlotSeqState]
+	// CandidateSlotIdleCursor is the allocation sequence the idle-holder scan
+	// resumes from, so every unbonded holder is checked in turn. It is a
+	// scheduling position only and is not exported.
+	CandidateSlotIdleCursor collections.Item[uint64]
 	UnstakedIdleIndex               collections.KeySet[types.CandidateSlotRankKeyPair]
 	// UnstakedSeqByOperator reverses UnstakedBySeq so a holder can be removed
 	// by address; FreeIndex lists FREE slots so EndBlock can tell in one read
@@ -530,6 +534,7 @@ func NewKeeper(
 		CandidateSlotWaitlist:              collections.NewMap(sb, types.CandidateSlotWaitlistKey, "candidate_slot_waitlist", collections.TripleKeyCodec(collections.Uint32Key, collections.Uint64Key, addressStringKeyCodec), codec.CollValue[types.CandidateSlotWaitlistState](cdc)),
 		CandidateSlotWaitlistByOperator:    collections.NewMap(sb, types.CandidateSlotWaitlistByOperatorKey, "candidate_slot_waitlist_by_operator", addressStringKeyCodec, codec.CollValue[types.CandidateSlotWaitlistState](cdc)),
 		CandidateSlotSeq:                   collections.NewItem(sb, types.CandidateSlotSeqKey, "candidate_slot_seq", codec.CollValue[types.CandidateSlotSeqState](cdc)),
+		CandidateSlotIdleCursor:            collections.NewItem(sb, types.CandidateSlotIdleCursorKey, "candidate_slot_idle_cursor", collections.Uint64Value),
 		UnstakedIdleIndex:                  collections.NewKeySet(sb, types.UnstakedIdleIndexKey, "unstaked_idle_index", collections.PairKeyCodec(collections.Uint64Key, addressStringKeyCodec)),
 		CandidateSlotUnstakedSeqByOperator: collections.NewMap(sb, types.CandidateSlotUnstakedSeqKey, "candidate_slot_unstaked_seq_by_operator", addressStringKeyCodec, collections.Uint64Value),
 		CandidateSlotFreeIndex:             collections.NewKeySet(sb, types.CandidateSlotFreeIndexKey, "candidate_slot_free", collections.Uint32Key),

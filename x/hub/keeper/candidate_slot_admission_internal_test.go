@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	storetypes "cosmossdk.io/store/types"
@@ -143,4 +144,113 @@ func TestCandidateSlotWaitlistOrder(t *testing.T) {
 			require.Equal(t, want, got)
 		})
 	}
+}
+
+// A holder whose bond is slashed to zero counts as a holder without a bond.
+// With stakeless admission, when those already fill their share it is replaced
+// (reason BOND_LOST): its slot retires and it waits. Below the share, or
+// without stakeless admission, it keeps its slot.
+func TestHolderSlashedToZeroGivesUpItsSlotOverTheShare(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		stakeless bool
+		unbonded  int // other unbonded holders already allocated
+		evicted   bool
+	}{
+		{"share already full", true, 1, true},
+		{"share not full", true, 0, false},
+		{"stakeless admission off", false, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, k := slotIndexKeeper(t)
+			ctx = sdk.UnwrapSDKContext(ctx).WithBlockHeight(50)
+			params := types.DefaultHubParams()
+			params.CandidatePool.CandidateSlotHardCapacity = 4
+			params.DispatchWeight.UnstakedSlotSharePpm = 250_000 // one unbonded holder
+			if tc.stakeless {
+				params.DispatchWeight.WeightRuleVersion = types.WeightRuleVersionV2
+				params.DispatchWeight.StakelessAdmission = true
+			}
+			require.NoError(t, k.Params.Set(ctx, params))
+			hold := func(slot uint32, operator string, bond uint64) {
+				require.NoError(t, k.WriteServiceBondValue(ctx, operator, types.ServiceBondState{
+					OperatorAddress: operator, Status: types.ServiceBondStatusActive,
+					ActiveBond: bond, EffectiveActiveBond: bond, BondVersion: 1,
+				}))
+				require.NoError(t, k.WriteCandidateSlotCurrent(ctx, slot, types.CandidateSlotCurrentState{
+					SchemaVersion: 1, Slot: slot, SlotVersion: 1, OperatorAddress: operator, Status: candidateSlotAllocated,
+				}))
+				require.NoError(t, k.WriteOperatorCandidateSlot(ctx, operator, types.OperatorCandidateSlotState{OperatorAddress: operator, Slot: slot, SlotVersion: 1}))
+				// A snapshot still references the binding, so a retired slot
+				// stays RETIRING here.
+				require.NoError(t, k.WriteCandidateSlotBinding(ctx, types.NewCandidateSlotBindingKey(slot, 1), types.CandidateSlotBindingState{
+					Slot: slot, SlotVersion: 1, OperatorAddress: operator, SnapshotRefCount: 1, BindingHash: bytes.Repeat([]byte{byte(slot + 1)}, 32),
+				}))
+				require.NoError(t, k.indexSlotHolder(ctx, operator, bond))
+			}
+			for i := 0; i < tc.unbonded; i++ {
+				hold(uint32(i), slotOperator(byte(0x10+i)), 0)
+			}
+			holder := slotOperator(0x20)
+			hold(2, holder, 100)
+
+			bond, err := k.GetServiceBondState(ctx, holder)
+			require.NoError(t, err)
+			bond.ActiveBond, bond.EffectiveActiveBond = 0, 0
+			require.NoError(t, k.WriteServiceBondValue(ctx, holder, bond))
+
+			current, err := k.ReadCandidateSlotCurrent(ctx, 2)
+			require.NoError(t, err)
+			_, waiting, err := k.waitlistEntry(ctx, holder)
+			require.NoError(t, err)
+			count, err := k.unstakedSlotCount(ctx)
+			require.NoError(t, err)
+			bondLost := false
+			for _, event := range sdk.UnwrapSDKContext(ctx).EventManager().Events() {
+				for _, attribute := range event.Attributes {
+					bondLost = bondLost || strings.Contains(attribute.Value, "CANDIDATE_SLOT_EVICT_REASON_BOND_LOST")
+				}
+			}
+			require.Equal(t, tc.evicted, bondLost, "the eviction names its reason")
+			if tc.evicted {
+				require.NotEqual(t, candidateSlotAllocated, current.Status, "the slot retires")
+				require.True(t, waiting, "the holder waits")
+				require.Equal(t, uint64(tc.unbonded), count, "the share stays within its cap")
+				return
+			}
+			require.Equal(t, candidateSlotAllocated, current.Status)
+			require.False(t, waiting)
+			require.Equal(t, uint64(tc.unbonded+1), count)
+		})
+	}
+}
+
+// The idle-holder scan resumes where the previous block stopped and wraps to
+// the oldest allocation, so every unbonded holder is checked in turn however
+// many early holders stay active.
+func TestIdleHolderScanTakesEveryHolderInTurn(t *testing.T) {
+	ctx, k := slotIndexKeeper(t)
+	holders, err := k.nextIdleScanHolders(ctx, 2)
+	require.NoError(t, err)
+	require.Empty(t, holders, "no holder, nothing to scan")
+	var operators []string
+	for i := byte(0); i < 5; i++ {
+		operators = append(operators, slotOperator(0x30+i))
+		require.NoError(t, k.indexSlotHolder(ctx, operators[i], 0))
+	}
+	for _, want := range [][]string{
+		{operators[0], operators[1]},
+		{operators[2], operators[3]},
+		{operators[4], operators[0]},
+		{operators[1], operators[2]},
+	} {
+		holders, err := k.nextIdleScanHolders(ctx, 2)
+		require.NoError(t, err)
+		require.Equal(t, want, holders)
+	}
+	// A holder that left is skipped; the turn moves on.
+	require.NoError(t, k.unindexSlotHolder(ctx, operators[3], 0))
+	holders, err = k.nextIdleScanHolders(ctx, 2)
+	require.NoError(t, err)
+	require.Equal(t, []string{operators[4], operators[0]}, holders)
 }

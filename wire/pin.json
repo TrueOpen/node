@@ -1,7 +1,7 @@
 {
   "schema": "trueopen-node-wire-pin-v1",
   "notes": [
-    "Review pin for the wire pull requests that publish fee rule 3 and the dispatch weight contract, at the exact commit below, on top of Wire v0.6.2 and the node inventory report. The descriptor was built from the same source tree with buf v1.71.0. Replace this pin and its artifacts with the published Wire release before merging.",
+    "Review pin for the wire pull request that adds the BOND_LOST candidate slot eviction reason, at the exact commit below, on top of the merged fee rule 3 and dispatch weight contracts, Wire v0.6.2 and the node inventory report. The descriptor was built from the same source tree with buf v1.71.0. Replace this pin and its artifacts with the published Wire release before merging.",
     "wire.binpb is the descriptor image built by TrueOpen/wire for this pin. Every protobuf artifact this repository generates - Go, OpenAPI, the node API document - is generated from it, so Wire is the single source of the contract and this repository holds no .proto of its own for those packages.",
     "It is vendored rather than downloaded at build time so that generation is reproducible offline and at any past commit, and so no credential sits in the path of a local `make proto-gen`. The blob itself is not reviewable, but its effect is: the regenerated .pb.go diff is what a reviewer reads.",
     "The one exception is internal/proto, which holds node-private messages that never cross a process boundary and are therefore not part of the wire contract. A separate buf invocation generates them.",
@@ -12,12 +12,12 @@
     "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.6.3-0.20261204011621-7bb56046c33a",
-  "release_commit": "7bb56046c33ae241c22a5883ee505d2b4251b0a2",
+  "release_tag": "v0.6.3-0.20261204100458-fd9e1ed24fd5",
+  "release_commit": "fd9e1ed24fd5a5d5fec2d592b62dec9faa9da058",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1419469,
-    "sha256": "b76ace920dc1bc3818d0c01847f652a34ae9ecf0d8b8ba42edee09775eac4643"
+    "bytes": 1419661,
+    "sha256": "a1a30ccedadd096de9ae19338cd87a7aba01420b86fbaa837bfc785a9291199b"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",

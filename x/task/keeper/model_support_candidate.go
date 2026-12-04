@@ -20,6 +20,12 @@ func candidateModelSupportAllowed(
 	if modelStatus != hubtypes.ModelStatusActive {
 		return false
 	}
+	if stakeless {
+		// Without bonds a support row only says whether it counts toward an
+		// ACTIVE model; any declared row is a candidate. Freshness and the
+		// capability are the callers' own checks.
+		return true
+	}
 	if support.SupportActive {
 		return support.SuspendReason == hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_NONE
 	}
@@ -40,10 +46,6 @@ func candidateModelSupportAllowed(
 			support.ActivationKind == hubtypes.ModelSupportActivationKind_MODEL_SUPPORT_ACTIVATION_KIND_NONE
 	case hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED:
 		return true
-	case hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN:
-		// With stakeless admission the support minimum only decides who counts
-		// toward an ACTIVE model; a bond below it still serves.
-		return stakeless
 	default:
 		return false
 	}

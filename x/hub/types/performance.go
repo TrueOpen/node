@@ -276,6 +276,13 @@ func dayInWindow(day, today, size uint64) bool {
 	return day <= today && today-day < size
 }
 
+// InPerformanceWindow reports whether a seven-day ring slot of day still
+// counts on today. A slot outside it is a stale value the next write of that
+// slot overwrites.
+func InPerformanceWindow(day, today uint64) bool {
+	return dayInWindow(day, today, PerformanceWindowDays)
+}
+
 // EffectiveWeeksAt counts the open week as effective once it already met the
 // threshold, without writing it back.
 func (c PerformanceCounterState) EffectiveWeeksAt(today uint64, weekThreshold uint32) uint32 {
@@ -391,10 +398,7 @@ func ComputePerformanceScores(in PerformanceScoreInputs) (PerformanceScores, err
 		}
 		weights = [4]uint32{p.VerifierReliabilityWeightPpm, p.VerifierResponseWeightPpm, p.VerifierAuditedWeightPpm, p.VerifierSeniorityWeightPpm}
 	} else {
-		speed, err := speedRatio(w.SpeedSum, w.SpeedCount, in.Reference.SpeedSum, in.Reference.SpeedCount, uint64(p.SpeedSmoothingOrders))
-		if err != nil {
-			return PerformanceScores{}, err
-		}
+		speed := speedRatio(w.SpeedSum, w.SpeedCount, in.Reference.SpeedSum, in.Reference.SpeedCount, uint64(p.SpeedSmoothingOrders))
 		ratios = [4]uint32{complementRate(w.Rejected, w.Dispatched+smoothing), speed, volume, seniority}
 		weights = [4]uint32{p.WorkerRejectWeightPpm, p.WorkerSpeedWeightPpm, p.WorkerVolumeWeightPpm, p.WorkerSeniorityWeightPpm}
 	}
@@ -443,25 +447,24 @@ func volumeRatio(settled, members, bucketSettled uint64) uint32 {
 
 // speedRatio compares the bucket average with the member's smoothed average;
 // lower blocks per token is faster, so the bucket average is the numerator.
-func speedRatio(sum, count, bucketSum, bucketCount, smoothingOrders uint64) (uint32, error) {
+//
+// The prior and both sums saturate instead of failing: the score is computed
+// while a candidate pool is built in EndBlock, where an error would stop the
+// chain. MaxSpeedSmoothingOrders keeps them exact for every reachable value.
+func speedRatio(sum, count, bucketSum, bucketCount, smoothingOrders uint64) uint32 {
 	if bucketCount == 0 {
-		return uint32(CandidateWeightScale), nil
+		return uint32(CandidateWeightScale)
 	}
 	avg := bucketSum / bucketCount
 	prior, overflow := checkedMulU64(smoothingOrders, avg)
 	if overflow {
-		return 0, fmt.Errorf("speed smoothing overflows")
+		prior = ^uint64(0)
 	}
-	numerator, overflowSum := shared.CheckedAddUint64(sum, prior)
-	denominator, overflowCount := shared.CheckedAddUint64(count, smoothingOrders)
-	if overflowSum || overflowCount {
-		return 0, fmt.Errorf("speed smoothing overflows")
-	}
-	smoothed := numerator / denominator
+	smoothed := saturatingAddU64(sum, prior) / saturatingAddU64(count, smoothingOrders)
 	if smoothed == 0 {
-		return uint32(CandidateWeightScale), nil
+		return uint32(CandidateWeightScale)
 	}
-	return ratioPPM(avg, smoothed), nil
+	return ratioPPM(avg, smoothed)
 }
 
 // newbieAdjusted gives full score for the first full settlements in a bucket

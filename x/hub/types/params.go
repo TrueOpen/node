@@ -482,6 +482,9 @@ func validateEndBlockCaps(p HubParamsV2) error {
 		"max_treasury_spend_receipt_prune_items_per_block": p.Treasury.MaxTreasurySpendReceiptPruneItemsPerBlock,
 		"max_beacon_prune_items_per_block":                 p.Beacon.MaxBeaconPruneItemsPerBlock,
 		"max_bridge_usage_prune_items_per_block":           p.Bridge.MaxBridgeUsagePruneItemsPerBlock,
+		"max_candidate_slot_waitlist_scan_per_release":     p.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease,
+		"max_jail_migration_items_per_block":               p.DispatchWeight.MaxJailMigrationItemsPerBlock,
+		"max_idle_exit_items_per_block":                    p.DispatchWeight.MaxIdleExitItemsPerBlock,
 	} {
 		if value > global {
 			return fmt.Errorf("%s must fit the global EndBlock visited budget", name)

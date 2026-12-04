@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TrueOpen/node/x/hub/types"
@@ -218,4 +219,46 @@ func TestRecordSettlementPerformance(t *testing.T) {
 			require.Equal(t, tc.bucketSettle, settled)
 		})
 	}
+}
+
+// A ring slot is cleared only when it is written again, so once the window
+// has moved past a day an idle member's slot and its bucket's slot hold
+// different old days. Export and import compare only the days inside the
+// window: a member that settled on day 0 and another that settled in the same
+// bucket on day 7 export and import.
+func TestPerformanceTotalsInvariantComparesTheWindowOnly(t *testing.T) {
+	f := initFixture(t)
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *types.DefaultGenesis()))
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	dayBlocks := params.DispatchWeight.PerformanceDayBlocks
+	bucket := bytes.Repeat([]byte{9}, 32)
+	record := func(worker string, height uint64) {
+		require.NoError(t, f.keeper.RecordSettlementPerformance(f.ctx, types.SettlementPerformanceFact{
+			BucketID: bucket, Height: height, Worker: perfOperator(t, worker), WorkerPaid: true,
+			RecordHeight: height - 10, ReceiptHeight: height - 5, GeneratedTokens: 20,
+		}))
+	}
+	record("a", 120)
+	seventhDay := 7*dayBlocks + 120
+	record("b", seventhDay)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(seventhDay)))
+	today, err := f.keeper.PerformanceToday(f.ctx, params, seventhDay)
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), today)
+	require.NoError(t, f.keeper.EnsurePerformanceBucketTotalsInvariant(f.ctx, today))
+
+	exported, err := f.keeper.ExportGenesis(f.ctx)
+	require.NoError(t, err, "day 0 has left the window")
+	require.NoError(t, exported.Validate())
+	restarted := initFixture(t)
+	restarted.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(restarted.ctx).WithBlockHeight(int64(seventhDay + 1)))
+	require.NoError(t, restarted.keeper.InitGenesis(restarted.ctx, *exported))
+
+	// Inside the window a disagreement is still caught.
+	totals, err := f.keeper.PerformanceBucketTotals.Get(f.ctx, types.NewPerformanceBucketKey(bucket, shared.Duty_DUTY_WORKER))
+	require.NoError(t, err)
+	totals.Days[0].Settled++
+	require.NoError(t, f.keeper.PerformanceBucketTotals.Set(f.ctx, types.NewPerformanceBucketKey(bucket, shared.Duty_DUTY_WORKER), totals))
+	require.ErrorContains(t, f.keeper.EnsurePerformanceBucketTotalsInvariant(f.ctx, today), "disagree")
 }

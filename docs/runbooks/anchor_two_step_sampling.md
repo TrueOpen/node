@@ -90,6 +90,10 @@ by the winner Worker's current service:
 ## Upgrade
 
 - Plan name `v0.6.4-two-step-sampling`. Task module consensus version 4 -> 5.
+  A chain still at task 4 and hub 3 may instead be upgraded directly by the
+  later plan `v0.6.5-revenue-split`: its one handler runs task 4 -> 5 -> 6 and
+  hub 3 -> 4 -> 5, and the new binary reads the loaded commitment in the
+  previous format at the plan boundary, whichever plan scheduled it.
 - The Task parameter commitment frames every field, so the fields added since
   the anchor audit release change the hash of an unchanged body. The migration
   writes the live body as a new params version with its commitment and archives

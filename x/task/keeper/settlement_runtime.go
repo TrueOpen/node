@@ -240,12 +240,7 @@ func (k Keeper) BuildSettlementPlan(
 	}
 
 	maintenanceBps := uint64(inputs.Budget.MaintenanceRateBpsSnapshot)
-	workerMaintenance, ok := mulDivFloorRound(workerPayableGross, maintenanceBps, uint64(types.BasisPointsMaximum))
-	if !ok {
-		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("worker maintenance overflows")
-	}
-	verifyShareMaintenance := uint64(0)
-	routingFee, modelRevenue := uint64(0), uint64(0)
+	var workerMaintenance, verifyShareMaintenance, routingFee, modelRevenue uint64
 	if feeRule3 {
 		// Fee rule 3 rounds the maintenance of the verify share on its own, so
 		// the share can be listed as a verify fee; the sum differs from one
@@ -261,14 +256,17 @@ func (k Keeper) BuildSettlementPlan(
 		}
 		// Neither fee pays maintenance. charge_base <= worker_max, so each fee
 		// stays within the maximum reserved for it at admission.
-		routingFee, okInference = mulDivFloorRound(chargeBase, uint64(inputs.Budget.RoutingFeeBpsSnapshot), uint64(types.BasisPointsMaximum))
-		modelRevenue, okShare = mulDivFloorRound(chargeBase, uint64(inputs.Budget.ModelRevenueBpsSnapshot), uint64(types.BasisPointsMaximum))
-		if !okInference || !okShare {
+		var okRouting, okModel bool
+		routingFee, okRouting = mulDivFloorRound(chargeBase, uint64(inputs.Budget.RoutingFeeBpsSnapshot), uint64(types.BasisPointsMaximum))
+		modelRevenue, okModel = mulDivFloorRound(chargeBase, uint64(inputs.Budget.ModelRevenueBpsSnapshot), uint64(types.BasisPointsMaximum))
+		if !okRouting || !okModel {
 			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("routing fee or model revenue overflows")
 		}
 		if err := requireWithinFeeMaxima(inputs.Budget, routingFee, modelRevenue); err != nil {
 			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
 		}
+	} else if workerMaintenance, ok = mulDivFloorRound(workerPayableGross, maintenanceBps, uint64(types.BasisPointsMaximum)); !ok {
+		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("worker maintenance overflows")
 	}
 	// Every term must be checked. maintenance <= gross holds only while
 	// maintenance_rate_bps_snapshot <= 10000; an out-of-range

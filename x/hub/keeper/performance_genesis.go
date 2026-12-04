@@ -55,7 +55,7 @@ func (k Keeper) initDispatchWeightGenesis(ctx context.Context, gs types.GenesisS
 			return err
 		}
 	}
-	if err := k.EnsurePerformanceBucketTotalsInvariant(ctx); err != nil {
+	if err := k.EnsurePerformanceBucketTotalsInvariant(ctx, today); err != nil {
 		return err
 	}
 	for _, row := range gs.PerformanceBuildBuckets {
@@ -105,10 +105,13 @@ func setUnique[K, V any](ctx context.Context, m collections.Map[K, V], key K, va
 	return m.Set(ctx, key, value)
 }
 
-// EnsurePerformanceBucketTotalsInvariant checks that every totals slot equals
-// the sum of its members' slots of the same day and that no member slot holds
-// settled data for a day its bucket slot never saw.
-func (k Keeper) EnsurePerformanceBucketTotalsInvariant(ctx context.Context) error {
+// EnsurePerformanceBucketTotalsInvariant checks, for every day of the window
+// that ends on today, that each totals slot equals the sum of its members'
+// slots of that day and that no member slot holds settled data for a day its
+// bucket slot never saw. A ring slot is cleared only when it is written again,
+// so an idle member's slot and its bucket's slot may hold different old days;
+// slots outside the window are not compared.
+func (k Keeper) EnsurePerformanceBucketTotalsInvariant(ctx context.Context, today uint64) error {
 	type sums struct{ settled, speedSum, speedCount uint64 }
 	type slotKey struct {
 		bucket string
@@ -128,7 +131,7 @@ func (k Keeper) EnsurePerformanceBucketTotalsInvariant(ctx context.Context) erro
 			return err
 		}
 		for i, slot := range row.Days {
-			if slot.Settled == 0 && slot.SpeedCount == 0 {
+			if !types.InPerformanceWindow(slot.Day, today) || slot.Settled == 0 && slot.SpeedCount == 0 {
 				continue
 			}
 			key := slotKey{string(row.BucketId), row.Duty, i, slot.Day}
@@ -151,6 +154,9 @@ func (k Keeper) EnsurePerformanceBucketTotalsInvariant(ctx context.Context) erro
 			return err
 		}
 		for i, slot := range row.Days {
+			if !types.InPerformanceWindow(slot.Day, today) {
+				continue
+			}
 			key := slotKey{string(row.BucketId), row.Duty, i, slot.Day}
 			got := members[key]
 			if got.settled != slot.Settled || got.speedSum != slot.SpeedSum || got.speedCount != slot.SpeedCount {

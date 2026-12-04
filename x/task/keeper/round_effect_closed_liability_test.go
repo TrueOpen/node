@@ -15,20 +15,45 @@ type roundLiabilityHub struct {
 	*verificationHubStub
 	worker string
 	status hubtypes.LiabilityStatus
+	// unbonded makes the Worker's reservation zero, as for a node admitted
+	// without a bond.
+	unbonded bool
 }
 
 func (h roundLiabilityHub) GetTaskLiabilityReservation(_ context.Context, task []byte, duty shared.Duty, operator string) (hubtypes.TaskLiabilityReservationSnapshot, error) {
-	status := hubtypes.TaskLiabilityStatusReserved
+	status, reserved := hubtypes.TaskLiabilityStatusReserved, uint64(100_000)
 	if operator == h.worker {
 		status = h.status
+		if h.unbonded {
+			reserved = 0
+		}
 	}
-	return hubtypes.TaskLiabilityReservationSnapshot{TaskID: task, OperatorAddress: operator, Duty: duty, ReservedAmount: 100_000, Status: status}, nil
+	return hubtypes.TaskLiabilityReservationSnapshot{TaskID: task, OperatorAddress: operator, Duty: duty, ReservedAmount: reserved, Status: status}, nil
 }
 
 func TestDisproofPlanAcceptsAlreadySlashedWorkerWithoutAnotherSlash(t *testing.T) {
+	disqualified, slash := disproveRoundOneWorker(t, hubtypes.TaskLiabilityStatusSlashed, false)
+	require.True(t, disqualified)
+	require.False(t, slash, "the already closed duty has no second slash effect")
+}
+
+// A Worker admitted without a bond reserved nothing. Disproved by the
+// challenge round, it is disqualified like any Worker and slashed nothing; the
+// round's effects freeze, so the task can settle.
+func TestDisproofPlanAcceptsAnUnbondedWorkerWithAZeroSlash(t *testing.T) {
+	disqualified, slash := disproveRoundOneWorker(t, hubtypes.TaskLiabilityStatusReserved, true)
+	require.True(t, disqualified)
+	require.False(t, slash, "nothing reserved, nothing to slash")
+}
+
+// disproveRoundOneWorker closes a round-1 PASS and a challenge round that
+// overturns it, with the Worker's liability in the given status, and reports
+// the Worker's effects.
+func disproveRoundOneWorker(t *testing.T, status hubtypes.LiabilityStatus, unbonded bool) (disqualified, slash bool) {
+	t.Helper()
 	f := newVerificationFixture(t)
 	worker := sdk.AccAddress(bytes32(0x45)[:20]).String()
-	f.keeper.hubKeeper = roundLiabilityHub{verificationHubStub: f.hub, worker: worker, status: hubtypes.TaskLiabilityStatusSlashed}
+	f.keeper.hubKeeper = roundLiabilityHub{verificationHubStub: f.hub, worker: worker, status: status, unbonded: unbonded}
 	assignment, err := f.keeper.ReadTaskAssignment(f.ctx, f.taskKey)
 	require.NoError(t, err)
 	assignment.WinnerWorker = worker
@@ -63,7 +88,6 @@ func TestDisproofPlanAcceptsAlreadySlashedWorkerWithoutAnotherSlash(t *testing.T
 	require.NoError(t, f.keeper.freezeRoundEconomicEffects(f.ctx, f.taskKey, round, roundCloseResult{Verdict: types.TaskVerdict_TASK_VERDICT_FAIL}, shared.RoundOutcomeV1_ROUND_OUTCOME_V1_DIVERGED, 200))
 	stored, err := f.keeper.ReadVerificationRound(f.ctx, types.NewVerifyRoundKey(f.taskKey, 2))
 	require.NoError(t, err)
-	disqualified, slash := false, false
 	for i := uint32(0); i < stored.RoundEffectCount; i++ {
 		effect, err := f.keeper.RoundEconomicEffect.Get(f.ctx, types.NewRoundEconomicEffectKey(f.taskKey, 2, i))
 		require.NoError(t, err)
@@ -77,6 +101,5 @@ func TestDisproofPlanAcceptsAlreadySlashedWorkerWithoutAnotherSlash(t *testing.T
 			slash = true
 		}
 	}
-	require.True(t, disqualified)
-	require.False(t, slash, "the already closed duty has no second slash effect")
+	return disqualified, slash
 }

@@ -3,6 +3,7 @@ package keeper
 import (
 	"context"
 	"errors"
+	"math"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -122,7 +123,9 @@ func (k Keeper) ProcessCandidateSlotWaitlist(ctx context.Context, height, limit 
 
 // ProcessIdleSlotReplacement retires unbonded holders idle for
 // unstaked_slot_idle_blocks while the unbonded share is full and an unbonded
-// node waits, oldest allocation first.
+// node waits. Holders are checked in allocation order, each block resuming
+// where the previous one stopped and wrapping to the oldest at the end, so
+// active early holders cannot shield idle later ones.
 func (k Keeper) ProcessIdleSlotReplacement(ctx context.Context, height, limit uint64) (uint64, error) {
 	params, err := k.Params.Get(ctx)
 	if err != nil || !params.DispatchWeight.StakelessAdmission || limit == 0 {
@@ -131,20 +134,10 @@ func (k Keeper) ProcessIdleSlotReplacement(ctx context.Context, height, limit ui
 	if needed, err := k.unbondedSlotReplacementNeeded(ctx, params); err != nil || !needed {
 		return 0, err
 	}
-	iter, err := k.CandidateSlotUnstakedBySeq.Iterate(ctx, nil)
+	holders, err := k.nextIdleScanHolders(ctx, limit)
 	if err != nil {
 		return 0, err
 	}
-	var holders []string
-	for ; iter.Valid() && uint64(len(holders)) < limit; iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			iter.Close()
-			return 0, err
-		}
-		holders = append(holders, key.K2())
-	}
-	iter.Close()
 	for _, operator := range holders {
 		isolateItem(ctx, "idle_slot_replacement", operator, func(cache context.Context) error {
 			op, err := k.loadPerformanceOperator(cache, operator)
@@ -164,6 +157,51 @@ func (k Keeper) ProcessIdleSlotReplacement(ctx context.Context, height, limit ui
 		})
 	}
 	return uint64(len(holders)), nil
+}
+
+// nextIdleScanHolders returns up to limit unbonded holders from the idle
+// cursor on, wrapping to the oldest allocation, and moves the cursor past the
+// last one returned.
+func (k Keeper) nextIdleScanHolders(ctx context.Context, limit uint64) ([]string, error) {
+	start, err := k.CandidateSlotIdleCursor.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		start = 0
+	} else if err != nil {
+		return nil, err
+	}
+	var holders []string
+	next := start
+	collect := func(ranger collections.Ranger[collections.Pair[uint64, string]], below uint64) error {
+		iter, err := k.CandidateSlotUnstakedBySeq.Iterate(ctx, ranger)
+		if err != nil {
+			return err
+		}
+		defer iter.Close()
+		for ; iter.Valid() && uint64(len(holders)) < limit; iter.Next() {
+			key, err := iter.Key()
+			if err != nil {
+				return err
+			}
+			if key.K1() >= below {
+				return nil
+			}
+			holders = append(holders, key.K2())
+			next = key.K1() + 1
+		}
+		return nil
+	}
+	if err := collect(new(collections.Range[collections.Pair[uint64, string]]).StartInclusive(collections.PairPrefix[uint64, string](start)), math.MaxUint64); err != nil {
+		return nil, err
+	}
+	if uint64(len(holders)) < limit && start > 0 {
+		if err := collect(nil, start); err != nil {
+			return nil, err
+		}
+	}
+	if len(holders) == 0 {
+		return nil, nil
+	}
+	return holders, k.CandidateSlotIdleCursor.Set(ctx, next)
 }
 
 // ProcessUnstakedIdleExits exits nodes with no bond and no in-flight duty that

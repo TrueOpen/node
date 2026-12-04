@@ -376,6 +376,11 @@ func (k Keeper) applyPenalty(ctx context.Context, operator string, duty shared.D
 	if err := k.PenaltyState.Set(ctx, key, next); err != nil {
 		return err
 	}
+	if next.JailTier == current.JailTier && next.Cheat == current.Cheat {
+		// A fault at the deepest tier only restarts recovery: the factor, and
+		// so the announcement and the snapshot inputs, stay as they were.
+		return nil
+	}
 	return k.penaltyChanged(ctx, current, next, trigger, params)
 }
 

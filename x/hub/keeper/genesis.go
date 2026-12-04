@@ -870,7 +870,15 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	if err := k.EnsureBuilderCompensationLedgerInvariant(ctx); err != nil {
 		return nil, err
 	}
-	if err := k.EnsurePerformanceBucketTotalsInvariant(ctx); err != nil {
+	performanceParams, err := k.Params.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	today, err := k.PerformanceToday(ctx, performanceParams, sdkContextHeight(sdk.UnwrapSDKContext(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	if err := k.EnsurePerformanceBucketTotalsInvariant(ctx, today); err != nil {
 		return nil, err
 	}
 	if err := k.exportDispatchWeightGenesis(ctx, genesis); err != nil {
