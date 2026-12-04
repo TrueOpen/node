@@ -31,11 +31,15 @@ const dispatchTestPrefund = uint64(2_000_000)
 type dispatchTestAuth struct{ account sdk.AccountI }
 
 func (a dispatchTestAuth) GetAccount(_ context.Context, address sdk.AccAddress) sdk.AccountI {
-	if bytes.Equal(a.account.GetAddress(), address) {
+	if a.account != nil && bytes.Equal(a.account.GetAddress(), address) {
 		return a.account
 	}
 	return nil
 }
+func (dispatchTestAuth) NewAccountWithAddress(_ context.Context, addr sdk.AccAddress) sdk.AccountI {
+	return authtypes.NewBaseAccountWithAddress(addr)
+}
+func (dispatchTestAuth) SetAccount(context.Context, sdk.AccountI) {}
 
 // The mock bank writes into the same SDK cache as the handler. A rejected item
 // or failed enclosing Msg therefore rolls back actual mock custody as well.
@@ -71,6 +75,10 @@ func (b dispatchTestBank) transfer(ctx context.Context, from, to sdk.AccAddress,
 		return err
 	}
 	return b.setBalance(ctx, to, next)
+}
+func (b dispatchTestBank) BlockedAddr(sdk.AccAddress) bool { return false }
+func (b dispatchTestBank) SendCoins(ctx context.Context, from, to sdk.AccAddress, coins sdk.Coins) error {
+	return b.transfer(ctx, from, to, coins)
 }
 func (b dispatchTestBank) SendCoinsFromAccountToModule(ctx context.Context, from sdk.AccAddress, module string, coins sdk.Coins) error {
 	return b.transfer(ctx, from, authtypes.NewModuleAddress(module), coins)

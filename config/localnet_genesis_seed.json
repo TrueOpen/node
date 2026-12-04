@@ -452,6 +452,13 @@
       "dispatch_evidence_retention_blocks": 28800,
       "worker_dispatch_contradiction_slash_bps": 300,
       "max_order_lifetime_blocks": 7200
+    },
+    "isolated_session": {
+      "isolated_session_enabled": false,
+      "isolated_session_funder_types": [],
+      "isolated_session_admin_reserve": {
+        "atomic_units": "0"
+      }
     }
   },
   "builders": [

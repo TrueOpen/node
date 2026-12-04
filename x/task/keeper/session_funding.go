@@ -75,7 +75,62 @@ func (k Keeper) depositSessionFunds(ctx context.Context, owner []byte, stream *t
 	return nil
 }
 
+func (k Keeper) validateInitialBuilder(ctx context.Context, initialBuilder string) ([]byte, error) {
+	builderBytes, canonical, err := k.canonicalAddress("initial_builder", initialBuilder)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := k.hubKeeper.GetBuilderDispatchAuthority(ctx, canonical); err != nil {
+		return nil, types.ErrDispatchBuilderNotBound.Wrapf("initial Builder has no active service binding: %v", err)
+	}
+	set, err := k.hubKeeper.GetBuilderSetForHeight(sdk.UnwrapSDKContext(ctx), uint64(sdk.UnwrapSDKContext(ctx).BlockHeight()))
+	if err != nil {
+		return nil, err
+	}
+	for _, builder := range set.ActiveBuilders {
+		if builder == canonical {
+			return builderBytes, nil
+		}
+	}
+	return nil, types.ErrDispatchBuilderNotBound.Wrap("initial Builder is outside the current BuilderSet")
+}
+
+func (k Keeper) ensureActiveSessionQuota(ctx context.Context, account []byte, maxActive uint32) error {
+	if maxActive == 0 {
+		return fmt.Errorf("max_active_sessions_per_account must be positive")
+	}
+	var count uint32
+	ownerIter, err := k.SessionByOwnerIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](account))
+	if err != nil {
+		return err
+	}
+	defer ownerIter.Close()
+	for ; ownerIter.Valid(); ownerIter.Next() {
+		count++
+		if count >= maxActive {
+			return types.ErrActiveSessionLimit.Wrap("max_active_sessions_per_account reached")
+		}
+	}
+	funderIter, err := k.SessionByFunderIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](account))
+	if err != nil {
+		return err
+	}
+	defer funderIter.Close()
+	for ; funderIter.Valid(); funderIter.Next() {
+		count++
+		if count >= maxActive {
+			return types.ErrActiveSessionLimit.Wrap("max_active_sessions_per_account reached")
+		}
+	}
+	return nil
+}
+
 func (k Keeper) validateInitialSessionFunding(ctx context.Context, owner []byte, req *types.MsgCreateSession) error {
+	if restricted, err := k.IsIsolatedOwnerAccount(ctx, sdk.AccAddress(owner)); err != nil {
+		return err
+	} else if restricted {
+		return types.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot create a public session")
+	}
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return err
@@ -85,40 +140,48 @@ func (k Keeper) validateInitialSessionFunding(ctx context.Context, owner []byte,
 	if err != nil || minErr != nil || amount == 0 || minimum == 0 || amount < minimum {
 		return types.ErrSessionMinDeposit.Wrap("initial_deposit must meet session_min_prefund")
 	}
-	if _, _, err := k.canonicalAddress("initial_builder", req.InitialBuilder); err != nil {
+	if _, err := k.validateInitialBuilder(ctx, req.InitialBuilder); err != nil {
 		return err
 	}
-	_, err = k.hubKeeper.GetBuilderDispatchAuthority(ctx, req.InitialBuilder)
+	return k.ensureActiveSessionQuota(ctx, owner, params.Session.MaxActiveSessionsPerAccount)
+}
+
+func (k Keeper) sessionDepositAuthorizer(ctx context.Context, sessionID []byte, signer string) (types.StreamState, []byte, error) {
+	key, err := sessionStoreKey(sessionID)
 	if err != nil {
-		return types.ErrDispatchBuilderNotBound.Wrapf("initial Builder has no active service binding: %v", err)
+		return types.StreamState{}, nil, err
 	}
-	set, err := k.hubKeeper.GetBuilderSetForHeight(sdk.UnwrapSDKContext(ctx), uint64(sdk.UnwrapSDKContext(ctx).BlockHeight()))
+	stream, err := k.ReadStream(ctx, key)
 	if err != nil {
-		return err
+		return types.StreamState{}, nil, err
 	}
-	member := false
-	for _, builder := range set.ActiveBuilders {
-		member = member || builder == req.InitialBuilder
+	if stream.Status != types.SessionStatus_SESSION_STATUS_ACTIVE && stream.Status != types.SessionStatus_SESSION_STATUS_IDLE {
+		return types.StreamState{}, nil, errorsmod.Wrap(types.ErrInvalidSessionID, "session is closed")
 	}
-	if !member {
-		return types.ErrDispatchBuilderNotBound.Wrap("initial Builder is outside the current BuilderSet")
-	}
-	if params.Session.MaxActiveSessionsPerAccount == 0 {
-		return fmt.Errorf("max_active_sessions_per_account must be positive")
-	}
-	iter, err := k.SessionByOwnerIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](owner))
+	signerBytes, canonical, err := k.canonicalAddress("signer_address", signer)
 	if err != nil {
-		return err
+		return stream, nil, errorsmod.Wrap(sdkerrors.ErrUnauthorized, "invalid signer address")
 	}
-	defer iter.Close()
-	var count uint32
-	for ; iter.Valid(); iter.Next() {
-		count++
-		if count >= params.Session.MaxActiveSessionsPerAccount {
-			return types.ErrActiveSessionLimit.Wrap("max_active_sessions_per_account reached")
+	if len(signerBytes) != 0 && bytes.Equal(signerBytes, stream.GetSessionKey()) {
+		return stream, signerBytes, types.ErrSessionKeyCannotFund
+	}
+	if funder := stream.GetFunder(); funder != nil {
+		switch funder.Kind {
+		case types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT:
+			if canonical != funder.AccountAddress {
+				return stream, signerBytes, errorsmod.Wrap(sdkerrors.ErrUnauthorized, "signer must be the isolated session funder")
+			}
+			return stream, signerBytes, nil
+		case types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL:
+			return stream, signerBytes, types.ErrIsolatedSessionFunderNotAllowed.Wrap("SHIELD_POOL isolated sessions cannot be topped up via MsgDepositSession")
+		default:
+			return stream, signerBytes, types.ErrIsolatedSessionFunderNotAllowed.Wrap("unsupported isolated session funder kind")
 		}
 	}
-	return nil
+	if canonical != stream.OwnerUserAddress {
+		return stream, signerBytes, errorsmod.Wrap(sdkerrors.ErrUnauthorized, "signer must be the session owner")
+	}
+	return stream, signerBytes, nil
 }
 
 func (m *msgServer) DepositSession(ctx context.Context, req *types.MsgDepositSession) (*types.MsgDepositSessionResponse, error) {
@@ -127,7 +190,7 @@ func (m *msgServer) DepositSession(ctx context.Context, req *types.MsgDepositSes
 	}
 	cacheCtx, commit := sdk.UnwrapSDKContext(ctx).CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
-	stream, owner, err := m.k.sessionFundingOwner(cache, req.SessionId, req.SignerAddress)
+	stream, depositor, err := m.k.sessionDepositAuthorizer(cache, req.SessionId, req.SignerAddress)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +198,7 @@ func (m *msgServer) DepositSession(ctx context.Context, req *types.MsgDepositSes
 		return nil, types.ErrSessionWithdrawPending
 	}
 	previous := stream
-	if err := m.k.depositSessionFunds(cache, owner, &stream, req.Amount); err != nil {
+	if err := m.k.depositSessionFunds(cache, depositor, &stream, req.Amount); err != nil {
 		return nil, err
 	}
 	height, err := currentBlockHeight(cache)
@@ -147,7 +210,17 @@ func (m *msgServer) DepositSession(ctx context.Context, req *types.MsgDepositSes
 	if err := m.k.replaceStreamState(cache, previous, stream); err != nil {
 		return nil, err
 	}
-	if err := emitTypedEvent(cache, &types.EventSessionDeposited{SessionId: bytes.Clone(req.SessionId), Owner: stream.OwnerUserAddress, Amount: req.Amount, Balance: stream.Balance}); err != nil {
+	event := &types.EventSessionDeposited{
+		SessionId: bytes.Clone(req.SessionId),
+		Owner:     stream.OwnerUserAddress,
+		Amount:    req.Amount,
+		Balance:   stream.Balance,
+	}
+	if funder := stream.GetFunder(); funder != nil {
+		copied := *funder
+		event.XFunder = &types.EventSessionDeposited_Funder{Funder: &copied}
+	}
+	if err := emitTypedEvent(cache, event); err != nil {
 		return nil, err
 	}
 	commit()

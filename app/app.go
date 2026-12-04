@@ -199,6 +199,7 @@ func New(
 		panic(err)
 	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
+	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)
 
 	// add to default baseapp options

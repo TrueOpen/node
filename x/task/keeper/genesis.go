@@ -108,6 +108,11 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 			return err
 		}
 	}
+	for _, owner := range genesis.IsolatedOwnerAccounts {
+		if err := setUniqueIsolatedOwnerAccount(ctx, k, owner); err != nil {
+			return err
+		}
+	}
 	for _, state := range genesis.SessionNonces {
 		if err := setUniqueSessionNonce(ctx, k, state); err != nil {
 			return err
@@ -728,6 +733,15 @@ func (k Keeper) rebuildGenesisIndexes(ctx context.Context, genesis types.Genesis
 			if err := k.SessionByOwnerIndex.Set(ctx, types.NewSessionByOwnerKey(owner, sessionID)); err != nil {
 				return err
 			}
+			if funder := stream.GetFunder(); funder != nil && funder.Kind == types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+				funderRaw, err := k.sessionAddressToStore("session funder index", funder.AccountAddress)
+				if err != nil {
+					return err
+				}
+				if err := k.SessionByFunderIndex.Set(ctx, types.NewSessionByFunderKey(funderRaw, sessionID)); err != nil {
+					return err
+				}
+			}
 			if err := k.refreshSessionLifecycleIndex(ctx, stream); err != nil {
 				return err
 			}
@@ -992,6 +1006,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if genesis.ParamsMeta, err = k.GetTaskParamsMeta(ctx); err != nil {
+		return nil, err
+	}
+	if genesis.IsolatedOwnerAccounts, err = k.exportIsolatedOwnerAccounts(ctx); err != nil {
 		return nil, err
 	}
 	if genesis.SessionNonces, err = k.exportSessionNonces(ctx); err != nil {

@@ -164,7 +164,7 @@ func (v paramsVector) digestOf(fields [][]byte) string {
 // whole of DomainRegistryV1[...].Fields: params is one of them, not 116.
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	require.Len(t, fixture.Vectors, 2, "one vector per params domain")
+	require.Len(t, fixture.Vectors, 4, "one HubParamsV2 vector plus three versioned TaskParamsV1 vectors")
 
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {
@@ -199,8 +199,12 @@ func TestParamsFixtureGoldenVectors(t *testing.T) {
 			require.Len(t, vector.DigestHex, 64)
 		})
 	}
-	require.NotEqual(t, fixture.Vectors[0].DigestHex, fixture.Vectors[1].DigestHex,
-		"the two params domains must not collide")
+	seenDigests := make(map[string]string, len(fixture.Vectors))
+	for _, vector := range fixture.Vectors {
+		previous, dup := seenDigests[vector.DigestHex]
+		require.False(t, dup, "params vectors %s and %s collide on %s", previous, vector.Name, vector.DigestHex)
+		seenDigests[vector.DigestHex] = vector.Name
+	}
 }
 
 // TestParamsFixtureNestedOrderMatchesProtoFieldNumbers is the independent half of
@@ -399,18 +403,18 @@ func paramsMessageDescriptor(t *testing.T, fullName string) protoreflect.Message
 }
 
 // paramsFieldsFromMessage renders a message as the fixture's nested field list,
-// in proto field-number ascending order.
-//
-// It reads every declared field rather than only the populated ones. proto3 omits
-// defaults from the wire, so a leaf whose value happens to be zero is absent from
-// the dynamic message and present in the Go struct the producer hashes; skipping
-// it here would publish a tree with a hole in it that the producer does not have.
+// in proto field-number ascending order, honoring version-gated omissions on
+// TaskParamsV1 (schema_version < 2 omits isolated_session) and TaskFeeParamsV1
+// (fee_rule_version <= 2 omits routing_fee_bps and model_revenue_bps).
 func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescriptor, message protoreflect.Message) []paramsField {
 	t.Helper()
 	fields := descriptor.Fields()
 	rendered := make([]paramsField, 0, fields.Len())
 	for i := 0; i < fields.Len(); i++ {
 		field := fields.Get(i)
+		if paramsFieldOmittedByVersion(descriptor, message, field) {
+			continue
+		}
 		name := string(field.Name())
 		if field.IsList() {
 			list := message.Get(field).List()
@@ -430,6 +434,26 @@ func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescri
 		rendered = append(rendered, paramsScalarOrMessageField(t, field, message.Get(field), name))
 	}
 	return rendered
+}
+
+func paramsFieldOmittedByVersion(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {
+	switch descriptor.FullName() {
+	case "task.v1.TaskParamsV1":
+		if field.Name() == "isolated_session" {
+			sv := descriptor.Fields().ByName("schema_version")
+			if sv != nil && message.Get(sv).Uint() < uint64(tasktypes.TaskParamsSchemaVersionV2) {
+				return true
+			}
+		}
+	case "task.v1.TaskFeeParamsV1":
+		if field.Name() == "routing_fee_bps" || field.Name() == "model_revenue_bps" {
+			frv := descriptor.Fields().ByName("fee_rule_version")
+			if frv != nil && message.Get(frv).Uint() <= tasktypes.TaskFeeRuleVersionV2 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func paramsScalarOrMessageField(t *testing.T, field protoreflect.FieldDescriptor, value protoreflect.Value, name string) paramsField {
@@ -497,8 +521,14 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 		}
 		message.Set(field, paramsValueFromField(t, field, published, nil, child))
 	}
-	require.Len(t, seen, descriptor.Fields().Len(),
-		"%s must publish every declared field of %s; the canonical encoding frames all of them, including the ones holding proto3 defaults",
+	expectedCount := 0
+	for i := 0; i < descriptor.Fields().Len(); i++ {
+		if !paramsFieldOmittedByVersion(descriptor, message, descriptor.Fields().Get(i)) {
+			expectedCount++
+		}
+	}
+	require.Len(t, seen, expectedCount,
+		"%s must publish every active field of %s for its version; the canonical encoding frames all active fields, including those holding proto3 defaults",
 		where, descriptor.FullName())
 	return message
 }

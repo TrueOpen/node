@@ -232,7 +232,8 @@ type QueryClient interface {
 	BuilderDataUnavailable(ctx context.Context, in *QueryBuilderDataUnavailableRequest, opts ...grpc.CallOption) (*QueryBuilderDataUnavailableResponse, error)
 	// SettlementFacts returns the retained immutable settlement facts.
 	SettlementFacts(ctx context.Context, in *QuerySettlementFactsRequest, opts ...grpc.CallOption) (*QuerySettlementFactsResponse, error)
-	// Settlement returns the sole committed settlement state and plan.
+	// Settlement returns the sole committed settlement state, plan and
+	// settlement items.
 	Settlement(ctx context.Context, in *QuerySettlementRequest, opts ...grpc.CallOption) (*QuerySettlementResponse, error)
 	// VerificationRound returns round 1 or round 2 state.
 	VerificationRound(ctx context.Context, in *QueryVerificationRoundRequest, opts ...grpc.CallOption) (*QueryVerificationRoundResponse, error)
@@ -768,7 +769,8 @@ type QueryServer interface {
 	BuilderDataUnavailable(context.Context, *QueryBuilderDataUnavailableRequest) (*QueryBuilderDataUnavailableResponse, error)
 	// SettlementFacts returns the retained immutable settlement facts.
 	SettlementFacts(context.Context, *QuerySettlementFactsRequest) (*QuerySettlementFactsResponse, error)
-	// Settlement returns the sole committed settlement state and plan.
+	// Settlement returns the sole committed settlement state, plan and
+	// settlement items.
 	Settlement(context.Context, *QuerySettlementRequest) (*QuerySettlementResponse, error)
 	// VerificationRound returns round 1 or round 2 state.
 	VerificationRound(context.Context, *QueryVerificationRoundRequest) (*QueryVerificationRoundResponse, error)

@@ -37,6 +37,21 @@ message StreamStoreState {
   PendingSessionKeyChangeStoreV1 pending_session_key_change = 24;
   PendingTakeoverStoreV1 pending_takeover = 25;
   uint64 closed_height = 26;
+  SessionFunderStoreV1 funder = 27;
+  SessionRefundTargetStoreV1 refund_target = 28;
+}
+
+// SessionFunderStoreV1 stores the isolated session funding source as raw address bytes.
+message SessionFunderStoreV1 {
+  int32 kind = 1;
+  bytes account_address = 2;
+}
+
+// SessionRefundTargetStoreV1 stores the immutable refund destination as raw address or Hash32 bytes.
+message SessionRefundTargetStoreV1 {
+  int32 kind = 1;
+  bytes account_address = 2;
+  bytes note_commitment = 3;
 }
 
 // PendingSessionKeyChangeStoreV1 keeps a pending grant independent of public DTOs.

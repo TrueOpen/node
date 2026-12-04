@@ -129,6 +129,8 @@ var (
 	SessionNonceKey                     = MustVersionedStorePrefix("session_nonce", CurrentStoreSchemaVersion)
 	StreamStateKey                      = MustVersionedStorePrefix("stream_state", CurrentStoreSchemaVersion)
 	SessionByOwnerIndexKey              = MustVersionedStorePrefix("session_by_owner_index", CurrentStoreSchemaVersion)
+	SessionByFunderIndexKey             = MustVersionedStorePrefix("session_by_funder_index", CurrentStoreSchemaVersion)
+	IsolatedOwnerAccountsKey            = MustVersionedStorePrefix("isolated_owner_accounts", CurrentStoreSchemaVersion)
 	SessionLifecycleIndexKeyPrefix      = MustVersionedStorePrefix("session_lifecycle_index", CurrentStoreSchemaVersion)
 	SessionHistoryPruneCursorKey        = MustVersionedStorePrefix("session_history_prune_cursor", CurrentStoreSchemaVersion)
 	SessionHistoryPruneIndexKey         = MustVersionedStorePrefix("session_history_prune_index", CurrentStoreSchemaVersion)
@@ -312,6 +314,14 @@ type SessionByOwnerKey = collections.Pair[AddrKey, Hash32Key]
 
 func NewSessionByOwnerKey(owner AddrKey, sessionID Hash32Key) SessionByOwnerKey {
 	return collections.Join(owner, sessionID)
+}
+
+// SessionByFunderKey = (funder_address, session_id). Tracks ACTIVE/IDLE
+// account-funded isolated sessions toward the funder's active-session limit.
+type SessionByFunderKey = collections.Pair[AddrKey, Hash32Key]
+
+func NewSessionByFunderKey(funder AddrKey, sessionID Hash32Key) SessionByFunderKey {
+	return collections.Join(funder, sessionID)
 }
 
 // SessionLifecycleIndexKey = (due_height, session_id, action). action is

@@ -25,14 +25,19 @@ type StakingKeeper interface {
 // HubKeeper is the only dependency task may hold for hub state access.
 type HubKeeper = hubtypes.HubKeeper
 
-// AuthKeeper resolves account public keys for user and coordinator signatures.
+// AuthKeeper resolves and initializes account public keys for user, isolated
+// session owner, and coordinator signatures.
 type AuthKeeper interface {
 	GetAccount(context.Context, sdk.AccAddress) sdk.AccountI
+	NewAccountWithAddress(context.Context, sdk.AccAddress) sdk.AccountI
+	SetAccount(context.Context, sdk.AccountI)
 }
 
-// BankKeeper is the Task escrow custody boundary.
+// BankKeeper is the Task escrow and isolated session funding boundary.
 type BankKeeper interface {
 	GetBalance(context.Context, sdk.AccAddress, string) sdk.Coin
+	BlockedAddr(sdk.AccAddress) bool
+	SendCoins(context.Context, sdk.AccAddress, sdk.AccAddress, sdk.Coins) error
 	SendCoinsFromAccountToModule(context.Context, sdk.AccAddress, string, sdk.Coins) error
 	SendCoinsFromModuleToAccount(context.Context, string, sdk.AccAddress, sdk.Coins) error
 	SendCoinsFromModuleToModule(context.Context, string, string, sdk.Coins) error

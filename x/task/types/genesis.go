@@ -99,6 +99,16 @@ func validateSessionRows(gs GenesisState) error {
 		}
 	}
 
+	seenIsolatedOwners := map[string]struct{}{}
+	for _, owner := range gs.IsolatedOwnerAccounts {
+		if _, err := CanonicalOperatorAddressBytes("isolated_owner_accounts entry", owner); err != nil {
+			return err
+		}
+		if err := addUnique(seenIsolatedOwners, owner, "duplicate isolated_owner_accounts entry %s", owner); err != nil {
+			return err
+		}
+	}
+
 	streams := map[string]struct{}{}
 	streamStates := map[string]StreamState{}
 	for _, s := range gs.Streams {
@@ -111,6 +121,11 @@ func validateSessionRows(gs GenesisState) error {
 		}
 		if _, err := requireCanonicalNonEmpty("stream owner_user_address", s.OwnerUserAddress); err != nil {
 			return err
+		}
+		if s.GetFunder() != nil {
+			if _, ok := seenIsolatedOwners[s.OwnerUserAddress]; !ok {
+				return fmt.Errorf("isolated stream %s owner %s missing from isolated_owner_accounts", sid, s.OwnerUserAddress)
+			}
 		}
 		if _, err := NormalizeSessionKeyState(s); err != nil {
 			return fmt.Errorf("stream %s session key: %w", sid, err)

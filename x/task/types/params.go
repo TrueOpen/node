@@ -9,11 +9,12 @@ import (
 )
 
 const (
-	TaskParamsSchemaVersion = uint32(1)
-	PartsPerMillion         = uint32(1_000_000)
-	BasisPointsMaximum      = uint32(10_000)
-	TaskFeeRuleVersionV2    = uint64(2)
-	TaskFeePolicyVersionV1  = uint64(1)
+	TaskParamsSchemaVersion   = uint32(1)
+	TaskParamsSchemaVersionV2 = uint32(2)
+	PartsPerMillion           = uint32(1_000_000)
+	BasisPointsMaximum        = uint32(10_000)
+	TaskFeeRuleVersionV2      = uint64(2)
+	TaskFeePolicyVersionV1    = uint64(1)
 )
 
 // ValidateFrozenSlashBps is the single bound on the Builder fault rate that
@@ -346,6 +347,37 @@ func DefaultTaskParams() TaskParamsV1 {
 	}
 }
 
+// DefaultIsolatedSessionParamsV1 returns the disabled isolated-session
+// configuration used when schema_version >= 2.
+func DefaultIsolatedSessionParamsV1() IsolatedSessionParamsV1 {
+	return IsolatedSessionParamsV1{
+		IsolatedSessionEnabled:      false,
+		IsolatedSessionAdminReserve: shared.NewAmount(0),
+	}
+}
+
+// DefaultTaskParamsV2 returns DefaultTaskParams upgraded to schema_version 2
+// with isolated sessions disabled by default.
+func DefaultTaskParamsV2() TaskParamsV1 {
+	params := DefaultTaskParams()
+	params.SchemaVersion = TaskParamsSchemaVersionV2
+	params.IsolatedSession = DefaultIsolatedSessionParamsV1()
+	return params
+}
+
+// HasFunderKind reports whether kind is present in isolated_session_funder_types.
+func (p IsolatedSessionParamsV1) HasFunderKind(kind SessionFunderKindV1) bool {
+	if kind == SessionFunderKindV1_SESSION_FUNDER_KIND_V1_UNSPECIFIED {
+		return false
+	}
+	for _, allowed := range p.IsolatedSessionFunderTypes {
+		if allowed == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // AnchorWindowBlockTime is the block time assumed by the anchor windows that
 // the anchor upgrade and the genesis cold start write (WithAnchorDefaults): the
 // reference block time of the Recommended*WindowBlocks constants. Both paths run
@@ -450,8 +482,8 @@ func (p TaskParamsV1) Validate() error {
 // the bound as it was recorded for a body kept as history
 // (ValidateHistoricalTaskParams).
 func (p TaskParamsV1) validate(anchorLife uint64) error {
-	if p.SchemaVersion != TaskParamsSchemaVersion {
-		return fmt.Errorf("schema_version must be %d", TaskParamsSchemaVersion)
+	if p.SchemaVersion != TaskParamsSchemaVersion && p.SchemaVersion != TaskParamsSchemaVersionV2 {
+		return fmt.Errorf("schema_version must be %d or %d", TaskParamsSchemaVersion, TaskParamsSchemaVersionV2)
 	}
 	if err := validateSessionParams(p.Session); err != nil {
 		return err
@@ -493,12 +525,54 @@ func (p TaskParamsV1) validate(anchorLife uint64) error {
 	if p.Evidence.MaxEvidenceRetentionBlocks < p.Dispatch.DispatchChallengeWindowBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must cover the dispatch challenge window")
 	}
-	return validateDispatchParams(p.Dispatch, p.Session)
+	if err := validateDispatchParams(p.Dispatch, p.Session); err != nil {
+		return err
+	}
+	if p.SchemaVersion == TaskParamsSchemaVersion {
+		if p.IsolatedSession.IsolatedSessionEnabled || len(p.IsolatedSession.IsolatedSessionFunderTypes) != 0 ||
+			(p.IsolatedSession.IsolatedSessionAdminReserve.AtomicUnits != "" && p.IsolatedSession.IsolatedSessionAdminReserve.AtomicUnits != "0") {
+			return fmt.Errorf("isolated_session parameters require schema_version %d", TaskParamsSchemaVersionV2)
+		}
+		return nil
+	}
+	return validateIsolatedSessionParams(p.IsolatedSession)
+}
+
+func validateIsolatedSessionParams(p IsolatedSessionParamsV1) error {
+	reserve, err := shared.ParseAmount(p.IsolatedSessionAdminReserve)
+	if err != nil {
+		return fmt.Errorf("isolated_session.isolated_session_admin_reserve: %w", err)
+	}
+	seen := make(map[SessionFunderKindV1]struct{}, len(p.IsolatedSessionFunderTypes))
+	for _, kind := range p.IsolatedSessionFunderTypes {
+		switch kind {
+		case SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT,
+			SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL:
+		default:
+			return fmt.Errorf("isolated_session.isolated_session_funder_types contains unsupported kind %d", kind)
+		}
+		if _, dup := seen[kind]; dup {
+			return fmt.Errorf("isolated_session.isolated_session_funder_types contains duplicate kind %s", kind.String())
+		}
+		seen[kind] = struct{}{}
+	}
+	if p.IsolatedSessionEnabled {
+		if len(p.IsolatedSessionFunderTypes) == 0 {
+			return fmt.Errorf("isolated_session.isolated_session_funder_types must not be empty when isolated_session_enabled is true")
+		}
+		if reserve == 0 {
+			return fmt.Errorf("isolated_session.isolated_session_admin_reserve must be positive when isolated_session_enabled is true")
+		}
+	}
+	return nil
 }
 
 func validateFeeParams(p TaskFeeParamsV1) error {
 	if p.FeeRuleVersion != TaskFeeRuleVersionV2 {
 		return fmt.Errorf("fee.fee_rule_version must be %d", TaskFeeRuleVersionV2)
+	}
+	if p.RoutingFeeBps != 0 || p.ModelRevenueBps != 0 {
+		return fmt.Errorf("fee routing_fee_bps and model_revenue_bps must be zero under fee_rule_version %d", TaskFeeRuleVersionV2)
 	}
 	if p.FeePolicyVersion != TaskFeePolicyVersionV1 {
 		return fmt.Errorf("fee.fee_policy_version must be %d", TaskFeePolicyVersionV1)
@@ -1180,10 +1254,11 @@ func canonicalTaskParamsStringList(values []string) shared.CanonicalFieldV1 {
 }
 
 // canonicalTaskParamsSectionFields is the single source of canonical field order
-// for TaskParamsV1's twelve submessages, each listed in ascending proto
-// field-number order.
+// for TaskParamsV1's submessages in ascending proto field-number order.
+// Schema version 1 frames fields 2..13; schema version 2 appends field 14
+// (isolated_session).
 func canonicalTaskParamsSectionFields(p TaskParamsV1, beforeVerifierPanel bool) [][]shared.CanonicalFieldV1 {
-	return [][]shared.CanonicalFieldV1{
+	sections := [][]shared.CanonicalFieldV1{
 		// field 2: SessionParamsV1
 		append(shared.RawCanonicalFieldsV1(
 			shared.Uint32BE(p.Session.MaxOrderSequencesPerActiveSession),
@@ -1286,6 +1361,23 @@ func canonicalTaskParamsSectionFields(p TaskParamsV1, beforeVerifierPanel bool) 
 		// field 13: DispatchParamsV1
 		canonicalDispatchParamsFields(p.Dispatch),
 	}
+	if p.SchemaVersion >= TaskParamsSchemaVersionV2 {
+		// field 14: IsolatedSessionParamsV1
+		sections = append(sections, canonicalIsolatedSessionParamsFields(p.IsolatedSession))
+	}
+	return sections
+}
+
+func canonicalIsolatedSessionParamsFields(p IsolatedSessionParamsV1) []shared.CanonicalFieldV1 {
+	funderTypes := make([]shared.CanonicalFieldV1, len(p.IsolatedSessionFunderTypes))
+	for i, kind := range p.IsolatedSessionFunderTypes {
+		funderTypes[i] = shared.RawCanonicalFieldV1(shared.EnumBE(uint32(kind)))
+	}
+	fields := []shared.CanonicalFieldV1{
+		shared.RawCanonicalFieldV1(shared.BoolByte(p.IsolatedSessionEnabled)),
+		shared.NestedCanonicalFieldV1(shared.CanonicalRepeatedFieldsV1(funderTypes)),
+	}
+	return append(fields, canonicalTaskParamsAmountFields(p.IsolatedSessionAdminReserve)...)
 }
 
 func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
@@ -1294,7 +1386,14 @@ func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 		shared.Uint64BE(p.FeePolicyVersion), shared.Uint64BE(p.MaxReimbursableFeePerGasNumerator),
 		shared.Uint64BE(p.MaxReimbursableFeePerGasDenominator),
 	)
-	return append(fields, canonicalTaskParamsAmountFields(p.MaxReimbursementPerTx, p.MaxReimbursementPerTask)...)
+	fields = append(fields, canonicalTaskParamsAmountFields(p.MaxReimbursementPerTx, p.MaxReimbursementPerTask)...)
+	if p.FeeRuleVersion > TaskFeeRuleVersionV2 {
+		fields = append(fields, shared.RawCanonicalFieldsV1(
+			shared.Uint32BE(p.RoutingFeeBps),
+			shared.Uint32BE(p.ModelRevenueBps),
+		)...)
+	}
+	return fields
 }
 
 func canonicalChallengeParamsFields(p ChallengeParamsV1) []shared.CanonicalFieldV1 {

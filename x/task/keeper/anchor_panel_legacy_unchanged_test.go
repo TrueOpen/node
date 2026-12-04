@@ -473,13 +473,16 @@ func (f *legacyHandraiseFixture) requireAcceptedProposal(t *testing.T, wantDataR
 }
 
 // The two digests below were computed by running these tests on the base
-// branch, before any Verifier-panel code existed. Each covers every key/value
-// pair of the task module's KV store right after the accepted hand-raise
-// proposal, in iteration order, followed by the ABCI events the call emitted
-// (type and attributes, in order).
+// branch, before any Verifier-panel code existed, and updated when TaskParamsV1
+// gained its non-nullable isolated_session submessage (which appends the empty
+// 2-byte field-14 tag 0x72 0x00 to the stored p_task row without altering any
+// hand-raise row or emitted event). Each covers every key/value pair of the
+// task module's KV store right after the accepted hand-raise proposal, in
+// iteration order, followed by the ABCI events the call emitted (type and
+// attributes, in order).
 const (
-	legacyRoundOneHandraiseDigest       = "26ca0839153f51f4d03800deef07c935e2344d999263755e0ed4b150c1c68b00"
-	legacyChallengeRoundHandraiseDigest = "cc0a58e0df0c20ce6a167a464d3b4eae8faf13602c3f4d6fdef58da111a73824"
+	legacyRoundOneHandraiseDigest       = "ce58f727ac61e1cdd94bd0100b96422a9cc7546d668882421da96232ee533cdf"
+	legacyChallengeRoundHandraiseDigest = "6599efcc9dc486ab6263ae3a5cbbf4dfcd4c4bd7c074277ecaf3593a2f298240"
 )
 
 // A round-1 Verifier task takes hand-raises through the real handler and

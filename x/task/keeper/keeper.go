@@ -1,12 +1,14 @@
 package keeper
 
 import (
+	"context"
 	"fmt"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/core/address"
 	corestore "cosmossdk.io/core/store"
 	"github.com/cosmos/cosmos-sdk/codec"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	internaltypes "github.com/TrueOpen/node/x/task/internal/types"
@@ -67,6 +69,8 @@ type Keeper struct {
 	SessionNonce                     collections.Map[types.AddrKey, internaltypes.SessionNonceStoreState]
 	Stream                           collections.Map[types.SessionStoreKey, internaltypes.StreamStoreState]
 	SessionByOwnerIndex              collections.KeySet[types.SessionByOwnerKey]
+	SessionByFunderIndex             collections.KeySet[types.SessionByFunderKey]
+	IsolatedOwnerAccounts            collections.KeySet[types.AddrKey]
 	SessionLifecycleIndex            collections.KeySet[types.SessionLifecycleIndexKey]
 	OrderSequence                    collections.Map[types.OrderSequenceStateKeyPair, types.OrderSequenceState]
 	SessionHistoryPruneCursor        collections.Map[types.SessionStoreKey, types.SessionHistoryPruneCursorState]
@@ -293,6 +297,8 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		SessionNonce:                     collections.NewMap(sb, types.SessionNonceKey, "session_nonce", types.AddrKeyCodec, codec.CollValue[internaltypes.SessionNonceStoreState](cdc)),
 		Stream:                           collections.NewMap(sb, types.StreamStateKey, "stream_state", types.Hash32KeyCodec, codec.CollValue[internaltypes.StreamStoreState](cdc)),
 		SessionByOwnerIndex:              collections.NewKeySet(sb, types.SessionByOwnerIndexKey, "session_by_owner_index", sessionOwnerKeyCodec),
+		SessionByFunderIndex:             collections.NewKeySet(sb, types.SessionByFunderIndexKey, "session_by_funder_index", sessionOwnerKeyCodec),
+		IsolatedOwnerAccounts:            collections.NewKeySet(sb, types.IsolatedOwnerAccountsKey, "isolated_owner_accounts", types.AddrKeyCodec),
 		SessionLifecycleIndex:            collections.NewKeySet(sb, types.SessionLifecycleIndexKeyPrefix, "session_lifecycle_index", sessionLifecycleKeyCodec),
 		OrderSequence:                    collections.NewMap(sb, types.OrderSequenceStateKey, "order_sequence", orderSequenceKeyCodec, codec.CollValue[types.OrderSequenceState](cdc)),
 		SessionHistoryPruneCursor:        collections.NewMap(sb, types.SessionHistoryPruneCursorKey, "session_history_prune_cursor", types.Hash32KeyCodec, codec.CollValue[types.SessionHistoryPruneCursorState](cdc)),
@@ -418,6 +424,15 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 
 func (k Keeper) GetAuthority() []byte       { return k.authority }
 func (k Keeper) HubKeeper() types.HubKeeper { return k.hubKeeper }
+
+// IsIsolatedOwnerAccount reports whether addr is registered as a one-time
+// isolated session owner account.
+func (k Keeper) IsIsolatedOwnerAccount(ctx context.Context, addr sdk.AccAddress) (bool, error) {
+	if len(addr) != taskAccountAddressBytes {
+		return false, nil
+	}
+	return k.IsolatedOwnerAccounts.Has(ctx, types.AddrKey(addr))
+}
 
 // WithStakingKeeper binds the consensus validator set that weighs anchor audit
 // votes (ADR-0040 v4). Tests that never vote may leave it unbound.
