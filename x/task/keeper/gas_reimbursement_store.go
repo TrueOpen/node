@@ -100,6 +100,30 @@ func (k Keeper) WriteGasReimbursement(ctx context.Context, key types.TaskGasReim
 	)
 }
 
+// BackfillGasReimbursementByFeePayerIndex populates the derived fee-payer index
+// from all retained TaskGasReimbursement rows during an in-place chain upgrade.
+func (k Keeper) BackfillGasReimbursementByFeePayerIndex(ctx context.Context) error {
+	iter, err := k.TaskGasReimbursement.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		stored, err := iter.Value()
+		if err != nil {
+			return err
+		}
+		if len(stored.FeePayer) != taskAccountAddressBytes || len(stored.TaskId) != types.Hash32Len || len(stored.TxHash) != types.Hash32Len {
+			return fmt.Errorf("retained gas reimbursement row has non-canonical key fields")
+		}
+		key := types.NewGasReimbursementByFeePayerKey(stored.FeePayer, stored.TaskId, stored.TxHash, stored.ItemIndex)
+		if err := k.GasReimbursementByFeePayerIndex.Set(ctx, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (k Keeper) exportGasReimbursements(ctx context.Context) ([]types.TaskGasReimbursementV1, error) {
 	iter, err := k.TaskGasReimbursement.Iterate(ctx, nil)
 	if err != nil {

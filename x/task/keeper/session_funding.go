@@ -100,6 +100,7 @@ func (k Keeper) ensureActiveSessionQuota(ctx context.Context, account []byte, ma
 		return fmt.Errorf("max_active_sessions_per_account must be positive")
 	}
 	var count uint32
+	requireGasForIteratorOpen(ctx, isolatedIteratorOpenMinGas)
 	ownerIter, err := k.SessionByOwnerIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](account))
 	if err != nil {
 		return err
@@ -111,6 +112,7 @@ func (k Keeper) ensureActiveSessionQuota(ctx context.Context, account []byte, ma
 			return types.ErrActiveSessionLimit.Wrap("max_active_sessions_per_account reached")
 		}
 	}
+	requireGasForIteratorOpen(ctx, isolatedIteratorOpenMinGas)
 	funderIter, err := k.SessionByFunderIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](account))
 	if err != nil {
 		return err

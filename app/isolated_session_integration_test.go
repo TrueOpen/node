@@ -29,6 +29,7 @@ import (
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
+	taskmodule "github.com/TrueOpen/node/x/task/module"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -653,4 +654,60 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	require.ErrorContains(t, application.EnsureCrossModuleReferences(ctx), "MsgSetWithdrawAddress")
 	require.NoError(t, application.GovKeeper.Proposals.Remove(ctx, badPropID))
 	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
+}
+
+func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
+	application, valHash := bootUpgradeApp(t)
+	advanceBlock(t, application, valHash)
+	ctx := upgradeCtx(application)
+
+	// Simulate pre-upgrade (task v5) state: a retained TaskGasReimbursement row
+	// whose fee_payer has never been indexed in GasReimbursementByFeePayerIndex.
+	payerPriv := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x67}, 32))
+	payerPub := payerPriv.PubKey().SerializeCompressed()
+	_, payerAcc, err := tasktypes.ParseIsolatedOwnerPubKey(payerPub)
+	require.NoError(t, err)
+	taskID := bytes.Repeat([]byte{0x71}, 32)
+	txHash := bytes.Repeat([]byte{0x72}, 32)
+	primaryKey := tasktypes.NewTaskGasReimbursementKey(tasktypes.NewTaskKey(taskID), txHash, 0)
+	require.NoError(t, application.TaskKeeper.WriteGasReimbursement(ctx, primaryKey, tasktypes.TaskGasReimbursementV1{
+		TaskId:            taskID,
+		TxHash:            txHash,
+		ItemIndex:         0,
+		ReimbursementKind: tasktypes.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD,
+		FeePayer:          payerAcc.String(),
+		GasBasis:          21_000,
+		ActualFeePaid:     shared.NewAmount(21_000),
+		NecessaryFee:      shared.NewAmount(21_000),
+		ReimbursedAmount:  shared.NewAmount(21_000),
+		FeePolicyVersion:  1,
+		AcceptedHeight:    1,
+	}))
+	idxKey := tasktypes.NewGasReimbursementByFeePayerKey(payerAcc, taskID, txHash, 0)
+	require.NoError(t, application.TaskKeeper.GasReimbursementByFeePayerIndex.Remove(ctx, idxKey))
+	// Without a scheduled upgrade, EnsureCrossModuleReferences detects the missing index.
+	require.ErrorContains(t, application.EnsureCrossModuleReferences(ctx), "missing its fee-payer index entry")
+
+	// Set task module version back to 5 and schedule the in-place upgrade.
+	versions, err := application.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	versions[tasktypes.ModuleName] = 5
+	require.NoError(t, application.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
+
+	upgradeHeight := application.LastBlockHeight() + 1
+	scheduleUpgrade(t, application, IsolatedSessionBaseUpgradeName, upgradeHeight)
+	// At plan.Height - 1, startup checks allow pre-upgrade boot cleanly.
+	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
+
+	// Advancing into upgradeHeight executes task 5 -> 6 backfill and afterMigrations.
+	require.Equal(t, upgradeHeight, advanceBlock(t, application, valHash))
+
+	ctxAfter := upgradeCtx(application)
+	afterVersions, err := application.UpgradeKeeper.GetModuleVersionMap(ctxAfter)
+	require.NoError(t, err)
+	require.Equal(t, (taskmodule.AppModule{}).ConsensusVersion(), afterVersions[tasktypes.ModuleName])
+	hasIdx, err := application.TaskKeeper.GasReimbursementByFeePayerIndex.Has(ctxAfter, idxKey)
+	require.NoError(t, err)
+	require.True(t, hasIdx, "task 5 -> 6 migration must backfill GasReimbursementByFeePayerIndex")
+	require.NoError(t, application.EnsureCrossModuleReferences(ctxAfter))
 }

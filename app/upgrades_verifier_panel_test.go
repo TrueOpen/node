@@ -35,7 +35,7 @@ func TestVerifierPanelUpgradeRecommitsParameterBodies(t *testing.T) {
 		"the old commitment does not match under the new framing")
 	versions, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	versions["task"] = (taskmodule.AppModule{}).ConsensusVersion() - 1
+	versions["task"] = 4
 	versions["hub"] = (hubmodule.AppModule{}).ConsensusVersion() - 1
 	require.NoError(t, app.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
 

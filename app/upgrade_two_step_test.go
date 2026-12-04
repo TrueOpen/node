@@ -125,7 +125,7 @@ func taskParamsHashOfConsensusVersion4(t *testing.T, chainID string, version uin
 func TestTwoStepSamplingUpgradeRecommitsTheTaskParams(t *testing.T) {
 	app, valHash := bootUpgradeApp(t)
 	advanceBlock(t, app, valHash)
-	require.Equal(t, uint64(5), (taskmodule.AppModule{}).ConsensusVersion())
+	require.Equal(t, uint64(6), (taskmodule.AppModule{}).ConsensusVersion())
 
 	ctx := upgradeCtx(app)
 	body, err := app.TaskKeeper.Params.Get(ctx)
@@ -156,7 +156,7 @@ func TestTwoStepSamplingUpgradeRecommitsTheTaskParams(t *testing.T) {
 	require.Equal(t, upgradeHeight, done)
 	after, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), after[tasktypes.ModuleName])
+	require.Equal(t, uint64(6), after[tasktypes.ModuleName])
 
 	require.NoError(t, app.TaskKeeper.EnsureParamsVersionInvariant(ctx))
 	got, err := app.TaskKeeper.Params.Get(ctx)

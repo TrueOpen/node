@@ -167,23 +167,73 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		if distrCollision != "" {
 			return fmt.Errorf("isolated owner account %s collides with a distribution withdraw address", distrCollision)
 		}
-		gasIter, err := app.TaskKeeper.TaskGasReimbursement.Iterate(ctx, nil)
+	}
+
+	// Verify TaskGasReimbursement rows agree 1-to-1 with GasReimbursementByFeePayerIndex
+	// and never name a registered isolated owner account as fee_payer. During the
+	// exact pre-upgrade boot before task migration 5 -> 6 runs, skip only the
+	// derived-index presence check (the upgrade's afterMigrations re-runs this
+	// invariant immediately once the backfill completes).
+	pendingBackfill, err := app.pendingGasReimbursementIndexBackfill(sdkCtx)
+	if err != nil {
+		return err
+	}
+	var reimbursementCount uint64
+	gasIter, err := app.TaskKeeper.TaskGasReimbursement.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for ; gasIter.Valid(); gasIter.Next() {
+		stored, err := gasIter.Value()
+		if err != nil {
+			gasIter.Close()
+			return err
+		}
+		feePayerStr := sdk.AccAddress(stored.FeePayer).String()
+		if _, hit := isolated[feePayerStr]; hit {
+			gasIter.Close()
+			return fmt.Errorf("isolated owner account %s collides with a retained task gas reimbursement", feePayerStr)
+		}
+		if !pendingBackfill {
+			idxKey := tasktypes.NewGasReimbursementByFeePayerKey(stored.FeePayer, stored.TaskId, stored.TxHash, stored.ItemIndex)
+			if has, err := app.TaskKeeper.GasReimbursementByFeePayerIndex.Has(ctx, idxKey); err != nil {
+				gasIter.Close()
+				return err
+			} else if !has {
+				gasIter.Close()
+				return fmt.Errorf("retained task gas reimbursement for fee_payer %s is missing its fee-payer index entry", feePayerStr)
+			}
+		}
+		reimbursementCount++
+	}
+	if err := gasIter.Close(); err != nil {
+		return err
+	}
+	if !pendingBackfill {
+		var indexedReimbursementCount uint64
+		gasIdxIter, err := app.TaskKeeper.GasReimbursementByFeePayerIndex.Iterate(ctx, nil)
 		if err != nil {
 			return err
 		}
-		for ; gasIter.Valid(); gasIter.Next() {
-			stored, err := gasIter.Value()
+		for ; gasIdxIter.Valid(); gasIdxIter.Next() {
+			idxKey, err := gasIdxIter.Key()
 			if err != nil {
-				gasIter.Close()
+				gasIdxIter.Close()
 				return err
 			}
-			if _, hit := isolated[sdk.AccAddress(stored.FeePayer).String()]; hit {
-				gasIter.Close()
-				return fmt.Errorf("isolated owner account %s collides with a retained task gas reimbursement", sdk.AccAddress(stored.FeePayer).String())
+			primaryKey := tasktypes.NewTaskGasReimbursementKey(idxKey.K2(), idxKey.K3(), idxKey.K4())
+			stored, err := app.TaskKeeper.TaskGasReimbursement.Get(ctx, primaryKey)
+			if err != nil || !bytes.Equal(stored.FeePayer, idxKey.K1()) {
+				gasIdxIter.Close()
+				return fmt.Errorf("gas reimbursement fee-payer index entry has no matching primary row")
 			}
+			indexedReimbursementCount++
 		}
-		if err := gasIter.Close(); err != nil {
+		if err := gasIdxIter.Close(); err != nil {
 			return err
+		}
+		if indexedReimbursementCount != reimbursementCount {
+			return fmt.Errorf("gas reimbursement fee-payer index count %d disagrees with primary row count %d", indexedReimbursementCount, reimbursementCount)
 		}
 	}
 

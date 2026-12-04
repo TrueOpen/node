@@ -42,6 +42,10 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// version with its commitment; a retention shorter than the full life
 		// of a two-step audit is repaired. New store prefixes need no rewrite.
 		4: func(ctx sdk.Context) error { return k.RecommitTaskParams(ctx) },
+		// 5 -> 6 (isolated session base): backfill the derived
+		// GasReimbursementByFeePayerIndex from retained TaskGasReimbursement rows
+		// so isolated owner adoption cannot capture an existing reimbursement fee payer.
+		5: func(ctx sdk.Context) error { return k.BackfillGasReimbursementByFeePayerIndex(ctx) },
 	}
 }
 

@@ -808,6 +808,7 @@ func TestIsolatedSessionAuditRegressions(t *testing.T) {
 
 	t.Run("iterator_open_guard_panics_before_opening_when_gas_too_low", func(t *testing.T) {
 		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
 		lowGasCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(100))
 		require.Panics(t, func() {
 			requireGasForIteratorOpen(sdk.WrapSDKContext(lowGasCtx), isolatedIteratorOpenMinGas)
@@ -817,6 +818,29 @@ func TestIsolatedSessionAuditRegressions(t *testing.T) {
 			requireGasForIteratorOpen(sdk.WrapSDKContext(okGasCtx), isolatedIteratorOpenMinGas)
 		})
 		require.Equal(t, uint64(0), okGasCtx.GasMeter().GasConsumed())
+
+		// Exercise the real CreateIsolatedSession -> ensureActiveSessionQuota path under
+		// tight gas meters using independent fresh owner keys.
+		isoPriv := secp.PrivKeyFromBytes(bytes32(0x5b))
+		req, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, nil)
+		measureCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(10_000_000))
+		cacheCtx, _ := measureCtx.CacheContext()
+		_, err := ms.CreateIsolatedSession(sdk.WrapSDKContext(cacheCtx), req)
+		require.NoError(t, err)
+		fullGas := cacheCtx.GasMeter().GasConsumed()
+		require.Greater(t, fullGas, isolatedIteratorOpenMinGas)
+
+		require.PanicsWithValue(t, storetypes.ErrorOutOfGas{Descriptor: "iterator_open_guard"}, func() {
+			tightQuotaCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(isolatedIteratorOpenMinGas - 1))
+			_ = f.keeper.ensureActiveSessionQuota(sdk.WrapSDKContext(tightQuotaCtx), f.ownerRaw, 4)
+		})
+
+		isoPriv2 := secp.PrivKeyFromBytes(bytes32(0x5c))
+		req2, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv2, initialDeposit, adminReserve, nil)
+		tightCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(fullGas / 2))
+		require.Panics(t, func() {
+			_, _ = ms.CreateIsolatedSession(sdk.WrapSDKContext(tightCtx), req2)
+		})
 	})
 }
 
