@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -660,12 +661,14 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 }
 
 func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
-	// Use a shared backing DB so we can reopen a fresh App binary at H-1 and
-	// exercise the real startup EnsureLoadedStoreSchemas() boot path.
-	db := dbm.NewMemDB()
-	defer db.Close()
+	// Use a real on-disk PebbleDB so we close the database after committing H-1
+	// and reopen it from disk through a brand-new App's EnsureLoadedStoreSchemas().
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	db, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
 	opts := smokeAppOptions()
-	opts[flags.FlagHome] = t.TempDir()
+	opts[flags.FlagHome] = homeDir
 	application := New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID))
 	stateBytes, valHash := buildMinimalGenesis(t, application)
 	initChainAndCommit(t, application, stateBytes, valHash)
@@ -675,7 +678,7 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 	// task module version 5, and the upgrade scheduled for H (upgradeHeight).
 	prior := application.LastBlockHeight() + 1
 	upgradeHeight := prior + 1
-	_, err := application.FinalizeBlock(&abci.RequestFinalizeBlock{
+	_, err = application.FinalizeBlock(&abci.RequestFinalizeBlock{
 		Height: prior, Hash: testFinalizeBlockHash(prior), NextValidatorsHash: valHash,
 	})
 	require.NoError(t, err)
@@ -717,10 +720,14 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 	_, err = application.Commit()
 	require.NoError(t, err)
 	require.Equal(t, prior, application.LastBlockHeight())
+	require.NoError(t, db.Close())
 
-	// Reopen a brand-new App instance on the committed H-1 DB and run the REAL
+	// Reopen the on-disk PebbleDB in a brand-new App instance and run the REAL
 	// startup EnsureLoadedStoreSchemas() boot check before processing upgradeHeight.
-	reopened := New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	dbReopened, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+	defer dbReopened.Close()
+	reopened := New(log.NewNopLogger(), dbReopened, nil, true, opts, baseapp.SetChainID(SimAppChainID))
 	require.Equal(t, prior, reopened.LastBlockHeight())
 	require.NoError(t, reopened.EnsureLoadedStoreSchemas(), "reopened binary at plan.Height-1 must pass startup schema check")
 
@@ -736,11 +743,33 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 	require.True(t, hasIdx, "task 5 -> 6 migration must backfill GasReimbursementByFeePayerIndex")
 	require.NoError(t, reopened.EnsureLoadedStoreSchemas())
 
-	// Also prove swapped primary/value rows for the same fee_payer are rejected by EnsureCrossModuleReferences.
+	// Construct two valid TaskGasReimbursement rows for the same fee_payer (both
+	// with matching indexes), then swap their stored values while keeping both
+	// primary keys and both indexes intact; both EnsureCrossModuleReferences and
+	// BackfillGasReimbursementByFeePayerIndex must reject the key/value mismatch.
 	taskID2 := bytes.Repeat([]byte{0x73}, 32)
 	primaryKey2 := tasktypes.NewTaskGasReimbursementKey(tasktypes.NewTaskKey(taskID2), txHash, 0)
+	require.NoError(t, reopened.TaskKeeper.WriteGasReimbursement(ctxAfter, primaryKey2, tasktypes.TaskGasReimbursementV1{
+		TaskId:            taskID2,
+		TxHash:            txHash,
+		ItemIndex:         0,
+		ReimbursementKind: tasktypes.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD,
+		FeePayer:          payerAcc.String(),
+		GasBasis:          21_000,
+		ActualFeePaid:     shared.NewAmount(21_000),
+		NecessaryFee:      shared.NewAmount(21_000),
+		ReimbursedAmount:  shared.NewAmount(21_000),
+		FeePolicyVersion:  1,
+		AcceptedHeight:    1,
+	}))
+	require.NoError(t, reopened.EnsureCrossModuleReferences(ctxAfter))
+
 	stored1, err := reopened.TaskKeeper.TaskGasReimbursement.Get(ctxAfter, primaryKey)
 	require.NoError(t, err)
+	stored2, err := reopened.TaskKeeper.TaskGasReimbursement.Get(ctxAfter, primaryKey2)
+	require.NoError(t, err)
+	require.NoError(t, reopened.TaskKeeper.TaskGasReimbursement.Set(ctxAfter, primaryKey, stored2))
 	require.NoError(t, reopened.TaskKeeper.TaskGasReimbursement.Set(ctxAfter, primaryKey2, stored1))
 	require.ErrorContains(t, reopened.EnsureCrossModuleReferences(ctxAfter), "key/value mismatch")
+	require.ErrorContains(t, reopened.TaskKeeper.BackfillGasReimbursementByFeePayerIndex(ctxAfter), "key/value mismatch")
 }
