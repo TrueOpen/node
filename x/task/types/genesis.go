@@ -88,6 +88,16 @@ func (gs GenesisState) Validate() error {
 
 func validateSessionRows(gs GenesisState) error {
 	paramsForSession := genesisSessionParamsLookup(gs)
+	seenIsolatedOwners := map[string]struct{}{}
+	for _, owner := range gs.IsolatedOwnerAccounts {
+		if _, err := CanonicalOperatorAddressBytes("isolated_owner_accounts entry", owner); err != nil {
+			return err
+		}
+		if err := addUnique(seenIsolatedOwners, owner, "duplicate isolated_owner_accounts entry %s", owner); err != nil {
+			return err
+		}
+	}
+
 	seenNonces := map[string]struct{}{}
 	for _, s := range gs.SessionNonces {
 		user, err := requireCanonicalNonEmpty("session nonce user_address", s.UserAddress)
@@ -97,15 +107,15 @@ func validateSessionRows(gs GenesisState) error {
 		if err := addUnique(seenNonces, user, "duplicate session nonce for user_address %s", user); err != nil {
 			return err
 		}
-	}
-
-	seenIsolatedOwners := map[string]struct{}{}
-	for _, owner := range gs.IsolatedOwnerAccounts {
-		if _, err := CanonicalOperatorAddressBytes("isolated_owner_accounts entry", owner); err != nil {
-			return err
+		if _, isolated := seenIsolatedOwners[user]; isolated && s.NextSessionNonce > 1 {
+			return fmt.Errorf("isolated owner account %s session nonce %d exceeds 1", user, s.NextSessionNonce)
 		}
-		if err := addUnique(seenIsolatedOwners, owner, "duplicate isolated_owner_accounts entry %s", owner); err != nil {
-			return err
+	}
+	for _, voteKey := range gs.AnchorVoteKeys {
+		if voteKey.VoteAddress != "" {
+			if _, isolated := seenIsolatedOwners[voteKey.VoteAddress]; isolated {
+				return fmt.Errorf("anchor vote key %s cannot be an isolated owner account", voteKey.VoteAddress)
+			}
 		}
 	}
 
@@ -122,10 +132,25 @@ func validateSessionRows(gs GenesisState) error {
 		if _, err := requireCanonicalNonEmpty("stream owner_user_address", s.OwnerUserAddress); err != nil {
 			return err
 		}
-		if s.GetFunder() != nil {
+		if funder := s.GetFunder(); funder != nil {
+			if funder.Kind != SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+				return fmt.Errorf("isolated stream %s uses unsupported funder kind %s", sid, funder.Kind)
+			}
+			refund := s.GetRefundTarget()
+			if refund == nil || refund.Kind != SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
+				return fmt.Errorf("isolated stream %s uses unsupported refund_target kind", sid)
+			}
 			if _, ok := seenIsolatedOwners[s.OwnerUserAddress]; !ok {
 				return fmt.Errorf("isolated stream %s owner %s missing from isolated_owner_accounts", sid, s.OwnerUserAddress)
 			}
+			if _, ok := seenIsolatedOwners[funder.AccountAddress]; ok {
+				return fmt.Errorf("isolated stream %s funder %s cannot be an isolated owner account", sid, funder.AccountAddress)
+			}
+			if _, ok := seenIsolatedOwners[refund.GetAccountAddress()]; ok {
+				return fmt.Errorf("isolated stream %s refund_target %s cannot be an isolated owner account", sid, refund.GetAccountAddress())
+			}
+		} else if _, ok := seenIsolatedOwners[s.OwnerUserAddress]; ok {
+			return fmt.Errorf("public stream %s owner %s cannot be listed in isolated_owner_accounts", sid, s.OwnerUserAddress)
 		}
 		if _, err := NormalizeSessionKeyState(s); err != nil {
 			return fmt.Errorf("stream %s session key: %w", sid, err)

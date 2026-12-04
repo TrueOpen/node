@@ -8,6 +8,8 @@ import (
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	"github.com/cosmos/evm/crypto/ethsecp256k1"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -109,6 +111,9 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 		}
 	}
 	for _, owner := range genesis.IsolatedOwnerAccounts {
+		if err := k.validateGenesisIsolatedOwnerAccount(ctx, owner); err != nil {
+			return err
+		}
 		if err := setUniqueIsolatedOwnerAccount(ctx, k, owner); err != nil {
 			return err
 		}
@@ -119,6 +124,29 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 		}
 	}
 	for _, state := range genesis.Streams {
+		if funder := state.GetFunder(); funder != nil {
+			if funder.Kind != types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
+			}
+			funderRaw, err := k.sessionAddressToStore("isolated stream funder", funder.AccountAddress)
+			if err != nil {
+				return err
+			}
+			if k.bankKeeper.BlockedAddr(sdk.AccAddress(funderRaw)) {
+				return fmt.Errorf("isolated stream funder %s is blocked", funder.AccountAddress)
+			}
+			refund := state.GetRefundTarget()
+			if refund == nil || refund.Kind != types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
+				return fmt.Errorf("isolated stream uses unsupported refund_target kind")
+			}
+			refundRaw, err := k.sessionAddressToStore("isolated stream refund_target", refund.GetAccountAddress())
+			if err != nil {
+				return err
+			}
+			if k.bankKeeper.BlockedAddr(sdk.AccAddress(refundRaw)) {
+				return fmt.Errorf("isolated stream refund_target %s is blocked", refund.GetAccountAddress())
+			}
+		}
 		key, err := genesisHashKey("stream session_id", state.SessionId)
 		if err != nil {
 			return err
@@ -1413,6 +1441,22 @@ func (k Keeper) initGenesisAnchor(ctx context.Context, genesis types.GenesisStat
 		if err != nil || len(valAddr) == 0 {
 			return fmt.Errorf("anchor vote key validator_operator_address is invalid")
 		}
+		if restricted, err := k.IsIsolatedOwnerAccount(ctx, sdk.AccAddress(valAddr)); err != nil {
+			return err
+		} else if restricted {
+			return fmt.Errorf("anchor vote key operator %s cannot be an isolated owner account", delegation.ValidatorOperatorAddress)
+		}
+		if delegation.VoteAddress != "" {
+			voteBytes, _, err := k.canonicalAddress("anchor vote key vote_address", delegation.VoteAddress)
+			if err != nil {
+				return err
+			}
+			if restricted, err := k.IsIsolatedOwnerAccount(ctx, sdk.AccAddress(voteBytes)); err != nil {
+				return err
+			} else if restricted {
+				return fmt.Errorf("anchor vote key vote_address %s cannot be an isolated owner account", delegation.VoteAddress)
+			}
+		}
 		if has, err := k.AnchorVoteKey.Has(ctx, valAddr); err != nil {
 			return err
 		} else if has {
@@ -1420,6 +1464,27 @@ func (k Keeper) initGenesisAnchor(ctx context.Context, genesis types.GenesisStat
 		}
 		if err := k.AnchorVoteKey.Set(ctx, valAddr, delegation); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (k Keeper) validateGenesisIsolatedOwnerAccount(ctx context.Context, owner string) error {
+	raw, err := k.sessionAddressToStore("isolated owner account", owner)
+	if err != nil {
+		return err
+	}
+	accAddr := sdk.AccAddress(raw)
+	if k.bankKeeper.BlockedAddr(accAddr) {
+		return fmt.Errorf("isolated owner account %s is blocked", owner)
+	}
+	if acc := k.authKeeper.GetAccount(ctx, accAddr); acc != nil {
+		if _, isBase := acc.(*authtypes.BaseAccount); !isBase {
+			return fmt.Errorf("isolated owner account %s must be a base account", owner)
+		}
+		pub, ok := acc.GetPubKey().(*ethsecp256k1.PubKey)
+		if !ok || pub == nil || !bytes.Equal(pub.Address(), accAddr) {
+			return fmt.Errorf("isolated owner account %s must bind a matching ethsecp256k1 public key", owner)
 		}
 	}
 	return nil

@@ -40,6 +40,7 @@ func NewAppModule(cdc codec.Codec, keeper keeper.Keeper, msgServerDeps types.Msg
 	keeper = keeper.WithWorkerCandidateWeights(msgServerDeps.WorkerCandidateWeightProvider)
 	keeper = keeper.WithConsensusIdentityChecker(msgServerDeps.ConsensusIdentityChecker)
 	keeper = keeper.WithWorkerSettlementView(msgServerDeps.WorkerSettlementView)
+	keeper = keeper.WithIsolatedOwnerChecker(msgServerDeps.IsolatedOwnerChecker)
 	return AppModule{cdc: cdc, keeper: keeper, msgServerDeps: msgServerDeps}
 }
 

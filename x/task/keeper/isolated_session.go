@@ -3,15 +3,20 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
+
+var _ hubtypes.IsolatedOwnerChecker = Keeper{}
 
 func (m *msgServer) CreateIsolatedSession(ctx context.Context, req *types.MsgCreateIsolatedSession) (*types.MsgCreateIsolatedSessionResponse, error) {
 	if req == nil {
@@ -120,6 +125,9 @@ func (m *msgServer) createIsolatedSession(ctx context.Context, req *types.MsgCre
 			return nil, types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address already has a public key or nonzero sequence")
 		}
 	}
+	if err := m.k.requireAddressFreeOfProtocolRoles(ctx, ownerAccAddr, ownerAddr); err != nil {
+		return nil, err
+	}
 
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
@@ -128,6 +136,9 @@ func (m *msgServer) createIsolatedSession(ctx context.Context, req *types.MsgCre
 	if req.SessionKey != nil {
 		if err := m.k.validateSessionKeyGrant(ctx, req.SessionKey, ownerAccAddr, height); err != nil {
 			return nil, err
+		}
+		if bytes.Equal(req.SessionKey.SessionKey, funderBytes) {
+			return nil, errorsmod.Wrap(types.ErrSessionKeyInvalid, "session_key must differ from funder_address")
 		}
 	}
 
@@ -364,4 +375,43 @@ func setUniqueIsolatedOwnerAccount(ctx context.Context, k Keeper, address string
 		return fmt.Errorf("duplicate isolated owner account")
 	}
 	return k.IsolatedOwnerAccounts.Set(ctx, raw)
+}
+
+func (k Keeper) requireAddressFreeOfProtocolRoles(ctx context.Context, ownerAccAddr sdk.AccAddress, ownerAddr string) error {
+	if k.stakingKeeper != nil {
+		if _, err := k.stakingKeeper.GetValidator(ctx, sdk.ValAddress(ownerAccAddr)); err == nil {
+			return types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is a registered validator operator")
+		} else if !errors.Is(err, stakingtypes.ErrNoValidatorFound) {
+			return err
+		}
+	}
+	if hasVoteKey, err := k.AnchorVoteKey.Has(ctx, ownerAccAddr); err != nil {
+		return err
+	} else if hasVoteKey {
+		return types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address has a registered anchor vote delegation")
+	}
+	iter, err := k.AnchorVoteKey.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		row, err := iter.Value()
+		if err != nil {
+			return err
+		}
+		if row.VoteAddress == ownerAddr {
+			return types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is a registered anchor vote key")
+		}
+	}
+	if checker, ok := k.hubKeeper.(types.HubParticipantAddressChecker); ok {
+		used, err := checker.IsRegisteredParticipantOrServiceAddress(ctx, ownerAccAddr)
+		if err != nil {
+			return err
+		}
+		if used {
+			return types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is already bound to a hub participant or service role")
+		}
+	}
+	return nil
 }

@@ -5,7 +5,10 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	distrkeeper "github.com/cosmos/cosmos-sdk/x/distribution/keeper"
+	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 
+	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -37,4 +40,51 @@ func (app *App) installIsolatedOwnerBankRestriction() {
 		}
 		return toAddr, nil
 	})
+}
+
+type isolatedOwnerAnteGuard struct {
+	task  taskkeeper.Keeper
+	distr distrkeeper.Keeper
+}
+
+func newIsolatedOwnerAnteGuard(task taskkeeper.Keeper, distr distrkeeper.Keeper) sdk.AnteDecorator {
+	return isolatedOwnerAnteGuard{task: task, distr: distr}
+}
+
+func (g isolatedOwnerAnteGuard) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	wctx := sdk.WrapSDKContext(ctx)
+	for _, msg := range tx.GetMsgs() {
+		switch m := msg.(type) {
+		case *distrtypes.MsgSetWithdrawAddress:
+			if delAddr, err := sdk.AccAddressFromBech32(m.DelegatorAddress); err == nil {
+				if restricted, err := g.task.IsIsolatedOwnerAccount(wctx, delAddr); err != nil {
+					return ctx, err
+				} else if restricted {
+					return ctx, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot configure a distribution withdraw address")
+				}
+			}
+			if withdrawAddr, err := sdk.AccAddressFromBech32(m.WithdrawAddress); err == nil {
+				if restricted, err := g.task.IsIsolatedOwnerAccount(wctx, withdrawAddr); err != nil {
+					return ctx, err
+				} else if restricted {
+					return ctx, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot be set as a distribution withdraw address")
+				}
+			}
+		case *tasktypes.MsgCreateIsolatedSession:
+			if _, ownerAcc, err := tasktypes.ParseIsolatedOwnerPubKey(m.OwnerPubkey); err == nil {
+				var collision bool
+				g.distr.IterateDelegatorWithdrawAddrs(ctx, func(del, withdraw sdk.AccAddress) bool {
+					if del.Equals(ownerAcc) || withdraw.Equals(ownerAcc) {
+						collision = true
+						return true
+					}
+					return false
+				})
+				if collision {
+					return ctx, tasktypes.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is registered as a distribution withdraw address")
+				}
+			}
+		}
+	}
+	return next(ctx, tx, simulate)
 }

@@ -3,7 +3,11 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+
+	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 
@@ -243,10 +247,36 @@ func (k Keeper) WriteStream(ctx context.Context, key types.SessionStoreKey, stat
 	if err != nil {
 		return err
 	}
+	existing, err := k.Stream.Get(ctx, key)
+	if err == nil {
+		if !bytes.Equal(existing.OwnerUserAddress, stored.OwnerUserAddress) || !sameStreamStoreIsolation(existing, stored) {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "stream identity is immutable")
+		}
+	} else if !errors.Is(err, collections.ErrNotFound) {
+		return err
+	}
 	if err := k.Stream.Set(ctx, key, stored); err != nil {
 		return err
 	}
 	return k.syncSessionWithdrawalIndex(ctx, state)
+}
+
+func sameStreamStoreIsolation(a, b internaltypes.StreamStoreState) bool {
+	if (a.Funder == nil) != (b.Funder == nil) {
+		return false
+	}
+	if a.Funder != nil && (a.Funder.Kind != b.Funder.Kind || !bytes.Equal(a.Funder.AccountAddress, b.Funder.AccountAddress)) {
+		return false
+	}
+	if (a.RefundTarget == nil) != (b.RefundTarget == nil) {
+		return false
+	}
+	if a.RefundTarget != nil && (a.RefundTarget.Kind != b.RefundTarget.Kind ||
+		!bytes.Equal(a.RefundTarget.AccountAddress, b.RefundTarget.AccountAddress) ||
+		!bytes.Equal(a.RefundTarget.NoteCommitment, b.RefundTarget.NoteCommitment)) {
+		return false
+	}
+	return true
 }
 
 func (k Keeper) exportStreams(ctx context.Context) ([]types.StreamState, error) {

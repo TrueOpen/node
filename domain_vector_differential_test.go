@@ -308,12 +308,13 @@ func TestGoldenVectorsMatchDomainRegistryFieldOrder(t *testing.T) {
 var registryFieldIdentifier = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 var registryDescriptiveFieldAliases = map[string]string{
-	"canonical HubParamsV2":            "params",
-	"canonical metric_summary":         "metric_summary",
-	"optional challenge_open_height":   "challenge_open_height",
-	"optional challenge_close_height":  "challenge_close_height",
-	"canonical TaskGasReimbursementV1": "gas_reimbursement",
-	"canonical SettlementPlanV1":       "settlement_plan",
+	"canonical HubParamsV2":             "params",
+	"canonical metric_summary":          "metric_summary",
+	"optional challenge_open_height":    "challenge_open_height",
+	"optional challenge_close_height":   "challenge_close_height",
+	"canonical TaskGasReimbursementV1":  "gas_reimbursement",
+	"canonical SettlementPlanV1":        "settlement_plan",
+	"canonical SettlementPlanV1 rule 3": "settlement_plan",
 }
 
 var registryDomainFieldAliases = map[string]map[string]string{
@@ -693,8 +694,6 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 	shared.DomainBridgeDeploymentManifestV1:    "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
 	shared.DomainIsolatedSessionOwnerProofV1:   "Wire testdata/v1/task/isolated_session_owner_proof_v1.json; TestIsolatedSessionOwnerProofMatchesPublishedVectors executes the public producer",
 	"TRUEOPEN_GPU_UUID_V1":                     "Wire testdata/v1/task/node_inventory_v1.json; Cortex owns this display-only producer",
-	"TRUEOPEN_NODE_INVENTORY_REPORT_V1":        "Wire testdata/v1/task/node_inventory_v1.json; Cortex owns this display-only producer",
-	"TRUEOPEN_SETTLEMENT_PLAN_V2":              "Wire testdata/v1/task/settlement_plan_v2.json; fee rule 3 producer lands separately",
 	shared.DomainOrderInputTokensV1:            "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
 	"TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2": "Wire testdata/v1/task/builder_confirmation_v1.json",
 	shared.DomainModelIDV1:                     "Wire testdata/v1/hub/model_id_v1.json, bound to DeriveModelIDV1 by TestModelIDMatchesWireVectors",

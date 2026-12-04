@@ -61,6 +61,15 @@ func (m *msgServer) UpdateSessionKey(ctx context.Context, req *types.MsgUpdateSe
 		if err := m.k.validateSessionKeyGrant(cache, grant, owner, baseHeight); err != nil {
 			return nil, err
 		}
+		if funder := stream.GetFunder(); funder != nil && funder.Kind == types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+			funderBytes, _, err := m.k.canonicalAddress("session funder", funder.AccountAddress)
+			if err != nil {
+				return nil, err
+			}
+			if bytes.Equal(grant.SessionKey, funderBytes) {
+				return nil, errorsmod.Wrap(types.ErrSessionKeyInvalid, "session_key must differ from funder_address")
+			}
+		}
 		change.Kind = types.SessionKeyChangeKindV1_SESSION_KEY_CHANGE_KIND_V1_SET
 		change.XGrant = &types.PendingSessionKeyChangeV1_Grant{Grant: &types.SessionKeyGrantV1{SessionKey: bytes.Clone(grant.SessionKey), ExpiryHeight: grant.ExpiryHeight, SpendCap: grant.SpendCap}}
 	case *types.MsgUpdateSessionKey_Clear:

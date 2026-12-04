@@ -1,7 +1,7 @@
 {
   "schema": "trueopen-node-wire-pin-v1",
   "notes": [
-    "Wire v0.6.2 is the immutable, reviewed release. The descriptor and domain registry below match the published release manifest.",
+    "Wire v0.6.3-isolated-session.1 is the candidate release for isolated session base. The descriptor and domain registry below match the wire PR #68 manifest.",
     "wire.binpb is the descriptor image built by TrueOpen/wire for this pin. Every protobuf artifact this repository generates - Go, OpenAPI, the node API document - is generated from it, so Wire is the single source of the contract and this repository holds no .proto of its own for those packages.",
     "It is vendored rather than downloaded at build time so that generation is reproducible offline and at any past commit, and so no credential sits in the path of a local `make proto-gen`. The blob itself is not reviewable, but its effect is: the regenerated .pb.go diff is what a reviewer reads.",
     "The one exception is internal/proto, which holds node-private messages that never cross a process boundary and are therefore not part of the wire contract. A separate buf invocation generates them.",

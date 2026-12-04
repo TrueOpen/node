@@ -48,6 +48,9 @@ func (k Keeper) prepareRegisterService(
 	if err != nil {
 		return StakeServiceResult{}, err
 	}
+	if err := k.requireNotIsolatedOwner(ctx, sdk.AccAddress(operatorBytes), "operator"); err != nil {
+		return StakeServiceResult{}, err
+	}
 	if chainID == "" || amount == 0 {
 		return StakeServiceResult{}, fmt.Errorf("chain_id and positive amount are required")
 	}

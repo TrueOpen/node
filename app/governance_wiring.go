@@ -13,6 +13,7 @@ import (
 	cryptokey "github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	bankkeeper "github.com/cosmos/cosmos-sdk/x/bank/keeper"
+	distrkeeper "github.com/cosmos/cosmos-sdk/x/distribution/keeper"
 	govkeeper "github.com/cosmos/cosmos-sdk/x/gov/keeper"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -26,6 +27,7 @@ import (
 	appbridge "github.com/TrueOpen/node/app/bridge"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 )
 
 // GovernanceBankKeeperBinding is what keeps x/gov's forfeited deposits out of
@@ -82,6 +84,8 @@ var _ hubkeeper.GovernanceActionReplayChecker = governanceReplayChecker{}
 type governanceRuntime struct {
 	gov      *govkeeper.Keeper
 	hub      hubkeeper.Keeper
+	task     taskkeeper.Keeper
+	distr    distrkeeper.Keeper
 	staking  *stakingkeeper.Keeper
 	slashing slashingkeeper.Keeper
 	bank     bankkeeper.Keeper
@@ -91,13 +95,15 @@ type governanceRuntime struct {
 func ProvideGovernanceContentRuntime(
 	gov *govkeeper.Keeper,
 	hub hubkeeper.Keeper,
+	task taskkeeper.Keeper,
+	distr distrkeeper.Keeper,
 	staking *stakingkeeper.Keeper,
 	slashing slashingkeeper.Keeper,
 	bank bankkeeper.Keeper,
 	core *hlcorekeeper.Keeper,
 ) hubkeeper.GovernanceContentRuntime {
 	return &governanceRuntime{
-		gov: gov, hub: hub, staking: staking, slashing: slashing, bank: bank,
+		gov: gov, hub: hub, task: task, distr: distr, staking: staking, slashing: slashing, bank: bank,
 		bridge: appbridge.NewBridgeAdmin(core),
 	}
 }
@@ -286,6 +292,16 @@ func (r *governanceRuntime) executeMintBond(ctx sdk.Context, action hubtypes.Min
 	if err != nil || target.String() != action.TargetOperator {
 		return fmt.Errorf("MintBond target_operator is not canonical")
 	}
+	if restricted, err := r.task.IsIsolatedOwnerAccount(ctx, target); err != nil {
+		return err
+	} else if restricted {
+		return fmt.Errorf("MintBond target_operator %s is a restricted isolated session owner account", action.TargetOperator)
+	}
+	if restricted, err := r.task.IsIsolatedOwnerAccount(ctx, sdk.AccAddress(action.BridgeSignerAddressRaw20)); err != nil {
+		return err
+	} else if restricted {
+		return fmt.Errorf("MintBond bridge_signer_address_raw20 is a restricted isolated session owner account")
+	}
 	valAddr := sdk.ValAddress(target)
 	if existing, err := r.staking.GetValidator(ctx, valAddr); err == nil {
 		signer, signerErr := r.hub.GetValidatorBridgeSigner(ctx, action.TargetOperator)
@@ -419,6 +435,18 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 	}
 	if err := r.slashing.Tombstone(ctx, sdk.ConsAddress(consAddr)); err != nil {
 		return err
+	}
+	// If the validator's distribution withdraw address was ever pointed at a
+	// restricted isolated owner account, reset it back to the validator's own
+	// operator address so staking.Undelegate reward payout cannot be blocked.
+	if withdrawAddr, err := r.distr.GetDelegatorWithdrawAddr(ctx, target); err != nil {
+		return err
+	} else if restricted, err := r.task.IsIsolatedOwnerAccount(ctx, withdrawAddr); err != nil {
+		return err
+	} else if restricted {
+		if err := r.distr.SetWithdrawAddr(ctx, target, target); err != nil {
+			return err
+		}
 	}
 	coin := sdk.NewCoin(params.Phase0.ConsensusBondDenom, sdkmath.NewIntFromUint64(bondUnit))
 	if _, err := stakingkeeper.NewMsgServerImpl(r.staking).Undelegate(ctx, &stakingtypes.MsgUndelegate{

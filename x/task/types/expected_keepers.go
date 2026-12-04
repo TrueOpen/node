@@ -51,3 +51,12 @@ type BankKeeper interface {
 type BeaconVRFRequirement interface {
 	BeaconSentinelRequiredAtHeight(ctx context.Context, height uint64) (bool, error)
 }
+
+// HubParticipantAddressChecker reports whether an account address is already
+// bound to a Hub operator, service bond, active/pending service key, VRF key,
+// earnings ledger entry, or validator bridge signer. The Hub keeper implements
+// it; the Task keeper consults it through its HubKeeper without expanding
+// HubKeeper itself.
+type HubParticipantAddressChecker interface {
+	IsRegisteredParticipantOrServiceAddress(ctx context.Context, addr sdk.AccAddress) (bool, error)
+}

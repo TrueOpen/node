@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"crypto/sha256"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -484,4 +485,206 @@ func TestIsolatedSessionGenesisRoundTrip(t *testing.T) {
 	require.Equal(t, f.owner, stream.GetFunder().AccountAddress)
 	require.NotNil(t, stream.GetRefundTarget())
 	require.Equal(t, f.owner, stream.GetRefundTarget().GetAccountAddress())
+}
+
+func TestIsolatedSessionAuditRegressions(t *testing.T) {
+	const adminReserve = uint64(50_000)
+	const initialDeposit = uint64(1_000_000)
+
+	t.Run("genesis_rejects_shield_streams_cross_isolated_refunds_public_owner_and_blocked_addrs", func(t *testing.T) {
+		f, auth, bank := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
+		isoPriv := secp.PrivKeyFromBytes(bytes32(0x52))
+		req, isoOwnerAcc := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, nil)
+		resp, err := ms.CreateIsolatedSession(f.ctx, req)
+		require.NoError(t, err)
+
+		exported, err := f.keeper.ExportGenesis(f.ctx)
+		require.NoError(t, err)
+
+		// 1. SHIELD_POOL/SHIELD_NOTE stream rejected in Genesis.Validate().
+		shieldGen := *exported
+		shieldGen.Streams = append([]types.StreamState(nil), exported.Streams...)
+		for i := range shieldGen.Streams {
+			if shieldGen.Streams[i].OwnerUserAddress == resp.OwnerAddress {
+				shieldGen.Streams[i].XFunder = &types.StreamState_Funder{
+					Funder: &types.SessionFunderV1{Kind: types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL},
+				}
+				shieldGen.Streams[i].XRefundTarget = &types.StreamState_RefundTarget{
+					RefundTarget: &types.SessionRefundTargetV1{
+						Kind:        types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE,
+						Destination: &types.SessionRefundTargetV1_NoteCommitment{NoteCommitment: bytes32(0xcc)},
+					},
+				}
+			}
+		}
+		require.ErrorContains(t, shieldGen.Validate(), "unsupported funder kind")
+
+		// 2. ACCOUNT isolated stream whose funder/refund_target is another isolated owner rejected.
+		crossIso := *exported
+		crossIso.IsolatedOwnerAccounts = append(append([]string(nil), exported.IsolatedOwnerAccounts...), f.owner)
+		require.Error(t, crossIso.Validate())
+
+		// 3. Public stream whose owner is in IsolatedOwnerAccounts rejected.
+		pubIso := *exported
+		pubIso.Streams = []types.StreamState{exported.Streams[0]} // public fixture stream owned by f.owner
+		pubIso.IsolatedOwnerAccounts = []string{f.owner}
+		require.ErrorContains(t, pubIso.Validate(), "public stream")
+
+		// 4. BlockedAddr (e.g. fee_collector) in IsolatedOwnerAccounts rejected by InitGenesis.
+		fresh := initInternalFixture(t)
+		require.NoError(t, fresh.keeper.Params.Remove(fresh.ctx))
+		fresh.keeper.hubKeeper = f.hub
+		freshBank := &isolatedBankMock{
+			dispatchTestBank: f.bank,
+			blocked:          map[string]bool{string(isoOwnerAcc): true},
+		}
+		fresh.keeper.bankKeeper = freshBank
+		fresh.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(fresh.ctx).WithChainID("dispatch-test").WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight() + 1))
+		require.ErrorContains(t, fresh.keeper.InitGenesis(fresh.ctx, *exported), "blocked")
+
+		// 5. Non-BaseAccount or missing pubkey in authKeeper rejected by InitGenesis.
+		fresh2 := initInternalFixture(t)
+		require.NoError(t, fresh2.keeper.Params.Remove(fresh2.ctx))
+		fresh2.keeper.hubKeeper = f.hub
+		freshAuth := newIsolatedAuthStore()
+		freshAuth.SetAccount(fresh2.ctx, authtypes.NewBaseAccount(isoOwnerAcc, nil, 9, 0))
+		fresh2.keeper.authKeeper = freshAuth
+		fresh2.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(fresh2.ctx).WithChainID("dispatch-test").WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight() + 1))
+		require.ErrorContains(t, fresh2.keeper.InitGenesis(fresh2.ctx, *exported), "ethsecp256k1")
+		_ = auth
+		_ = bank
+	})
+
+	t.Run("write_stream_enforces_immutable_isolation_fields", func(t *testing.T) {
+		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
+		isoPriv := secp.PrivKeyFromBytes(bytes32(0x53))
+		req, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, nil)
+		resp, err := ms.CreateIsolatedSession(f.ctx, req)
+		require.NoError(t, err)
+
+		stream, err := f.keeper.ReadStream(f.ctx, resp.SessionId)
+		require.NoError(t, err)
+		mutated := stream
+		mutated.XFunder = nil
+		mutated.XRefundTarget = nil
+		require.ErrorIs(t, f.keeper.WriteStream(f.ctx, resp.SessionId, mutated), types.ErrInvariantBroken)
+	})
+
+	t.Run("session_key_cannot_equal_funder_address", func(t *testing.T) {
+		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
+		isoPriv := secp.PrivKeyFromBytes(bytes32(0x54))
+
+		// CreateIsolatedSession rejects session_key == funder_address.
+		badGrant := &types.SessionKeyGrantV1{
+			SessionKey:   append([]byte(nil), f.ownerRaw...),
+			ExpiryHeight: 600,
+			SpendCap:     shared.NewAmount(500_000),
+		}
+		badReq, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, badGrant)
+		_, err := ms.CreateIsolatedSession(f.ctx, badReq)
+		require.ErrorIs(t, err, types.ErrSessionKeyInvalid)
+
+		// Valid creation without session key succeeds, then UpdateSessionKey to funder_address is rejected.
+		goodReq, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, nil)
+		resp, err := ms.CreateIsolatedSession(f.ctx, goodReq)
+		require.NoError(t, err)
+
+		_, err = ms.UpdateSessionKey(f.ctx, &types.MsgUpdateSessionKey{
+			SignerAddress: resp.OwnerAddress,
+			SessionId:     resp.SessionId,
+			Action:        &types.MsgUpdateSessionKey_Set{Set: badGrant},
+		})
+		require.ErrorIs(t, err, types.ErrSessionKeyInvalid)
+
+		// Stream validation rejects both active and pending session_key == funder_address.
+		stream, err := f.keeper.ReadStream(f.ctx, resp.SessionId)
+		require.NoError(t, err)
+		withActive := stream
+		withActive.XSessionKey = &types.StreamState_SessionKey{SessionKey: append([]byte(nil), f.ownerRaw...)}
+		withActive.SessionKeyExpiryHeight = 600
+		withActive.SessionKeySetHeight = 1
+		require.ErrorContains(t, types.ValidateStreamIsolatedFields(withActive), "funder_address")
+
+		withPending := stream
+		withPending.XPendingSessionKeyChange = &types.StreamState_PendingSessionKeyChange{
+			PendingSessionKeyChange: &types.PendingSessionKeyChangeV1{
+				Kind:            types.SessionKeyChangeKindV1_SESSION_KEY_CHANGE_KIND_V1_SET,
+				EffectiveHeight: 100,
+				XGrant:          &types.PendingSessionKeyChangeV1_Grant{Grant: badGrant},
+			},
+		}
+		require.ErrorContains(t, types.ValidateStreamIsolatedFields(withPending), "funder_address")
+	})
+
+	t.Run("gas_reimbursement_skipped_for_isolated_owner_fee_payer", func(t *testing.T) {
+		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
+		isoPriv := secp.PrivKeyFromBytes(bytes32(0x55))
+		req, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, nil)
+		resp, err := ms.CreateIsolatedSession(f.ctx, req)
+		require.NoError(t, err)
+
+		taskID := bytes32(0x77)
+		txBytes := []byte("isolated-owner-paid-tx")
+		sdkCtx := sdk.UnwrapSDKContext(f.ctx).WithTxBytes(txBytes)
+		wctx := sdk.WrapSDKContext(sdkCtx)
+
+		require.NoError(t, f.keeper.TaskBudget.Set(wctx, types.NewTaskKey(taskID), types.TaskBudgetState{
+			TaskId:                           taskID,
+			BudgetStatus:                     types.TaskBudgetStatus_TASK_BUDGET_STATUS_RESERVED,
+			ReservedAmount:                   shared.NewAmount(500_000),
+			OriginalReservedAmount:           shared.NewAmount(500_000),
+			TxFeeReserveRemaining:            shared.NewAmount(100_000),
+			GasReimbursedTotal:               shared.NewAmount(0),
+			MaxReimbursementPerTxSnapshot:    shared.NewAmount(50_000),
+			MaxReimbursementPerTaskSnapshot:  shared.NewAmount(100_000),
+			MaxReimbursableFeePerGasSnapshot: types.FeePerGasRateV1{Numerator: 1, Denominator: 1},
+			FeePolicyVersionSnapshot:         1,
+		}))
+		require.NoError(t, f.keeper.recordTaskGasReimbursementIntent(wctx, taskID, 0, types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD))
+
+		txHash := sha256Sum32(txBytes)
+		require.NoError(t, f.keeper.ApplyTaskGasReimbursementIntents(wctx, txHash, resp.OwnerAddress, 21_000, 21_000))
+
+		// Task reserve and reimbursed total must remain untouched; no receipt written.
+		budget, err := f.keeper.TaskBudget.Get(wctx, types.NewTaskKey(taskID))
+		require.NoError(t, err)
+		require.Equal(t, shared.NewAmount(100_000), budget.TxFeeReserveRemaining)
+		require.Equal(t, shared.NewAmount(0), budget.GasReimbursedTotal)
+		require.Equal(t, uint32(0), budget.GasReimbursementCount)
+	})
+
+	t.Run("isolated_owner_cannot_collide_with_anchor_vote_key", func(t *testing.T) {
+		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
+		ms := NewMsgServerImpl(f.keeper)
+
+		// Pre-existing AnchorVoteKey vote_address cannot be adopted as an isolated owner.
+		isoPriv := secp.PrivKeyFromBytes(bytes32(0x56))
+		req, isoOwnerAcc := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv, initialDeposit, adminReserve, nil)
+		isoOwnerStr, err := f.keeper.addressCodec.BytesToString(isoOwnerAcc)
+		require.NoError(t, err)
+		require.NoError(t, f.keeper.AnchorVoteKey.Set(f.ctx, bytes20(0x99), types.AnchorVoteKeyState{
+			ValidatorOperatorAddress: "trueopenvaloper1test",
+			VoteAddress:              isoOwnerStr,
+			Height:                   1,
+		}))
+		_, err = ms.CreateIsolatedSession(f.ctx, req)
+		require.ErrorIs(t, err, types.ErrIsolatedOwnerAccountAlreadyExists)
+	})
+}
+
+func sha256Sum32(data []byte) []byte {
+	sum := sha256.Sum256(data)
+	return sum[:]
+}
+
+func bytes20(b byte) []byte {
+	out := make([]byte, 20)
+	for i := range out {
+		out[i] = b
+	}
+	return out
 }

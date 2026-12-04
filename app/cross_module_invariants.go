@@ -9,7 +9,9 @@ import (
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+	"github.com/cosmos/evm/crypto/ethsecp256k1"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -62,7 +64,154 @@ func (app *App) EnsureCrossModuleReferences(ctx context.Context) error {
 	if err := app.ensureWorkerOutputEvidenceResponsibilities(ctx); err != nil {
 		return err
 	}
-	return app.ensureBusObjectiveEvidenceResponsibilities(ctx)
+	if err := app.ensureBusObjectiveEvidenceResponsibilities(ctx); err != nil {
+		return err
+	}
+	return app.ensureIsolatedOwnerAccounts(ctx)
+}
+
+// ensureIsolatedOwnerAccounts validates the cross-module invariants for
+// one-time isolated session owner accounts after all modules initialize:
+// every recorded isolated owner must be an unblocked ethsecp256k1 BaseAccount
+// with matching public key, must not collide with validator, Hub, anchor vote,
+// or distribution withdraw roles, and must agree with every stored stream.
+func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	isolated := make(map[string]struct{})
+	iter, err := app.TaskKeeper.IsolatedOwnerAccounts.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for ; iter.Valid(); iter.Next() {
+		raw, err := iter.Key()
+		if err != nil {
+			iter.Close()
+			return err
+		}
+		ownerAcc := sdk.AccAddress(raw)
+		ownerAddr := ownerAcc.String()
+		if app.BankKeeper.BlockedAddr(ownerAcc) {
+			iter.Close()
+			return fmt.Errorf("isolated owner account %s is blocked", ownerAddr)
+		}
+		acc := app.AuthKeeper.GetAccount(ctx, ownerAcc)
+		if acc == nil {
+			iter.Close()
+			return fmt.Errorf("isolated owner account %s is missing from x/auth", ownerAddr)
+		}
+		if _, isBase := acc.(*authtypes.BaseAccount); !isBase {
+			iter.Close()
+			return fmt.Errorf("isolated owner account %s must be a base account", ownerAddr)
+		}
+		pub, ok := acc.GetPubKey().(*ethsecp256k1.PubKey)
+		if !ok || pub == nil || !bytes.Equal(pub.Address(), ownerAcc) {
+			iter.Close()
+			return fmt.Errorf("isolated owner account %s must bind a matching ethsecp256k1 public key", ownerAddr)
+		}
+		if _, err := app.StakingKeeper.GetValidator(ctx, sdk.ValAddress(ownerAcc)); err == nil {
+			iter.Close()
+			return fmt.Errorf("isolated owner account %s collides with a registered validator", ownerAddr)
+		} else if !errors.Is(err, stakingtypes.ErrNoValidatorFound) {
+			iter.Close()
+			return err
+		}
+		if used, err := app.HubKeeper.IsRegisteredParticipantOrServiceAddress(ctx, ownerAcc); err != nil {
+			iter.Close()
+			return err
+		} else if used {
+			iter.Close()
+			return fmt.Errorf("isolated owner account %s collides with a Hub participant or service address", ownerAddr)
+		}
+		isolated[ownerAddr] = struct{}{}
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	if len(isolated) != 0 {
+		voteIter, err := app.TaskKeeper.AnchorVoteKey.Iterate(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for ; voteIter.Valid(); voteIter.Next() {
+			kv, err := voteIter.KeyValue()
+			if err != nil {
+				voteIter.Close()
+				return err
+			}
+			if _, hit := isolated[sdk.AccAddress(kv.Key).String()]; hit {
+				voteIter.Close()
+				return fmt.Errorf("isolated owner account collides with anchor vote operator %s", kv.Value.ValidatorOperatorAddress)
+			}
+			if _, hit := isolated[kv.Value.VoteAddress]; hit {
+				voteIter.Close()
+				return fmt.Errorf("isolated owner account %s collides with anchor vote key", kv.Value.VoteAddress)
+			}
+		}
+		if err := voteIter.Close(); err != nil {
+			return err
+		}
+		var distrCollision string
+		app.DistrKeeper.IterateDelegatorWithdrawAddrs(sdkCtx, func(del, withdraw sdk.AccAddress) bool {
+			if _, hit := isolated[del.String()]; hit {
+				distrCollision = del.String()
+				return true
+			}
+			if _, hit := isolated[withdraw.String()]; hit {
+				distrCollision = withdraw.String()
+				return true
+			}
+			return false
+		})
+		if distrCollision != "" {
+			return fmt.Errorf("isolated owner account %s collides with a distribution withdraw address", distrCollision)
+		}
+	}
+
+	streamIter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer streamIter.Close()
+	for ; streamIter.Valid(); streamIter.Next() {
+		stored, err := streamIter.Value()
+		if err != nil {
+			return err
+		}
+		stream, err := app.TaskKeeper.ProjectStreamStore(stored)
+		if err != nil {
+			return err
+		}
+		_, ownerIsolated := isolated[stream.OwnerUserAddress]
+		if funder := stream.GetFunder(); funder != nil {
+			if !ownerIsolated {
+				return fmt.Errorf("isolated stream owner %s is missing from isolated_owner_accounts", stream.OwnerUserAddress)
+			}
+			if funder.Kind != tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
+			}
+			if _, hit := isolated[funder.AccountAddress]; hit {
+				return fmt.Errorf("isolated stream funder %s cannot be an isolated owner account", funder.AccountAddress)
+			}
+			funderAcc, err := sdk.AccAddressFromBech32(funder.AccountAddress)
+			if err != nil || app.BankKeeper.BlockedAddr(funderAcc) {
+				return fmt.Errorf("isolated stream funder %s is invalid or blocked", funder.AccountAddress)
+			}
+			refund := stream.GetRefundTarget()
+			if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
+				return fmt.Errorf("isolated stream uses unsupported refund_target kind")
+			}
+			if _, hit := isolated[refund.GetAccountAddress()]; hit {
+				return fmt.Errorf("isolated stream refund_target %s cannot be an isolated owner account", refund.GetAccountAddress())
+			}
+			refundAcc, err := sdk.AccAddressFromBech32(refund.GetAccountAddress())
+			if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
+				return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
+			}
+		} else if ownerIsolated {
+			return fmt.Errorf("public stream owner %s cannot be in isolated_owner_accounts", stream.OwnerUserAddress)
+		}
+	}
+	return nil
 }
 
 // EnsureGenesisValidatorVrfKeyCoverage enforces the production-genesis VRF

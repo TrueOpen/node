@@ -172,11 +172,20 @@ func ValidateStreamIsolatedFields(state StreamState) error {
 
 	switch funder.Kind {
 	case SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT:
-		if _, err := CanonicalOperatorAddressBytes("session funder", funder.AccountAddress); err != nil {
+		funderBytes, err := CanonicalOperatorAddressBytes("session funder", funder.AccountAddress)
+		if err != nil {
 			return err
 		}
 		if funder.AccountAddress == state.OwnerUserAddress {
 			return fmt.Errorf("isolated session funder must differ from owner")
+		}
+		if state.XSessionKey != nil && bytes.Equal(state.GetSessionKey(), funderBytes) {
+			return fmt.Errorf("isolated session key must differ from funder_address")
+		}
+		if pending := state.GetPendingSessionKeyChange(); pending != nil && pending.Kind == SessionKeyChangeKindV1_SESSION_KEY_CHANGE_KIND_V1_SET {
+			if grant := pending.GetGrant(); grant != nil && bytes.Equal(grant.SessionKey, funderBytes) {
+				return fmt.Errorf("pending isolated session key must differ from funder_address")
+			}
 		}
 	case SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL:
 		if funder.AccountAddress != "" {
