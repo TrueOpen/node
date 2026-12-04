@@ -245,7 +245,7 @@ func (s ProfileState) validateDiffusionExecution() error {
 		return fmt.Errorf("profile task_types must be non-empty")
 	}
 	for index, taskType := range s.TaskTypes {
-		if !isDiffusionTaskType(taskType) || (index > 0 && taskType <= s.TaskTypes[index-1]) {
+		if !shared.IsDiffusionTaskType(taskType) || (index > 0 && taskType <= s.TaskTypes[index-1]) {
 			return fmt.Errorf("a diffusion profile's task_types must be sorted, unique, and IMAGE_GENERATION or VIDEO_GENERATION")
 		}
 	}
@@ -334,17 +334,11 @@ func ValidateNewProfileTaskTypes(s ProfileState) error {
 		return nil
 	}
 	for _, taskType := range s.TaskTypes {
-		if isDiffusionTaskType(taskType) {
+		if shared.IsDiffusionTaskType(taskType) {
 			return fmt.Errorf("a text profile cannot declare task type %s, which only a diffusion profile serves", taskTypeName(taskType))
 		}
 	}
 	return nil
-}
-
-// isDiffusionTaskType reports whether a task type belongs to a diffusion
-// profile. A text profile never declares one (RegisterModelProfileState).
-func isDiffusionTaskType(value shared.TaskType) bool {
-	return value == shared.TaskType_TASK_TYPE_IMAGE_GENERATION || value == shared.TaskType_TASK_TYPE_VIDEO_GENERATION
 }
 
 func taskTypeName(value shared.TaskType) string {

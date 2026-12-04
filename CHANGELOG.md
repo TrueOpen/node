@@ -11,17 +11,19 @@
     and/or `VIDEO_GENERATION`; SAMPLED, single sample; one evidence
     requirement, the Worker anchor commitment of schema version 3 with a
     non-zero `registration_hash`; and zero values for every text-only field.
-    A new text profile can no longer declare an image or video task type;
-    stored profiles are not re-judged.
+    A new text profile can no longer declare an image or video task type,
+    and a new profile version must keep the runtime class of the model's
+    previous version; stored profiles are not re-judged.
   - An order may name `IMAGE_GENERATION` or `VIDEO_GENERATION`. Admission
     serves text and chat from text profiles only, image and video from
     diffusion profiles only, and admits a diffusion order only when the
     task parameters read in panel mode validate (panel size, threshold, vote
     window, and a task terminal summary retention longer than a panel audit's
     life); otherwise `VERIFICATION_PROFILE_UNSUPPORTED`.
-  - The receipt of such a task carries the anchor commitment alone,
-    `output_leaf_count` 1 and `generated_token_count` equal to the order's
-    `max_output_tokens`, and is accepted only from a selected Task Builder.
+  - The receipt of such a task carries the anchor commitment alone, with a
+    non-zero root, `output_leaf_count` 1 and `generated_token_count` equal to
+    the order's `max_output_tokens`, and is accepted only from a selected Task
+    Builder.
     The task is anchor-only.
   - Its audit is always a Verifier panel audit (mode 2), whatever
     `anchor_audit_mode`, with one-step sampling: the two positions are the
@@ -33,7 +35,9 @@
   - A panel member may abstain on such an audit: NO_VERDICT with an
     `abstain_reason` and no position verdicts. It counts as a revealed vote
     toward no side, earns no seat and no re-audit fee slot, and is never
-    reliable. A REJECT may mark positions NO_VERDICT. The
+    reliable. Its Verifier liability is released without credit
+    (`ReleaseTaskLiabilityWithoutCredit`): the release advances neither the
+    jail-clear count nor penalty recovery. A REJECT may mark positions NO_VERDICT. The
     `ProofVerdictResultV1` digest of an abstention frames the reason as a
     ninth field; every other digest is unchanged.
 - **Consensus-breaking: fee rule 3 (routing fee and model revenue).** Task

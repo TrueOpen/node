@@ -15,8 +15,10 @@ import (
 //
 // A panel round has members drawn by the chain. Each member casts at most one
 // vote: PASS (the proof holds), REJECT (it does not), UNAVAILABLE (the member
-// could not download the material). The round closes when `threshold` members
-// agree or when its vote deadline passes.
+// could not download the material), or, on an audit of anchor commitment
+// schema version 3 only, an abstention (NO_VERDICT with a reason), which counts
+// toward no side. The round closes when `threshold` members agree or when its
+// vote deadline passes.
 
 // anchorPanelNextStep says what follows a closed round.
 type anchorPanelNextStep uint8
@@ -67,7 +69,8 @@ func anchorPanelVoteOf(round types.AnchorPanelRoundState, operator string) (type
 }
 
 // anchorPanelTally counts the votes of members only; a vote row of a
-// non-member (which the message handler never writes) is ignored.
+// non-member (which the message handler never writes) is ignored, and an
+// abstention is counted on no side.
 func anchorPanelTally(round types.AnchorPanelRoundState) (pass, reject, unavailable uint32) {
 	for _, m := range round.Members {
 		v, ok := anchorPanelVoteOf(round, m)
@@ -262,9 +265,13 @@ func validateAnchorPanelVote(state types.AnchorAuditState, round types.AnchorPan
 	if round.VoteDeadlineHeight != 0 && height > round.VoteDeadlineHeight {
 		return false, fmt.Errorf("vote deadline %d of panel round %d has passed", round.VoteDeadlineHeight, round.PanelRound)
 	}
-	if verdict.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE || abstain {
+	if abstain {
 		if len(verdict.Verdicts) != 0 {
-			return false, fmt.Errorf("an UNAVAILABLE vote or an abstention carries no position verdicts")
+			return false, fmt.Errorf("an abstention carries no position verdicts")
+		}
+	} else if verdict.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE {
+		if len(verdict.Verdicts) != 0 {
+			return false, fmt.Errorf("an UNAVAILABLE vote carries no position verdicts")
 		}
 	} else if diffusion {
 		if len(verdict.Verdicts) != len(state.Positions) {

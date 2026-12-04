@@ -337,6 +337,10 @@ type HubKeeper interface {
 	// task before the task settles. Releasing a reservation that is already
 	// released, or that does not exist, changes nothing.
 	ReleaseTaskLiability(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error
+	// ReleaseTaskLiabilityWithoutCredit releases a reservation like
+	// ReleaseTaskLiability without counting it as a discharged duty: neither
+	// the jail-clear count nor penalty recovery advances.
+	ReleaseTaskLiabilityWithoutCredit(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error
 	// SetWorkerDispatchPause sets or clears one pause reason on the operator's
 	// service bond; it reports the reasons standing afterwards and whether
 	// anything changed.

@@ -212,7 +212,7 @@ func profileAllowsTaskType(runtimeClass string, allowed []shared.TaskType, taskT
 	for _, candidate := range allowed {
 		if candidate == taskType {
 			if shared.IsDiffusionRuntimeClass(runtimeClass) {
-				return taskType == shared.TaskType_TASK_TYPE_IMAGE_GENERATION || taskType == shared.TaskType_TASK_TYPE_VIDEO_GENERATION
+				return shared.IsDiffusionTaskType(taskType)
 			}
 			return taskType == shared.TaskType_TASK_TYPE_TEXT_GENERATION || taskType == shared.TaskType_TASK_TYPE_CHAT
 		}

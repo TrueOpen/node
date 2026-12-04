@@ -37,12 +37,16 @@ func receiptIsDiffusion(commitments []types.EvidenceCommitmentV1) bool {
 	return len(commitments) == 1 && commitments[0].EvidenceKind == shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING
 }
 
-// anchorTaskIsDiffusion reports whether a task's accepted receipt is a
-// version-3 receipt. The receipt outlives every step of its audit (cleanup
-// waits for the audit, anchor_proof_group.go); were it ever missing, the
-// handler keeps the rules it had before version 3 existed, so a text audit
-// never depends on this read. Only a store failure is an error.
-func (k Keeper) anchorTaskIsDiffusion(ctx context.Context, taskKey types.TaskKey) (bool, error) {
+// anchorTaskIsDiffusion reports whether the audit belongs to a version-3
+// receipt. Such an audit is always a panel audit, so any other audit is
+// answered without a read. The receipt outlives every step of its audit
+// (cleanup waits for the audit, anchor_proof_group.go); were it ever missing,
+// the handler keeps the rules it had before version 3 existed, so a text
+// audit never depends on this read. Only a store failure is an error.
+func (k Keeper) anchorTaskIsDiffusion(ctx context.Context, taskKey types.TaskKey, state types.AnchorAuditState) (bool, error) {
+	if !isAnchorPanelAudit(state) {
+		return false, nil
+	}
 	receipt, err := k.ReadInferReceipt(ctx, taskKey)
 	if err != nil {
 		if errIsNotFound(err) {

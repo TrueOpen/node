@@ -186,3 +186,24 @@ func TestTextProfileCannotTakeDiffusionValues(t *testing.T) {
 	plain := testModelProfileProjection(chainID, proposer, "text-plain", 1, testServiceBondMinInitial)
 	require.NoError(t, registerProjectionForTest(t, f, proposer, plain))
 }
+
+// A model never moves between text and diffusion: a new profile version must
+// keep the runtime class of the model's previous version, in either
+// direction, and a version of the same class registers as before.
+func TestProfileVersionKeepsTheRuntimeClass(t *testing.T) {
+	f := initFixture(t)
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *types.DefaultGenesis()))
+	chainID := sdk.UnwrapSDKContext(f.ctx).ChainID()
+	proposer := hubAddress(t, 253)
+	secondVersion := func(p *shared.ModelProfileProjection) { p.ProfileVersion, p.PreviousProfileVersion = 2, 1 }
+
+	require.NoError(t, registerProjectionForTest(t, f, proposer, testModelProfileProjection(chainID, proposer, "class-text", 1, testServiceBondMinInitial)))
+	toDiffusion := diffusionProjectionForTest(t, chainID, proposer, "class-text", secondVersion)
+	require.ErrorContains(t, registerProjectionForTest(t, f, proposer, toDiffusion), "runtime_class")
+	require.NoError(t, registerProjectionForTest(t, f, proposer, testModelProfileProjection(chainID, proposer, "class-text", 2, testServiceBondMinInitial)))
+
+	require.NoError(t, registerProjectionForTest(t, f, proposer, diffusionProjectionForTest(t, chainID, proposer, "class-image", nil)))
+	toText := testModelProfileProjection(chainID, proposer, "class-image", 2, testServiceBondMinInitial)
+	require.ErrorContains(t, registerProjectionForTest(t, f, proposer, toText), "runtime_class")
+	require.NoError(t, registerProjectionForTest(t, f, proposer, diffusionProjectionForTest(t, chainID, proposer, "class-image", secondVersion)))
+}

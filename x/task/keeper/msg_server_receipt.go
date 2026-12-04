@@ -153,7 +153,7 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		// submitting; its count is the spec's work units, which the order
 		// fixed; and its output is one whole file.
 		if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
-			return nil, errorsmod.Wrap(types.ErrInvalidSignature, "a receipt of anchor commitment schema version 3 is submitted only by a Task Builder")
+			return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
 		}
 		if receipt.GeneratedTokenCount != budget.MaxOutputTokens || receipt.OutputLeafCount != 1 {
 			return nil, status.Error(codes.InvalidArgument, "a receipt of anchor commitment schema version 3 counts the order's work units and one output file")
@@ -422,6 +422,11 @@ func validateLockedProfileEvidenceCommitments(
 		if len(commitments) != 1 || commitments[0].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING {
 			return fmt.Errorf("required_evidence_commitments must be exactly the Worker anchor commitment of the locked Profile")
 		}
+		if bytes.Equal(commitments[0].EvidenceHashOrRoot, make([]byte, types.Hash32Len)) {
+			// The root commits to every denoiser output and the delivered
+			// file; an all-zero root commits to nothing.
+			return fmt.Errorf("required_evidence_commitments[0] evidence_hash_or_root must not be zero")
+		}
 		if commitments[0].EncodedSizeBytes == 0 || commitments[0].EncodedSizeBytes > requirement.MaxEncodedSizeBytes {
 			return fmt.Errorf("required_evidence_commitments[0] encoded_size_bytes exceeds the locked Profile limit")
 		}
@@ -488,7 +493,8 @@ func (k Keeper) requireInferReceiptSubmitter(ctx context.Context, taskKey types.
 }
 
 // requireTaskBuilderSubmitter accepts only the current service address of one
-// of the task's selected Task Builders.
+// of the task's selected Task Builders: a receipt of anchor commitment schema
+// version 3 is submitted by a Task Builder after it checked the delivered file.
 func (k Keeper) requireTaskBuilderSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, submitter string) error {
 	builder, err := k.isTaskBuilderSubmitter(ctx, taskKey, taskID, submitter)
 	if err != nil {

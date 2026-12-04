@@ -51,3 +51,9 @@ const (
 func IsDiffusionRuntimeClass(runtimeClass string) bool {
 	return runtimeClass == DiffusionRuntimeClassV1
 }
+
+// IsDiffusionTaskType reports whether a task type is one only a diffusion
+// profile serves: image or video generation.
+func IsDiffusionTaskType(taskType TaskType) bool {
+	return taskType == TaskType_TASK_TYPE_IMAGE_GENERATION || taskType == TaskType_TASK_TYPE_VIDEO_GENERATION
+}

@@ -453,7 +453,7 @@ func (m msgServer) SubmitAnchorOpening(ctx context.Context, req *types.MsgSubmit
 	if state.ResultHeight != 0 {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "anchor audit verdict is already final")
 	}
-	diffusion, err := m.k.anchorTaskIsDiffusion(ctx, taskKey)
+	diffusion, err := m.k.anchorTaskIsDiffusion(ctx, taskKey, state)
 	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, err.Error())
 	}
@@ -608,7 +608,7 @@ func (m msgServer) SubmitAnchorProof(ctx context.Context, req *types.MsgSubmitAn
 	if state.ResultHeight != 0 {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "anchor audit verdict is already final")
 	}
-	if diffusion, err := m.k.anchorTaskIsDiffusion(ctx, taskKey); err != nil {
+	if diffusion, err := m.k.anchorTaskIsDiffusion(ctx, taskKey, state); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, err.Error())
 	} else if diffusion {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "an audit of anchor commitment schema version 3 records its proof with the opening")

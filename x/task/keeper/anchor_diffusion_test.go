@@ -2,11 +2,13 @@ package keeper
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -36,7 +38,7 @@ func TestDiffusionReceiptComesOnlyFromATaskBuilder(t *testing.T) {
 	byWorker := f.receiptMsg(t)
 	byWorker.SubmitterAddress = f.worker
 	_, err := f.server.SubmitInferReceipt(at, byWorker)
-	require.ErrorContains(t, err, "submitted only by a Task Builder", "a version-3 Worker has no self-submission")
+	require.ErrorContains(t, err, "not a selected Task Builder", "a version-3 Worker has no self-submission")
 
 	wrongCount := f.receiptMsg(t)
 	wrongCount.Receipt.GeneratedTokenCount--
@@ -59,6 +61,11 @@ func TestDiffusionReceiptComesOnlyFromATaskBuilder(t *testing.T) {
 	oversize.Receipt.RequiredEvidenceCommitments[0].EncodedSizeBytes = 16<<20 + 1
 	_, err = f.server.SubmitInferReceipt(at, oversize)
 	require.ErrorContains(t, err, "exceeds the locked Profile limit")
+
+	zeroRoot := f.receiptMsg(t)
+	zeroRoot.Receipt.RequiredEvidenceCommitments[0].EvidenceHashOrRoot = make([]byte, types.Hash32Len)
+	_, err = f.server.SubmitInferReceipt(at, zeroRoot)
+	require.ErrorContains(t, err, "must not be zero")
 
 	window := f.submitReceipt(t)
 	receipt, err := f.keeper.ReadInferReceipt(f.ctx, f.taskKey)
@@ -340,22 +347,99 @@ func TestDiffusionFirstOpeningInTheLateWindowIsTheLateProof(t *testing.T) {
 // and the abstainer nothing.
 func TestDiffusionPassSettlesWithoutPayingTheAbstainer(t *testing.T) {
 	pass := types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS
-	f := newDiffusionPanelFixture(t, func(*types.TaskParamsV1) {})
+	abstain := types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
+	// The whole panel flow, from the opening to the settlement, runs the same
+	// whatever the network's audit mode.
+	for _, mode := range []uint32{1, types.AnchorAuditModePanel} {
+		t.Run(fmt.Sprintf("network audit mode %d", mode), func(t *testing.T) {
+			f := newDiffusionPanelFixture(t, func(p *types.TaskParamsV1) { p.Verification.AnchorAuditMode = mode })
+			f.openAndProveSampled(t, f.audit)
+			f.reload(t)
+			round := f.assign(t)
+			f.castVotes(t, round, round.AssignmentHeight, pass, pass, abstain)
+			audit := f.reload(t)
+			f.sweep(t, audit.PublicationEndHeight)
+			settlement, err := f.settleNow(t, audit.PublicationEndHeight+1)
+			require.NoError(t, err)
+			require.Equal(t, types.TaskVerdict_TASK_VERDICT_PASS, settlement.Verdict)
+			budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
+			require.NoError(t, err)
+			gross := budget.MaxOutputTokens * f.priceTokens / 1_000_000
+			require.Equal(t, shared.NewAmount(gross), settlement.WorkerGross, "the Worker is paid the order's work units")
+			require.Equal(t, uint32(2), settlement.VerifierPayoutCount, "only the two PASS voters are paid")
+			require.Empty(t, *f.faults)
+			for i, member := range round.Members {
+				require.Equal(t, hubtypes.TaskLiabilityStatusReleased, f.hubState.reservations[member])
+				require.Equal(t, i == 2, f.hubState.uncredited[member], "only the abstainer is released without credit")
+			}
+		})
+	}
+}
+
+// A REJECT with an abstention settles as any REJECT: the Worker is faulted
+// once and not paid, whatever the network's audit mode.
+func TestDiffusionRejectSettlesWithAnAbstention(t *testing.T) {
+	reject := types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT
+	for _, mode := range []uint32{1, types.AnchorAuditModePanel} {
+		t.Run(fmt.Sprintf("network audit mode %d", mode), func(t *testing.T) {
+			f := newDiffusionPanelFixture(t, func(p *types.TaskParamsV1) { p.Verification.AnchorAuditMode = mode })
+			f.openAndProveSampled(t, f.audit)
+			f.reload(t)
+			round := f.assign(t)
+			f.castVotes(t, round, round.AssignmentHeight, reject, reject, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT)
+			audit := f.reload(t)
+			require.Equal(t, reject, audit.ProvisionalVerdict)
+			f.sweep(t, audit.PublicationEndHeight)
+			settlement, err := f.settleNow(t, audit.PublicationEndHeight+1)
+			require.NoError(t, err)
+			f.requireWorkerRejectedOnce(t, settlement, 4_000)
+			require.True(t, f.hubState.uncredited[round.Members[2]])
+		})
+	}
+}
+
+// In a re-audit an abstainer earns no slot fee: its slot goes back to the
+// opener, as an unrevealed member's does.
+func TestDiffusionReauditAbstainerEarnsNoSlot(t *testing.T) {
+	f, ledger := newChallengeFixtureWithSchema(t, 9, shared.WorkerAnchorCommitmentSchemaVersionV3)
+	require.True(t, f.diffusion)
+	audit := f.publish(t, voteReject)
+	opener := challengeOpener()
+	f.openChallenge(t, opener)
+	challenge := f.assign(t)
+	f.castVotes(t, challenge, challenge.AssignmentHeight+1, votePass, votePass, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT)
+
+	audit = f.reload(t)
+	require.Equal(t, votePass, audit.TaskVerdict, "two PASS overturn the published REJECT")
+	require.Equal(t, types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_REAUDIT, audit.ResultSource)
+	require.Equal(t, "50", audit.ReauditFee, "the slot fees of the two PASS voters")
+	require.Equal(t, challengeSlot, ledger.balances[challenge.Members[0]])
+	require.Equal(t, challengeSlot, ledger.balances[challenge.Members[1]])
+	require.Zero(t, ledger.balances[challenge.Members[2]], "an abstainer earns no slot fee")
+	require.Equal(t, challengeBalance-2*challengeSlot, ledger.balances[opener], "bond and the abstainer's slot are back")
+
+	settlement, err := f.settleNow(t, audit.FinalHeight+1)
+	require.NoError(t, err)
+	f.requireAuditedPaid(t, settlement)
+	require.True(t, f.hubState.uncredited[challenge.Members[2]], "the abstainer is released without credit")
+	require.Equal(t, challengeBalance, ledger.balances[opener], "the slashes repaid the slot fees")
+	requireLedgerClosed(t, ledger)
+}
+
+// A round whose threshold cast UNAVAILABLE releases its revealed members when
+// the late window opens; an abstainer among them is released without credit.
+func TestDiffusionLateWindowReleasesTheAbstainerWithoutCredit(t *testing.T) {
+	f := newDiffusionPanelFixtureWith(t, 9, lateParams(lateFreeCount))
 	f.openAndProveSampled(t, f.audit)
 	f.reload(t)
 	round := f.assign(t)
-	f.castVotes(t, round, round.AssignmentHeight, pass, pass, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT)
+	f.castVotes(t, round, round.AssignmentHeight+1, voteUnavailable, voteUnavailable, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT)
 	audit := f.reload(t)
-	f.sweep(t, audit.PublicationEndHeight)
-	settlement, err := f.settleNow(t, audit.PublicationEndHeight+1)
-	require.NoError(t, err)
-	require.Equal(t, types.TaskVerdict_TASK_VERDICT_PASS, settlement.Verdict)
-	budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
-	require.NoError(t, err)
-	gross := budget.MaxOutputTokens * f.priceTokens / 1_000_000
-	require.Equal(t, shared.NewAmount(gross), settlement.WorkerGross, "the Worker is paid the order's work units")
-	require.Equal(t, uint32(2), settlement.VerifierPayoutCount, "only the two PASS voters are paid")
-	require.Empty(t, *f.faults)
+	require.Equal(t, lateStateAwaiting, audit.LateState)
+	for i, member := range round.Members {
+		require.Equal(t, hubtypes.TaskLiabilityStatusReleased, f.hubState.reservations[member], "the late round may follow")
+		require.Equal(t, i == 2, f.hubState.uncredited[member], "only the abstainer is released without credit")
+	}
 }
 
 // The order admission path end to end: an image order is served by a

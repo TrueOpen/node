@@ -521,6 +521,19 @@ func (k Keeper) ReleaseTaskLiabilities(ctx context.Context, sessionID, taskID st
 // ReleaseTaskLiabilities. A reservation that does not exist or is already
 // released is left as it is.
 func (k Keeper) ReleaseTaskLiability(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error {
+	return k.releaseTaskLiability(ctx, taskID, duty, operatorAddress, height, true)
+}
+
+// ReleaseTaskLiabilityWithoutCredit releases one operator's reservation like
+// ReleaseTaskLiability, but the release is not a discharged duty: it advances
+// neither the jail-clear count nor penalty recovery. It is for a panel member
+// that abstained, whose reveal shows no check the chain can confirm; crediting
+// it would let a member under a penalty work the penalty off by abstaining.
+func (k Keeper) ReleaseTaskLiabilityWithoutCredit(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error {
+	return k.releaseTaskLiability(ctx, taskID, duty, operatorAddress, height, false)
+}
+
+func (k Keeper) releaseTaskLiability(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64, credit bool) error {
 	if len(taskID) != shared.Hash32KeySize || height == 0 {
 		return fmt.Errorf("task_id must be a Hash32 and the release height positive")
 	}
@@ -541,8 +554,8 @@ func (k Keeper) ReleaseTaskLiability(ctx context.Context, taskID []byte, duty sh
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, write := sdkCtx.CacheContext()
-	if _, err := k.closeTaskLiabilityReservationInCache(sdk.WrapSDKContext(cacheCtx), taskKey, operator, duty,
-		types.TaskLiabilityStatusReleased, 0, height, nil); err != nil {
+	if _, err := k.closeTaskLiabilityReservation(sdk.WrapSDKContext(cacheCtx), taskKey, operator, duty,
+		types.TaskLiabilityStatusReleased, 0, height, nil, credit); err != nil {
 		return err
 	}
 	write()
@@ -625,6 +638,23 @@ func (k Keeper) closeTaskLiabilityReservationInCache(
 	outcome types.LiabilityStatus,
 	requestedSlash, height uint64,
 	slashMetadata *applyServiceSlashMetadata,
+) (ApplyServiceSlashResult, error) {
+	return k.closeTaskLiabilityReservation(ctx, taskID, operatorAddress, duty, outcome, requestedSlash, height, slashMetadata, true)
+}
+
+// closeTaskLiabilityReservation is closeTaskLiabilityReservationInCache with
+// the credit of a release chosen: credit false closes a RELEASED reservation
+// without counting it as a discharged duty (ReleaseTaskLiabilityWithoutCredit).
+// A SLASHED close never credits.
+func (k Keeper) closeTaskLiabilityReservation(
+	ctx context.Context,
+	taskID shared.Hash32Key,
+	operatorAddress string,
+	duty shared.Duty,
+	outcome types.LiabilityStatus,
+	requestedSlash, height uint64,
+	slashMetadata *applyServiceSlashMetadata,
+	credit bool,
 ) (ApplyServiceSlashResult, error) {
 	if outcome != types.TaskLiabilityStatusReleased && outcome != types.TaskLiabilityStatusSlashed {
 		return ApplyServiceSlashResult{}, fmt.Errorf("task liability outcome must be RELEASED or SLASHED")
@@ -749,6 +779,9 @@ func (k Keeper) closeTaskLiabilityReservationInCache(
 	}
 
 	if outcome == types.TaskLiabilityStatusReleased {
+		if !credit {
+			return ApplyServiceSlashResult{}, nil
+		}
 		// This is the only authoritative Hub-side fact for "the operator fully
 		// discharged one protocol-assigned duty without a fault", which is
 		// the jail-clear trigger. The SLASHED branch must never advance it.
