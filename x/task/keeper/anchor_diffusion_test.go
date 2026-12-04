@@ -403,13 +403,13 @@ func TestDiffusionRejectSettlesWithAnAbstention(t *testing.T) {
 func TestDiffusionReauditAbstainerEarnsNoSlot(t *testing.T) {
 	f, ledger := newChallengeFixtureWithSchema(t, 9, shared.WorkerAnchorCommitmentSchemaVersionV3)
 	require.True(t, f.diffusion)
-	audit := f.publish(t, voteReject)
+	f.publish(t, voteReject)
 	opener := challengeOpener()
 	f.openChallenge(t, opener)
 	challenge := f.assign(t)
 	f.castVotes(t, challenge, challenge.AssignmentHeight+1, votePass, votePass, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT)
 
-	audit = f.reload(t)
+	audit := f.reload(t)
 	require.Equal(t, votePass, audit.TaskVerdict, "two PASS overturn the published REJECT")
 	require.Equal(t, types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_REAUDIT, audit.ResultSource)
 	require.Equal(t, "50", audit.ReauditFee, "the slot fees of the two PASS voters")
