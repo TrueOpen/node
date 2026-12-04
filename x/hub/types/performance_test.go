@@ -34,6 +34,30 @@ func TestPerformanceDay(t *testing.T) {
 	}
 }
 
+func TestNextPerformanceDayBaseOnADayBoundaryKeepsTheDay(t *testing.T) {
+	cases := []struct {
+		name   string
+		base   types.PerformanceDayBaseState
+		height uint64
+		want   types.PerformanceDayBaseState
+	}{
+		{"first block of day 3", types.PerformanceDayBaseState{}, 300, types.PerformanceDayBaseState{BaseHeight: 300, BaseDay: 3}},
+		{"second change in the same block", types.PerformanceDayBaseState{BaseHeight: 300, BaseDay: 3}, 300, types.PerformanceDayBaseState{BaseHeight: 300, BaseDay: 3}},
+		{"boundary counted from a moved base", types.PerformanceDayBaseState{BaseHeight: 250, BaseDay: 3}, 450, types.PerformanceDayBaseState{BaseHeight: 450, BaseDay: 5}},
+		{"last block of a day starts the next", types.PerformanceDayBaseState{}, 299, types.PerformanceDayBaseState{BaseHeight: 299, BaseDay: 3}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			next, err := types.NextPerformanceDayBase(tc.height, tc.base, 100)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, next)
+			day, err := types.PerformanceDay(tc.height, next, 10)
+			require.NoError(t, err)
+			require.Equal(t, tc.want.BaseDay, day)
+		})
+	}
+}
+
 func TestNextPerformanceDayBaseKeepsDaysContinuous(t *testing.T) {
 	base := types.PerformanceDayBaseState{BaseHeight: 0, BaseDay: 0}
 	// Day 2 under 100-block days ends at 299; a change at 250 starts day 3.
@@ -88,9 +112,10 @@ func TestPerformanceCounterWindow(t *testing.T) {
 			want:  types.PerformanceWindow{Dispatched: 1},
 		},
 		{
-			name: "a revoked reject is gone",
+			name: "a revoked reject takes its dispatch with it",
 			write: func(c *types.PerformanceCounterState) {
 				c.AddDispatch(10, true)
+				c.AddDispatch(10, false)
 				c.RevokeReject(10)
 				c.RevokeReject(10)
 			},

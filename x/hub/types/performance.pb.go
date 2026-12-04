@@ -28,9 +28,10 @@ const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 // PerformanceDayBaseState anchors day numbering: the day of height h is
 // base_day + (h - base_height) / performance_day_blocks. A change of
 // performance_day_blocks at height H sets base_height = H and base_day to the
-// day of H under the old length plus one, so H starts a new day and numbers
-// stay continuous. Absent means base_height = 0 and base_day = 0. It cannot be
-// rebuilt from other state and is exported.
+// day of H under the old length plus one, so H starts a new day; when H is the
+// first block of a day, base_day is that day itself. Day numbers therefore
+// stay continuous and no day is left empty. Absent means base_height = 0 and
+// base_day = 0. It cannot be rebuilt from other state and is exported.
 type PerformanceDayBaseState struct {
 	BaseHeight uint64 `protobuf:"varint,1,opt,name=base_height,json=baseHeight,proto3" json:"base_height,omitempty"`
 	BaseDay    uint64 `protobuf:"varint,2,opt,name=base_day,json=baseDay,proto3" json:"base_day,omitempty"`
@@ -88,7 +89,9 @@ func (m *PerformanceDayBaseState) GetBaseDay() uint64 {
 // first, and a read only sums slots whose day falls inside the window.
 type PerformanceDayV1 struct {
 	Day uint64 `protobuf:"varint,1,opt,name=day,proto3" json:"day,omitempty"`
-	// Counted dispatch attempts and counted rejects (Worker).
+	// Counted dispatch attempts and counted rejects (Worker). An exempt reject
+	// (a collision, or a liability exhaustion the chain confirmed) is counted in
+	// neither, and revoking a reject removes the dispatch it was counted with.
 	Dispatched uint32 `protobuf:"varint,2,opt,name=dispatched,proto3" json:"dispatched,omitempty"`
 	Rejected   uint32 `protobuf:"varint,3,opt,name=rejected,proto3" json:"rejected,omitempty"`
 	// Worker: normally settled orders. Verifier: audits that earned a seat fee.

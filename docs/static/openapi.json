@@ -2062,7 +2062,7 @@
           "type": "string"
         },
         "dispatched": {
-          "description": "Counted dispatch attempts and counted rejects (Worker).",
+          "description": "Counted dispatch attempts and counted rejects (Worker). An exempt reject\n(a collision, or a liability exhaustion the chain confirmed) is counted in\nneither, and revoking a reject removes the dispatch it was counted with.",
           "format": "int64",
           "type": "integer"
         },

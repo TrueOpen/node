@@ -75,11 +75,15 @@ func PerformanceDay(height uint64, base PerformanceDayBaseState, dayBlocks uint6
 
 // NextPerformanceDayBase starts a new day at height when performance_day_blocks
 // changes from oldDayBlocks, so slots written under the old length keep their
-// day numbers and stay inside later windows.
+// day numbers and stay inside later windows. A change on the first block of a
+// day keeps that day's number, so no day is left empty.
 func NextPerformanceDayBase(height uint64, current PerformanceDayBaseState, oldDayBlocks uint64) (PerformanceDayBaseState, error) {
 	day, err := PerformanceDay(height, current, oldDayBlocks)
 	if err != nil {
 		return PerformanceDayBaseState{}, err
+	}
+	if (height-current.BaseHeight)%oldDayBlocks == 0 {
+		return PerformanceDayBaseState{BaseHeight: height, BaseDay: day}, nil
 	}
 	next, overflow := shared.CheckedAddUint64(day, 1)
 	if overflow {
@@ -180,11 +184,15 @@ func (c *PerformanceCounterState) AddReject(day uint64) {
 	slot.Rejected = saturatingIncU32(slot.Rejected)
 }
 
-// RevokeReject undoes one counted reject of day if its slot still holds day.
+// RevokeReject undoes one counted reject of day, the dispatch it was counted
+// with included, if its slot still holds day.
 func (c *PerformanceCounterState) RevokeReject(day uint64) {
 	slot := &c.Days[day%PerformanceWindowDays]
 	if slot.Day == day && slot.Rejected > 0 {
 		slot.Rejected--
+		if slot.Dispatched > 0 {
+			slot.Dispatched--
+		}
 	}
 }
 

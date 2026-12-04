@@ -93,21 +93,21 @@ func TestRecordDispatchAttempts(t *testing.T) {
 			},
 		},
 		{
-			name: "an accept revokes a recent no-capacity reject",
+			name: "an accept revokes a recent no-capacity reject and its dispatch",
 			records: []record{
 				{100, []types.DispatchAttemptFact{attempt("b", types.DispatchAttemptNoCapacity)}},
 				{105, []types.DispatchAttemptFact{attempt("b", types.DispatchAttemptAccepted)}},
 			},
-			want: map[string]types.PerformanceWindow{"b": {Dispatched: 2}},
+			want: map[string]types.PerformanceWindow{"b": {Dispatched: 1}},
 		},
 		{
-			name: "an accept offsets one later no-capacity reject",
+			name: "an accept exempts one later no-capacity reject from both counts",
 			records: []record{
 				{100, []types.DispatchAttemptFact{attempt("b", types.DispatchAttemptAccepted)}},
 				{102, []types.DispatchAttemptFact{attempt("b", types.DispatchAttemptNoCapacity)}},
 				{103, []types.DispatchAttemptFact{attempt("b", types.DispatchAttemptNoCapacity)}},
 			},
-			want: map[string]types.PerformanceWindow{"b": {Dispatched: 3, Rejected: 1}},
+			want: map[string]types.PerformanceWindow{"b": {Dispatched: 2, Rejected: 1}},
 		},
 		{
 			name:    "liability exhaustion of an unknown node counts as a reject",

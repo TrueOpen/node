@@ -47,8 +47,11 @@
     performance scores and per-duty penalty factors into every snapshot. A
     Verifier score is captured for the capability the bucket draws:
     verification in a logprob bucket, audit in an anchor-audit bucket.
-    Penalty tiers and the cheat mark recover through fault-free released
-    duties. Task-side counts run in their own cache: a failed count is logged
+    An exempt reject (a collision or a confirmed liability exhaustion) counts
+    as neither a dispatch nor a reject, and revoking a reject removes its
+    dispatch too. A change of the day length on a day's first block keeps that
+    day's number. Penalty tiers and the cheat mark recover through fault-free
+    released duties. Task-side counts run in their own cache: a failed count is logged
     and never refuses a record or stalls a task.
   - Rule 2 scores stake against three times the profile minimum with the
     frozen score floor, uses the frozen performance scores and replaces the

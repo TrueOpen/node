@@ -94,10 +94,7 @@ func (k Keeper) RecordDispatchAttempts(ctx context.Context, fact types.DispatchA
 		case types.DispatchAttemptAccepted:
 			accepts = append(accepts, attempt.Operator)
 		case types.DispatchAttemptRejected:
-			if err := k.updateCounter(ctx, attempt.Operator, fact.BucketID, shared.DutyWorker, func(row *types.PerformanceCounterState) error {
-				row.AddDispatch(today, true)
-				return nil
-			}); err != nil {
+			if err := k.countReject(ctx, attempt.Operator, fact.BucketID, today, true); err != nil {
 				return err
 			}
 		case types.DispatchAttemptNoCapacity:
@@ -109,10 +106,7 @@ func (k Keeper) RecordDispatchAttempts(ctx context.Context, fact types.DispatchA
 			if err := k.PerformanceOperator.Set(ctx, attempt.Operator, op); err != nil {
 				return err
 			}
-			if err := k.updateCounter(ctx, attempt.Operator, fact.BucketID, shared.DutyWorker, func(row *types.PerformanceCounterState) error {
-				row.AddDispatch(today, counted)
-				return nil
-			}); err != nil {
+			if err := k.countReject(ctx, attempt.Operator, fact.BucketID, today, counted); err != nil {
 				return err
 			}
 		case types.DispatchAttemptLiabilityExhausted:
@@ -120,10 +114,7 @@ func (k Keeper) RecordDispatchAttempts(ctx context.Context, fact types.DispatchA
 			if err != nil {
 				return err
 			}
-			if err := k.updateCounter(ctx, attempt.Operator, fact.BucketID, shared.DutyWorker, func(row *types.PerformanceCounterState) error {
-				row.AddDispatch(today, !holds)
-				return nil
-			}); err != nil {
+			if err := k.countReject(ctx, attempt.Operator, fact.BucketID, today, !holds); err != nil {
 				return err
 			}
 		default:
@@ -155,6 +146,19 @@ func (k Keeper) RecordDispatchAttempts(ctx context.Context, fact types.DispatchA
 		}
 	}
 	return nil
+}
+
+// countReject counts a recorded reject as a dispatch and a reject. An exempt
+// reject (a collision, or a liability exhaustion the chain confirmed) is
+// neither, so it leaves the reject rate's denominator alone too.
+func (k Keeper) countReject(ctx context.Context, operator string, bucket []byte, today uint64, counted bool) error {
+	if !counted {
+		return nil
+	}
+	return k.updateCounter(ctx, operator, bucket, shared.DutyWorker, func(row *types.PerformanceCounterState) error {
+		row.AddDispatch(today, true)
+		return nil
+	})
 }
 
 // liabilityExhaustionHolds checks a LIABILITY_EXHAUSTED reject at record
