@@ -477,7 +477,8 @@ func (k Keeper) planAnchorPanelResult(
 		return plan, errorsmod.Wrap(types.ErrInvariantBroken, "accepted infer receipt is unavailable")
 	}
 	verdict := *receipt.ProofVerdict
-	if _, err := validateAnchorPanelVote(audit, round, receipt, height); err != nil {
+	diffusion := receiptIsDiffusion(infer.RequiredEvidenceCommitments)
+	if _, err := validateAnchorPanelVote(audit, round, receipt, height, diffusion); err != nil {
 		return plan, errorsmod.Wrap(types.ErrInvalidOpenVerify, err.Error())
 	}
 	valueRoot, err := types.ProofVerdictResultDigest(receipt.ChainId, receipt.TaskId, receipt.VerifyRound, operator, verdict)
@@ -575,11 +576,13 @@ func (k Keeper) applyAnchorPanelResult(ctx context.Context, plan verifyResultPla
 	}
 	round.Votes = append(round.Votes, types.AnchorPanelVoteState{
 		VerifierOperatorAddress: plan.verifier, Verdict: plan.state.ProofVerdict.Verdict, Height: height,
-		Verdicts: append([]types.AnchorPositionVerdictV1(nil), plan.state.ProofVerdict.Verdicts...),
+		Verdicts:      append([]types.AnchorPositionVerdictV1(nil), plan.state.ProofVerdict.Verdicts...),
+		AbstainReason: plan.state.ProofVerdict.AbstainReason,
 	})
 	if err := emitTypedEvent(ctx, &types.EventAnchorPanelVote{
 		TaskId: append([]byte(nil), plan.state.TaskId...), PanelRound: round.PanelRound,
 		VerifierOperatorAddress: plan.verifier, Verdict: plan.state.ProofVerdict.Verdict,
+		AbstainReason: plan.state.ProofVerdict.AbstainReason,
 	}); err != nil {
 		return err
 	}

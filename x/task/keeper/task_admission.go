@@ -70,11 +70,20 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	}
 	profile, found := k.hubKeeper.GetProfileState(sdkCtx, order.ModelId, order.ProfileVersion)
 	if !found || !isParentModelOpenForProfile(k.hubKeeper.GetModelStatus(sdkCtx, order.ModelId)) ||
-		(profile.Status != hubtypes.ModelStatusRegistered && profile.Status != hubtypes.ModelStatusActive) || !profileAllowsTaskType(profile.TaskTypes, order.TaskType) {
+		(profile.Status != hubtypes.ModelStatusRegistered && profile.Status != hubtypes.ModelStatusActive) ||
+		!profileAllowsTaskType(profile.ExecutionSnapshot.RuntimeClass, profile.TaskTypes, order.TaskType) {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, fmt.Errorf("model profile is unavailable for this task type"))
 	}
 	if err := validateExecutionProfile(profile); err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_VERIFICATION_PROFILE_UNSUPPORTED, err)
+	}
+	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
+		// Its audit always uses the Verifier panel, so the task must be
+		// admitted only on a body that can run one, whatever the network's
+		// audit mode.
+		if err := validateDiffusionPanelParams(params); err != nil {
+			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_VERIFICATION_PROFILE_UNSUPPORTED, err)
+		}
 	}
 	if order.GenerationParams.MaxOutputTokens > params.Generation.MaxOutputTokens {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, fmt.Errorf("max_output_tokens exceeds the registered Task limit"))
@@ -196,9 +205,15 @@ func orderedTaskBuilders(set hubtypes.BuilderSetState, dispatchBuilder string) (
 	return builders, nil
 }
 
-func profileAllowsTaskType(allowed []shared.TaskType, taskType shared.TaskType) bool {
+// profileAllowsTaskType reports whether a profile serves the order's task
+// type: one the profile declares and its runtime class executes - text and
+// chat for a text profile, image and video generation for a diffusion one.
+func profileAllowsTaskType(runtimeClass string, allowed []shared.TaskType, taskType shared.TaskType) bool {
 	for _, candidate := range allowed {
 		if candidate == taskType {
+			if shared.IsDiffusionRuntimeClass(runtimeClass) {
+				return taskType == shared.TaskType_TASK_TYPE_IMAGE_GENERATION || taskType == shared.TaskType_TASK_TYPE_VIDEO_GENERATION
+			}
 			return taskType == shared.TaskType_TASK_TYPE_TEXT_GENERATION || taskType == shared.TaskType_TASK_TYPE_CHAT
 		}
 	}
@@ -208,6 +223,20 @@ func profileAllowsTaskType(allowed []shared.TaskType, taskType shared.TaskType) 
 func validateExecutionProfile(profile hubtypes.ProfileStateSnapshot) error {
 	verification := profile.ExecutionSnapshot.VerificationProfile
 	batch := profile.ExecutionSnapshot.BatchVerification
+	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
+		// The Hub registered the profile under the diffusion rules; the
+		// executor checks again what it relies on: the identifiers, the one
+		// version-3 anchor requirement and no batch verification.
+		if _, ok := shared.DiffusionAnchorRequirement(verification.EvidenceSchema); !ok ||
+			len(profile.ExecutionSnapshotHash) != types.Hash32Len || len(verification.EvidenceSchemaHash) != types.Hash32Len ||
+			verification.JudgmentFunctionVersion != shared.DiffusionJudgmentFunctionVersionV1 ||
+			verification.CanonicalEncodingVersion != shared.RawFileCanonicalEncodingVersionV1 ||
+			verification.MetricAggregateProofVersion != "" ||
+			verification.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE || batch.Enabled {
+			return fmt.Errorf("verification profile is unsupported by the Task executor")
+		}
+		return nil
+	}
 	if len(profile.ExecutionSnapshotHash) != types.Hash32Len || len(verification.EvidenceSchemaHash) != types.Hash32Len ||
 		profile.ExecutionSnapshot.RuntimeClass != shared.RuntimeClassV1 ||
 		verification.JudgmentFunctionVersion != shared.JudgmentFunctionVersionV1 ||

@@ -100,60 +100,15 @@ func (s ProfileState) Validate() error {
 	if err := shared.ValidateEvidenceSchemaV1(s.VerificationProfile.EvidenceSchema); err != nil {
 		return fmt.Errorf("profile evidence_schema: %w", err)
 	}
-	requirements := s.VerificationProfile.EvidenceSchema.RequiredInferEvidence
-	if (len(requirements) != 2 && len(requirements) != 3) ||
-		requirements[0].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_VALUE_OPENING ||
-		requirements[0].CommitmentSchemaVersion != shared.WorkerValueCommitmentSchemaVersionV3 ||
-		requirements[1].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_TOKEN_OPENING ||
-		requirements[1].CommitmentSchemaVersion != shared.WorkerTokenCommitmentSchemaVersionV1 {
-		return fmt.Errorf("Phase 0 text-LLM profile must require ordered Worker value V3 and Worker token V1 evidence")
-	}
-	// ADR-0040 (first slice): a profile may additionally require the Worker's
-	// anchor commitment; the two Phase 0 kinds and their order are unchanged.
-	if len(requirements) == 3 && (requirements[2].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING ||
-		!shared.IsWorkerAnchorCommitmentSchemaVersion(requirements[2].CommitmentSchemaVersion)) {
-		return fmt.Errorf("the third required Worker evidence must be the anchor commitment V1 or V2 (ADR-0040)")
-	}
-	if strings.TrimSpace(s.RuntimeClass) != s.RuntimeClass || s.RuntimeClass == "" {
-		return fmt.Errorf("profile runtime_class must be canonical and non-empty")
-	}
-	if s.RuntimeClass != shared.RuntimeClassV1 {
-		return fmt.Errorf("unsupported profile runtime_class %q", s.RuntimeClass)
-	}
-	if s.RequiredTopK == 0 || s.VerificationProfile.Metrics.ComparedTopK != s.RequiredTopK {
-		return fmt.Errorf("profile required_top_k must be positive and match compared_top_k")
-	}
-	if len(s.TaskTypes) == 0 {
-		return fmt.Errorf("profile task_types must be non-empty")
-	}
-	var previousTaskType shared.TaskType
-	for index, taskType := range s.TaskTypes {
-		if !isKnownTaskType(taskType) {
-			return fmt.Errorf("profile task_types must be sorted, unique, and specified")
+	// The runtime class selects the execution rules. A text profile keeps its
+	// rules exactly as before; a diffusion profile takes fixed neutral values
+	// for every text-only field (validateDiffusionExecution).
+	if shared.IsDiffusionRuntimeClass(s.RuntimeClass) {
+		if err := s.validateDiffusionExecution(); err != nil {
+			return err
 		}
-		if index > 0 && taskType <= previousTaskType {
-			return fmt.Errorf("profile task_types must be sorted, unique, and specified")
-		}
-		previousTaskType = taskType
-	}
-	if s.GenerationType != shared.GenerationType_GENERATION_TYPE_DETERMINISTIC &&
-		s.GenerationType != shared.GenerationType_GENERATION_TYPE_SAMPLED {
-		return fmt.Errorf("profile generation_type must be specified")
-	}
-	if s.VerificationProfile.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE ||
-		s.BatchVerification.Enabled || s.BatchVerification.MinSampleCount != 0 ||
-		s.BatchVerification.MinValidSampleCount != 0 || s.BatchVerification.PassMinSamplePassRatioBps != 0 ||
-		s.BatchVerification.RejectMinSampleRejectRatioBps != 0 {
-		return fmt.Errorf("only SINGLE_SAMPLE with disabled zero batch configuration is supported")
-	}
-	if s.VerificationProfile.JudgmentFunctionVersion != shared.JudgmentFunctionVersionV1 ||
-		s.VerificationProfile.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 ||
-		s.VerificationProfile.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 {
-		return fmt.Errorf("unsupported profile verification wire identifiers")
-	}
-	if s.VerificationProfile.TokenScope != shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS ||
-		s.VerificationProfile.Metrics.NumericScale != shared.NumericScale_NUMERIC_SCALE_FP_1E6 {
-		return fmt.Errorf("unsupported profile token scope or numeric scale")
+	} else if err := s.validateTextExecution(); err != nil {
+		return err
 	}
 	evidenceSchemaHash, err := EvidenceSchemaHash(shared.ModelProfileProjection{
 		ModelId: s.ModelId, ProfileVersion: s.ProfileVersion,
@@ -214,6 +169,112 @@ func (s ProfileState) Validate() error {
 	return nil
 }
 
+// validateTextExecution checks the execution and verification fields of a
+// text profile (runtime class CAUSAL_LM_PREFILL_LOGPROBS_V1).
+func (s ProfileState) validateTextExecution() error {
+	requirements := s.VerificationProfile.EvidenceSchema.RequiredInferEvidence
+	if (len(requirements) != 2 && len(requirements) != 3) ||
+		requirements[0].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_VALUE_OPENING ||
+		requirements[0].CommitmentSchemaVersion != shared.WorkerValueCommitmentSchemaVersionV3 ||
+		requirements[1].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_TOKEN_OPENING ||
+		requirements[1].CommitmentSchemaVersion != shared.WorkerTokenCommitmentSchemaVersionV1 {
+		return fmt.Errorf("Phase 0 text-LLM profile must require ordered Worker value V3 and Worker token V1 evidence")
+	}
+	// ADR-0040 (first slice): a profile may additionally require the Worker's
+	// anchor commitment; the two Phase 0 kinds and their order are unchanged.
+	if len(requirements) == 3 && (requirements[2].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING ||
+		!shared.IsWorkerAnchorCommitmentSchemaVersion(requirements[2].CommitmentSchemaVersion)) {
+		return fmt.Errorf("the third required Worker evidence must be the anchor commitment V1 or V2 (ADR-0040)")
+	}
+	if strings.TrimSpace(s.RuntimeClass) != s.RuntimeClass || s.RuntimeClass == "" {
+		return fmt.Errorf("profile runtime_class must be canonical and non-empty")
+	}
+	if s.RuntimeClass != shared.RuntimeClassV1 {
+		return fmt.Errorf("unsupported profile runtime_class %q", s.RuntimeClass)
+	}
+	if s.RequiredTopK == 0 || s.VerificationProfile.Metrics.ComparedTopK != s.RequiredTopK {
+		return fmt.Errorf("profile required_top_k must be positive and match compared_top_k")
+	}
+	if len(s.TaskTypes) == 0 {
+		return fmt.Errorf("profile task_types must be non-empty")
+	}
+	var previousTaskType shared.TaskType
+	for index, taskType := range s.TaskTypes {
+		if !isKnownTaskType(taskType) {
+			return fmt.Errorf("profile task_types must be sorted, unique, and specified")
+		}
+		if index > 0 && taskType <= previousTaskType {
+			return fmt.Errorf("profile task_types must be sorted, unique, and specified")
+		}
+		previousTaskType = taskType
+	}
+	if s.GenerationType != shared.GenerationType_GENERATION_TYPE_DETERMINISTIC &&
+		s.GenerationType != shared.GenerationType_GENERATION_TYPE_SAMPLED {
+		return fmt.Errorf("profile generation_type must be specified")
+	}
+	if s.VerificationProfile.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE ||
+		s.BatchVerification.Enabled || s.BatchVerification.MinSampleCount != 0 ||
+		s.BatchVerification.MinValidSampleCount != 0 || s.BatchVerification.PassMinSamplePassRatioBps != 0 ||
+		s.BatchVerification.RejectMinSampleRejectRatioBps != 0 {
+		return fmt.Errorf("only SINGLE_SAMPLE with disabled zero batch configuration is supported")
+	}
+	if s.VerificationProfile.JudgmentFunctionVersion != shared.JudgmentFunctionVersionV1 ||
+		s.VerificationProfile.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 ||
+		s.VerificationProfile.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 {
+		return fmt.Errorf("unsupported profile verification wire identifiers")
+	}
+	if s.VerificationProfile.TokenScope != shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS ||
+		s.VerificationProfile.Metrics.NumericScale != shared.NumericScale_NUMERIC_SCALE_FP_1E6 {
+		return fmt.Errorf("unsupported profile token scope or numeric scale")
+	}
+	return nil
+}
+
+// validateDiffusionExecution checks the execution and verification fields of
+// a diffusion profile (runtime class DIFFUSION_STEP_SAMPLE_V1): exactly one
+// requirement, the anchor commitment of schema version 3 with a registration
+// hash; image or video task types only; and the fixed values of every
+// text-only field. The registration hash is opaque here: the chain never
+// fetches the step checker registry it names.
+func (s ProfileState) validateDiffusionExecution() error {
+	if _, ok := shared.DiffusionAnchorRequirement(s.VerificationProfile.EvidenceSchema); !ok {
+		return fmt.Errorf("a diffusion profile must require exactly the Worker anchor commitment of schema version %d with a registration_hash",
+			shared.WorkerAnchorCommitmentSchemaVersionV3)
+	}
+	if len(s.TaskTypes) == 0 {
+		return fmt.Errorf("profile task_types must be non-empty")
+	}
+	for index, taskType := range s.TaskTypes {
+		if !isDiffusionTaskType(taskType) || (index > 0 && taskType <= s.TaskTypes[index-1]) {
+			return fmt.Errorf("a diffusion profile's task_types must be sorted, unique, and IMAGE_GENERATION or VIDEO_GENERATION")
+		}
+	}
+	verification := s.VerificationProfile
+	if s.GenerationType != shared.GenerationType_GENERATION_TYPE_SAMPLED {
+		return fmt.Errorf("a diffusion profile's generation_type must be SAMPLED")
+	}
+	if verification.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE ||
+		s.BatchVerification != (shared.BatchVerification{}) {
+		return fmt.Errorf("only SINGLE_SAMPLE with disabled zero batch configuration is supported")
+	}
+	if verification.JudgmentFunctionVersion != shared.DiffusionJudgmentFunctionVersionV1 ||
+		verification.CanonicalEncodingVersion != shared.RawFileCanonicalEncodingVersionV1 ||
+		verification.MetricAggregateProofVersion != "" {
+		return fmt.Errorf("unsupported diffusion profile verification wire identifiers")
+	}
+	if s.RequiredTopK != 0 || verification.Metrics != (shared.MetricSpec{}) ||
+		verification.TokenScope != shared.TokenScope_TOKEN_SCOPE_UNSPECIFIED ||
+		verification.IncludeGeneratedSpecialTokens || verification.IncludePromptTokens || verification.IncludePaddingTokens ||
+		verification.RequireOutputTokenIds || verification.RequireFinishReason ||
+		s.VerificationThresholds != (shared.VerificationThresholds{}) {
+		return fmt.Errorf("a diffusion profile has no token metrics: required_top_k, metrics, token scope, the include and require flags and the thresholds must be zero")
+	}
+	if s.ToolCallParser != (shared.ParserRefV1{}) || s.ReasoningParser != (shared.ParserRefV1{}) {
+		return fmt.Errorf("a diffusion profile has no tool call or reasoning parser")
+	}
+	return nil
+}
+
 func (s RegistrationReceipt) Validate() error {
 	if err := validateRequiredHash32("registration receipt model_id", s.ModelId); err != nil {
 		return fmt.Errorf("registration receipt: %w", err)
@@ -262,6 +323,28 @@ func isKnownTaskType(value shared.TaskType) bool {
 	default:
 		return false
 	}
+}
+
+// ValidateNewProfileTaskTypes refuses a new text profile that declares an
+// image or video task type, which only a diffusion profile may serve. It is a
+// registration rule, not part of Validate: a stored profile is never
+// reinterpreted by a later rule.
+func ValidateNewProfileTaskTypes(s ProfileState) error {
+	if shared.IsDiffusionRuntimeClass(s.RuntimeClass) {
+		return nil
+	}
+	for _, taskType := range s.TaskTypes {
+		if isDiffusionTaskType(taskType) {
+			return fmt.Errorf("a text profile cannot declare task type %s, which only a diffusion profile serves", taskTypeName(taskType))
+		}
+	}
+	return nil
+}
+
+// isDiffusionTaskType reports whether a task type belongs to a diffusion
+// profile. A text profile never declares one (RegisterModelProfileState).
+func isDiffusionTaskType(value shared.TaskType) bool {
+	return value == shared.TaskType_TASK_TYPE_IMAGE_GENERATION || value == shared.TaskType_TASK_TYPE_VIDEO_GENERATION
 }
 
 func taskTypeName(value shared.TaskType) string {

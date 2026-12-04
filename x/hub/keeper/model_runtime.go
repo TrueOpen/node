@@ -157,6 +157,9 @@ func (k Keeper) RegisterModelProfileState(
 	if err := validateProfileRegistrationState(profile, bondFloor); err != nil {
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, err
 	}
+	if err := types.ValidateNewProfileTaskTypes(profile); err != nil {
+		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, err
+	}
 	if err := model.Validate(); err != nil {
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, err
 	}

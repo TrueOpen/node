@@ -147,12 +147,23 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	if err := validateLockedProfileEvidenceCommitments(core, assignment, profile, receipt.RequiredEvidenceCommitments); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	// ADR-0040 v6: anchor sampling derives its row count from the token commitment
-	// size; refuse a receipt whose size is not a token-id pair covering the
-	// generated tokens, instead of discovering it inside EndBlock.
-	if err := validateAnchorTokenCommitment(types.InferReceiptState{
+	if _, diffusion := shared.DiffusionAnchorRequirement(profile.ExecutionSnapshot.VerificationProfile.EvidenceSchema); diffusion {
+		// A version-3 receipt (image or video generation) is admitted only from
+		// a Task Builder, which checked the delivered file against it before
+		// submitting; its count is the spec's work units, which the order
+		// fixed; and its output is one whole file.
+		if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvalidSignature, "a receipt of anchor commitment schema version 3 is submitted only by a Task Builder")
+		}
+		if receipt.GeneratedTokenCount != budget.MaxOutputTokens || receipt.OutputLeafCount != 1 {
+			return nil, status.Error(codes.InvalidArgument, "a receipt of anchor commitment schema version 3 counts the order's work units and one output file")
+		}
+	} else if err := validateAnchorTokenCommitment(types.InferReceiptState{
 		RequiredEvidenceCommitments: receipt.RequiredEvidenceCommitments, GeneratedTokenCount: receipt.GeneratedTokenCount,
 	}); err != nil {
+		// ADR-0040 v6: anchor sampling derives its row count from the token commitment
+		// size; refuse a receipt whose size is not a token-id pair covering the
+		// generated tokens, instead of discovering it inside EndBlock.
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	// Input-token rule: a receipt that states fewer prompt tokens than the user
@@ -405,6 +416,17 @@ func validateLockedProfileEvidenceCommitments(
 		return fmt.Errorf("locked Profile evidence_schema is invalid: %w", err)
 	}
 	requirements := verification.EvidenceSchema.RequiredInferEvidence
+	if requirement, diffusion := shared.DiffusionAnchorRequirement(verification.EvidenceSchema); diffusion {
+		// A diffusion profile requires the anchor commitment of version 3 and
+		// nothing else.
+		if len(commitments) != 1 || commitments[0].EvidenceKind != shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING {
+			return fmt.Errorf("required_evidence_commitments must be exactly the Worker anchor commitment of the locked Profile")
+		}
+		if commitments[0].EncodedSizeBytes == 0 || commitments[0].EncodedSizeBytes > requirement.MaxEncodedSizeBytes {
+			return fmt.Errorf("required_evidence_commitments[0] encoded_size_bytes exceeds the locked Profile limit")
+		}
+		return nil
+	}
 	if len(requirements) != 2 && len(requirements) != 3 {
 		return fmt.Errorf("locked Profile must require Worker value and Worker token evidence (plus optionally the anchor commitment)")
 	}
@@ -455,16 +477,42 @@ func (k Keeper) requireInferReceiptSubmitter(ctx context.Context, taskKey types.
 	if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeCortexNode, worker, submitter); err == nil {
 		return nil
 	}
+	builder, err := k.isTaskBuilderSubmitter(ctx, taskKey, taskID, submitter)
+	if err != nil {
+		return err
+	}
+	if !builder {
+		return errorsmod.Wrap(types.ErrInvalidAssignment, "submitter is neither the winner Worker nor a selected Task Builder current service")
+	}
+	return nil
+}
+
+// requireTaskBuilderSubmitter accepts only the current service address of one
+// of the task's selected Task Builders.
+func (k Keeper) requireTaskBuilderSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, submitter string) error {
+	builder, err := k.isTaskBuilderSubmitter(ctx, taskKey, taskID, submitter)
+	if err != nil {
+		return err
+	}
+	if !builder {
+		return errorsmod.Wrap(types.ErrInvalidAssignment, "submitter is not a selected Task Builder current service")
+	}
+	return nil
+}
+
+// isTaskBuilderSubmitter reports whether submitter is the current service
+// address of one of the task's selected Task Builders.
+func (k Keeper) isTaskBuilderSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, submitter string) (bool, error) {
 	selection, err := k.loadActiveTaskBuilderSelection(ctx, taskKey, taskID)
 	if err != nil {
-		return errorsmod.Wrap(types.ErrInvalidAssignment, "active Task Builder selection is unavailable")
+		return false, errorsmod.Wrap(types.ErrInvalidAssignment, "active Task Builder selection is unavailable")
 	}
 	for _, builder := range selection.SelectedTaskBuilders {
 		if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeBuilder, builder, submitter); err == nil {
-			return nil
+			return true, nil
 		}
 	}
-	return errorsmod.Wrap(types.ErrInvalidAssignment, "submitter is neither the winner Worker nor a selected Task Builder current service")
+	return false, nil
 }
 
 func inferReceiptReplayMatches(

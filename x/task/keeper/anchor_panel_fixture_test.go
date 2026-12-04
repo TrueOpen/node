@@ -298,6 +298,9 @@ type anchorPanelFixture struct {
 	hubState   *panelHubState
 	candidates []string // audit-capable operators, by ascending slot
 	audit      types.AnchorAuditState
+	// abstainReason is what an abstention (a NO_VERDICT vote of a version-3
+	// audit) carries.
+	abstainReason types.AnchorAbstainReasonV1
 }
 
 const (
@@ -477,6 +480,13 @@ func (f *anchorPanelFixture) assign(t *testing.T) types.AnchorPanelRoundState {
 func (f *anchorPanelFixture) proofVerdict(verdict types.AnchorVerdictV1) types.ProofVerdictResultV1 {
 	msg := types.ProofVerdictResultV1{
 		OpeningHash: f.audit.OpeningHash, ProofHash: f.audit.WorkerProofHash, Verdict: verdict,
+	}
+	if verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
+		msg.AbstainReason = f.abstainReason
+		if msg.AbstainReason == types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED {
+			msg.AbstainReason = types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE
+		}
+		return msg
 	}
 	if verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE {
 		for i, position := range f.audit.Positions {

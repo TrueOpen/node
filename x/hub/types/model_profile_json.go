@@ -432,6 +432,8 @@ func parseModelProfileTaskType(value string) (shared.TaskType, error) {
 		return shared.TaskType_TASK_TYPE_IMAGE_GENERATION, nil
 	case "MULTIMODAL":
 		return shared.TaskType_TASK_TYPE_MULTIMODAL, nil
+	case "VIDEO_GENERATION":
+		return shared.TaskType_TASK_TYPE_VIDEO_GENERATION, nil
 	default:
 		return shared.TaskType_TASK_TYPE_UNSPECIFIED, fmt.Errorf("unsupported task_type %q", value)
 	}
@@ -477,15 +479,23 @@ func parseModelProfileVerificationMode(value string) (shared.VerificationMode, e
 }
 
 func parseModelProfileTokenScope(value string) (shared.TokenScope, error) {
-	if value == "ALL_GENERATED_OUTPUT_TOKENS" {
+	switch value {
+	case "ALL_GENERATED_OUTPUT_TOKENS":
 		return shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS, nil
+	case "UNSPECIFIED":
+		// A diffusion profile has no token metrics; Validate admits it only there.
+		return shared.TokenScope_TOKEN_SCOPE_UNSPECIFIED, nil
 	}
 	return shared.TokenScope_TOKEN_SCOPE_UNSPECIFIED, fmt.Errorf("unsupported token_scope %q", value)
 }
 
 func parseModelProfileNumericScale(value string) (shared.NumericScale, error) {
-	if value == "FP_1E6" {
+	switch value {
+	case "FP_1E6":
 		return shared.NumericScale_NUMERIC_SCALE_FP_1E6, nil
+	case "UNSPECIFIED":
+		// A diffusion profile has no token metrics; Validate admits it only there.
+		return shared.NumericScale_NUMERIC_SCALE_UNSPECIFIED, nil
 	}
 	return shared.NumericScale_NUMERIC_SCALE_UNSPECIFIED, fmt.Errorf("unsupported numeric_scale %q", value)
 }

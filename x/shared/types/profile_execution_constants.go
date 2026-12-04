@@ -29,3 +29,25 @@ const (
 	// metrics to the committed summary a verifier signs.
 	MetricAggregateProofVersionV1 = "PREFILL_METRIC_AGGREGATE_PROOF_V1"
 )
+
+// The selectors of a diffusion (image and video generation) profile. Such a
+// profile is verified only by the anchor audit with commitment schema version
+// 3: it has no token metrics, so its aggregate proof selector is empty and the
+// text-only fields take fixed neutral values (hub ProfileState.Validate).
+const (
+	// DiffusionRuntimeClassV1 marks a profile whose Workers run the step
+	// checker over a diffusion pipeline.
+	DiffusionRuntimeClassV1 = "DIFFUSION_STEP_SAMPLE_V1"
+	// DiffusionJudgmentFunctionVersionV1 names the panel check that recomputes
+	// two sampled denoising steps bit for bit.
+	DiffusionJudgmentFunctionVersionV1 = "IVC_STEP_SAMPLE_V1"
+	// RawFileCanonicalEncodingVersionV1 names the output commitment of such a
+	// profile: the SHA-256 of the delivered file's exact bytes.
+	RawFileCanonicalEncodingVersionV1 = "RAW_FILE_SHA256_V1"
+)
+
+// IsDiffusionRuntimeClass reports whether a profile's runtime class is the
+// diffusion one.
+func IsDiffusionRuntimeClass(runtimeClass string) bool {
+	return runtimeClass == DiffusionRuntimeClassV1
+}

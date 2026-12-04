@@ -160,6 +160,11 @@ func generationTaskTypeName(taskType shared.TaskType) (string, error) {
 		return "TEXT_GENERATION", nil
 	case shared.TaskType_TASK_TYPE_CHAT:
 		return "CHAT", nil
+	case shared.TaskType_TASK_TYPE_IMAGE_GENERATION:
+		// Admitted only for a diffusion profile (profileAllowsTaskType).
+		return "IMAGE_GENERATION", nil
+	case shared.TaskType_TASK_TYPE_VIDEO_GENERATION:
+		return "VIDEO_GENERATION", nil
 	default:
 		return "", fmt.Errorf("task_type %s is unsupported by GenerationParamsV1", taskType)
 	}
