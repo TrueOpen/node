@@ -184,10 +184,17 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		return err
 	}
 	for ; gasIter.Valid(); gasIter.Next() {
-		stored, err := gasIter.Value()
+		entry, err := gasIter.KeyValue()
 		if err != nil {
 			gasIter.Close()
 			return err
+		}
+		stored := entry.Value
+		if !bytes.Equal(entry.Key.K1(), stored.TaskId) ||
+			!bytes.Equal(entry.Key.K2(), stored.TxHash) ||
+			entry.Key.K3() != stored.ItemIndex {
+			gasIter.Close()
+			return fmt.Errorf("retained task gas reimbursement key/value mismatch")
 		}
 		feePayerStr := sdk.AccAddress(stored.FeePayer).String()
 		if _, hit := isolated[feePayerStr]; hit {
@@ -223,7 +230,11 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 			}
 			primaryKey := tasktypes.NewTaskGasReimbursementKey(idxKey.K2(), idxKey.K3(), idxKey.K4())
 			stored, err := app.TaskKeeper.TaskGasReimbursement.Get(ctx, primaryKey)
-			if err != nil || !bytes.Equal(stored.FeePayer, idxKey.K1()) {
+			if err != nil ||
+				!bytes.Equal(stored.FeePayer, idxKey.K1()) ||
+				!bytes.Equal(stored.TaskId, idxKey.K2()) ||
+				!bytes.Equal(stored.TxHash, idxKey.K3()) ||
+				stored.ItemIndex != idxKey.K4() {
 				gasIdxIter.Close()
 				return fmt.Errorf("gas reimbursement fee-payer index entry has no matching primary row")
 			}

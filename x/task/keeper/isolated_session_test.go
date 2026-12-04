@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -830,10 +831,33 @@ func TestIsolatedSessionAuditRegressions(t *testing.T) {
 		fullGas := cacheCtx.GasMeter().GasConsumed()
 		require.Greater(t, fullGas, isolatedIteratorOpenMinGas)
 
+		// 1. ownerIter guard trips iterator_open_guard when gas < 1024.
 		require.PanicsWithValue(t, storetypes.ErrorOutOfGas{Descriptor: "iterator_open_guard"}, func() {
-			tightQuotaCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(isolatedIteratorOpenMinGas - 1))
-			_ = f.keeper.ensureActiveSessionQuota(sdk.WrapSDKContext(tightQuotaCtx), f.ownerRaw, 4)
+			tightOwnerCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(isolatedIteratorOpenMinGas - 1))
+			_ = f.keeper.ensureActiveSessionQuota(sdk.WrapSDKContext(tightOwnerCtx), f.ownerRaw, 4)
 		})
+
+		// 2. Pass through ownerIter cleanly and trip funderIter's iterator_open_guard
+		//    precisely before opening SessionByFunderIndex.
+		ownerScanCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(100_000))
+		ownerIter, err := f.keeper.SessionByOwnerIndex.Iterate(sdk.WrapSDKContext(ownerScanCtx), collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](f.ownerRaw))
+		require.NoError(t, err)
+		for ; ownerIter.Valid(); ownerIter.Next() {
+		}
+		require.NoError(t, ownerIter.Close())
+		ownerScanGas := ownerScanCtx.GasMeter().GasConsumed()
+		require.Greater(t, ownerScanGas, uint64(0))
+
+		// Set budget to ownerScanGas + (isolatedIteratorOpenMinGas - 1):
+		// enough to pass ownerIter open guard (>= 1024) and finish ownerIter,
+		// leaving strictly < 1024 remaining so funderIter trips iterator_open_guard.
+		funderGuardBudget := ownerScanGas + isolatedIteratorOpenMinGas - 1
+		tightFunderCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(funderGuardBudget))
+		require.PanicsWithValue(t, storetypes.ErrorOutOfGas{Descriptor: "iterator_open_guard"}, func() {
+			_ = f.keeper.ensureActiveSessionQuota(sdk.WrapSDKContext(tightFunderCtx), f.ownerRaw, 4)
+		})
+		require.GreaterOrEqual(t, tightFunderCtx.GasMeter().GasConsumed(), ownerScanGas,
+			"ownerIter scan must complete before funderIter trips iterator_open_guard")
 
 		isoPriv2 := secp.PrivKeyFromBytes(bytes32(0x5c))
 		req2, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, isoPriv2, initialDeposit, adminReserve, nil)

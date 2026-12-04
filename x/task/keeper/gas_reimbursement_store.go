@@ -109,12 +109,16 @@ func (k Keeper) BackfillGasReimbursementByFeePayerIndex(ctx context.Context) err
 	}
 	defer iter.Close()
 	for ; iter.Valid(); iter.Next() {
-		stored, err := iter.Value()
+		entry, err := iter.KeyValue()
 		if err != nil {
 			return err
 		}
+		stored := entry.Value
 		if len(stored.FeePayer) != taskAccountAddressBytes || len(stored.TaskId) != types.Hash32Len || len(stored.TxHash) != types.Hash32Len {
 			return fmt.Errorf("retained gas reimbursement row has non-canonical key fields")
+		}
+		if !gasReimbursementKeyMatches(entry.Key, stored.TaskId, stored.TxHash, stored.ItemIndex) {
+			return fmt.Errorf("retained gas reimbursement key/value mismatch")
 		}
 		key := types.NewGasReimbursementByFeePayerKey(stored.FeePayer, stored.TaskId, stored.TxHash, stored.ItemIndex)
 		if err := k.GasReimbursementByFeePayerIndex.Set(ctx, key); err != nil {

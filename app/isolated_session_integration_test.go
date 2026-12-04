@@ -7,9 +7,12 @@ import (
 
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
+	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/client/flags"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
@@ -657,12 +660,27 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 }
 
 func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
-	application, valHash := bootUpgradeApp(t)
-	advanceBlock(t, application, valHash)
-	ctx := upgradeCtx(application)
+	// Use a shared backing DB so we can reopen a fresh App binary at H-1 and
+	// exercise the real startup EnsureLoadedStoreSchemas() boot path.
+	db := dbm.NewMemDB()
+	defer db.Close()
+	opts := smokeAppOptions()
+	opts[flags.FlagHome] = t.TempDir()
+	application := New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	stateBytes, valHash := buildMinimalGenesis(t, application)
+	initChainAndCommit(t, application, stateBytes, valHash)
 
-	// Simulate pre-upgrade (task v5) state: a retained TaskGasReimbursement row
-	// whose fee_payer has never been indexed in GasReimbursementByFeePayerIndex.
+	// Commit pre-upgrade (task v5) state at H-1 as the old binary would:
+	// a retained TaskGasReimbursement row without its derived fee-payer index,
+	// task module version 5, and the upgrade scheduled for H (upgradeHeight).
+	prior := application.LastBlockHeight() + 1
+	upgradeHeight := prior + 1
+	_, err := application.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height: prior, Hash: testFinalizeBlockHash(prior), NextValidatorsHash: valHash,
+	})
+	require.NoError(t, err)
+
+	finalizedCtx := application.NewUncachedContext(false, cmtproto.Header{Height: prior, ChainID: SimAppChainID})
 	payerPriv := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x67}, 32))
 	payerPub := payerPriv.PubKey().SerializeCompressed()
 	_, payerAcc, err := tasktypes.ParseIsolatedOwnerPubKey(payerPub)
@@ -670,7 +688,7 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 	taskID := bytes.Repeat([]byte{0x71}, 32)
 	txHash := bytes.Repeat([]byte{0x72}, 32)
 	primaryKey := tasktypes.NewTaskGasReimbursementKey(tasktypes.NewTaskKey(taskID), txHash, 0)
-	require.NoError(t, application.TaskKeeper.WriteGasReimbursement(ctx, primaryKey, tasktypes.TaskGasReimbursementV1{
+	require.NoError(t, application.TaskKeeper.WriteGasReimbursement(finalizedCtx, primaryKey, tasktypes.TaskGasReimbursementV1{
 		TaskId:            taskID,
 		TxHash:            txHash,
 		ItemIndex:         0,
@@ -684,30 +702,45 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 		AcceptedHeight:    1,
 	}))
 	idxKey := tasktypes.NewGasReimbursementByFeePayerKey(payerAcc, taskID, txHash, 0)
-	require.NoError(t, application.TaskKeeper.GasReimbursementByFeePayerIndex.Remove(ctx, idxKey))
+	require.NoError(t, application.TaskKeeper.GasReimbursementByFeePayerIndex.Remove(finalizedCtx, idxKey))
 	// Without a scheduled upgrade, EnsureCrossModuleReferences detects the missing index.
-	require.ErrorContains(t, application.EnsureCrossModuleReferences(ctx), "missing its fee-payer index entry")
+	require.ErrorContains(t, application.EnsureCrossModuleReferences(finalizedCtx), "missing its fee-payer index entry")
 
-	// Set task module version back to 5 and schedule the in-place upgrade.
-	versions, err := application.UpgradeKeeper.GetModuleVersionMap(ctx)
+	versions, err := application.UpgradeKeeper.GetModuleVersionMap(finalizedCtx)
 	require.NoError(t, err)
 	versions[tasktypes.ModuleName] = 5
-	require.NoError(t, application.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
+	require.NoError(t, application.UpgradeKeeper.SetModuleVersionMap(finalizedCtx, versions))
+	require.NoError(t, application.UpgradeKeeper.ScheduleUpgrade(finalizedCtx, upgradetypes.Plan{
+		Name:   IsolatedSessionBaseUpgradeName,
+		Height: upgradeHeight,
+	}))
+	_, err = application.Commit()
+	require.NoError(t, err)
+	require.Equal(t, prior, application.LastBlockHeight())
 
-	upgradeHeight := application.LastBlockHeight() + 1
-	scheduleUpgrade(t, application, IsolatedSessionBaseUpgradeName, upgradeHeight)
-	// At plan.Height - 1, startup checks allow pre-upgrade boot cleanly.
-	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
+	// Reopen a brand-new App instance on the committed H-1 DB and run the REAL
+	// startup EnsureLoadedStoreSchemas() boot check before processing upgradeHeight.
+	reopened := New(log.NewNopLogger(), db, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	require.Equal(t, prior, reopened.LastBlockHeight())
+	require.NoError(t, reopened.EnsureLoadedStoreSchemas(), "reopened binary at plan.Height-1 must pass startup schema check")
 
 	// Advancing into upgradeHeight executes task 5 -> 6 backfill and afterMigrations.
-	require.Equal(t, upgradeHeight, advanceBlock(t, application, valHash))
+	require.Equal(t, upgradeHeight, advanceBlock(t, reopened, valHash))
 
-	ctxAfter := upgradeCtx(application)
-	afterVersions, err := application.UpgradeKeeper.GetModuleVersionMap(ctxAfter)
+	ctxAfter := upgradeCtx(reopened)
+	afterVersions, err := reopened.UpgradeKeeper.GetModuleVersionMap(ctxAfter)
 	require.NoError(t, err)
 	require.Equal(t, (taskmodule.AppModule{}).ConsensusVersion(), afterVersions[tasktypes.ModuleName])
-	hasIdx, err := application.TaskKeeper.GasReimbursementByFeePayerIndex.Has(ctxAfter, idxKey)
+	hasIdx, err := reopened.TaskKeeper.GasReimbursementByFeePayerIndex.Has(ctxAfter, idxKey)
 	require.NoError(t, err)
 	require.True(t, hasIdx, "task 5 -> 6 migration must backfill GasReimbursementByFeePayerIndex")
-	require.NoError(t, application.EnsureCrossModuleReferences(ctxAfter))
+	require.NoError(t, reopened.EnsureLoadedStoreSchemas())
+
+	// Also prove swapped primary/value rows for the same fee_payer are rejected by EnsureCrossModuleReferences.
+	taskID2 := bytes.Repeat([]byte{0x73}, 32)
+	primaryKey2 := tasktypes.NewTaskGasReimbursementKey(tasktypes.NewTaskKey(taskID2), txHash, 0)
+	stored1, err := reopened.TaskKeeper.TaskGasReimbursement.Get(ctxAfter, primaryKey)
+	require.NoError(t, err)
+	require.NoError(t, reopened.TaskKeeper.TaskGasReimbursement.Set(ctxAfter, primaryKey2, stored1))
+	require.ErrorContains(t, reopened.EnsureCrossModuleReferences(ctxAfter), "key/value mismatch")
 }
