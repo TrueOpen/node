@@ -17,6 +17,10 @@ const (
 	// MaxTaskLiabilityOrderCoverageBps bounds the governable order coverage at
 	// one hundred times the order value.
 	MaxTaskLiabilityOrderCoverageBps = uint32(1_000_000)
+	// MaxSpeedSmoothingOrders bounds speed_smoothing_orders, the bucket-average
+	// orders blended into a Worker's speed, so the smoothing prior stays far
+	// inside uint64.
+	MaxSpeedSmoothingOrders = uint32(1_000_000)
 )
 
 // DefaultDispatchWeightParams keeps both switches off, so an upgraded chain
@@ -100,6 +104,9 @@ func validateDispatchWeightParams(p DispatchWeightParamsV1) error {
 	}
 	if p.UnstakedSlotSharePpm > uint32(CandidateWeightScale) {
 		return fmt.Errorf("dispatch_weight.unstaked_slot_share_ppm must not exceed 1000000")
+	}
+	if p.SpeedSmoothingOrders > MaxSpeedSmoothingOrders {
+		return fmt.Errorf("dispatch_weight.speed_smoothing_orders must not exceed %d", MaxSpeedSmoothingOrders)
 	}
 	if p.RateSmoothingCount == 0 || p.SpeedSmoothingOrders == 0 || p.EffectiveWeekMinSettled == 0 ||
 		p.AnchorVerifierEffectiveWeekMinSettled == 0 || p.SeniorityFullWeeks == 0 ||

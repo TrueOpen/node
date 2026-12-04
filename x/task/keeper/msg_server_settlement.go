@@ -897,9 +897,39 @@ func setSettlementFeeFields(settlement *types.TaskSettlementState, plan types.Se
 	settlement.ModelRevenueBps, settlement.ModelRevenuePayee, settlement.ModelRevenue = plan.ModelRevenueBps, plan.ModelRevenuePayee, plan.ModelRevenue
 }
 
-// settlementEarningsCredits turns the plan into the credit vector Hub expects.
-// net, gas reimbursement, the routing fee and the model revenue all land in
-// claimable_task_fee; maintenance is Treasury's and is not a credit.
+// settlementClaim is one amount of a settlement plan that becomes a Hub
+// earnings claim, with the account it is credited to.
+type settlementClaim struct {
+	beneficiary string
+	amount      shared.Amount
+	workerNet   bool
+}
+
+// settlementClaims lists, once, every amount of the plan that becomes a Hub
+// earnings claim: the Worker net, each Verifier net, each gas reimbursement
+// and, under fee rule 3, the routing fee and the model revenue. Maintenance is
+// Treasury's and the refund the user's, so neither is a claim. Both the credit
+// vector and the claimable total are derived from this one list.
+func settlementClaims(worker string, plan types.SettlementPlanV1) []settlementClaim {
+	claims := make([]settlementClaim, 0, 1+len(plan.VerifierPayouts)+len(plan.GasReimbursements)+2)
+	claims = append(claims, settlementClaim{beneficiary: worker, amount: plan.WorkerNet, workerNet: true})
+	for _, payout := range plan.VerifierPayouts {
+		claims = append(claims, settlementClaim{beneficiary: payout.OperatorAddress, amount: payout.Net})
+	}
+	for _, item := range plan.GasReimbursements {
+		claims = append(claims, settlementClaim{beneficiary: item.FeePayer, amount: item.ReimbursedAmount})
+	}
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+		claims = append(claims,
+			settlementClaim{beneficiary: plan.RoutingFeePayee, amount: plan.RoutingFee},
+			settlementClaim{beneficiary: plan.ModelRevenuePayee, amount: plan.ModelRevenue})
+	}
+	return claims
+}
+
+// settlementEarningsCredits turns the plan's claims into the credit vector Hub
+// expects. A Worker net held for the Worker's batch is credited with the batch,
+// not here.
 //
 // Hub requires the vector to be strictly ascending in *decoded address bytes*,
 // which is not the Bech32 string order: the Bech32 charset
@@ -907,43 +937,22 @@ func setSettlementFeeFields(settlement *types.TaskSettlementState, plan types.Se
 // encoded strings would hand Hub an out-of-order vector and fail the settlement.
 func settlementEarningsCredits(inputs settlementInputs, plan types.SettlementPlanV1) ([]hubtypes.TaskEarningsCredit, error) {
 	totals := make(map[string]uint64, len(plan.VerifierPayouts)+1+len(plan.GasReimbursements))
-	add := func(address string, amount shared.Amount) error {
-		value, err := shared.ParseAmount(amount)
+	for _, claim := range settlementClaims(inputs.Assignment.WinnerWorker, plan) {
+		if claim.workerNet && inputs.BatchHeldWorkerNet != 0 {
+			continue
+		}
+		value, err := shared.ParseAmount(claim.amount)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if value == 0 || address == "" {
-			return nil
+		if value == 0 || claim.beneficiary == "" {
+			continue
 		}
-		sum, ok := checkedAddU64(totals[address], value)
+		sum, ok := checkedAddU64(totals[claim.beneficiary], value)
 		if !ok {
-			return fmt.Errorf("settlement credit for %s overflows", address)
+			return nil, fmt.Errorf("settlement credit for %s overflows", claim.beneficiary)
 		}
-		totals[address] = sum
-		return nil
-	}
-	if inputs.BatchHeldWorkerNet == 0 {
-		if err := add(inputs.Assignment.WinnerWorker, plan.WorkerNet); err != nil {
-			return nil, err
-		}
-	}
-	for _, payout := range plan.VerifierPayouts {
-		if err := add(payout.OperatorAddress, payout.Net); err != nil {
-			return nil, err
-		}
-	}
-	for _, item := range plan.GasReimbursements {
-		if err := add(item.FeePayer, item.ReimbursedAmount); err != nil {
-			return nil, err
-		}
-	}
-	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
-		if err := add(plan.RoutingFeePayee, plan.RoutingFee); err != nil {
-			return nil, err
-		}
-		if err := add(plan.ModelRevenuePayee, plan.ModelRevenue); err != nil {
-			return nil, err
-		}
+		totals[claim.beneficiary] = sum
 	}
 	return sortedEarningsCredits(totals)
 }
@@ -977,12 +986,14 @@ func sortedEarningsCredits(totals map[string]uint64) ([]hubtypes.TaskEarningsCre
 }
 
 // finalizeSettledBudget drains the escrow exactly. BuildSettlementPlan already
-// proved net + maintenance + gas + refund == the apply-start reserved amount, so
-// this only executes that identity as three transfers:
+// proved that the nets, maintenance, gas, both fees and the refund add up to the
+// apply-start reserved amount, so this only executes that identity:
 //
-//	net + gas   -> Hub Rewards, which is the account MsgClaimEarnings pays from
-//	maintenance -> Treasury
-//	refund      -> available session balance
+//	claims (settlementClaims) -> Hub Rewards, which is the account MsgClaimEarnings
+//	                             pays from, except a Worker net held for its batch
+//	held Worker net           -> the batch holding account
+//	maintenance               -> Treasury
+//	refund                    -> available session balance
 //
 // The earnings ledger is only a claim, never a transfer, so omitting the Rewards
 // leg would leave every payout unclaimable and strand the balance in escrow.
@@ -1032,34 +1043,12 @@ func (k Keeper) finalizeSettledBudget(ctx context.Context, inputs settlementInpu
 }
 
 // settlementClaimableTotal is the part of the escrow that becomes a Hub earnings
-// claim: every payee net, every gas reimbursement and, under fee rule 3, the
-// routing fee and the model revenue. It must equal the sum of the credits
-// settlementEarningsCredits hands to Hub.
+// claim: the sum of settlementClaims, the Worker net included whether or not
+// its batch holds it.
 func settlementClaimableTotal(plan types.SettlementPlanV1) (uint64, error) {
-	total, err := shared.ParseAmount(plan.WorkerNet)
-	if err != nil {
-		return 0, err
-	}
-	for _, payout := range plan.VerifierPayouts {
-		net, err := shared.ParseAmount(payout.Net)
-		if err != nil {
-			return 0, err
-		}
-		sum, ok := checkedAddU64(total, net)
-		if !ok {
-			return 0, fmt.Errorf("settlement claimable total overflows")
-		}
-		total = sum
-	}
-	amounts := make([]shared.Amount, 0, len(plan.GasReimbursements)+2)
-	for _, item := range plan.GasReimbursements {
-		amounts = append(amounts, item.ReimbursedAmount)
-	}
-	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
-		amounts = append(amounts, plan.RoutingFee, plan.ModelRevenue)
-	}
-	for _, value := range amounts {
-		amount, err := shared.ParseAmount(value)
+	total := uint64(0)
+	for _, claim := range settlementClaims("", plan) {
+		amount, err := shared.ParseAmount(claim.amount)
 		if err != nil {
 			return 0, err
 		}

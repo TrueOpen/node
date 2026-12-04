@@ -41,7 +41,11 @@
     `ProofVerdictResultV1` digest of an abstention frames the reason as a
     ninth field; every other digest is unchanged.
 - **Consensus-breaking: fee rule 3 (routing fee and model revenue).** Task
-  consensus version 6; the upgrade plan is `v0.6.5-revenue-split`.
+  consensus version 6; the upgrade plan is `v0.6.5-revenue-split`. A chain
+  still at task 4 and hub 3 can take this plan directly: its handler runs
+  task 4 -> 5 -> 6 and hub 3 -> 4 -> 5, and the startup check reads the loaded
+  commitment in the previous format at the plan boundary, by module version
+  rather than by plan name.
   - The 5 -> 6 migration moves the parameter body from fee rule 2 to fee rule
     3 with `routing_fee_bps` and `model_revenue_bps` at zero, as a new params
     version; the fee rule 2 body is archived with the commitment it was
@@ -67,6 +71,10 @@
     `QuerySettlement` returns the same items. `TaskSettlementState` records
     whether the task's Worker net was held for its batch.
   - The genesis seeds start on fee rule 3.
+  - Genesis checks a fee rule 3 settlement row against its budget snapshot
+    (payees, rates, each fee within its maximum) and its maintenance against
+    the Worker's, the Verifiers' and the unpaid seats', and accepts budget
+    payees only as this chain's canonical addresses.
 - **Consensus-breaking: dispatch weight, performance scores and stakeless
   admission.** Hub consensus version 5, in the same upgrade plan
   `v0.6.5-revenue-split`. A new `dispatch_weight` parameter group carries two
@@ -105,7 +113,17 @@
     omission challenges recompute each pass on the bonded-first order.
     Verifier windows and selections take bonded candidates first. A panel
     REJECT stands only with two members that met the minimum stake. An
-    unbonded Worker is audited at the floor rate.
+    unbonded Worker is audited at the floor rate. A holder slashed to a zero
+    bond while the unbonded share is full gives up its slot
+    (`CANDIDATE_SLOT_EVICT_REASON_BOND_LOST`); idle holders are checked in
+    turn from a cursor; a node disproved with a zero reservation is
+    disqualified with a zero slash. Under rule 2 a support row below the
+    support minimum is BOND_BELOW_MIN, never a new JAIL, keeps its freshness
+    and activation, and with stakeless admission any declared row is a
+    candidate.
+  - `speed_smoothing_orders` is at most 1,000,000 and the speed item
+    saturates; the three new per-block limits fit the global EndBlock budget.
+    The bucket totals invariant compares the 7-day window only.
   - New queries for performance counters, a paged score list, a score
     preview, bucket totals and IDs, penalty states and the slot waitlist;
     events 146-150; reject code 39 for a dispatch attempt whose reject reason
@@ -116,8 +134,9 @@
     signed earlier no longer verifies and cannot back a rebuttal or a double
     dispatch challenge afterwards.
 - Pin the Wire revision that publishes fee rule 3, the dispatch weight
-  contract, the node inventory report and the diffusion step sampling
-  contract; Node registers the inventory report domains and does not use them.
+  contract with the BOND_LOST eviction reason, the node inventory report and
+  the diffusion step sampling contract; Node registers the inventory report
+  domains and does not use them.
 
 - Close an overdue panel challenge and settle its lock before finalizing the
   task when the regular sweep did not close the round.

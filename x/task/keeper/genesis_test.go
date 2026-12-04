@@ -98,6 +98,18 @@ func TestSettlementReceiptAddressesStoreRawBytesAndRoundTrip(t *testing.T) {
 		WorkerNetHeldForBatch: true,
 	}}
 	genesis.VerifierPayouts = []types.VerifierPayoutState{payout}
+	// The settlement's fee fields agree with its budget's snapshot, and its
+	// maintenance is the Verifier's.
+	budget := &genesis.TaskBudgets[0]
+	require.Equal(t, payout.TaskId, budget.TaskId)
+	workerMax, err := shared.ParseAmount(budget.WorkerMax)
+	require.NoError(t, err)
+	budget.FeeRuleVersion = types.TaskFeeRuleVersionV3
+	budget.RoutingFeeBpsSnapshot, budget.ModelRevenueBpsSnapshot = 30, 500
+	budget.RoutingFeeMax = shared.NewAmount(workerMax * 30 / 10_000)
+	budget.ModelRevenueMax = shared.NewAmount(workerMax * 500 / 10_000)
+	budget.RoutingFeePayee, budget.ModelRevenuePayee = genesisBuilder, genesisUser
+	genesis.TaskSettlements[0].MaintenanceFee = shared.NewAmount(1)
 	reimbursement := types.TaskGasReimbursementV1{
 		TaskId:            append([]byte(nil), payout.TaskId...),
 		TxHash:            bytes.Repeat([]byte{0x93}, types.Hash32Len),
@@ -494,4 +506,26 @@ func TestPanelRoundCommitRowsAreScopedByTheAuditRow(t *testing.T) {
 	stored, err := f.keeper.ReadResultReceipt(f.ctx, key)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(input.ResultReceipts[0].ProofVerdict, stored.ProofVerdict))
+}
+
+// The Hub credits the two fees only to this chain's canonical addresses, so a
+// fee rule 3 budget whose payee is any other form, which the prefix-free shape
+// check accepts, is refused at import instead of leaving the task unable to
+// settle.
+func TestFeeRule3BudgetPayeeMustBeACanonicalAddressOfThisChain(t *testing.T) {
+	f := initFixture(t)
+	genesis := taskGenesisV1(t, genesisChainID(f))
+	budget := &genesis.TaskBudgets[0]
+	workerMax, err := shared.ParseAmount(budget.WorkerMax)
+	require.NoError(t, err)
+	budget.FeeRuleVersion = types.TaskFeeRuleVersionV3
+	budget.RoutingFeeBpsSnapshot, budget.ModelRevenueBpsSnapshot = 30, 500
+	budget.RoutingFeeMax = shared.NewAmount(workerMax * 30 / 10_000)
+	budget.ModelRevenueMax = shared.NewAmount(workerMax * 500 / 10_000)
+	budget.ModelRevenuePayee = genesisUser
+	raw, err := sdk.AccAddressFromBech32(genesisBuilder)
+	require.NoError(t, err)
+	budget.RoutingFeePayee = sdk.MustBech32ifyAddressBytes("cosmos", raw)
+	require.NoError(t, genesis.Validate(), "the shape check does not know the chain's prefix")
+	require.ErrorContains(t, f.keeper.InitGenesis(f.ctx, *genesis), "canonical address of this chain")
 }

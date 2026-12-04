@@ -206,6 +206,13 @@ func (k Keeper) DeclareModelSupport(
 	} else {
 		newSupport.SupportActive = false
 		newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_JAIL
+		belowMin, err := k.belowMinUnderWeightRule2(ctx, operatorAddress)
+		if err != nil {
+			return DeclareModelSupportResult{}, err
+		}
+		if belowMin {
+			newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN
+		}
 	}
 	if err := newSupport.Validate(); err != nil {
 		return DeclareModelSupportResult{}, err
@@ -402,6 +409,12 @@ func (k Keeper) recordTaskSupportCompletion(ctx context.Context, fact types.Task
 		newSupport.SupportActive = true
 		newSupport.ActiveSupportStakeSnapshot = weight
 		newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_NONE
+	} else if belowMin, err := k.belowMinUnderWeightRule2(ctx, operatorAddress); err != nil {
+		return fmt.Errorf("%w: %s", errSupportActivationNotApplicable, err.Error())
+	} else if belowMin {
+		// The activation proof and the freshness are recorded; the row does
+		// not count toward an ACTIVE model while the bond is below its minimum.
+		newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN
 	} else {
 		bond, err := k.GetServiceBondState(ctx, operatorAddress)
 		if err != nil {
@@ -790,6 +803,13 @@ func (k Keeper) refreshModelSupport(ctx context.Context, operatorAddress string,
 		newSupport.SupportActive = true
 		newSupport.ActiveSupportStakeSnapshot = weight
 		newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_NONE
+	} else if belowMin, err := k.belowMinUnderWeightRule2(ctx, operatorAddress); err != nil {
+		return types.ModelSupportState{}, false, err
+	} else if belowMin {
+		// Only freshness moves; the row does not count toward an ACTIVE model
+		// while the bond is below its minimum.
+		newSupport.SupportActive = false
+		newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN
 	} else {
 		bond, err := k.GetServiceBondState(ctx, operatorAddress)
 		if err != nil {
@@ -1082,6 +1102,26 @@ func modelSupportThresholdMet(model types.ModelState, params types.SupportParams
 
 // deriveSupportWeight loads the authoritative rows and delegates the complete
 // eligibility/weight predicate to the same pure function used by Genesis.
+// belowMinUnderWeightRule2 reports whether, under weight rule 2, an ineligible
+// support row of the operator only lacks the bond it needs to count toward an
+// ACTIVE model. Rule 2 produces no new JAIL: such a row keeps its declaration,
+// its freshness and its activation proof, marked BOND_BELOW_MIN. A bond still
+// jailed from before rule 2 keeps the JAIL path until its count is cleared.
+func (k Keeper) belowMinUnderWeightRule2(ctx context.Context, operatorAddress string) (bool, error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return false, err
+	}
+	if params.DispatchWeight.WeightRuleVersion != types.WeightRuleVersionV2 {
+		return false, nil
+	}
+	bond, err := k.GetServiceBondState(ctx, operatorAddress)
+	if err != nil {
+		return false, err
+	}
+	return types.IsLiveServiceBondStatus(bond.Status) && bond.Status != types.ServiceBondStatusJailed && bond.JailCount == 0, nil
+}
+
 func (k Keeper) deriveSupportWeight(ctx context.Context, model types.ModelState, capability types.ModelCapabilityState, support types.ModelSupportState, currentEpoch uint64) (uint64, bool, error) {
 	node, err := k.GetCortexNodeState(ctx, support.OperatorAddress)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/hub/types"
 )
@@ -162,7 +163,27 @@ func (k Keeper) rekeyCandidateSlotHolder(ctx context.Context, previous *types.Se
 	if err := k.unindexSlotHolder(ctx, operator, candidateSlotBond(*previous)); err != nil {
 		return err
 	}
-	return k.indexSlotHolder(ctx, operator, candidateSlotBond(next))
+	if err := k.indexSlotHolder(ctx, operator, candidateSlotBond(next)); err != nil {
+		return err
+	}
+	if candidateSlotBond(next) != 0 {
+		return nil
+	}
+	// A holder whose bond fell to zero counts as a holder without a bond. When
+	// those already filled their share, it gives its slot up and waits.
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if !params.DispatchWeight.StakelessAdmission {
+		return nil
+	}
+	count, err := k.unstakedSlotCount(ctx)
+	if err != nil || count <= unstakedSlotShare(params) {
+		return err
+	}
+	return k.evictCandidateSlotHolder(ctx, operator, "", sdkContextHeight(sdk.UnwrapSDKContext(ctx)),
+		types.CandidateSlotEvictReason_CANDIDATE_SLOT_EVICT_REASON_BOND_LOST)
 }
 
 // waitlistEntry returns the operator's waiting entry, if any.
@@ -449,8 +470,9 @@ func (k Keeper) placeWaitingNode(ctx context.Context, params types.HubParamsV2, 
 	return bound, true, err
 }
 
-// bindLowestCandidateSlot binds the lowest reusable slot, the same choice the
-// capacity-failing allocation makes. It reports false when none is left.
+// bindLowestCandidateSlot binds the lowest reusable slot: a never-written slot
+// or a FREE one whose version can still advance. It is the one allocation
+// choice of both admission modes and reports false when none is left.
 func (k Keeper) bindLowestCandidateSlot(ctx context.Context, operator string, operatorBytes []byte, epoch, height uint64, capacity uint32) (bool, error) {
 	for candidate := uint64(0); candidate < uint64(capacity); candidate++ {
 		slot := uint32(candidate)
@@ -460,6 +482,9 @@ func (k Keeper) bindLowestCandidateSlot(ctx context.Context, operator string, op
 		}
 		if err != nil {
 			return false, err
+		}
+		if current.Slot != slot {
+			return false, fmt.Errorf("candidate slot state does not match key")
 		}
 		if current.Status != candidateSlotFree || current.SlotVersion == math.MaxUint64 {
 			continue

@@ -202,22 +202,8 @@ func (k Keeper) allocateCandidateSlot(ctx context.Context, operatorAddress strin
 	if params.DispatchWeight.StakelessAdmission {
 		return k.admitWithoutCapacityFailure(ctx, params, operatorAddress, operatorBytes, epoch, height)
 	}
-	for candidate := uint64(0); candidate < uint64(capacity); candidate++ {
-		slot := uint32(candidate)
-		current, err := k.ReadCandidateSlotCurrent(ctx, slot)
-		if errors.Is(err, collections.ErrNotFound) {
-			return k.bindCandidateSlot(ctx, slot, 1, operatorAddress, operatorBytes, epoch, height)
-		}
-		if err != nil {
-			return err
-		}
-		if current.Slot != slot {
-			return fmt.Errorf("candidate slot state does not match key")
-		}
-		if current.Status != candidateSlotFree || current.SlotVersion == math.MaxUint64 {
-			continue
-		}
-		return k.bindCandidateSlot(ctx, slot, current.SlotVersion+1, operatorAddress, operatorBytes, epoch, height)
+	if bound, err := k.bindLowestCandidateSlot(ctx, operatorAddress, operatorBytes, epoch, height, capacity); err != nil || bound {
+		return err
 	}
 	return k.markCandidateCapacityFailure(ctx, epoch, height)
 }

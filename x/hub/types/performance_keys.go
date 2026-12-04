@@ -24,6 +24,7 @@ var (
 	UnstakedIdleIndexKey               = MustVersionedStorePrefix("unstaked_idle_index", CurrentStoreSchemaVersion)
 	CandidateSlotUnstakedSeqKey        = MustVersionedStorePrefix("candidate_slot_unstaked_seq_by_operator", CurrentStoreSchemaVersion)
 	CandidateSlotFreeIndexKey          = MustVersionedStorePrefix("candidate_slot_free", CurrentStoreSchemaVersion)
+	CandidateSlotIdleCursorKey         = MustVersionedStorePrefix("candidate_slot_idle_cursor", CurrentStoreSchemaVersion)
 )
 
 // PerformanceCounterKeyTriple is (operator_address, bucket_id, duty).

@@ -118,8 +118,9 @@ func (q queryServer) PenaltyState(ctx context.Context, req *types.QueryPenaltySt
 }
 
 // previewScores scores a counter row against the live bucket totals and the
-// member count of the latest build, for reference only; dispatch reads the
-// scores frozen into snapshot members.
+// member count of the previous snapshot (the build that targeted the current
+// epoch), as the next build will; the build in progress has no final count.
+// For reference only: dispatch reads the scores frozen into snapshot members.
 func (q queryServer) previewScores(ctx context.Context, params types.HubParamsV2, today uint64, row types.PerformanceCounterState, anchor bool) (types.PerformanceScores, error) {
 	totals, err := q.k.loadBucketTotals(ctx, row.BucketId, row.Duty)
 	if err != nil {
@@ -128,15 +129,11 @@ func (q queryServer) previewScores(ctx context.Context, params types.HubParamsV2
 	settled, speedSum, speedCount := totals.Window(today)
 	epoch := epochForHeight(sdkContextHeight(sdk.UnwrapSDKContext(ctx)), normalizedEpochLengthBlocks(params))
 	members := uint64(0)
-	for _, candidate := range []uint64{epoch + 1, epoch} {
-		build, err := q.k.PerformanceBuildBucket.Get(ctx, types.NewPerformanceBuildBucketKey(candidate, row.BucketId, row.Duty))
-		if err == nil {
-			members = uint64(build.MembersCurrent)
-			break
-		}
-		if !errors.Is(err, collections.ErrNotFound) {
-			return types.PerformanceScores{}, err
-		}
+	build, err := q.k.PerformanceBuildBucket.Get(ctx, types.NewPerformanceBuildBucketKey(epoch, row.BucketId, row.Duty))
+	if err == nil {
+		members = uint64(build.MembersCurrent)
+	} else if !errors.Is(err, collections.ErrNotFound) {
+		return types.PerformanceScores{}, err
 	}
 	return types.ComputePerformanceScores(types.PerformanceScoreInputs{
 		Params: params.DispatchWeight, AnchorBucket: anchor, Today: today, Counter: row,

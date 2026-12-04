@@ -47,9 +47,12 @@ func (app *App) plannedUpgrades() []upgrade {
 			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
 		}},
 		// Fee rule 3 and dispatch weight, one upgrade: task 5 -> 6 and hub
-		// 4 -> 5. A fee rule 2 parameter body keeps its commitment under the
-		// new framing, so the loaded state needs no previous-format check at
-		// the boundary. Both dispatch weight switches start off.
+		// 4 -> 5. A chain still at task 4 and hub 3 runs task 4 -> 5 -> 6 and
+		// hub 3 -> 4 -> 5 in the same handler; loadedTaskParamsCheck reads its
+		// loaded state with the previous format. A fee rule 2 parameter body
+		// keeps its commitment under the new framing, so a chain at task 5
+		// needs no previous-format check. Both dispatch weight switches start
+		// off.
 		{name: RevenueSplitUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
 		}},
@@ -71,7 +74,10 @@ const RevenueSplitUpgradeName = "v0.6.5-revenue-split"
 const TwoStepSamplingUpgradeName = "v0.6.4-two-step-sampling"
 
 // loadedTaskParamsCheck selects the version-4 commitment check only at the
-// state boundary where the scheduled migration has yet to run.
+// state boundary where a scheduled migration has yet to run on a chain still
+// at task 4 and hub 3. The module versions decide, not the plan name: such a
+// chain may be upgraded by any plan of this binary that migrates past them,
+// and its loaded commitments are in the previous format until it does.
 func (app *App) loadedTaskParamsCheck(ctx sdk.Context) (func(context.Context) error, error) {
 	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
 	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
@@ -80,7 +86,7 @@ func (app *App) loadedTaskParamsCheck(ctx sdk.Context) (func(context.Context) er
 	if err != nil {
 		return nil, err
 	}
-	if plan.Name != TwoStepSamplingUpgradeName || plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||
+	if plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||
 		app.UpgradeKeeper.IsSkipHeight(plan.Height) || !app.UpgradeKeeper.HasHandler(plan.Name) {
 		return nil, nil
 	}

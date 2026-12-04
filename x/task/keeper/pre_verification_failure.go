@@ -272,6 +272,13 @@ func (k Keeper) applyPreVerificationFailure(
 		return preVerificationFailureResult{}, err
 	}
 
+	// A task joins its Worker's batch when it is recorded, so it may end here
+	// as a batch member with nothing held; the row says so, as a settled
+	// member's does.
+	batched, err := k.taskSettlesInBatch(ctx, taskKey)
+	if err != nil {
+		return preVerificationFailureResult{}, err
+	}
 	settlement := types.TaskSettlementState{
 		TaskId: append([]byte(nil), core.TaskId...), SettlementId: settlementID[:],
 		FeeRuleVersion: budget.FeeRuleVersion, EffectiveVerifyRound: 0,
@@ -285,7 +292,7 @@ func (k Keeper) applyPreVerificationFailure(
 		RefundAmount: shared.NewAmount(refund), OriginalReservedAmount: budget.OriginalReservedAmount,
 		SettlementFactsHash: factsHash[:], TaskRoundSummaryHash: roundSummaryHash[:],
 		SettlementBillHashOrZero32: billHash, SettlementPlanHash: planHash[:],
-		GasReimbursedTotal: shared.NewAmount(gasTotal),
+		GasReimbursedTotal: shared.NewAmount(gasTotal), WorkerNetHeldForBatch: batched,
 	}
 	setSettlementFeeFields(&settlement, plan)
 	if worker != "" {

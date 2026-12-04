@@ -382,3 +382,50 @@ func TestMigrateFeeRuleV3KeepsTheRecordedBodyAndTheTasksInFlight(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, after, again, "a second run changes nothing")
 }
+
+// A task admitted under fee rule 2, before the upgrade, settles under it after
+// governance has raised the fee rule 3 rates: it pays neither fee, keeps the
+// fee rule 2 plan and lists only fee rule 2 items.
+func TestFeeRule2TaskSettlesUnchangedUnderRaisedFeeRule3Rates(t *testing.T) {
+	f := newAnchorPanelFixture(t, 4_000, 6)
+	budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.Equal(t, types.TaskFeeRuleVersionV2, budget.FeeRuleVersion)
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, types.TaskFeeRuleVersionV3, params.Fee.FeeRuleVersion)
+	params.Fee.RoutingFeeBps, params.Fee.ModelRevenueBps = 1_000, 500
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+
+	f.openAndProveSampled(t, f.audit)
+	f.reload(t)
+	round := f.assign(t)
+	f.castVotes(t, round, round.AssignmentHeight+1, votePass, votePass)
+	audit := f.reload(t)
+	f.sweep(t, audit.PublicationEndHeight)
+	event := f.settleCapturingEvent(t, audit.PublicationEndHeight+1)
+	settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.Equal(t, types.TaskFeeRuleVersionV2, settlement.FeeRuleVersion)
+	require.Equal(t, types.TaskFeeRuleVersionV2, event.FeeRuleVersion)
+	require.Zero(t, settlement.RoutingFeeBps)
+	require.Empty(t, settlement.RoutingFeePayee)
+	require.Empty(t, settlement.ModelRevenuePayee)
+	feeRule2Kinds := map[types.SettlementItemKindV1]bool{
+		types.SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE:  true,
+		types.SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE:      true,
+		types.SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: true,
+		types.SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE:       true,
+		types.SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_REFUND:            true,
+	}
+	require.NotEmpty(t, event.Items)
+	for _, item := range event.Items {
+		require.True(t, feeRule2Kinds[item.Kind], "a fee rule 2 settlement lists only fee rule 2 items, not %s", item.Kind)
+	}
+	response, err := (&queryServer{k: f.keeper}).Settlement(f.ctx, &types.QuerySettlementRequest{TaskId: f.taskID})
+	require.NoError(t, err)
+	require.Equal(t, event.Items, response.Items)
+	planHash, err := types.SettlementPlanHash(sdkChainID(f.ctx), response.Plan)
+	require.NoError(t, err)
+	require.Equal(t, settlement.SettlementPlanHash, planHash[:], "the fee rule 2 plan commits as before")
+}
