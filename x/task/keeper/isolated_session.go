@@ -126,6 +126,11 @@ func (m *msgServer) createIsolatedSession(ctx context.Context, req *types.MsgCre
 	} else if hasFunded {
 		return nil, types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is an active session funder or refund target")
 	}
+	if hasGasReimb, err := m.k.hasAnyGasReimbursementFeePayer(ctx, ownerAccAddr); err != nil {
+		return nil, err
+	} else if hasGasReimb {
+		return nil, types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address is referenced by a retained task gas reimbursement")
+	}
 
 	existing := m.k.authKeeper.GetAccount(ctx, ownerAccAddr)
 	if existing != nil {
@@ -401,6 +406,7 @@ func (k Keeper) requireAddressFreeOfProtocolRoles(ctx context.Context, ownerAccA
 	} else if hasVoteKey {
 		return types.ErrIsolatedOwnerAccountAlreadyExists.Wrap("owner address has a registered anchor vote delegation")
 	}
+	requireGasForIteratorOpen(ctx, isolatedIteratorOpenMinGas)
 	iter, err := k.AnchorVoteKey.Iterate(ctx, nil)
 	if err != nil {
 		return err
@@ -436,7 +442,24 @@ func (k Keeper) requireAddressFreeOfProtocolRoles(ctx context.Context, ownerAccA
 	return nil
 }
 
+// isolatedIteratorOpenMinGas bounds the first-seek flat + key/value gas charged
+// inside gaskv.Store.Iterator before returning the iterator to callers. Ensuring
+// at least this much gas remains before opening an iterator guarantees that an
+// OutOfGas panic happens prior to creating any underlying Pebble/IAVL iterator.
+const isolatedIteratorOpenMinGas = uint64(1024)
+
+func requireGasForIteratorOpen(ctx context.Context, minGas uint64) {
+	gm := sdk.UnwrapSDKContext(ctx).GasMeter()
+	if gm == nil || gm.Limit() == 0 {
+		return
+	}
+	if gm.GasRemaining() < minGas {
+		gm.ConsumeGas(minGas, "iterator_open_guard")
+	}
+}
+
 func (k Keeper) hasAnySessionByOwner(ctx context.Context, addr []byte) (bool, error) {
+	requireGasForIteratorOpen(ctx, isolatedIteratorOpenMinGas)
 	iter, err := k.SessionByOwnerIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](addr))
 	if err != nil {
 		return false, err
@@ -446,7 +469,18 @@ func (k Keeper) hasAnySessionByOwner(ctx context.Context, addr []byte) (bool, er
 }
 
 func (k Keeper) hasAnySessionByFunder(ctx context.Context, addr []byte) (bool, error) {
+	requireGasForIteratorOpen(ctx, isolatedIteratorOpenMinGas)
 	iter, err := k.SessionByFunderIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](addr))
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	return iter.Valid(), nil
+}
+
+func (k Keeper) hasAnyGasReimbursementFeePayer(ctx context.Context, addr []byte) (bool, error) {
+	requireGasForIteratorOpen(ctx, isolatedIteratorOpenMinGas)
+	iter, err := k.GasReimbursementByFeePayerIndex.Iterate(ctx, collections.NewPrefixedQuadRange[types.AddrKey, types.Hash32Key, types.Hash32Key, uint32](addr))
 	if err != nil {
 		return false, err
 	}

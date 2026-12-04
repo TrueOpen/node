@@ -10,6 +10,8 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/cosmos/evm/crypto/ethsecp256k1"
 
@@ -165,6 +167,56 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		if distrCollision != "" {
 			return fmt.Errorf("isolated owner account %s collides with a distribution withdraw address", distrCollision)
 		}
+		gasIter, err := app.TaskKeeper.TaskGasReimbursement.Iterate(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for ; gasIter.Valid(); gasIter.Next() {
+			stored, err := gasIter.Value()
+			if err != nil {
+				gasIter.Close()
+				return err
+			}
+			if _, hit := isolated[sdk.AccAddress(stored.FeePayer).String()]; hit {
+				gasIter.Close()
+				return fmt.Errorf("isolated owner account %s collides with a retained task gas reimbursement", sdk.AccAddress(stored.FeePayer).String())
+			}
+		}
+		if err := gasIter.Close(); err != nil {
+			return err
+		}
+	}
+
+	// Reject any non-terminal governance proposal containing MsgSetWithdrawAddress
+	// so EndBlock proposal execution cannot bypass the Ante guard.
+	propIter, err := app.GovKeeper.Proposals.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for ; propIter.Valid(); propIter.Next() {
+		proposal, err := propIter.Value()
+		if err != nil {
+			propIter.Close()
+			return err
+		}
+		if proposal.Status != govv1.ProposalStatus_PROPOSAL_STATUS_DEPOSIT_PERIOD &&
+			proposal.Status != govv1.ProposalStatus_PROPOSAL_STATUS_VOTING_PERIOD {
+			continue
+		}
+		msgs, err := proposal.GetMsgs()
+		if err != nil {
+			propIter.Close()
+			return err
+		}
+		for _, msg := range msgs {
+			if _, isSetWithdraw := msg.(*distrtypes.MsgSetWithdrawAddress); isSetWithdraw {
+				propIter.Close()
+				return fmt.Errorf("active governance proposal %d contains forbidden MsgSetWithdrawAddress", proposal.Id)
+			}
+		}
+	}
+	if err := propIter.Close(); err != nil {
+		return err
 	}
 
 	streamIter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
@@ -189,23 +241,28 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 			if funder.Kind != tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
 				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
 			}
-			if _, hit := isolated[funder.AccountAddress]; hit {
-				return fmt.Errorf("isolated stream funder %s cannot be an isolated owner account", funder.AccountAddress)
-			}
-			funderAcc, err := sdk.AccAddressFromBech32(funder.AccountAddress)
-			if err != nil || app.BankKeeper.BlockedAddr(funderAcc) {
-				return fmt.Errorf("isolated stream funder %s is invalid or blocked", funder.AccountAddress)
-			}
 			refund := stream.GetRefundTarget()
 			if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
 				return fmt.Errorf("isolated stream uses unsupported refund_target kind")
 			}
-			if _, hit := isolated[refund.GetAccountAddress()]; hit {
-				return fmt.Errorf("isolated stream refund_target %s cannot be an isolated owner account", refund.GetAccountAddress())
-			}
-			refundAcc, err := sdk.AccAddressFromBech32(refund.GetAccountAddress())
-			if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
-				return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
+			// Only active/idle isolated streams can still move funds to or from
+			// funder/refund_target. Closed streams retain zero balance and zero
+			// pending withdrawals, matching SessionByFunderIndex lifecycle.
+			if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
+				if _, hit := isolated[funder.AccountAddress]; hit {
+					return fmt.Errorf("isolated stream funder %s cannot be an isolated owner account", funder.AccountAddress)
+				}
+				funderAcc, err := sdk.AccAddressFromBech32(funder.AccountAddress)
+				if err != nil || app.BankKeeper.BlockedAddr(funderAcc) {
+					return fmt.Errorf("isolated stream funder %s is invalid or blocked", funder.AccountAddress)
+				}
+				if _, hit := isolated[refund.GetAccountAddress()]; hit {
+					return fmt.Errorf("isolated stream refund_target %s cannot be an isolated owner account", refund.GetAccountAddress())
+				}
+				refundAcc, err := sdk.AccAddressFromBech32(refund.GetAccountAddress())
+				if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
+					return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
+				}
 			}
 		} else if ownerIsolated {
 			return fmt.Errorf("public stream owner %s cannot be in isolated_owner_accounts", stream.OwnerUserAddress)

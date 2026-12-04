@@ -57,8 +57,12 @@ func (c distributionWithdrawAddrChecker) IsDistributionWithdrawAddress(ctx conte
 	if len(addr) == 0 {
 		return false, nil
 	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if gm := sdkCtx.GasMeter(); gm != nil && gm.Limit() != 0 && gm.GasRemaining() < 1024 {
+		gm.ConsumeGas(1024, "iterator_open_guard")
+	}
 	var found bool
-	c.distr.IterateDelegatorWithdrawAddrs(sdk.UnwrapSDKContext(ctx), func(del, withdraw sdk.AccAddress) bool {
+	c.distr.IterateDelegatorWithdrawAddrs(sdkCtx, func(del, withdraw sdk.AccAddress) bool {
 		if del.Equals(addr) || withdraw.Equals(addr) {
 			found = true
 			return true

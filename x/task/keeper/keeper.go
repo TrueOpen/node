@@ -184,6 +184,7 @@ type Keeper struct {
 	RoundEconomicEffectApplyCursor       collections.Map[types.VerifyRoundKey, types.RoundEconomicEffectApplyCursorState]
 	TaskRoundSummary                     collections.Map[types.TaskKey, types.TaskRoundSummaryState]
 	TaskGasReimbursement                 collections.Map[types.TaskGasReimbursementKey, internaltypes.TaskGasReimbursementStoreState]
+	GasReimbursementByFeePayerIndex      collections.KeySet[types.GasReimbursementByFeePayerKey]
 	VerifierPayout                       collections.Map[types.VerifierPayoutKey, internaltypes.VerifierPayoutStoreState]
 	TaskSettlement                       collections.Map[types.TaskKey, internaltypes.TaskSettlementStoreState]
 	SettlementFactsRetained              collections.Map[types.TaskKey, internaltypes.SettlementFactsStoreState]
@@ -385,6 +386,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		RoundEconomicEffectApplyCursor:       collections.NewMap(sb, types.RoundEconomicEffectApplyCursorStateKey, "round_economic_effect_apply_cursor", verifyRoundKeyCodec, codec.CollValue[types.RoundEconomicEffectApplyCursorState](cdc)),
 		TaskRoundSummary:                     collections.NewMap(sb, types.TaskRoundSummaryStateKey, "task_round_summary", types.Hash32KeyCodec, codec.CollValue[types.TaskRoundSummaryState](cdc)),
 		TaskGasReimbursement:                 collections.NewMap(sb, types.TaskGasReimbursementStateKey, "task_gas_reimbursement", taskGasReimbursementKeyCodec, codec.CollValue[internaltypes.TaskGasReimbursementStoreState](cdc)),
+		GasReimbursementByFeePayerIndex:      collections.NewKeySet(sb, types.GasReimbursementByFeePayerIndexKey, "gas_reimbursement_by_fee_payer_index", collections.QuadKeyCodec(types.AddrKeyCodec, types.Hash32KeyCodec, types.Hash32KeyCodec, collections.Uint32Key)),
 		VerifierPayout:                       collections.NewMap(sb, types.VerifierPayoutStateKey, "verifier_payout", verifyRoundKeyCodec, codec.CollValue[internaltypes.VerifierPayoutStoreState](cdc)),
 		TaskSettlement:                       collections.NewMap(sb, types.TaskSettlementStateKey, "task_settlement", types.Hash32KeyCodec, codec.CollValue[internaltypes.TaskSettlementStoreState](cdc)),
 		SettlementFactsRetained:              collections.NewMap(sb, types.SettlementFactsRetainedStateKey, "settlement_facts_retained", types.Hash32KeyCodec, codec.CollValue[internaltypes.SettlementFactsStoreState](cdc)),

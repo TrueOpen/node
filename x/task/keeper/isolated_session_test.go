@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -701,10 +702,15 @@ func TestIsolatedSessionAuditRegressions(t *testing.T) {
 		require.NoError(t, fresh.keeper.Params.Remove(fresh.ctx))
 		fresh.keeper.hubKeeper = f.hub
 		fresh.keeper.authKeeper = newIsolatedAuthStore()
-		freshBank := &isolatedBankMock{dispatchTestBank: f.bank, blocked: map[string]bool{}}
+		freshBank := &isolatedBankMock{
+			dispatchTestBank: dispatchTestBank{store: fresh.keeper.storeService},
+			blocked:          map[string]bool{},
+		}
 		fresh.keeper.bankKeeper = freshBank
 		fresh.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(fresh.ctx).WithChainID("dispatch-test").WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight() + 1))
 		require.NoError(t, fresh.keeper.InitGenesis(fresh.ctx, *exported))
+		require.NoError(t, freshBank.setBalance(fresh.ctx, authtypes.NewModuleAddress(shared.TaskEscrowModuleName), 5_000_000))
+		require.NoError(t, freshBank.setBalance(fresh.ctx, sdk.AccAddress(f.ownerRaw), 5_000_000))
 
 		// Now another funder tries to adopt unsignedFunderAcc as a new isolated owner:
 		// SessionByFunderIndex must block it so the original session's refund can never break EndBlock.
@@ -712,10 +718,42 @@ func TestIsolatedSessionAuditRegressions(t *testing.T) {
 		adoptReq, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, unsignedFunderPriv, initialDeposit, adminReserve, nil)
 		_, err = freshMS.CreateIsolatedSession(fresh.ctx, adoptReq)
 		require.ErrorIs(t, err, types.ErrIsolatedOwnerAccountAlreadyExists)
+
+		// Once the original isolated session closes (balance=0, SessionByFunderIndex cleared),
+		// adopting unsignedFunderAcc succeeds AND Genesis export/validate/re-import remains valid
+		// during the closed stream's history retention window.
+		var isoSessionID []byte
+		var isoOwnerStr string
+		for _, st := range exported.Streams {
+			if st.GetFunder() != nil {
+				isoSessionID = st.SessionId
+				isoOwnerStr = st.OwnerUserAddress
+				break
+			}
+		}
+		require.NotEmpty(t, isoSessionID)
+		closeResp, err := freshMS.WithdrawSession(fresh.ctx, &types.MsgWithdrawSession{
+			SignerAddress: isoOwnerStr,
+			SessionId:     isoSessionID,
+			Action:        &types.MsgWithdrawSession_Close{Close: &types.CloseSessionV1{}},
+		})
+		require.NoError(t, err)
+		fresh.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(fresh.ctx).WithBlockHeight(int64(closeResp.EffectiveHeight)))
+		_, err = fresh.keeper.RunEndBlockDeadlineSweeps(fresh.ctx, closeResp.EffectiveHeight, 10)
+		require.NoError(t, err)
+
+		// Refresh balances for funder in fresh fixture and adopt unsignedFunderPriv now that stream is CLOSED.
+		require.NoError(t, freshBank.setBalance(fresh.ctx, sdk.AccAddress(f.ownerRaw), 5_000_000))
+		adoptReq2, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, unsignedFunderPriv, initialDeposit, adminReserve, nil)
+		_, err = freshMS.CreateIsolatedSession(fresh.ctx, adoptReq2)
+		require.NoError(t, err)
+		exportedAfterClose, err := fresh.keeper.ExportGenesis(fresh.ctx)
+		require.NoError(t, err)
+		require.NoError(t, exportedAfterClose.Validate())
 		_ = auth
 	})
 
-	t.Run("genesis_rejects_gas_reimbursement_with_isolated_owner_fee_payer", func(t *testing.T) {
+	t.Run("genesis_gas_reimbursement_fee_payer_cannot_be_isolated_or_adopted", func(t *testing.T) {
 		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
 		ms := NewMsgServerImpl(f.keeper)
 		isoPriv := secp.PrivKeyFromBytes(bytes32(0x59))
@@ -740,6 +778,45 @@ func TestIsolatedSessionAuditRegressions(t *testing.T) {
 			AcceptedHeight:    1,
 		}}
 		require.ErrorContains(t, bad.Validate(), "gas reimbursement fee_payer")
+
+		// An unsigned address referenced by a retained TaskGasReimbursement cannot be adopted as an isolated owner.
+		payerPriv := secp.PrivKeyFromBytes(bytes32(0x5a))
+		payerPub := payerPriv.PubKey().SerializeCompressed()
+		_, payerAcc, err := types.ParseIsolatedOwnerPubKey(payerPub)
+		require.NoError(t, err)
+		payerStr, err := f.keeper.addressCodec.BytesToString(payerAcc)
+		require.NoError(t, err)
+		taskKey := types.NewTaskKey(bytes32(0x8a))
+		txHash := bytes32(0x8b)
+		require.NoError(t, f.keeper.WriteGasReimbursement(f.ctx, types.NewTaskGasReimbursementKey(taskKey, txHash, 0), types.TaskGasReimbursementV1{
+			TaskId:            bytes32(0x8a),
+			TxHash:            txHash,
+			ItemIndex:         0,
+			ReimbursementKind: types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD,
+			FeePayer:          payerStr,
+			GasBasis:          21_000,
+			ActualFeePaid:     shared.NewAmount(21_000),
+			NecessaryFee:      shared.NewAmount(21_000),
+			ReimbursedAmount:  shared.NewAmount(21_000),
+			FeePolicyVersion:  1,
+			AcceptedHeight:    1,
+		}))
+		adoptPayerReq, _ := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, payerPriv, initialDeposit, adminReserve, nil)
+		_, err = ms.CreateIsolatedSession(f.ctx, adoptPayerReq)
+		require.ErrorIs(t, err, types.ErrIsolatedOwnerAccountAlreadyExists)
+	})
+
+	t.Run("iterator_open_guard_panics_before_opening_when_gas_too_low", func(t *testing.T) {
+		f, _, _ := newIsolatedSessionFixture(t, adminReserve)
+		lowGasCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(100))
+		require.Panics(t, func() {
+			requireGasForIteratorOpen(sdk.WrapSDKContext(lowGasCtx), isolatedIteratorOpenMinGas)
+		})
+		okGasCtx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(10_000))
+		require.NotPanics(t, func() {
+			requireGasForIteratorOpen(sdk.WrapSDKContext(okGasCtx), isolatedIteratorOpenMinGas)
+		})
+		require.Equal(t, uint64(0), okGasCtx.GasMeter().GasConsumed())
 	})
 }
 

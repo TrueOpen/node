@@ -206,6 +206,7 @@ var (
 	RoundEconomicEffectApplyCursorStateKey = MustVersionedStorePrefix("round_economic_effect_apply_cursor", CurrentStoreSchemaVersion)
 	TaskRoundSummaryStateKey               = MustVersionedStorePrefix("task_round_summary", CurrentStoreSchemaVersion)
 	TaskGasReimbursementStateKey           = MustVersionedStorePrefix("task_gas_reimbursement", CurrentStoreSchemaVersion)
+	GasReimbursementByFeePayerIndexKey     = MustVersionedStorePrefix("gas_reimbursement_by_fee_payer_index", CurrentStoreSchemaVersion)
 	VerifierPayoutStateKey                 = MustVersionedStorePrefix("verifier_payout", CurrentStoreSchemaVersion)
 	TaskSettlementStateKey                 = MustVersionedStorePrefix("task_settlement", CurrentStoreSchemaVersion)
 	SettlementFactsRetainedStateKey        = MustVersionedStorePrefix("settlement_facts_retained", CurrentStoreSchemaVersion)
@@ -585,6 +586,15 @@ type ValueEvidenceReceiptKey = collections.Quad[Hash32Key, uint32, AddrKey, uint
 
 func NewValueEvidenceReceiptKey(taskID Hash32Key, round uint32, target AddrKey, position uint64) ValueEvidenceReceiptKey {
 	return collections.Join4(taskID, round, target, position)
+}
+
+// GasReimbursementByFeePayerKey indexes retained TaskGasReimbursement rows by
+// their canonical 20-byte fee_payer address so isolated session creation can
+// reject fee payers of retained reimbursements in O(1).
+type GasReimbursementByFeePayerKey = collections.Quad[AddrKey, Hash32Key, Hash32Key, uint32]
+
+func NewGasReimbursementByFeePayerKey(feePayer AddrKey, taskID, txHash Hash32Key, itemIndex uint32) GasReimbursementByFeePayerKey {
+	return collections.Join4(feePayer, taskID, txHash, itemIndex)
 }
 
 var (

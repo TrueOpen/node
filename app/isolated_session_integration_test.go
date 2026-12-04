@@ -10,12 +10,14 @@ import (
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	"github.com/cosmos/evm/crypto/ethsecp256k1"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -632,4 +634,23 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	resetAddr, err := application.DistrKeeper.GetDelegatorWithdrawAddr(ctx, valAcc)
 	require.NoError(t, err)
 	require.Equal(t, valAcc, resetAddr, "BurnBondV1 must reset isolated withdraw address to validator operator even when WithdrawAddrEnabled is false")
+
+	// 8. Governance proposals containing MsgSetWithdrawAddress are rejected both at
+	//    submission hook (ValidateSubmittedGovernanceProposal) and at cross-module
+	//    startup/genesis checks (EnsureCrossModuleReferences).
+	anySetWithdraw, err := codectypes.NewAnyWithValue(&distrtypes.MsgSetWithdrawAddress{
+		DelegatorAddress: application.GovKeeper.GetAuthority(),
+		WithdrawAddress:  ownerAcc.String(),
+	})
+	require.NoError(t, err)
+	const badPropID = uint64(99)
+	require.NoError(t, application.GovKeeper.Proposals.Set(ctx, badPropID, govv1.Proposal{
+		Id:       badPropID,
+		Status:   govv1.ProposalStatus_PROPOSAL_STATUS_VOTING_PERIOD,
+		Messages: []*codectypes.Any{anySetWithdraw},
+	}))
+	require.ErrorContains(t, govRT.ValidateSubmittedGovernanceProposal(ctx, badPropID), "MsgSetWithdrawAddress")
+	require.ErrorContains(t, application.EnsureCrossModuleReferences(ctx), "MsgSetWithdrawAddress")
+	require.NoError(t, application.GovKeeper.Proposals.Remove(ctx, badPropID))
+	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
 }

@@ -91,7 +91,13 @@ func (k Keeper) WriteGasReimbursement(ctx context.Context, key types.TaskGasReim
 	if err != nil {
 		return err
 	}
-	return k.TaskGasReimbursement.Set(ctx, key, stored)
+	if err := k.TaskGasReimbursement.Set(ctx, key, stored); err != nil {
+		return err
+	}
+	return k.GasReimbursementByFeePayerIndex.Set(
+		ctx,
+		types.NewGasReimbursementByFeePayerKey(stored.FeePayer, stored.TaskId, stored.TxHash, stored.ItemIndex),
+	)
 }
 
 func (k Keeper) exportGasReimbursements(ctx context.Context) ([]types.TaskGasReimbursementV1, error) {

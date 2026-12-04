@@ -150,11 +150,17 @@ func validateSessionRows(gs GenesisState) error {
 			if _, ok := seenIsolatedOwners[s.OwnerUserAddress]; !ok {
 				return fmt.Errorf("isolated stream %s owner %s missing from isolated_owner_accounts", sid, s.OwnerUserAddress)
 			}
-			if _, ok := seenIsolatedOwners[funder.AccountAddress]; ok {
-				return fmt.Errorf("isolated stream %s funder %s cannot be an isolated owner account", sid, funder.AccountAddress)
-			}
-			if _, ok := seenIsolatedOwners[refund.GetAccountAddress()]; ok {
-				return fmt.Errorf("isolated stream %s refund_target %s cannot be an isolated owner account", sid, refund.GetAccountAddress())
+			// Only active or idle isolated sessions can still receive deposits or
+			// refund remaining balances. Closed streams hold zero balance and zero
+			// pending withdrawals, so their historical funder/refund references do
+			// not restrict future address use once SessionByFunderIndex is cleared.
+			if s.Status != SessionStatus_SESSION_STATUS_CLOSED {
+				if _, ok := seenIsolatedOwners[funder.AccountAddress]; ok {
+					return fmt.Errorf("isolated stream %s funder %s cannot be an isolated owner account", sid, funder.AccountAddress)
+				}
+				if _, ok := seenIsolatedOwners[refund.GetAccountAddress()]; ok {
+					return fmt.Errorf("isolated stream %s refund_target %s cannot be an isolated owner account", sid, refund.GetAccountAddress())
+				}
 			}
 		} else if _, ok := seenIsolatedOwners[s.OwnerUserAddress]; ok {
 			return fmt.Errorf("public stream %s owner %s cannot be listed in isolated_owner_accounts", sid, s.OwnerUserAddress)

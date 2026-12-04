@@ -76,6 +76,9 @@ func (k Keeper) IsRegisteredParticipantOrServiceAddress(ctx context.Context, add
 	if has, err := k.ValidatorBridgeSigner.Has(ctx, addrStr); err != nil || has {
 		return has, err
 	}
+	if gm := sdk.UnwrapSDKContext(ctx).GasMeter(); gm != nil && gm.Limit() != 0 && gm.GasRemaining() < 1024 {
+		gm.ConsumeGas(1024, "iterator_open_guard")
+	}
 	iter, err := k.ValidatorBridgeSigner.Iterate(ctx, nil)
 	if err != nil {
 		return false, err

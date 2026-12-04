@@ -14,6 +14,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	bankkeeper "github.com/cosmos/cosmos-sdk/x/bank/keeper"
 	distrkeeper "github.com/cosmos/cosmos-sdk/x/distribution/keeper"
+	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	govkeeper "github.com/cosmos/cosmos-sdk/x/gov/keeper"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -123,6 +124,9 @@ func (r *governanceRuntime) ValidateSubmittedGovernanceProposal(ctx context.Cont
 	}
 	actions := make([]located, 0)
 	for index, message := range messages {
+		if _, isSetWithdraw := message.(*distrtypes.MsgSetWithdrawAddress); isSetWithdraw {
+			return fmt.Errorf("governance proposal %d item %d: MsgSetWithdrawAddress is not permitted in governance proposals", proposalID, index)
+		}
 		content, trueopen, err := unwrapGovernanceContent(message)
 		if err != nil {
 			return fmt.Errorf("governance proposal %d item %d: %w", proposalID, index, err)
