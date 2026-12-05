@@ -133,10 +133,10 @@
     from the upgrade height, so Builders switch at that height; a record
     signed earlier no longer verifies and cannot back a rebuttal or a double
     dispatch challenge afterwards.
-- Pin the Wire revision that publishes fee rule 3, the dispatch weight
-  contract with the BOND_LOST eviction reason, the node inventory report and
-  the diffusion step sampling contract; Node registers the inventory report
-  domains and does not use them.
+- Pin the immutable Wire v0.6.3 module, descriptor and registries: fee rule 3,
+  the dispatch weight contract with the BOND_LOST eviction reason, the node
+  inventory report and the diffusion step sampling contract. Node registers the
+  inventory report domains and does not use them.
 
 - Close an overdue panel challenge and settle its lock before finalizing the
   task when the regular sweep did not close the round.
