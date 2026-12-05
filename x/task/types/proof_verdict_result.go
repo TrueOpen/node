@@ -15,7 +15,8 @@ import (
 //
 // position_verdicts is one field: uint32_be(count) followed, in message order,
 // by uint64_be(position) || uint32_be(verdict) per entry. The reason strings
-// are informational and are not part of the preimage. The existing
+// are informational and are not part of the preimage. An abstention (verdict
+// NO_VERDICT) appends uint32_be(abstain_reason) as a ninth field. The existing
 // TRUEOPEN_RESULT_COMMITMENT_V3 preimage contains verifier_value_root, so the
 // Verifier's commit binds the verdict.
 func ProofVerdictResultDigest(
@@ -57,8 +58,7 @@ func ProofVerdictResultDigest(
 		positions = append(positions, shared.Uint64BE(entry.Position)...)
 		positions = append(positions, shared.Uint32BE(uint32(entry.Verdict))...)
 	}
-	return canonicalTaskDigestV1(
-		shared.DomainProofVerdictResultV1,
+	fields := [][]byte{
 		chain,
 		task,
 		shared.Uint32BE(verifyRound),
@@ -67,5 +67,15 @@ func ProofVerdictResultDigest(
 		proof,
 		shared.Uint32BE(uint32(result.Verdict)),
 		positions,
-	)
+	}
+	// An abstention (anchor commitment schema version 3 only) commits to its
+	// reason as a ninth field. Every other verdict frames the eight fields it
+	// always had, so its digest is unchanged.
+	if result.Verdict == AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
+		if result.AbstainReason < 0 {
+			return [32]byte{}, fmt.Errorf("abstain reason is out of range")
+		}
+		fields = append(fields, shared.Uint32BE(uint32(result.AbstainReason)))
+	}
+	return canonicalTaskDigestV1(shared.DomainProofVerdictResultV1, fields...)
 }

@@ -76,6 +76,10 @@ type anchorOnlyFixture struct {
 	maintenance  uint32
 	reserved     uint64
 	anchorSchema bool
+	// diffusion marks a Profile of anchor commitment schema version 3: its
+	// one requirement is the anchor commitment, its receipt is submitted by a
+	// Task Builder and counts the order's work units.
+	diffusion bool
 }
 
 const (
@@ -105,12 +109,19 @@ func newAnchorOnlyFixtureWithSchema(t *testing.T, bond uint64, anchorSchema bool
 	}
 	af.server = msgServer{k: af.keeper}
 	f := &anchorOnlyFixture{anchorFixture: af, faults: faults, credits: credits, completions: completions, receiptAt: 10, anchorSchema: anchorSchema,
-		priceTokens: 1_000_000, verifyRatio: 2500, maintenance: 500, reserved: 1_000}
+		priceTokens: 1_000_000, verifyRatio: 2500, maintenance: 500, reserved: 1_000,
+		diffusion: anchorSchema && anchorSchemaVersion == shared.WorkerAnchorCommitmentSchemaVersionV3}
 
 	// The locked Profile and the assignment that snapshots it.
 	profile := af.hub.profile
 	schema := shared.NewPhase0WorkerEvidenceSchemaV1(1<<30, 1<<26)
-	if anchorSchema {
+	if f.diffusion {
+		schema.RequiredInferEvidence = []shared.InferEvidenceRequirementV1{{
+			EvidenceKind:            shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING,
+			CommitmentSchemaVersion: anchorSchemaVersion, MaxEncodedSizeBytes: 16 << 20,
+			RegistrationHash: bytes32(0x5e),
+		}}
+	} else if anchorSchema {
 		schema.RequiredInferEvidence = append(schema.RequiredInferEvidence, shared.InferEvidenceRequirementV1{
 			EvidenceKind:            shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING,
 			CommitmentSchemaVersion: anchorSchemaVersion, MaxEncodedSizeBytes: 16 << 20,
@@ -207,6 +218,21 @@ func (f *anchorOnlyFixture) receiptMsg(t *testing.T) *types.MsgSubmitInferReceip
 		commitments = append(commitments, types.EvidenceCommitmentV1{
 			EvidenceKind: shared.EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING, EvidenceHashOrRoot: bytes32(0x76), EncodedSizeBytes: 64,
 		})
+	}
+	if f.diffusion {
+		// The delivered file's hash, the order's work units, one file, and
+		// the anchor commitment alone; a Task Builder submits it.
+		budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
+		require.NoError(t, err)
+		return &types.MsgSubmitInferReceipt{SubmitterAddress: f.builders[0], Receipt: types.InferReceiptV3{
+			SchemaVersion: 3, ChainId: sdkChainID(f.ctx), TaskId: f.taskID, TaskHash: core.AcceptedTaskHash,
+			WorkerOperatorAddress: f.worker, ServiceAuthorizationNonce: 7, GenerationParamsDigest: f.genDigest,
+			OutputHash: bytes32(0x73), OutputSizeBytes: 4, RequiredEvidenceCommitments: commitments[len(commitments)-1:],
+			ExpiryHeight: 100, GeneratedTokenCount: budget.MaxOutputTokens, OutputLeafCount: 1,
+			OutputKeyCommitment: make([]byte, 32), WorkerTokenKeyCommitment: make([]byte, 32),
+			WorkerValueKeyCommitment: make([]byte, 32), CiphertextOutputRoot: make([]byte, 32),
+			DispatchTicketHash: assignment.DispatchTicketHash, ServiceSignature: make([]byte, 64),
+		}}
 	}
 	return &types.MsgSubmitInferReceipt{SubmitterAddress: f.worker, Receipt: types.InferReceiptV3{
 		SchemaVersion: 3, ChainId: sdkChainID(f.ctx), TaskId: f.taskID, TaskHash: core.AcceptedTaskHash,
@@ -478,6 +504,10 @@ func (f *anchorOnlyFixture) openAndProveSampled(t *testing.T, state types.Anchor
 	h := int64(state.SampleHeight)
 	_, err := f.server.SubmitAnchorOpening(f.at(h+1), f.openingMsg(state, f.worker))
 	require.NoError(t, err)
+	if f.diffusion {
+		// Version 3: the opening is the proof.
+		return
+	}
 	_, err = f.server.SubmitAnchorProof(f.at(h+2), &types.MsgSubmitAnchorProof{TaskId: f.taskID, OpeningHash: bytes.Repeat([]byte{0x0c}, 32),
 		ProofHash: bytes.Repeat([]byte{0x0d}, 32), ProofSizeBytes: 5, ProofUri: "https://da.example/p",
 		EpochManifestHash: bytes.Repeat([]byte{0x0e}, 32), EpochManifestUri: "https://da.example/m", SubmitterAddress: f.worker})

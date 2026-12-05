@@ -3944,7 +3944,7 @@
     },
     "shared.v1.EvidenceKind": {
       "default": "EVIDENCE_KIND_UNSPECIFIED",
-      "description": "EvidenceKind is the single cross-module numeric authority for evidence\nopening semantics. Engine-local artifacts such as trace files and checkpoints\nare not evidence kinds.\nEvidenceKind defines the EvidenceKind wire type.\n\n - EVIDENCE_KIND_UNSPECIFIED: Never written; rejects an unset requirement or commitment.\nEVIDENCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_VALUE_OPENING: Selected Worker B-level value-tree opening.\nEVIDENCE_KIND_WORKER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_VERIFIER_VALUE_OPENING: Selected Verifier value and metric opening.\nEVIDENCE_KIND_VERIFIER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_SETTLEMENT_ROOT_OPENING: Settlement duty Builder opening against task_evidence_root.\nEVIDENCE_KIND_SETTLEMENT_ROOT_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_TOKEN_OPENING: Selected Worker A-level input and generated token-ID opening.\n - EVIDENCE_KIND_WORKER_ANCHOR_OPENING: Selected Worker anchor-commitment opening (ADR-0040): the engine-side\nper-position per-layer anchor Merkle root committed at inference time.",
+      "description": "EvidenceKind is the single cross-module numeric authority for evidence\nopening semantics. Engine-local artifacts such as trace files and checkpoints\nare not evidence kinds.\nEvidenceKind defines the EvidenceKind wire type.\n\n - EVIDENCE_KIND_UNSPECIFIED: Never written; rejects an unset requirement or commitment.\nEVIDENCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_VALUE_OPENING: Selected Worker B-level value-tree opening.\nEVIDENCE_KIND_WORKER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_VERIFIER_VALUE_OPENING: Selected Verifier value and metric opening.\nEVIDENCE_KIND_VERIFIER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_SETTLEMENT_ROOT_OPENING: Settlement duty Builder opening against task_evidence_root.\nEVIDENCE_KIND_SETTLEMENT_ROOT_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_TOKEN_OPENING: Selected Worker A-level input and generated token-ID opening.\n - EVIDENCE_KIND_WORKER_ANCHOR_OPENING: Selected Worker anchor-commitment opening (ADR-0040): the engine-side\nper-position per-layer anchor Merkle root committed at inference time. For\ncommitment schema version 3 it is the Merkle root of the per-step\ndenoiser outputs and the delivered file\n(docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md).",
       "enum": [
         "EVIDENCE_KIND_UNSPECIFIED",
         "EVIDENCE_KIND_WORKER_VALUE_OPENING",
@@ -4016,7 +4016,7 @@
       "description": "InferEvidenceRequirementV1 freezes one evidence kind required from the\nselected Worker at InferReceipt admission.\nInferEvidenceRequirementV1 defines the InferEvidenceRequirementV1 wire type.",
       "properties": {
         "commitment_schema_version": {
-          "description": "For WORKER_ANCHOR_OPENING: 1 = one-step sampling; 2 = per-row commitment\nlist recorded after selection and two-step sampling\n(docs/ANCHOR_TWO_STEP_SAMPLING_V1.md). The value is part of\nevidence_schema_hash, so a version-2 Profile is always a new Profile version.",
+          "description": "For WORKER_ANCHOR_OPENING: 1 = one-step sampling; 2 = per-row commitment\nlist recorded after selection and two-step sampling\n(docs/ANCHOR_TWO_STEP_SAMPLING_V1.md); 3 = diffusion step sampling, only\nin a diffusion profile, where this entry is the only requirement\n(docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md). The value is part of\nevidence_schema_hash, so a profile of another version is always a new\nProfile version.",
           "format": "int64",
           "type": "integer"
         },
@@ -4024,11 +4024,12 @@
           "$ref": "#/definitions/shared.v1.EvidenceKind"
         },
         "max_encoded_size_bytes": {
+          "description": "For a version-3 entry: at least the largest opening file of the\nregistered specs.",
           "format": "uint64",
           "type": "string"
         },
         "registration_hash": {
-          "description": "WORKER_ANCHOR_OPENING only, optional: sha256 of the canonical\nregistration.json of the verification registration (which binds the\nweight commitments and thresholds) this Profile version is audited\nagainst. An entry that leaves it empty is encoded and hashed exactly as\nbefore; an entry that sets it includes it in evidence_schema_hash.",
+          "description": "WORKER_ANCHOR_OPENING only. Versions 1 and 2, optional: sha256 of the\ncanonical registration.json of the verification registration (which binds\nthe weight commitments and thresholds) this Profile version is audited\nagainst. Version 3, required: the step checker's model id of the one\nregistry model entry this Profile version is audited against\n(docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md section 3). An entry that\nleaves it empty is encoded and hashed exactly as before; an entry that\nsets it includes it in evidence_schema_hash.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -4065,7 +4066,7 @@
     },
     "shared.v1.NumericScale": {
       "default": "NUMERIC_SCALE_UNSPECIFIED",
-      "description": "NumericScale defines the fixed-point encoding used by verification metrics.\n\n - NUMERIC_SCALE_UNSPECIFIED: NUMERIC_SCALE_UNSPECIFIED is invalid in a registered profile.\n - NUMERIC_SCALE_FP_1E6: NUMERIC_SCALE_FP_1E6 stores values in fixed point with scale 1e6.",
+      "description": "NumericScale defines the fixed-point encoding used by verification metrics.\n\n - NUMERIC_SCALE_UNSPECIFIED: NUMERIC_SCALE_UNSPECIFIED is invalid in a text profile and required in a\ndiffusion profile, which has no token metrics.\n - NUMERIC_SCALE_FP_1E6: NUMERIC_SCALE_FP_1E6 stores values in fixed point with scale 1e6.",
       "enum": [
         "NUMERIC_SCALE_UNSPECIFIED",
         "NUMERIC_SCALE_FP_1E6"
@@ -4194,7 +4195,7 @@
     },
     "shared.v1.TaskType": {
       "default": "TASK_TYPE_UNSPECIFIED",
-      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: Values 3..6 are reserved for future profile generations. Phase 0 profile\nadmission accepts only TEXT_GENERATION and CHAT; enabling any value below\nrequires a new Wire release and matching execution/verification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.",
+      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: A text profile (runtime class CAUSAL_LM_PREFILL_LOGPROBS_V1) accepts only\nTEXT_GENERATION and CHAT. A diffusion profile (runtime class\nDIFFUSION_STEP_SAMPLE_V1) accepts only IMAGE_GENERATION and\nVIDEO_GENERATION; see docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md. Values 3,\n4 and 6 are reserved: enabling one requires a new Wire release and a\nmatching execution and verification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.\n - TASK_TYPE_VIDEO_GENERATION: TASK_TYPE_VIDEO_GENERATION accepts video generation tasks.",
       "enum": [
         "TASK_TYPE_UNSPECIFIED",
         "TASK_TYPE_TEXT_GENERATION",
@@ -4202,7 +4203,8 @@
         "TASK_TYPE_EMBEDDING",
         "TASK_TYPE_CLASSIFICATION",
         "TASK_TYPE_IMAGE_GENERATION",
-        "TASK_TYPE_MULTIMODAL"
+        "TASK_TYPE_MULTIMODAL",
+        "TASK_TYPE_VIDEO_GENERATION"
       ],
       "type": "string"
     },
@@ -4230,7 +4232,7 @@
     },
     "shared.v1.TokenScope": {
       "default": "TOKEN_SCOPE_UNSPECIFIED",
-      "description": "TokenScope defines which tokens contribute to verification metrics.\n\n - TOKEN_SCOPE_UNSPECIFIED: TOKEN_SCOPE_UNSPECIFIED is invalid in a registered profile.\n - TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS: TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS covers every generated output token.",
+      "description": "TokenScope defines which tokens contribute to verification metrics.\n\n - TOKEN_SCOPE_UNSPECIFIED: TOKEN_SCOPE_UNSPECIFIED is invalid in a text profile and required in a\ndiffusion profile, which has no token metrics.\n - TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS: TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS covers every generated output token.",
       "enum": [
         "TOKEN_SCOPE_UNSPECIFIED",
         "TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS"
@@ -4398,11 +4400,22 @@
       },
       "type": "object"
     },
+    "task.v1.AnchorAbstainReasonV1": {
+      "default": "ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED",
+      "description": "AnchorAbstainReasonV1 is why a panel member abstained on an audit of\ncommitment schema version 3. An abstention is a revealed vote that counts\ntoward no side, earns no seat and releases the member's liability without\njail-clear or penalty-recovery credit; it is never offered on an audit of\nversion 1 or 2.\n\n - ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED: ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED is carried by every vote that is not\nan abstention.\n - ANCHOR_ABSTAIN_REASON_V1_ENCODING_ENV: The recomputed pixels or frames match the commitment, but the member's\nencoder produced different file bytes: the Worker and the member differ in\nencoding environment, which is nobody's fault.\n - ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE: Every earlier check passed, but no Task Builder of the task serves a\ndelivered file that hashes to the receipt's output_hash: the Builders\nstored or served it wrongly.\n - ANCHOR_ABSTAIN_REASON_V1_REQUEST_INVALID: The order's work units name no spec of the registry model entry, the spec\ndoes not match the task type, or the order input is not a valid diffusion\nrequest: the dispatch Builder should not have dispatched it.",
+      "enum": [
+        "ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED",
+        "ANCHOR_ABSTAIN_REASON_V1_ENCODING_ENV",
+        "ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE",
+        "ANCHOR_ABSTAIN_REASON_V1_REQUEST_INVALID"
+      ],
+      "type": "string"
+    },
     "task.v1.AnchorAuditState": {
       "description": "AnchorAuditState is the per-task record of the anchor commitment audit\n(ADR-0040, first slice): the positions the chain sampled from the beacon,\nthe Worker's opening hash and the auditor's verdicts. The anchor commitment\nitself is the WORKER_ANCHOR_OPENING entry of the accepted InferReceipt.\nAnchorAuditState defines the AnchorAuditState wire type.",
       "properties": {
         "anchor_commit_uri": {
-          "description": "anchor_commit_uri locates the Worker's anchor_commit artifact in DA; its digest is the\nreceipt's WORKER_ANCHOR_OPENING commitment.",
+          "description": "anchor_commit_uri locates the Worker's anchor_commit artifact in DA; its digest is the\nreceipt's WORKER_ANCHOR_OPENING commitment. For commitment schema version 3 it\nlocates the order's input bytes, whose hash is the order's input_hash.",
           "type": "string"
         },
         "audit_basis": {
@@ -4410,7 +4423,7 @@
           "type": "string"
         },
         "audit_mode": {
-          "description": "audit_mode is anchor_audit_mode as frozen into the task: 2 = Verifier panel.",
+          "description": "audit_mode is anchor_audit_mode as frozen into the task: 2 = Verifier panel.\nAn audit of commitment schema version 3 is always 2, whatever the\nnetwork's anchor_audit_mode.",
           "format": "int64",
           "type": "integer"
         },
@@ -4476,7 +4489,7 @@
           "type": "string"
         },
         "opening_deadline_height": {
-          "description": "Height by which the Worker's opening must be recorded (ADR-0040 v6); later openings are refused.",
+          "description": "Height by which the Worker's opening must be recorded (ADR-0040 v6); later openings are refused.\nFor commitment schema version 3 it equals proof_deadline_height.",
           "format": "uint64",
           "type": "string"
         },
@@ -4531,7 +4544,7 @@
           "type": "string"
         },
         "positions": {
-          "description": "Sampled positions, strictly ascending, each in [0, rows).",
+          "description": "Sampled positions, strictly ascending, each in [0, rows). For commitment\nschema version 3: the two raw 64-bit sample values in derivation order,\nneither sorted nor required to differ; a verifier maps them to step\nnumbers (docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md section 5).",
           "items": {
             "format": "uint64",
             "type": "string"
@@ -4609,7 +4622,7 @@
           "type": "boolean"
         },
         "sampling_mode": {
-          "description": "sampling_mode is written at the first beacon from the task's Profile:\n0 = one step (the first beacon draws the coin and the positions);\n1 = two steps (the first beacon draws the coin only; the Worker of a\nselected task then records the hash of its per-row commitment list, and\nthe positions are drawn from beacons produced strictly after that record).\nAn unselected task carries the mode and nothing else of the flow.",
+          "description": "sampling_mode is written at the first beacon from the task's Profile:\n0 = one step (the first beacon draws the coin and the positions);\n1 = two steps (the first beacon draws the coin only; the Worker of a\nselected task then records the hash of its per-row commitment list, and\nthe positions are drawn from beacons produced strictly after that record).\nAn unselected task carries the mode and nothing else of the flow.\nCommitment schema version 3 samples in one step (0).",
           "format": "int64",
           "type": "integer"
         },
@@ -4678,7 +4691,7 @@
           "type": "string"
         },
         "worker_proof_hash": {
-          "description": "Worker-produced proof package covering the sampled positions (ADR-0040\nv2: the Worker proves on its own CPU while it keeps serving; a Verifier\nchecks the proof without the weights). Zero/empty until submitted.",
+          "description": "Worker-produced proof package covering the sampled positions (ADR-0040\nv2: the Worker proves on its own CPU while it keeps serving; a Verifier\nchecks the proof without the weights). Zero/empty until submitted. For\ncommitment schema version 3 there is no separate proof: accepting the\nopening writes its hash, size, URI and height here as well.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -4913,13 +4926,17 @@
     "task.v1.AnchorPanelVoteState": {
       "description": "AnchorPanelVoteState is one panel member's vote in one round.",
       "properties": {
+        "abstain_reason": {
+          "$ref": "#/definitions/task.v1.AnchorAbstainReasonV1",
+          "description": "Set exactly when verdict is NO_VERDICT."
+        },
         "height": {
           "format": "uint64",
           "type": "string"
         },
         "verdict": {
           "$ref": "#/definitions/task.v1.AnchorVerdictV1",
-          "description": "PASS, REJECT or UNAVAILABLE."
+          "description": "PASS, REJECT or UNAVAILABLE; in an audit of commitment schema version 3\nalso NO_VERDICT, an abstention."
         },
         "verdicts": {
           "items": {
@@ -4938,6 +4955,7 @@
       "description": "AnchorPositionVerdictV1 is the auditor's verdict on one sampled position.\nAnchorPositionVerdictV1 defines the AnchorPositionVerdictV1 wire type.",
       "properties": {
         "position": {
+          "description": "In an audit of commitment schema version 3, the raw 64-bit sample value\nthe chain recorded, not a step number.",
           "format": "uint64",
           "type": "string"
         },
@@ -5026,7 +5044,7 @@
     },
     "task.v1.AnchorVerdictV1": {
       "default": "ANCHOR_VERDICT_V1_UNSPECIFIED",
-      "description": "AnchorVerdictV1 is the verdict of the anchor commitment audit (ADR-0040) on\none sampled position, or on the whole task after all positions are judged.\nAnchorVerdictV1 defines the AnchorVerdictV1 wire type.\n\n - ANCHOR_VERDICT_V1_UNSPECIFIED: ANCHOR_VERDICT_V1_UNSPECIFIED identifies the corresponding protocol value.\n - ANCHOR_VERDICT_V1_PASS: Every anchor, recurrent-state recomputation, direction statistic, glue row\nand token rule holds at the position.\n - ANCHOR_VERDICT_V1_REJECT: At least one rule failed at the position: the Worker did not compute it\nwith the registered weights under the registered precision class.\n - ANCHOR_VERDICT_V1_NO_VERDICT: The auditor could not judge the position (missing material, proof not\nestablished); attributable to the verifier, never to the Worker.\n - ANCHOR_VERDICT_V1_UNAVAILABLE: A validator vote or a panel reveal; never the verdict of a position or task. The\nvalidator could not obtain the opening, proof or manifest the Worker\nrecorded, from the location the Worker recorded, by the time it voted.\n\nA validator vote is accepted only in the second half of the verdict window (from\nproof_deadline_height + (verdict_deadline_height - proof_deadline_height) / 2)\nand a validator may replace it with PASS or REJECT while the window is\nopen. It is tallied in unavailable_power and never closes an audit early.\nAt verdict_deadline_height, on the votes as they then stand and at the\nvalidators' current power, an audit that neither PASS nor REJECT decided\nends:\n  - NO_VERDICT if PASS holds more than 1/3 (someone obtained and verified\n    the material, so it was obtainable);\n  - otherwise REJECT with source MATERIAL_UNAVAILABLE if REJECT and\n    UNAVAILABLE together hold \u003e= 2/3;\n  - otherwise NO_VERDICT.",
+      "description": "AnchorVerdictV1 is the verdict of the anchor commitment audit (ADR-0040) on\none sampled position, or on the whole task after all positions are judged.\nAnchorVerdictV1 defines the AnchorVerdictV1 wire type.\n\n - ANCHOR_VERDICT_V1_UNSPECIFIED: ANCHOR_VERDICT_V1_UNSPECIFIED identifies the corresponding protocol value.\n - ANCHOR_VERDICT_V1_PASS: Every anchor, recurrent-state recomputation, direction statistic, glue row\nand token rule holds at the position.\n - ANCHOR_VERDICT_V1_REJECT: At least one rule failed at the position: the Worker did not compute it\nwith the registered weights under the registered precision class.\n - ANCHOR_VERDICT_V1_NO_VERDICT: The auditor could not judge the position (missing material, proof not\nestablished); attributable to the verifier, never to the Worker.\n\nIn an audit of commitment schema version 3 it has two further uses: as a\npanel reveal it is an abstention, which always carries an\nAnchorAbstainReasonV1; as the verdict of a position inside a REJECT reveal\nit marks a position the member did not reach after an earlier check had\nalready failed.\n - ANCHOR_VERDICT_V1_UNAVAILABLE: A validator vote or a panel reveal; never the verdict of a position or task. The\nvalidator could not obtain the opening, proof or manifest the Worker\nrecorded, from the location the Worker recorded, by the time it voted.\n\nA validator vote is accepted only in the second half of the verdict window (from\nproof_deadline_height + (verdict_deadline_height - proof_deadline_height) / 2)\nand a validator may replace it with PASS or REJECT while the window is\nopen. It is tallied in unavailable_power and never closes an audit early.\nAt verdict_deadline_height, on the votes as they then stand and at the\nvalidators' current power, an audit that neither PASS nor REJECT decided\nends:\n  - NO_VERDICT if PASS holds more than 1/3 (someone obtained and verified\n    the material, so it was obtainable);\n  - otherwise REJECT with source MATERIAL_UNAVAILABLE if REJECT and\n    UNAVAILABLE together hold \u003e= 2/3;\n  - otherwise NO_VERDICT.",
       "enum": [
         "ANCHOR_VERDICT_V1_UNSPECIFIED",
         "ANCHOR_VERDICT_V1_PASS",
@@ -6580,8 +6598,12 @@
       "type": "object"
     },
     "task.v1.ProofVerdictResultV1": {
-      "description": "ProofVerdictResultV1 is the result a Verifier reveals on a round of the\nanchor-audit panel, in place of a logprob metric summary: the verdict it\nreached by checking the Worker's proof.\n\nIt is carried by the same commit and reveal messages as a logprob result.\nVerifyCommitV1 is unchanged. A ResultReceiptV3 that carries proof_verdict\nbinds it through verifier_value_root, which must equal\n\n  H_FIELDS_V1(\"TRUEOPEN_PROOF_VERDICT_RESULT_V1\",\n    chain_id, task_id, uint32_be(verify_round), verifier_operator_address_raw20,\n    opening_hash, proof_hash, uint32_be(verdict), position_verdicts)\n\nwhere verifier_operator_address_raw20 is decoded from the canonical account\naddress, and position_verdicts is one field: uint32_be(count) followed, for\neach entry in the frozen sampling order, by uint64_be(position) ||\nuint32_be(verdict),\n\nso the existing TRUEOPEN_RESULT_COMMITMENT_V3 preimage (which contains\nverifier_value_root and salt) commits to the verdict. The reason strings are\ninformational and are not part of the preimage.",
+      "description": "ProofVerdictResultV1 is the result a Verifier reveals on a round of the\nanchor-audit panel, in place of a logprob metric summary: the verdict it\nreached by checking the Worker's proof.\n\nIt is carried by the same commit and reveal messages as a logprob result.\nVerifyCommitV1 is unchanged. A ResultReceiptV3 that carries proof_verdict\nbinds it through verifier_value_root, which must equal\n\n  H_FIELDS_V1(\"TRUEOPEN_PROOF_VERDICT_RESULT_V1\",\n    chain_id, task_id, uint32_be(verify_round), verifier_operator_address_raw20,\n    opening_hash, proof_hash, uint32_be(verdict), position_verdicts)\n\nwhere verifier_operator_address_raw20 is decoded from the canonical account\naddress, and position_verdicts is one field: uint32_be(count) followed, for\neach entry in the frozen sampling order, by uint64_be(position) ||\nuint32_be(verdict),\n\nso the existing TRUEOPEN_RESULT_COMMITMENT_V3 preimage (which contains\nverifier_value_root and salt) commits to the verdict. The reason strings are\ninformational and are not part of the preimage.\n\nAn abstention (verdict NO_VERDICT, commitment schema version 3 only) appends\nuint32_be(abstain_reason) as a ninth field. Every other verdict keeps the\neight fields above, so its digest is unchanged.",
       "properties": {
+        "abstain_reason": {
+          "$ref": "#/definitions/task.v1.AnchorAbstainReasonV1",
+          "description": "Set exactly when verdict is NO_VERDICT."
+        },
         "opening_hash": {
           "description": "Must equal the opening hash recorded for the audit.",
           "format": "trueopen-hash32",
@@ -6591,7 +6613,7 @@
           "type": "string"
         },
         "proof_hash": {
-          "description": "Must equal the Worker proof hash recorded for the audit.",
+          "description": "Must equal the Worker proof hash recorded for the audit. For commitment\nschema version 3 that is the opening hash.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -6600,10 +6622,10 @@
         },
         "verdict": {
           "$ref": "#/definitions/task.v1.AnchorVerdictV1",
-          "description": "PASS, REJECT or UNAVAILABLE."
+          "description": "PASS, REJECT or UNAVAILABLE. For commitment schema version 3 also\nNO_VERDICT, an abstention."
         },
         "verdicts": {
-          "description": "PASS lists exactly the sampled positions, all PASS. REJECT lists the same\npositions with at least one REJECT. UNAVAILABLE has no position verdicts.",
+          "description": "PASS lists exactly the sampled positions, all PASS. REJECT lists the same\npositions with at least one REJECT; for commitment schema version 3 each\nREJECT position verdict is PASS, REJECT or NO_VERDICT, and none needs to\nbe REJECT; the entries name the audit's two raw values in recorded order,\nequal values included. UNAVAILABLE and an abstention have no position\nverdicts.",
           "items": {
             "$ref": "#/definitions/task.v1.AnchorPositionVerdictV1",
             "type": "object"
@@ -9419,7 +9441,7 @@
           "type": "string"
         },
         "anchor_panel_size": {
-          "description": "Target size of the initial Verifier panel.",
+          "description": "Target size of the initial Verifier panel; 1..15 when panel mode is\nenabled. Orders of anchor commitment schema version 3 are always audited\nby a panel, so they are admitted only while the parameters, read in panel\nmode, pass every panel-mode check (these three fields, and a\ncleanup.task_terminal_summary_retention_blocks longer than the longest\nlife of a panel audit), whatever anchor_audit_mode is.",
           "format": "int64",
           "type": "integer"
         },
@@ -9429,7 +9451,7 @@
           "type": "integer"
         },
         "anchor_panel_vote_window_blocks": {
-          "description": "Combined window for the signed commit and reveal after assignment.",
+          "description": "Combined window for the signed commit and reveal after assignment; at\nleast 2 when panel mode is enabled.",
           "format": "uint64",
           "type": "string"
         },

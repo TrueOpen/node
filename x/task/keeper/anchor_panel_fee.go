@@ -14,9 +14,9 @@ import (
 // settlement plan: the Worker of such a task does not carry that share. Each
 // drawn round other than the re-audit is worth one verify share, divided into
 // one seat per member. A member that voted is paid its seat, less maintenance;
-// the seat of a member that did not vote goes to the treasury. A member whose
-// vote a re-audit overturned is not paid for the round either: its seat is
-// not spent and stays with the user's refund. The panel round always fits the
+// the seat of a member that did not vote, or abstained, goes to the treasury.
+// A member whose vote a re-audit overturned is not paid for the round either:
+// its seat is not spent and stays with the user's refund. The panel round always fits the
 // task's budget; the round on a late submission is paid only while the budget
 // the user reserved for the task still covers a whole round fee. Whatever of
 // the reservation is not spent goes back to the user with the task's refund.
@@ -97,7 +97,9 @@ func appendAnchorPanelPayouts(
 			firstSeat = seat
 		}
 		for _, member := range round.Members {
-			if _, voted := anchorPanelVoteOf(round, member); !voted {
+			// A member that did not vote, or abstained, earns no seat: its seat
+			// goes to the treasury.
+			if vote, voted := anchorPanelVoteOf(round, member); !voted || vote.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
 				totalMaintenance += seat
 				unpaidSeats += seat
 				continue

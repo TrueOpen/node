@@ -15,8 +15,10 @@ import (
 //
 // A panel round has members drawn by the chain. Each member casts at most one
 // vote: PASS (the proof holds), REJECT (it does not), UNAVAILABLE (the member
-// could not download the material). The round closes when `threshold` members
-// agree or when its vote deadline passes.
+// could not download the material), or, on an audit of anchor commitment
+// schema version 3 only, an abstention (NO_VERDICT with a reason), which counts
+// toward no side. The round closes when `threshold` members agree or when its
+// vote deadline passes.
 
 // anchorPanelNextStep says what follows a closed round.
 type anchorPanelNextStep uint8
@@ -67,7 +69,8 @@ func anchorPanelVoteOf(round types.AnchorPanelRoundState, operator string) (type
 }
 
 // anchorPanelTally counts the votes of members only; a vote row of a
-// non-member (which the message handler never writes) is ignored.
+// non-member (which the message handler never writes) is ignored, and an
+// abstention is counted on no side.
 func anchorPanelTally(round types.AnchorPanelRoundState) (pass, reject, unavailable uint32) {
 	for _, m := range round.Members {
 		v, ok := anchorPanelVoteOf(round, m)
@@ -213,14 +216,36 @@ func anchorPanelPriorMembers(rounds []types.AnchorPanelRoundState) map[string]st
 	return prior
 }
 
+// isAnchorAbstainReason reports whether reason is one an abstention may carry.
+func isAnchorAbstainReason(reason types.AnchorAbstainReasonV1) bool {
+	return reason == types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_ENCODING_ENV ||
+		reason == types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE ||
+		reason == types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_REQUEST_INVALID
+}
+
 // validateAnchorPanelVote checks one vote against the audit row and the round
 // it names. It returns replay = true for an exact repetition of the member's
 // recorded vote (the caller answers NOOP), and an error for anything else that
 // must not be recorded.
-func validateAnchorPanelVote(state types.AnchorAuditState, round types.AnchorPanelRoundState, receipt types.ResultReceiptV3, height uint64) (replay bool, err error) {
+//
+// diffusion is set for an audit of anchor commitment schema version 3. Its
+// votes may also be an abstention (NO_VERDICT with a reason, no position
+// verdicts), and a REJECT may mark positions NO_VERDICT and need not reject
+// any; its positions are raw values that may repeat, so entries are matched
+// one by one in recorded order. Every other audit keeps the rules it had, and
+// none of its votes carries an abstain reason.
+func validateAnchorPanelVote(state types.AnchorAuditState, round types.AnchorPanelRoundState, receipt types.ResultReceiptV3, height uint64, diffusion bool) (replay bool, err error) {
 	verdict := receipt.ProofVerdict
-	if verdict == nil || !isAnchorPanelVoteValue(verdict.Verdict) {
+	abstain := verdict != nil && diffusion && verdict.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
+	if verdict == nil || (!isAnchorPanelVoteValue(verdict.Verdict) && !abstain) {
+		if diffusion {
+			return false, fmt.Errorf("vote must be PASS, REJECT, UNAVAILABLE or an abstention")
+		}
 		return false, fmt.Errorf("vote must be PASS, REJECT or UNAVAILABLE")
+	}
+	if abstain != isAnchorAbstainReason(verdict.AbstainReason) ||
+		(!abstain && verdict.AbstainReason != types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED) {
+		return false, fmt.Errorf("an abstention carries one of the abstain reasons and no other vote carries any")
 	}
 	if round.PanelRound == 0 || round.PanelRound != receipt.VerifyRound {
 		return false, fmt.Errorf("vote names panel round %d, not round %d", receipt.VerifyRound, round.PanelRound)
@@ -240,9 +265,34 @@ func validateAnchorPanelVote(state types.AnchorAuditState, round types.AnchorPan
 	if round.VoteDeadlineHeight != 0 && height > round.VoteDeadlineHeight {
 		return false, fmt.Errorf("vote deadline %d of panel round %d has passed", round.VoteDeadlineHeight, round.PanelRound)
 	}
-	if verdict.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE {
+	if abstain {
+		if len(verdict.Verdicts) != 0 {
+			return false, fmt.Errorf("an abstention carries no position verdicts")
+		}
+	} else if verdict.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE {
 		if len(verdict.Verdicts) != 0 {
 			return false, fmt.Errorf("an UNAVAILABLE vote carries no position verdicts")
+		}
+	} else if diffusion {
+		if len(verdict.Verdicts) != len(state.Positions) {
+			return false, fmt.Errorf("vote must judge exactly the %d sampled positions", len(state.Positions))
+		}
+		for i, pv := range verdict.Verdicts {
+			if pv.Position != state.Positions[i] {
+				return false, fmt.Errorf("position verdict %d names position %d, the audit sampled %d", i, pv.Position, state.Positions[i])
+			}
+			switch pv.Verdict {
+			case types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS:
+			case types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT:
+				// A REJECT names where the member found the fault or stopped
+				// checking; a check that fails before any step is reached (the
+				// opening, the structure) leaves both positions unjudged.
+				if verdict.Verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT {
+					return false, fmt.Errorf("a PASS vote passes both positions")
+				}
+			default:
+				return false, fmt.Errorf("position verdict %d must be PASS, REJECT or NO_VERDICT", i)
+			}
 		}
 	} else {
 		if len(verdict.Verdicts) != len(state.Positions) {
@@ -266,7 +316,8 @@ func validateAnchorPanelVote(state types.AnchorAuditState, round types.AnchorPan
 		}
 	}
 	if existing, voted := anchorPanelVoteOf(round, receipt.VerifierOperatorAddress); voted {
-		if existing.Verdict == verdict.Verdict && anchorPositionVerdictsEqual(existing.Verdicts, verdict.Verdicts) {
+		if existing.Verdict == verdict.Verdict && existing.AbstainReason == verdict.AbstainReason &&
+			anchorPositionVerdictsEqual(existing.Verdicts, verdict.Verdicts) {
 			return true, nil
 		}
 		return false, fmt.Errorf("member already voted in panel round %d; a vote cannot be changed", round.PanelRound)

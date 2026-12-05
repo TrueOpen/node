@@ -162,7 +162,7 @@ func TestValidatePanelVote(t *testing.T) {
 			Verdicts: []types.AnchorPositionVerdictV1{{Position: 7, Verdict: pvPass}, {Position: 42, Verdict: pvPass}},
 		}}
 	}
-	replay, err := validateAnchorPanelVote(state, round, *pass(), 150)
+	replay, err := validateAnchorPanelVote(state, round, *pass(), 150, false)
 	require.NoError(t, err)
 	require.False(t, replay)
 
@@ -190,29 +190,29 @@ func TestValidatePanelVote(t *testing.T) {
 	for name, mutate := range bad {
 		msg := pass()
 		height := mutate(msg)
-		_, err := validateAnchorPanelVote(state, round, *msg, height)
+		_, err := validateAnchorPanelVote(state, round, *msg, height, false)
 		require.Error(t, err, name)
 	}
 	// The deadline height itself is still inside the window; an UNAVAILABLE vote without positions is valid.
 	unavailable := pass()
 	unavailable.ProofVerdict.Verdict, unavailable.ProofVerdict.Verdicts = pvUnavai, nil
-	_, err = validateAnchorPanelVote(state, round, *unavailable, 200)
+	_, err = validateAnchorPanelVote(state, round, *unavailable, 200, false)
 	require.NoError(t, err)
 	// No opening or proof on record: nothing to vote on.
-	_, err = validateAnchorPanelVote(types.AnchorAuditState{Positions: state.Positions}, round, *pass(), 150)
+	_, err = validateAnchorPanelVote(types.AnchorAuditState{Positions: state.Positions}, round, *pass(), 150, false)
 	require.Error(t, err)
 
 	// A recorded vote: the same vote again is a replay, a different one is refused.
 	voted := round
 	voted.Votes = []types.AnchorPanelVoteState{{VerifierOperatorAddress: "verifier-1", Verdict: pvPass, Verdicts: pass().ProofVerdict.Verdicts}}
-	replay, err = validateAnchorPanelVote(state, voted, *pass(), 160)
+	replay, err = validateAnchorPanelVote(state, voted, *pass(), 160, false)
 	require.NoError(t, err)
 	require.True(t, replay)
 	changed := pass()
 	changed.ProofVerdict.Verdict = pvReject
 	changed.ProofVerdict.Verdicts[0].Verdict = pvReject
-	_, err = validateAnchorPanelVote(state, voted, *changed, 160)
+	_, err = validateAnchorPanelVote(state, voted, *changed, 160, false)
 	require.Error(t, err)
-	_, err = validateAnchorPanelVote(state, voted, *unavailable, 160)
+	_, err = validateAnchorPanelVote(state, voted, *unavailable, 160, false)
 	require.Error(t, err)
 }

@@ -321,6 +321,9 @@ var registryDomainFieldAliases = map[string]map[string]string{
 	shared.DomainHubParamsV2: {
 		"new_version": "params_version",
 	},
+	shared.DomainModelIDV1: {
+		"proposer_address codec bytes": "proposer_address",
+	},
 	shared.DomainTaskRoundSummaryV1: {
 		"max_verify_round":  "max_closed_round",
 		"round1_facts_hash": "round1_facts_hash_or_zero32",
@@ -695,7 +698,6 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 	shared.DomainBridgeDeploymentManifestV1:    "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
 	shared.DomainOrderInputTokensV1:            "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
 	"TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2": "Wire testdata/v1/task/builder_confirmation_v1.json",
-	shared.DomainModelIDV1:                     "Wire testdata/v1/hub/model_id_v1.json, bound to DeriveModelIDV1 by TestModelIDMatchesWireVectors",
 	"TRUEOPEN_OUTPUT_STREAM_HEADER_V1":         "Wire testdata/v1/task/output_stream_header_v1.json",
 	"TRUEOPEN_PREFILL_TOKEN_METRIC_LEAF_V3":    "Wire testdata/v1/task/metric_leaf_v3.json",
 	"TRUEOPEN_PREFILL_VERIFIER_TOPK_V1":        "Wire testdata/v1/task/verifier_value_leaf_v1.json",
@@ -823,7 +825,7 @@ func TestDomainVectorCoverageWithoutFieldOrderIsFrozen(t *testing.T) {
 // H_V1, MERKLE_ROOT_V1 or MMR_ROOT_V1 framing and are therefore out of this file's scope.
 // TestDomainRegistryV1FramingCountsAreFrozen pins it against the registry so the
 // arithmetic above cannot drift.
-const domainRegistryNonHFieldsV1Count = 11
+const domainRegistryNonHFieldsV1Count = 12
 
 func TestDomainRegistryV1FramingCountsAreFrozen(t *testing.T) {
 	counts := make(map[shared.Framing]int, 4)

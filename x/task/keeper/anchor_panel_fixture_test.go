@@ -44,6 +44,9 @@ type panelHubState struct {
 	reserveRequests []hubtypes.FrozenFactLiabilityRequest
 	noReserve       map[string]bool
 	required        uint64
+	// uncredited lists the operators whose reservation was released without
+	// credit (an abstention).
+	uncredited map[string]bool
 	// faultRefused makes the Hub refuse an operator's Verifier-duty fault.
 	faultRefused map[string]bool
 	// effects records the round effects applied through the Hub's
@@ -119,6 +122,13 @@ func (s panelHubStub) ReleaseTaskLiability(_ context.Context, _ []byte, _ shared
 		s.state.reservations[operator] = hubtypes.TaskLiabilityStatusReleased
 	}
 	return nil
+}
+
+func (s panelHubStub) ReleaseTaskLiabilityWithoutCredit(ctx context.Context, taskID []byte, duty shared.Duty, operator string, height uint64) error {
+	if s.state.reservations[operator] == hubtypes.TaskLiabilityStatusReserved {
+		s.state.uncredited[operator] = true
+	}
+	return s.ReleaseTaskLiability(ctx, taskID, duty, operator, height)
 }
 
 func (s panelHubStub) ReleaseTaskLiabilities(context.Context, string, string, uint64) error {
@@ -298,6 +308,9 @@ type anchorPanelFixture struct {
 	hubState   *panelHubState
 	candidates []string // audit-capable operators, by ascending slot
 	audit      types.AnchorAuditState
+	// abstainReason is what an abstention (a NO_VERDICT vote of a version-3
+	// audit) carries.
+	abstainReason types.AnchorAbstainReasonV1
 }
 
 const (
@@ -340,6 +353,7 @@ func newAnchorPanelFixtureWithSchema(t *testing.T, bond uint64, candidates int, 
 		waiting: map[string]bool{}, tombstoned: map[string]bool{}, score: map[string]uint64{}, duties: map[string]int{},
 		beaconRefs: map[uint64]int{}, noBeacon: map[int64]bool{}, badSig: map[string]bool{}, paused: map[string]uint32{},
 		reservations: map[string]hubtypes.LiabilityStatus{}, noReserve: map[string]bool{}, required: 10_000,
+		uncredited: map[string]bool{},
 	}
 	f := &anchorPanelFixture{anchorOnlyFixture: base, hubState: state}
 	base.hub.pool.SlotCapacity = 16
@@ -477,6 +491,13 @@ func (f *anchorPanelFixture) assign(t *testing.T) types.AnchorPanelRoundState {
 func (f *anchorPanelFixture) proofVerdict(verdict types.AnchorVerdictV1) types.ProofVerdictResultV1 {
 	msg := types.ProofVerdictResultV1{
 		OpeningHash: f.audit.OpeningHash, ProofHash: f.audit.WorkerProofHash, Verdict: verdict,
+	}
+	if verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
+		msg.AbstainReason = f.abstainReason
+		if msg.AbstainReason == types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED {
+			msg.AbstainReason = types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE
+		}
+		return msg
 	}
 	if verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_UNAVAILABLE {
 		for i, position := range f.audit.Positions {

@@ -180,6 +180,16 @@ func (k Keeper) sampleAnchorAudit(ctx context.Context, assignment types.Verifier
 		sdk.UnwrapSDKContext(ctx).Logger().Error("anchor audit skipped: task params unavailable", "task", fmt.Sprintf("%x", assignment.TaskId), "err", err)
 		return nil
 	}
+	// An audit of anchor commitment schema version 3 (diffusion step sampling)
+	// always uses the Verifier panel, whatever the network's audit mode, so its
+	// schedule is computed on the parameters read with the panel mode. The
+	// receipt says which kind of audit this is: it was checked against the
+	// locked Profile at admission, and only a version-3 receipt carries the
+	// anchor commitment alone.
+	diffusion := receiptIsDiffusion(receipt.RequiredEvidenceCommitments)
+	if diffusion {
+		params = diffusionPanelParams(params)
+	}
 	v := params.Verification
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
@@ -187,6 +197,11 @@ func (k Keeper) sampleAnchorAudit(ctx context.Context, assignment types.Verifier
 	}
 	openDeadline, o1 := checkedHeightAdd(assignment.SelectionRandomnessHeight, v.AnchorOpenWindowBlocks)
 	proofDeadline, o2 := checkedHeightAdd(openDeadline, v.AnchorProofWindowBlocks)
+	if diffusion {
+		// Version 3 has one submission: the opening stands for the proof, so
+		// it may come up to the end of both windows.
+		openDeadline = proofDeadline
+	}
 	// The audit mode is frozen with the task's parameters. A panel audit runs
 	// longer than a validator vote: up to two rounds, the publication window
 	// and a re-audit.
@@ -223,6 +238,9 @@ func (k Keeper) sampleAnchorAudit(ctx context.Context, assignment types.Verifier
 		// Where this Worker serves its material from is fixed now, from what its
 		// descriptor published before the draw: it cannot be chosen afterwards.
 		state.DaUriPrefix = k.anchorDAPrefix(ctx, receipt.WinnerWorker)
+	}
+	if diffusion {
+		return k.sampleDiffusionAnchorAudit(ctx, taskKey, state, assignment, receipt, v, openDeadline, proofDeadline, height)
 	}
 	rows, rowsErr := anchorRowsOf(receipt)
 	if rowsErr != nil {
@@ -292,6 +310,53 @@ func (k Keeper) sampleAnchorAudit(ctx context.Context, assignment types.Verifier
 		TaskId: append([]byte(nil), state.TaskId...), WorkerOperatorAddress: state.WinnerWorker,
 		SamplingMode: state.SamplingMode, ListDeadlineHeight: state.ListDeadlineHeight,
 	})
+}
+
+// sampleDiffusionAnchorAudit finishes the sampling of an audit of anchor
+// commitment schema version 3: one step, the two raw sample values of the
+// step checker's derivation, and the panel's late-submission watch. The coin,
+// the rate and the slashable bond were drawn as for every audit. The caller
+// built the row with the panel audit mode.
+func (k Keeper) sampleDiffusionAnchorAudit(
+	ctx context.Context,
+	taskKey types.TaskKey,
+	state types.AnchorAuditState,
+	assignment types.VerifierAssignmentState,
+	receipt types.InferReceiptState,
+	v types.VerificationParamsV1,
+	openDeadline, proofDeadline, height uint64,
+) error {
+	state.SamplingMode = anchorSamplingModeOneStep
+	if !state.Selected {
+		return k.AnchorAudit.Set(ctx, taskKey, state)
+	}
+	positions, err := types.DiffusionSamplePositions(assignment.SelectionRandomnessBeacon, assignment.TaskId)
+	if err != nil {
+		// The beacon and the task id were checked to be 32 bytes before this
+		// row was built; a failure here is the chain's own inconsistency, and
+		// the audit then ends without a verdict instead of blaming the Worker.
+		state.ResultHeight = height
+		state.TaskVerdict = types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
+		state.ResultSource = types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_TIMEOUT
+		state.ResultReason = truncateAnchorReason("the chain could not derive the sample positions: " + err.Error())
+		if err := k.AnchorAudit.Set(ctx, taskKey, state); err != nil {
+			return err
+		}
+		return emitAnchorVerdictEvent(ctx, state)
+	}
+	state.Positions = positions
+	// The Worker prepares the opening until its deadline; orders recorded
+	// meanwhile carry no speed value.
+	k.notePerformance(ctx, "anchor preparation", func(ctx context.Context) error {
+		return k.hubKeeper.NoteAnchorPrep(ctx, receipt.WinnerWorker, height, proofDeadline)
+	})
+	if v.AnchorLateWindowBlocks != 0 {
+		// With late submission the sweep watches the Worker's deadline.
+		if err := k.setAnchorPanelDue(ctx, taskKey, openDeadline+1); err != nil {
+			return err
+		}
+	}
+	return k.AnchorAudit.Set(ctx, taskKey, state)
 }
 
 func truncateAnchorReason(reason string) string {
@@ -367,11 +432,6 @@ func (m msgServer) SubmitAnchorOpening(ctx context.Context, req *types.MsgSubmit
 	if !validAnchorMaterialURI(req.OpeningUri) || !validAnchorMaterialURI(req.AnchorCommitUri) {
 		return nil, status.Error(codes.InvalidArgument, "anchor opening locations must be http or https URLs")
 	}
-	for i := 1; i < len(req.Positions); i++ {
-		if req.Positions[i] <= req.Positions[i-1] {
-			return nil, status.Error(codes.InvalidArgument, "anchor opening positions must be strictly ascending")
-		}
-	}
 	if _, _, err := m.k.canonicalAddress("submitter_address", req.SubmitterAddress); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -392,6 +452,20 @@ func (m msgServer) SubmitAnchorOpening(ctx context.Context, req *types.MsgSubmit
 	}
 	if state.ResultHeight != 0 {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "anchor audit verdict is already final")
+	}
+	diffusion, err := m.k.anchorTaskIsDiffusion(ctx, taskKey, state)
+	if err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, err.Error())
+	}
+	if !diffusion {
+		// Versions 1 and 2 sample distinct rows in ascending order. Version 3
+		// records the two raw sample values as drawn: they are matched one by
+		// one below, and may repeat.
+		for i := 1; i < len(req.Positions); i++ {
+			if req.Positions[i] <= req.Positions[i-1] {
+				return nil, status.Error(codes.InvalidArgument, "anchor opening positions must be strictly ascending")
+			}
+		}
 	}
 	if isAnchorTwoStep(state) && len(state.Positions) == 0 {
 		// Two-step sampling: nothing can be opened before the draw, and the draw
@@ -423,8 +497,10 @@ func (m msgServer) SubmitAnchorOpening(ctx context.Context, req *types.MsgSubmit
 			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "anchor opening already recorded with a different hash")
 		}
 		// The opening itself never changes. Waiting for a late submission, the
-		// Worker may name new locations for it.
-		if !late || (state.OpeningUri == req.OpeningUri && state.AnchorCommitUri == req.AnchorCommitUri) {
+		// Worker may name new locations for it. A version-3 opening sent again
+		// in the late window is the late proof itself, even at the same
+		// locations: version 3 has no other message to submit.
+		if !late || (!diffusion && state.OpeningUri == req.OpeningUri && state.AnchorCommitUri == req.AnchorCommitUri) {
 			return &types.MsgSubmitAnchorOpeningResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP}, nil
 		}
 	}
@@ -433,10 +509,63 @@ func (m msgServer) SubmitAnchorOpening(ctx context.Context, req *types.MsgSubmit
 	state.OpeningUri = req.OpeningUri
 	state.AnchorCommitUri = req.AnchorCommitUri
 	state.OpeningHeight = height
+	if diffusion {
+		// Version 3 has no separate proof: the accepted opening is recorded as
+		// the proof too, and the panel starts from it as from any proof.
+		if err := m.k.recordAnchorProof(ctx, taskKey, &state, winner, anchorProofRecord{
+			Hash: req.OpeningHash, SizeBytes: req.OpeningSizeBytes, URI: req.OpeningUri,
+		}, height, late); err != nil {
+			return nil, err
+		}
+	}
 	if err := m.k.AnchorAudit.Set(ctx, taskKey, state); err != nil {
 		return nil, err
 	}
 	return &types.MsgSubmitAnchorOpeningResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
+}
+
+// anchorProofRecord is a Worker proof the audit records: from
+// MsgSubmitAnchorProof, or the opening of a version-3 audit.
+type anchorProofRecord struct {
+	Hash              []byte
+	SizeBytes         uint64
+	URI               string
+	EpochManifestHash []byte
+	EpochManifestURI  string
+}
+
+// recordAnchorProof writes a Worker proof onto the audit and, for a panel
+// audit, opens the panel round that judges it (with the late-submission step
+// first when the proof is late). The caller stores the audit row.
+func (k Keeper) recordAnchorProof(ctx context.Context, taskKey types.TaskKey, state *types.AnchorAuditState, winner string, proof anchorProofRecord, height uint64, late bool) error {
+	previousProof := state.WorkerProofHash
+	state.WorkerProofHash = append([]byte(nil), proof.Hash...)
+	state.WorkerProofSizeBytes = proof.SizeBytes
+	state.WorkerProofUri = proof.URI
+	state.WorkerProofHeight = height
+	state.EpochManifestHash = append([]byte(nil), proof.EpochManifestHash...)
+	state.EpochManifestUri = proof.EpochManifestURI
+	if !isAnchorPanelAudit(*state) {
+		return nil
+	}
+	if err := k.setAnchorProofGroup(ctx, taskKey, previousProof, state.WorkerProofHash); err != nil {
+		return err
+	}
+	// The recorded proof is what a panel judges: the first panel round opens
+	// with it. A round that cannot be formed ends without a conclusion; it
+	// never keeps the Worker's proof from being recorded.
+	if err := emitTypedEvent(ctx, &types.EventAnchorProofRecorded{
+		TaskId: append([]byte(nil), state.TaskId...), WorkerOperatorAddress: winner,
+		ProofHash: append([]byte(nil), proof.Hash...), Height: height, AuditMode: state.AuditMode,
+	}); err != nil {
+		return err
+	}
+	if late {
+		if err := k.acceptAnchorLateProof(ctx, taskKey, state, height); err != nil {
+			return err
+		}
+	}
+	return k.openAnchorPanelRound(ctx, taskKey, state, types.AnchorPanelRoundKindV1_ANCHOR_PANEL_ROUND_KIND_V1_INITIAL, height)
 }
 
 // SubmitAnchorProof records the Worker's proof package over its recorded
@@ -479,6 +608,11 @@ func (m msgServer) SubmitAnchorProof(ctx context.Context, req *types.MsgSubmitAn
 	if state.ResultHeight != 0 {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "anchor audit verdict is already final")
 	}
+	if diffusion, err := m.k.anchorTaskIsDiffusion(ctx, taskKey, state); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, err.Error())
+	} else if diffusion {
+		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "an audit of anchor commitment schema version 3 records its proof with the opening")
+	}
 	late := anchorLateSubmissionOpen(state, height)
 	if state.ProofDeadlineHeight != 0 && height > state.ProofDeadlineHeight && !late {
 		return nil, errorsmod.Wrapf(types.ErrInvalidAssignment, "anchor proof deadline %d has passed", state.ProofDeadlineHeight)
@@ -510,34 +644,11 @@ func (m msgServer) SubmitAnchorProof(ctx context.Context, req *types.MsgSubmitAn
 		}
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "anchor proof already recorded with a different hash")
 	}
-	previousProof := state.WorkerProofHash
-	state.WorkerProofHash = append([]byte(nil), req.ProofHash...)
-	state.WorkerProofSizeBytes = req.ProofSizeBytes
-	state.WorkerProofUri = req.ProofUri
-	state.WorkerProofHeight = height
-	state.EpochManifestHash = append([]byte(nil), req.EpochManifestHash...)
-	state.EpochManifestUri = req.EpochManifestUri
-	if isAnchorPanelAudit(state) {
-		if err := m.k.setAnchorProofGroup(ctx, taskKey, previousProof, state.WorkerProofHash); err != nil {
-			return nil, err
-		}
-		// The recorded proof is what a panel judges: the first panel round opens
-		// with it. A round that cannot be formed ends without a conclusion; it
-		// never keeps the Worker's proof from being recorded.
-		if err := emitTypedEvent(ctx, &types.EventAnchorProofRecorded{
-			TaskId: append([]byte(nil), req.TaskId...), WorkerOperatorAddress: winner,
-			ProofHash: append([]byte(nil), req.ProofHash...), Height: height, AuditMode: state.AuditMode,
-		}); err != nil {
-			return nil, err
-		}
-		if late {
-			if err := m.k.acceptAnchorLateProof(ctx, taskKey, &state, height); err != nil {
-				return nil, err
-			}
-		}
-		if err := m.k.openAnchorPanelRound(ctx, taskKey, &state, types.AnchorPanelRoundKindV1_ANCHOR_PANEL_ROUND_KIND_V1_INITIAL, height); err != nil {
-			return nil, err
-		}
+	if err := m.k.recordAnchorProof(ctx, taskKey, &state, winner, anchorProofRecord{
+		Hash: req.ProofHash, SizeBytes: req.ProofSizeBytes, URI: req.ProofUri,
+		EpochManifestHash: req.EpochManifestHash, EpochManifestURI: req.EpochManifestUri,
+	}, height, late); err != nil {
+		return nil, err
 	}
 	if err := m.k.AnchorAudit.Set(ctx, taskKey, state); err != nil {
 		return nil, err

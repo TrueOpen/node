@@ -105,6 +105,8 @@ type dispatchTestHub struct {
 	quotaTerms   hubtypes.WorkerQuotaTerms
 	quota        *quotaLedgerStub
 	roleFaults   []hubtypes.TaskRoleFaultFact
+	// profile, when set, replaces the text profile GetProfileState returns.
+	profile *hubtypes.ProfileStateSnapshot
 }
 
 func (h *dispatchTestHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
@@ -172,6 +174,9 @@ func (h *dispatchTestHub) GetModelProposerAddress(sdk.Context, []byte) (string, 
 	return h.modelRegistrant, nil
 }
 func (h *dispatchTestHub) GetProfileState(sdk.Context, []byte, uint32) (hubtypes.ProfileStateSnapshot, bool) {
+	if h.profile != nil {
+		return *h.profile, true
+	}
 	return hubtypes.ProfileStateSnapshot{ResourceTier: 1, Status: hubtypes.ModelStatusActive, TaskTypes: []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_TEXT_GENERATION}, MinStake: 1_000_000, PricingProfile: shared.PricingProfile{VerifyRatioBps: 1000, MinOrderValue: 1}, ExecutionSnapshotHash: bytes32(0x45), ExecutionSnapshot: shared.ProfileExecutionSnapshot{RuntimeClass: shared.RuntimeClassV1, VerificationProfile: shared.VerificationProfile{EvidenceSchemaHash: bytes32(0x46), JudgmentFunctionVersion: shared.JudgmentFunctionVersionV1, CanonicalEncodingVersion: shared.CanonicalEncodingVersionV1, MetricAggregateProofVersion: shared.MetricAggregateProofVersionV1, VerificationMode: shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE, TokenScope: shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS}}}, true
 }
 func (h *dispatchTestHub) GetParameterBucketVersion(context.Context, shared.BucketKind, string, uint64) (hubtypes.ParameterBucketVersionState, error) {

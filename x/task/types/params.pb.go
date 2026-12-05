@@ -708,12 +708,18 @@ type VerificationParamsV1 struct {
 	// Who audits a selected anchor task, frozen into each task at acceptance:
 	// 0 and 1 = consensus-validator vote, 2 = Verifier panel.
 	AnchorAuditMode uint32 `protobuf:"varint,18,opt,name=anchor_audit_mode,json=anchorAuditMode,proto3" json:"anchor_audit_mode,omitempty"`
-	// Target size of the initial Verifier panel.
+	// Target size of the initial Verifier panel; 1..15 when panel mode is
+	// enabled. Orders of anchor commitment schema version 3 are always audited
+	// by a panel, so they are admitted only while the parameters, read in panel
+	// mode, pass every panel-mode check (these three fields, and a
+	// cleanup.task_terminal_summary_retention_blocks longer than the longest
+	// life of a panel audit), whatever anchor_audit_mode is.
 	AnchorPanelSize uint32 `protobuf:"varint,19,opt,name=anchor_panel_size,json=anchorPanelSize,proto3" json:"anchor_panel_size,omitempty"`
 	// Must equal ceil(2 * anchor_panel_size / 3) when panel mode is enabled.
 	// Each round derives its quorum from its actual number of drawn members.
 	AnchorPanelThreshold uint32 `protobuf:"varint,20,opt,name=anchor_panel_threshold,json=anchorPanelThreshold,proto3" json:"anchor_panel_threshold,omitempty"`
-	// Combined window for the signed commit and reveal after assignment.
+	// Combined window for the signed commit and reveal after assignment; at
+	// least 2 when panel mode is enabled.
 	AnchorPanelVoteWindowBlocks uint64 `protobuf:"varint,21,opt,name=anchor_panel_vote_window_blocks,json=anchorPanelVoteWindowBlocks,proto3" json:"anchor_panel_vote_window_blocks,omitempty"`
 	// Publication period during which MsgOpenChallengeRound may open a challenge.
 	AnchorPublicationWindowBlocks uint64 `protobuf:"varint,22,opt,name=anchor_publication_window_blocks,json=anchorPublicationWindowBlocks,proto3" json:"anchor_publication_window_blocks,omitempty"`

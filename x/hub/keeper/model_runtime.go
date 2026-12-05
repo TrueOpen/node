@@ -119,6 +119,19 @@ func (k Keeper) RegisterModelProfileState(
 		} else if found {
 			return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, fmt.Errorf("profile %s/%d already exists", projection.ModelId, projection.ProfileVersion)
 		}
+		// A model never moves between text and diffusion: the nodes that
+		// declared support for it would be dispatched orders they cannot run.
+		previous, found, err := k.loadProfile(ctx, projection.ModelId, model.LatestProfileVersion)
+		if err != nil {
+			return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, err
+		}
+		if !found {
+			return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, fmt.Errorf("previous profile version %d is unavailable", model.LatestProfileVersion)
+		}
+		if projection.RuntimeClass != previous.RuntimeClass {
+			return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false,
+				fmt.Errorf("profile runtime_class %q must equal the previous version's %q", projection.RuntimeClass, previous.RuntimeClass)
+		}
 		model.LatestProfileVersion = projection.ProfileVersion
 		model.RegistrationFeePaid, err = checkedAdd(model.RegistrationFeePaid, registrationFee)
 		if err != nil {
@@ -155,6 +168,9 @@ func (k Keeper) RegisterModelProfileState(
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, err
 	}
 	if err := validateProfileRegistrationState(profile, bondFloor); err != nil {
+		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, err
+	}
+	if err := types.ValidateNewProfileTaskTypes(profile); err != nil {
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, err
 	}
 	if err := model.Validate(); err != nil {

@@ -684,6 +684,22 @@
       "preimage_diverges_from_contract": false
     },
     {
+      "domain": "TRUEOPEN_DIFFUSION_MODEL_MANIFEST_V1",
+      "framing": "H_V1",
+      "fields": [
+        "canonical_json_v1(DiffusionModelProfileManifestV1)"
+      ],
+      "producer": "model registrant SDK, for a profile whose runtime_class is DIFFUSION_STEP_SAMPLE_V1",
+      "consumers": "Hub registration (as the opaque manifest_hash) and model-serving clients",
+      "store": "ProfileState.manifest_hash",
+      "event": "3 model_profile_registered",
+      "query": "QueryProfile",
+      "contract_section": "docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md section 8",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "A reader selects this domain or TRUEOPEN_MODEL_MANIFEST_V4 by the profile's runtime_class. The manifest has no output_decoding, tool_calling or reasoning_parsing block and adds ivc_registry, which names the step checker registry and the model id the profile's registration_hash equals."
+    },
+    {
       "domain": "TRUEOPEN_DISPATCH_ACCEPT_V1",
       "framing": "H_FIELDS_V1",
       "fields": [
@@ -2039,7 +2055,8 @@
         "opening_hash",
         "proof_hash",
         "verdict",
-        "position_verdicts"
+        "position_verdicts",
+        "abstain_reason (abstention only)"
       ],
       "producer": "a Verifier assigned to a round of the anchor-audit panel; the Task Keeper recomputes it from the revealed ProofVerdictResultV1",
       "consumers": "ResultReceiptV3.verifier_value_root on a panel round, and through it TRUEOPEN_RESULT_COMMITMENT_V3",
@@ -2049,7 +2066,7 @@
       "contract_section": "Public wire domain TRUEOPEN_PROOF_VERDICT_RESULT_V1",
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
-      "note": "The operator address is a decoded raw20 account address. verify_round and verdict are uint32_be. position_verdicts is a single field: uint32_be(count) followed, in frozen sampling order, by uint64_be(position) || uint32_be(verdict) per entry. The reason strings are informational and stay out of the preimage."
+      "note": "The operator address is a decoded raw20 account address. verify_round and verdict are uint32_be. position_verdicts is a single field: uint32_be(count) followed, in frozen sampling order, by uint64_be(position) || uint32_be(verdict) per entry. The reason strings are informational and stay out of the preimage. abstain_reason (uint32_be) is framed only for an abstention, verdict NO_VERDICT on an audit of anchor commitment schema version 3; every other verdict frames the first eight fields, so its digest is unchanged."
     },
     {
       "domain": "TRUEOPEN_QUERY_RPC_V1",

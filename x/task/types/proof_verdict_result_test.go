@@ -87,3 +87,43 @@ func TestProofVerdictResultDigest(t *testing.T) {
 	_, err = types.ProofVerdictResultDigest(chain, task, round, verifier, short)
 	require.Error(t, err)
 }
+
+// Wire's version-3 vectors (testdata/v1/task/anchor_panel_round_v1.json): a
+// REJECT with an unjudged position frames the eight fields as before, an
+// abstention appends its reason, and only an abstention's reason is bound.
+func TestProofVerdictResultDigestVersion3(t *testing.T) {
+	chain, task, round, verifier, base := proofVerdictVector()
+	opening := bytes.Repeat([]byte{0x33}, 32)
+
+	reject := types.ProofVerdictResultV1{
+		OpeningHash: opening, ProofHash: opening, Verdict: types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT,
+		Verdicts: []types.AnchorPositionVerdictV1{
+			{Position: 0x174577600d9bf64d, Verdict: types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT},
+			{Position: 0xfa0920fc525f5502, Verdict: types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT},
+		},
+	}
+	digest, err := types.ProofVerdictResultDigest(chain, task, round, verifier, reject)
+	require.NoError(t, err)
+	require.Equal(t, "ea67b82ae83e416692c10f399f916c7c659e9f355d8cf67944bc83bd83d3d7d2", hex.EncodeToString(digest[:]))
+
+	abstain := types.ProofVerdictResultV1{
+		OpeningHash: opening, ProofHash: opening, Verdict: types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT,
+		AbstainReason: types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE,
+	}
+	digest, err = types.ProofVerdictResultDigest(chain, task, round, verifier, abstain)
+	require.NoError(t, err)
+	require.Equal(t, "95ffddc52493ad672c2d49f1e11090a9fd0a03133869a0c6524e5a7ac50bdf38", hex.EncodeToString(digest[:]))
+	other := abstain
+	other.AbstainReason = types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_ENCODING_ENV
+	otherDigest, err := types.ProofVerdictResultDigest(chain, task, round, verifier, other)
+	require.NoError(t, err)
+	require.NotEqual(t, digest, otherDigest, "an abstention commits to its reason")
+
+	// A reason on another verdict is outside the preimage (the vote rules
+	// refuse such a vote before it is hashed): the published text digest holds.
+	withReason := base
+	withReason.AbstainReason = types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE
+	unchanged, err := types.ProofVerdictResultDigest(chain, task, round, verifier, withReason)
+	require.NoError(t, err)
+	require.Equal(t, "0a3d9ef67e6be4b621cc3d40980f0e4d4b3ad44e91a4c1243f5d5771d4db2817", hex.EncodeToString(unchanged[:]))
+}
