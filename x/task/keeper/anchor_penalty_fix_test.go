@@ -57,8 +57,9 @@ func TestOverturnedAndSilentMembersAreNotPaidTheirSeat(t *testing.T) {
 func TestPanelPayoutsLeaveOutOverturnedVoters(t *testing.T) {
 	round := feeRound(true, true, true)
 	overturned := map[string]bool{round.Members[0]: true, round.Members[1]: true}
-	payouts, _, net, maintenance, err := appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{round}, overturned, 75, 500, 0, 0, 0, 1_000)
+	payouts, _, net, maintenance, unpaid, err := appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{round}, overturned, 75, 500, 0, 0, 0, 1_000)
 	require.NoError(t, err)
+	require.Zero(t, unpaid, "an overturned voter's seat is not an unpaid seat")
 	require.Len(t, payouts, 1)
 	require.Equal(t, round.Members[2], payouts[0].OperatorAddress)
 	require.Equal(t, uint64(24), net)

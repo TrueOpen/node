@@ -69,15 +69,44 @@ func (k Keeper) workerPeriodQuota(ctx context.Context, operatorAddress string, h
 // Track usage even with enforcement off so settlement releases a reservation
 // made at admission if governance enables the quota mid-period.
 func (k Keeper) ReserveWorkerQuota(ctx context.Context, operatorAddress string, period, value, height uint64) error {
+	return k.bookWorkerQuota(ctx, operatorAddress, period, value, height, true)
+}
+
+// RecordWorkerQuotaUsage books an order like ReserveWorkerQuota but never
+// refuses it. Under stakeless admission the quota only decides whether a bonded
+// Worker sits in the first or second dispatch batch, so usage may exceed it.
+func (k Keeper) RecordWorkerQuotaUsage(ctx context.Context, operatorAddress string, period, value, height uint64) error {
+	return k.bookWorkerQuota(ctx, operatorAddress, period, value, height, false)
+}
+
+// WorkerQuotaUsedUp reports whether an enabled quota of the operator for the
+// period can no longer cover an order of the given value at this height.
+// Without a configured quota it never is.
+func (k Keeper) WorkerQuotaUsedUp(ctx context.Context, operatorAddress string, period, value, height uint64) (bool, error) {
+	_, usedUp, err := k.workerQuotaUsage(ctx, operatorAddress, period, value, height)
+	return usedUp, err
+}
+
+// workerQuotaUsage reads the operator's usage row for the period and whether
+// an enabled quota cannot cover the value on top of it.
+func (k Keeper) workerQuotaUsage(ctx context.Context, operatorAddress string, period, value, height uint64) (types.WorkerQuotaState, bool, error) {
 	quota, bps, err := k.workerPeriodQuota(ctx, operatorAddress, height)
 	if err != nil {
-		return err
+		return types.WorkerQuotaState{}, false, err
 	}
 	row, _, err := k.readWorkerQuota(ctx, operatorAddress, period)
 	if err != nil {
+		return types.WorkerQuotaState{}, false, err
+	}
+	return row, bps != 0 && value > types.WorkerQuotaRemaining(quota, row.ReservedValue, row.SettledValue), nil
+}
+
+func (k Keeper) bookWorkerQuota(ctx context.Context, operatorAddress string, period, value, height uint64, enforce bool) error {
+	row, usedUp, err := k.workerQuotaUsage(ctx, operatorAddress, period, value, height)
+	if err != nil {
 		return err
 	}
-	if bps != 0 && value > types.WorkerQuotaRemaining(quota, row.ReservedValue, row.SettledValue) {
+	if enforce && usedUp {
 		return errorsmod.Wrapf(types.ErrWorkerQuotaExceeded, "operator %s period %d", operatorAddress, period)
 	}
 	used, err := checkedAdd(row.ReservedValue, row.SettledValue)

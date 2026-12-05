@@ -203,6 +203,36 @@ type Keeper struct {
 	BridgeEpochUsagePrune collections.KeySet[types.BridgeEpochUsagePruneKeyPair]
 	BridgeSupply          collections.Item[types.BridgeSupplyState]
 	BridgeBootstrap       collections.Item[internaltypes.BridgeBootstrapStoreState]
+
+	// Dispatch weight state. Counters are written as duties are recorded and
+	// settled; the build freezes bucket totals and scores into members.
+	PerformanceCounter      collections.Map[types.PerformanceCounterKeyTriple, types.PerformanceCounterState]
+	PerformanceOperator     collections.Map[string, types.PerformanceOperatorState]
+	PerformanceBucketTotals collections.Map[types.PerformanceBucketKeyPair, types.PerformanceBucketTotalsState]
+	PerformanceBuildBucket  collections.Map[types.PerformanceBuildBucketKeyTriple, types.PerformanceBuildBucketState]
+	PerformanceDayBase      collections.Item[types.PerformanceDayBaseState]
+	PenaltyState            collections.Map[types.PenaltyStateKeyPair, types.PenaltyState]
+	JailMigrationCursor     collections.Item[types.JailMigrationCursorState]
+
+	// Candidate slot admission without a bond. StakedByBond, UnstakedCount,
+	// WaitlistByOperator and UnstakedIdle are derived and rebuilt at genesis;
+	// UnstakedBySeq records allocation order and is exported.
+	CandidateSlotUnstakedCount      collections.Item[uint64]
+	CandidateSlotStakedByBond       collections.KeySet[types.CandidateSlotRankKeyPair]
+	CandidateSlotUnstakedBySeq      collections.KeySet[types.CandidateSlotRankKeyPair]
+	CandidateSlotWaitlist           collections.Map[types.CandidateSlotWaitlistKeyTriple, types.CandidateSlotWaitlistState]
+	CandidateSlotWaitlistByOperator collections.Map[string, types.CandidateSlotWaitlistState]
+	CandidateSlotSeq                collections.Item[types.CandidateSlotSeqState]
+	// CandidateSlotIdleCursor is the allocation sequence the idle-holder scan
+	// resumes from, so every unbonded holder is checked in turn. It is a
+	// scheduling position only and is not exported.
+	CandidateSlotIdleCursor collections.Item[uint64]
+	UnstakedIdleIndex               collections.KeySet[types.CandidateSlotRankKeyPair]
+	// UnstakedSeqByOperator reverses UnstakedBySeq so a holder can be removed
+	// by address; FreeIndex lists FREE slots so EndBlock can tell in one read
+	// whether a waiting node can be placed. Both are rebuilt at genesis.
+	CandidateSlotUnstakedSeqByOperator collections.Map[string, uint64]
+	CandidateSlotFreeIndex             collections.KeySet[uint32]
 }
 
 func NewKeeper(
@@ -490,6 +520,25 @@ func NewKeeper(
 		BridgeEpochUsagePrune: collections.NewKeySet(sb, types.BridgeEpochUsagePruneKey, "bridge_epoch_usage_prune", pairUint64KeyCodec),
 		BridgeSupply:          collections.NewItem(sb, types.BridgeSupplyStateKey, "bridge_supply", codec.CollValue[types.BridgeSupplyState](cdc)),
 		BridgeBootstrap:       collections.NewItem(sb, types.BridgeBootstrapStateKey, "bridge_bootstrap", codec.CollValue[internaltypes.BridgeBootstrapStoreState](cdc)),
+
+		PerformanceCounter:      collections.NewMap(sb, types.PerformanceCounterKey, "performance_counter", collections.TripleKeyCodec(addressStringKeyCodec, shared.Hash32KeyCodec, collections.Int32Key), codec.CollValue[types.PerformanceCounterState](cdc)),
+		PerformanceOperator:     collections.NewMap(sb, types.PerformanceOperatorKey, "performance_operator", addressStringKeyCodec, codec.CollValue[types.PerformanceOperatorState](cdc)),
+		PerformanceBucketTotals: collections.NewMap(sb, types.PerformanceBucketTotalsKey, "performance_bucket_totals", collections.PairKeyCodec(shared.Hash32KeyCodec, collections.Int32Key), codec.CollValue[types.PerformanceBucketTotalsState](cdc)),
+		PerformanceBuildBucket:  collections.NewMap(sb, types.PerformanceBuildBucketKey, "performance_build_bucket", collections.TripleKeyCodec(collections.Uint64Key, shared.Hash32KeyCodec, collections.Int32Key), codec.CollValue[types.PerformanceBuildBucketState](cdc)),
+		PerformanceDayBase:      collections.NewItem(sb, types.PerformanceDayBaseKey, "performance_day_base", codec.CollValue[types.PerformanceDayBaseState](cdc)),
+		PenaltyState:            collections.NewMap(sb, types.PenaltyStateKey, "penalty_state", collections.PairKeyCodec(addressStringKeyCodec, collections.Int32Key), codec.CollValue[types.PenaltyState](cdc)),
+		JailMigrationCursor:     collections.NewItem(sb, types.JailMigrationCursorKey, "jail_migration_cursor", codec.CollValue[types.JailMigrationCursorState](cdc)),
+
+		CandidateSlotUnstakedCount:         collections.NewItem(sb, types.CandidateSlotUnstakedCountKey, "candidate_slot_unstaked_count", collections.Uint64Value),
+		CandidateSlotStakedByBond:          collections.NewKeySet(sb, types.CandidateSlotStakedByBondKey, "candidate_slot_staked_by_bond", collections.PairKeyCodec(collections.Uint64Key, addressStringKeyCodec)),
+		CandidateSlotUnstakedBySeq:         collections.NewKeySet(sb, types.CandidateSlotUnstakedBySeqKey, "candidate_slot_unstaked_by_seq", collections.PairKeyCodec(collections.Uint64Key, addressStringKeyCodec)),
+		CandidateSlotWaitlist:              collections.NewMap(sb, types.CandidateSlotWaitlistKey, "candidate_slot_waitlist", collections.TripleKeyCodec(collections.Uint32Key, collections.Uint64Key, addressStringKeyCodec), codec.CollValue[types.CandidateSlotWaitlistState](cdc)),
+		CandidateSlotWaitlistByOperator:    collections.NewMap(sb, types.CandidateSlotWaitlistByOperatorKey, "candidate_slot_waitlist_by_operator", addressStringKeyCodec, codec.CollValue[types.CandidateSlotWaitlistState](cdc)),
+		CandidateSlotSeq:                   collections.NewItem(sb, types.CandidateSlotSeqKey, "candidate_slot_seq", codec.CollValue[types.CandidateSlotSeqState](cdc)),
+		CandidateSlotIdleCursor:            collections.NewItem(sb, types.CandidateSlotIdleCursorKey, "candidate_slot_idle_cursor", collections.Uint64Value),
+		UnstakedIdleIndex:                  collections.NewKeySet(sb, types.UnstakedIdleIndexKey, "unstaked_idle_index", collections.PairKeyCodec(collections.Uint64Key, addressStringKeyCodec)),
+		CandidateSlotUnstakedSeqByOperator: collections.NewMap(sb, types.CandidateSlotUnstakedSeqKey, "candidate_slot_unstaked_seq_by_operator", addressStringKeyCodec, collections.Uint64Value),
+		CandidateSlotFreeIndex:             collections.NewKeySet(sb, types.CandidateSlotFreeIndexKey, "candidate_slot_free", collections.Uint32Key),
 	}
 
 	schema, err := sb.Build()

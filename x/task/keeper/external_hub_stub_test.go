@@ -79,7 +79,7 @@ func (stubHubKeeper) GetEndBlockBudget(context.Context, uint64) (types.EndBlockB
 func (stubHubKeeper) ConsumeEndBlockBudget(context.Context, uint64, uint64, uint64) error {
 	return nil
 }
-func (stubHubKeeper) GetServiceBond(sdk.Context, sdk.AccAddress, uint64) (types.ServiceBondSnapshot, bool) {
+func (stubHubKeeper) GetServiceBond(sdk.Context, sdk.AccAddress, uint64, bool) (types.ServiceBondSnapshot, bool) {
 	return types.ServiceBondSnapshot{}, false
 }
 func (stubHubKeeper) GetRoleScoringSnapshot(sdk.Context, sdk.AccAddress, string) (types.RoleScoringSnapshot, error) {

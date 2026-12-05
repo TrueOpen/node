@@ -52,8 +52,18 @@ func (k Keeper) recordDispatchWinnerIneligible(ctx context.Context, entry *types
 	if err := k.writeDispatchWinnerIneligible(ctx, row); err != nil {
 		return err
 	}
-	_, err = k.hubKeeper.ApplyTaskRoleFault(ctx, hubtypes.TaskRoleFaultFact{SessionID: order.SessionId, TaskID: ticket.TaskId, OperatorAddress: ticket.Target.OperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchIneligible, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: hash[:], SlashBps: 0, Height: height})
-	return err
+	if _, err = k.hubKeeper.ApplyTaskRoleFault(ctx, hubtypes.TaskRoleFaultFact{SessionID: order.SessionId, TaskID: ticket.TaskId, OperatorAddress: ticket.Target.OperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchIneligible, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: hash[:], SlashBps: 0, Height: height}); err != nil {
+		return err
+	}
+	// A winner the chain refused counts as one dispatch and one reject.
+	k.notePerformance(ctx, "ineligible winner", func(ctx context.Context) error {
+		bucket, _, err := k.taskPerformanceBucket(ctx, order.ModelId, order.ProfileVersion)
+		if err != nil {
+			return err
+		}
+		return k.hubKeeper.RecordDispatchIneligible(ctx, ticket.Target.OperatorAddress, bucket, height)
+	})
+	return nil
 }
 
 func (k Keeper) writeDispatchWinnerIneligible(ctx context.Context, row types.DispatchWinnerIneligibleState) error {

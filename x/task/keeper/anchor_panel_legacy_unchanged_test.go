@@ -65,7 +65,7 @@ func (legacyHandraiseHubStub) GetModelSupport(_ sdk.Context, address sdk.AccAddr
 	}, true
 }
 
-func (legacyHandraiseHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (legacyHandraiseHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	return hubtypes.ServiceBondSnapshot{
 		OperatorAddress: address.String(), Status: hubtypes.ServiceBondStatusActive,
 		ActiveBond: 1_000_000, EffectiveActiveBond: 1_000_000, AvailableBond: 900_000,
@@ -473,16 +473,22 @@ func (f *legacyHandraiseFixture) requireAcceptedProposal(t *testing.T, wantDataR
 }
 
 // The two digests below were computed by running these tests on the base
-// branch, before any Verifier-panel code existed, and updated when TaskParamsV1
-// gained its non-nullable isolated_session submessage (which appends the empty
-// 2-byte field-14 tag 0x72 0x00 to the stored p_task row without altering any
-// hand-raise row or emitted event). Each covers every key/value pair of the
-// task module's KV store right after the accepted hand-raise proposal, in
-// iteration order, followed by the ABCI events the call emitted (type and
-// attributes, in order).
+// branch, before any Verifier-panel code existed. Each covers every key/value
+// pair of the task module's KV store right after the accepted hand-raise
+// proposal, in iteration order, followed by the ABCI events the call emitted
+// (type and attributes, in order).
+//
+// Fee rule 3 changed two stored rows and nothing the hand-raise path writes:
+// the default parameter body carries fee_rule_version 3, and the task budget
+// row carries the two empty admission maxima (TaskBudgetState 21 and 22, six
+// bytes). The round-one fixture's budget also moved from the unregistered fee
+// rule 1 to fee rule 2. Isolated session base added the non-nullable
+// TaskParamsV1.isolated_session submessage (appending the empty 2-byte field-14
+// tag 0x72 0x00 to the stored p_task row without altering any hand-raise row
+// or emitted event).
 const (
-	legacyRoundOneHandraiseDigest       = "ce58f727ac61e1cdd94bd0100b96422a9cc7546d668882421da96232ee533cdf"
-	legacyChallengeRoundHandraiseDigest = "6599efcc9dc486ab6263ae3a5cbbf4dfcd4c4bd7c074277ecaf3593a2f298240"
+	legacyRoundOneHandraiseDigest       = "40d25fc7ca990388c6b608a84e17d531a7bd3bfaf598c6d4af4c6a8dc6d4d245"
+	legacyChallengeRoundHandraiseDigest = "5185177c35d55ab39d4eeefab68c6705c749a67c4be5d9bd4b129ef2fa9270a2"
 )
 
 // A round-1 Verifier task takes hand-raises through the real handler and

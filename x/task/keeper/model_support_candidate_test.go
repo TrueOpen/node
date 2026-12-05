@@ -76,7 +76,34 @@ func TestModelSupportCandidateGateUsesModelStatusAndNarrowSuspensionExceptions(t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, candidateModelSupportAllowed(tc.modelStatus, tc.support,
-				hubtypes.ServiceBondSnapshot{Status: tc.bondStatus}))
+				hubtypes.ServiceBondSnapshot{Status: tc.bondStatus}, false))
 		})
 	}
+}
+
+// With stakeless admission a support row only says whether it counts toward
+// an ACTIVE model: any declared row on an open model is a candidate, whatever
+// its activation or suspension, and an undeclared row or a closed model is
+// not.
+func TestStakelessCandidateGateReadsOnlyTheDeclaration(t *testing.T) {
+	declared := hubtypes.ModelSupportSnapshot{DeclaredSupport: true}
+	activatedJail := declared
+	activatedJail.ActivationKind = hubtypes.ModelSupportActivationKind_MODEL_SUPPORT_ACTIVATION_KIND_VERIFIER_ASSIGNED_VALID
+	activatedJail.SuspendReason = hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_JAIL
+	belowMin := declared
+	belowMin.ActivationKind = hubtypes.ModelSupportActivationKind_MODEL_SUPPORT_ACTIVATION_KIND_WORKER_P30_ORDER_VALUE
+	belowMin.SuspendReason = hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN
+	activatedInactive := declared
+	activatedInactive.ActivationKind = hubtypes.ModelSupportActivationKind_MODEL_SUPPORT_ACTIVATION_KIND_VERIFIER_ASSIGNED_VALID
+	bond := hubtypes.ServiceBondSnapshot{Status: hubtypes.ServiceBondStatusActive}
+	for name, support := range map[string]hubtypes.ModelSupportSnapshot{
+		"activated, marked JAIL":        activatedJail,
+		"activated, below the minimum":  belowMin,
+		"activated, inactive, unmarked": activatedInactive,
+	} {
+		require.True(t, candidateModelSupportAllowed(hubtypes.ModelStatusActive, support, bond, true), name)
+		require.False(t, candidateModelSupportAllowed(hubtypes.ModelStatusActive, support, bond, false), name+" under rule 1")
+	}
+	require.False(t, candidateModelSupportAllowed(hubtypes.ModelStatusActive, hubtypes.ModelSupportSnapshot{}, bond, true), "undeclared")
+	require.False(t, candidateModelSupportAllowed(hubtypes.ModelStatusFrozen, belowMin, bond, true), "frozen model")
 }

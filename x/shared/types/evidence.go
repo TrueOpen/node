@@ -16,6 +16,11 @@ const (
 	// per-row commitment list before the positions are drawn. The receipt
 	// commitment itself is encoded as in V1.
 	WorkerAnchorCommitmentSchemaVersionV2 = uint32(2)
+	// WorkerAnchorCommitmentSchemaVersionV3 is diffusion step sampling: the
+	// only requirement of a diffusion profile (DIFFUSION_STEP_SAMPLE_V1). Its
+	// commitment is the step checker's Merkle root over the denoiser outputs
+	// and the delivered file; it is never accepted from a text profile.
+	WorkerAnchorCommitmentSchemaVersionV3 = uint32(3)
 	MaxEvidenceEncodedSizeBytesV1         = uint64(1 << 40)
 )
 
@@ -182,8 +187,29 @@ func CanonicalEvidenceSchemaTypedFrameV1(schema EvidenceSchemaV1) CanonicalFrame
 		Build()
 }
 
+// DiffusionAnchorRequirement returns the requirement of a diffusion evidence
+// schema: exactly one entry, the Worker anchor commitment of schema version 3
+// with a non-zero registration hash. ok is false for any other shape, so a
+// text profile's schema, which always requires value and token evidence,
+// never qualifies.
+func DiffusionAnchorRequirement(schema EvidenceSchemaV1) (InferEvidenceRequirementV1, bool) {
+	if schema.SchemaVersion != EvidenceSchemaVersionV1 || len(schema.RequiredInferEvidence) != 1 {
+		return InferEvidenceRequirementV1{}, false
+	}
+	requirement := schema.RequiredInferEvidence[0]
+	if requirement.EvidenceKind != EvidenceKind_EVIDENCE_KIND_WORKER_ANCHOR_OPENING ||
+		requirement.CommitmentSchemaVersion != WorkerAnchorCommitmentSchemaVersionV3 ||
+		requirement.MaxEncodedSizeBytes == 0 || requirement.MaxEncodedSizeBytes > MaxEvidenceEncodedSizeBytesV1 ||
+		len(requirement.RegistrationHash) != 32 || bytes.Equal(requirement.RegistrationHash, make([]byte, 32)) {
+		return InferEvidenceRequirementV1{}, false
+	}
+	return requirement, true
+}
+
 // IsWorkerAnchorCommitmentSchemaVersion reports whether version is an anchor
-// commitment schema this chain admits.
+// commitment schema a text profile may require next to its value and token
+// evidence. Version 3 belongs to diffusion profiles alone
+// (DiffusionAnchorRequirement).
 func IsWorkerAnchorCommitmentSchemaVersion(version uint32) bool {
 	return version == WorkerAnchorCommitmentSchemaVersionV1 || version == WorkerAnchorCommitmentSchemaVersionV2
 }

@@ -149,7 +149,7 @@ func (q queryServer) VerifierAuditStanding(ctx context.Context, req *types.Query
 	}
 	out := &types.QueryVerifierAuditStandingResponse{Standing: standing, AllowanceLimit: shared.NewAmount(0)}
 	if multiple := uint64(params.Verification.AnchorVerifierBondMultiple); multiple != 0 {
-		if bond, found := q.k.hubKeeper.GetServiceBond(sdk.UnwrapSDKContext(ctx), sdk.AccAddress(rawOperator), 1); found {
+		if bond, found := q.k.hubKeeper.GetServiceBond(sdk.UnwrapSDKContext(ctx), sdk.AccAddress(rawOperator), 1, false); found {
 			out.AllowanceLimit = shared.NewAmount(bond.EffectiveActiveBond / multiple)
 		}
 	}

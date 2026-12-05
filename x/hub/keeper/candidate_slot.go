@@ -50,9 +50,21 @@ func (k Keeper) syncCandidateSlotMembershipForEpoch(ctx context.Context, operato
 			if current.Status != candidateSlotRetiring {
 				return fmt.Errorf("operator reverse index points to a FREE slot")
 			}
+			// A displaced holder waits for a slot like any other node; reviving
+			// its retiring slot here would undo the displacement.
+			if _, waiting, err := k.waitlistEntry(ctx, operatorAddress); err != nil || waiting {
+				return err
+			}
 			current.Status = candidateSlotAllocated
 			current.RetiredHeight = 0
 			if err := k.WriteCandidateSlotCurrent(ctx, current.Slot, current); err != nil {
+				return err
+			}
+			bond, err := k.GetServiceBondState(ctx, operatorAddress)
+			if err != nil {
+				return err
+			}
+			if err := k.indexSlotHolder(ctx, operatorAddress, candidateSlotBond(bond)); err != nil {
 				return err
 			}
 			return k.noteCandidateMembershipChange(ctx, current.Slot, height)
@@ -62,6 +74,13 @@ func (k Keeper) syncCandidateSlotMembershipForEpoch(ctx context.Context, operato
 		}
 		if current.Status != candidateSlotAllocated {
 			return fmt.Errorf("allocated operator has invalid candidate slot status")
+		}
+		bond, err := k.GetServiceBondState(ctx, operatorAddress)
+		if err != nil {
+			return err
+		}
+		if err := k.unindexSlotHolder(ctx, operatorAddress, candidateSlotBond(bond)); err != nil {
+			return err
 		}
 		current.Status = candidateSlotRetiring
 		current.RetiredHeight = height
@@ -77,7 +96,7 @@ func (k Keeper) syncCandidateSlotMembershipForEpoch(ctx context.Context, operato
 		return reverseErr
 	}
 	if !eligible {
-		return nil
+		return k.dequeueCandidateSlot(ctx, operatorAddress)
 	}
 	return k.allocateCandidateSlot(ctx, operatorAddress, operatorBytes, eligibilityEpoch, height, params.CandidatePool.CandidateSlotHardCapacity)
 }
@@ -160,7 +179,14 @@ func (k Keeper) isGlobalCandidateMember(ctx context.Context, operatorAddress str
 	}
 	switch bond.Status {
 	case types.ServiceBondStatusRegistered, types.ServiceBondStatusActive, types.ServiceBondStatusJailed:
-		return types.EffectiveActiveBond(bond, currentEpoch) > 0, nil
+		if types.EffectiveActiveBond(bond, currentEpoch) > 0 {
+			return true, nil
+		}
+		params, err := k.Params.Get(ctx)
+		if err != nil {
+			return false, err
+		}
+		return params.DispatchWeight.StakelessAdmission, nil
 	case types.ServiceBondStatusUnbonding, types.ServiceBondStatusExited, types.ServiceBondStatusTombstoned:
 		return false, nil
 	default:
@@ -169,22 +195,15 @@ func (k Keeper) isGlobalCandidateMember(ctx context.Context, operatorAddress str
 }
 
 func (k Keeper) allocateCandidateSlot(ctx context.Context, operatorAddress string, operatorBytes []byte, epoch, height uint64, capacity uint32) error {
-	for candidate := uint64(0); candidate < uint64(capacity); candidate++ {
-		slot := uint32(candidate)
-		current, err := k.ReadCandidateSlotCurrent(ctx, slot)
-		if errors.Is(err, collections.ErrNotFound) {
-			return k.bindCandidateSlot(ctx, slot, 1, operatorAddress, operatorBytes, epoch, height)
-		}
-		if err != nil {
-			return err
-		}
-		if current.Slot != slot {
-			return fmt.Errorf("candidate slot state does not match key")
-		}
-		if current.Status != candidateSlotFree || current.SlotVersion == math.MaxUint64 {
-			continue
-		}
-		return k.bindCandidateSlot(ctx, slot, current.SlotVersion+1, operatorAddress, operatorBytes, epoch, height)
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if params.DispatchWeight.StakelessAdmission {
+		return k.admitWithoutCapacityFailure(ctx, params, operatorAddress, operatorBytes, epoch, height)
+	}
+	if bound, err := k.bindLowestCandidateSlot(ctx, operatorAddress, operatorBytes, epoch, height, capacity); err != nil || bound {
+		return err
 	}
 	return k.markCandidateCapacityFailure(ctx, epoch, height)
 }
@@ -216,6 +235,16 @@ func (k Keeper) bindCandidateSlot(ctx context.Context, slot uint32, slotVersion 
 		return err
 	}
 	if err := k.WriteOperatorCandidateSlot(ctx, operatorAddress, reverse); err != nil {
+		return err
+	}
+	bond, err := k.GetServiceBondState(ctx, operatorAddress)
+	if err != nil {
+		return err
+	}
+	if err := k.indexSlotHolder(ctx, operatorAddress, candidateSlotBond(bond)); err != nil {
+		return err
+	}
+	if err := k.dequeueCandidateSlot(ctx, operatorAddress); err != nil {
 		return err
 	}
 	return k.noteCandidateMembershipChange(ctx, slot, height)
@@ -335,9 +364,13 @@ func (k Keeper) tryReleaseCandidateSlot(ctx context.Context, current types.Candi
 		return err
 	}
 	if exists && (bond.Status == types.ServiceBondStatusExited || bond.Status == types.ServiceBondStatusTombstoned) {
-		return k.removeCortexIdentityOnTerminalBond(ctx, operator)
+		if err := k.removeCortexIdentityOnTerminalBond(ctx, operator); err != nil {
+			return err
+		}
 	}
-	return nil
+	// A slot just became FREE: place the next waiting node in this same
+	// transaction rather than leaving it for a later block.
+	return k.fillCandidateSlotsFromWaitlist(ctx, params, height)
 }
 
 func (k Keeper) operatorHasActiveLiability(ctx context.Context, operatorAddress string) (bool, error) {

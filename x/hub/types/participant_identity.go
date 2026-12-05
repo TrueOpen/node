@@ -260,8 +260,10 @@ func (s TaskLiabilityReservationState) Validate() error {
 	if !IsValidDuty(s.Duty) {
 		return fmt.Errorf("task liability duty must be WORKER or VERIFIER")
 	}
-	if s.BondVersion == 0 || s.CapabilityVersion == 0 || s.ReservedAmount == 0 {
-		return fmt.Errorf("task liability bond/capability versions and reserved_amount must be greater than 0")
+	// reserved_amount is zero for a duty of a node without a bond under
+	// stakeless admission; the frozen request checks that pairing.
+	if s.BondVersion == 0 || s.CapabilityVersion == 0 {
+		return fmt.Errorf("task liability bond/capability versions must be greater than 0")
 	}
 	if err := validateRequiredHash32("task liability candidate_pool_snapshot_id", s.CandidatePoolSnapshotId); err != nil {
 		return err

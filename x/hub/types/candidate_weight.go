@@ -2,6 +2,9 @@ package types
 
 import (
 	"fmt"
+
+	"github.com/TrueOpen/wire/dispatch"
+
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
@@ -38,7 +41,24 @@ func FrozenWorkerCandidateWeight(snapshot CandidatePoolSnapshotState, inputs *Ca
 	if uint64(inputs.PerformanceMethodVersion) != PerformanceScoreMethodVersionV1 {
 		return 0, fmt.Errorf("candidate performance method is invalid")
 	}
-	if inputs.Unbonding || inputs.Tombstoned || !profile.InferenceCapable || !profile.ProfileSupportFresh || active < minimum || available < minimum || inputs.CandidateJailFactorPpm == 0 {
+	if inputs.Unbonding || inputs.Tombstoned || !profile.InferenceCapable || !profile.ProfileSupportFresh {
+		return 0, nil
+	}
+	if snapshot.UsesWeightRuleV2() {
+		// The minimum stake stops being an admission floor only with stakeless
+		// admission; under rule 2 alone it still gates, while the penalty factor
+		// replaces the jail factor.
+		if !snapshot.StakelessAdmission && (active < minimum || available < minimum) {
+			return 0, nil
+		}
+		if inputs.WorkerPenaltyFactorPpm == 0 || profile.WorkerPerformancePpm == 0 {
+			return 0, fmt.Errorf("candidate rule 2 facts are missing")
+		}
+		return dispatch.CandidateWeightV2(active, minimum, snapshot.ScoreFloorPpm,
+			profile.WorkerPerformancePpm, inputs.WorkerPenaltyFactorPpm,
+			snapshot.WorkerStakeWeightPpm, snapshot.WorkerPerformanceWeightPpm, uint32(CandidateWeightScale))
+	}
+	if active < minimum || available < minimum || inputs.CandidateJailFactorPpm == 0 {
 		return 0, nil
 	}
 	return shared.CandidateWeightPPM(active, minimum, inputs.PerformanceScorePpm, inputs.CandidateJailFactorPpm,

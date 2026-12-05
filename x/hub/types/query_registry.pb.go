@@ -2934,6 +2934,882 @@ func (*ServiceLifecycleViewV1) XXX_OneofWrappers() []interface{} {
 	}
 }
 
+// QueryPerformanceCounterRequest selects one counter row.
+type QueryPerformanceCounterRequest struct {
+	OperatorAddress string     `protobuf:"bytes,1,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
+	BucketId        []byte     `protobuf:"bytes,2,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
+	Duty            types.Duty `protobuf:"varint,3,opt,name=duty,proto3,enum=shared.v1.Duty" json:"duty,omitempty"`
+}
+
+func (m *QueryPerformanceCounterRequest) Reset()         { *m = QueryPerformanceCounterRequest{} }
+func (m *QueryPerformanceCounterRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceCounterRequest) ProtoMessage()    {}
+func (*QueryPerformanceCounterRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{51}
+}
+func (m *QueryPerformanceCounterRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceCounterRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceCounterRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceCounterRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceCounterRequest.Merge(m, src)
+}
+func (m *QueryPerformanceCounterRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceCounterRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceCounterRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceCounterRequest proto.InternalMessageInfo
+
+func (m *QueryPerformanceCounterRequest) GetOperatorAddress() string {
+	if m != nil {
+		return m.OperatorAddress
+	}
+	return ""
+}
+
+func (m *QueryPerformanceCounterRequest) GetBucketId() []byte {
+	if m != nil {
+		return m.BucketId
+	}
+	return nil
+}
+
+func (m *QueryPerformanceCounterRequest) GetDuty() types.Duty {
+	if m != nil {
+		return m.Duty
+	}
+	return types.Duty_DUTY_UNSPECIFIED
+}
+
+// QueryPerformanceCounterResponse returns the stored row.
+type QueryPerformanceCounterResponse struct {
+	Counter PerformanceCounterState `protobuf:"bytes,1,opt,name=counter,proto3" json:"counter"`
+	// The counting day at the query height. Slots are not cleared when a row
+	// goes idle, so a reader sums only slots dated in
+	// [current_day - 6, current_day] (reliability: [current_day - 29, current_day]).
+	CurrentDay uint64 `protobuf:"varint,2,opt,name=current_day,json=currentDay,proto3" json:"current_day,omitempty"`
+}
+
+func (m *QueryPerformanceCounterResponse) Reset()         { *m = QueryPerformanceCounterResponse{} }
+func (m *QueryPerformanceCounterResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceCounterResponse) ProtoMessage()    {}
+func (*QueryPerformanceCounterResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{52}
+}
+func (m *QueryPerformanceCounterResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceCounterResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceCounterResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceCounterResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceCounterResponse.Merge(m, src)
+}
+func (m *QueryPerformanceCounterResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceCounterResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceCounterResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceCounterResponse proto.InternalMessageInfo
+
+func (m *QueryPerformanceCounterResponse) GetCounter() PerformanceCounterState {
+	if m != nil {
+		return m.Counter
+	}
+	return PerformanceCounterState{}
+}
+
+func (m *QueryPerformanceCounterResponse) GetCurrentDay() uint64 {
+	if m != nil {
+		return m.CurrentDay
+	}
+	return 0
+}
+
+// QueryPerformanceScorePreviewRequest selects a node, a profile and a duty.
+type QueryPerformanceScorePreviewRequest struct {
+	OperatorAddress string     `protobuf:"bytes,1,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
+	ModelId         []byte     `protobuf:"bytes,2,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	ProfileVersion  uint32     `protobuf:"varint,3,opt,name=profile_version,json=profileVersion,proto3" json:"profile_version,omitempty"`
+	Duty            types.Duty `protobuf:"varint,4,opt,name=duty,proto3,enum=shared.v1.Duty" json:"duty,omitempty"`
+}
+
+func (m *QueryPerformanceScorePreviewRequest) Reset()         { *m = QueryPerformanceScorePreviewRequest{} }
+func (m *QueryPerformanceScorePreviewRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceScorePreviewRequest) ProtoMessage()    {}
+func (*QueryPerformanceScorePreviewRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{53}
+}
+func (m *QueryPerformanceScorePreviewRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceScorePreviewRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceScorePreviewRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceScorePreviewRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceScorePreviewRequest.Merge(m, src)
+}
+func (m *QueryPerformanceScorePreviewRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceScorePreviewRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceScorePreviewRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceScorePreviewRequest proto.InternalMessageInfo
+
+func (m *QueryPerformanceScorePreviewRequest) GetOperatorAddress() string {
+	if m != nil {
+		return m.OperatorAddress
+	}
+	return ""
+}
+
+func (m *QueryPerformanceScorePreviewRequest) GetModelId() []byte {
+	if m != nil {
+		return m.ModelId
+	}
+	return nil
+}
+
+func (m *QueryPerformanceScorePreviewRequest) GetProfileVersion() uint32 {
+	if m != nil {
+		return m.ProfileVersion
+	}
+	return 0
+}
+
+func (m *QueryPerformanceScorePreviewRequest) GetDuty() types.Duty {
+	if m != nil {
+		return m.Duty
+	}
+	return types.Duty_DUTY_UNSPECIFIED
+}
+
+// QueryPerformanceScorePreviewResponse lists the four item scores in fixed
+// order (Worker: reject rate, speed, volume, seniority; Verifier: reliability,
+// response, audited, seniority), the combined score and the score after
+// newbie protection.
+type QueryPerformanceScorePreviewResponse struct {
+	BucketId []byte `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
+	// Four item scores with the floor applied, in order reject rate, speed,
+	// volume, seniority for a Worker and reliability, response, audited volume,
+	// seniority for a Verifier. Their weighted sum is performance_ppm.
+	ItemScoresPpm     []uint32 `protobuf:"varint,2,rep,packed,name=item_scores_ppm,json=itemScoresPpm,proto3" json:"item_scores_ppm,omitempty"`
+	PerformancePpm    uint32   `protobuf:"varint,3,opt,name=performance_ppm,json=performancePpm,proto3" json:"performance_ppm,omitempty"`
+	NewbieAdjustedPpm uint32   `protobuf:"varint,4,opt,name=newbie_adjusted_ppm,json=newbieAdjustedPpm,proto3" json:"newbie_adjusted_ppm,omitempty"`
+}
+
+func (m *QueryPerformanceScorePreviewResponse) Reset()         { *m = QueryPerformanceScorePreviewResponse{} }
+func (m *QueryPerformanceScorePreviewResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceScorePreviewResponse) ProtoMessage()    {}
+func (*QueryPerformanceScorePreviewResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{54}
+}
+func (m *QueryPerformanceScorePreviewResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceScorePreviewResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceScorePreviewResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceScorePreviewResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceScorePreviewResponse.Merge(m, src)
+}
+func (m *QueryPerformanceScorePreviewResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceScorePreviewResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceScorePreviewResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceScorePreviewResponse proto.InternalMessageInfo
+
+func (m *QueryPerformanceScorePreviewResponse) GetBucketId() []byte {
+	if m != nil {
+		return m.BucketId
+	}
+	return nil
+}
+
+func (m *QueryPerformanceScorePreviewResponse) GetItemScoresPpm() []uint32 {
+	if m != nil {
+		return m.ItemScoresPpm
+	}
+	return nil
+}
+
+func (m *QueryPerformanceScorePreviewResponse) GetPerformancePpm() uint32 {
+	if m != nil {
+		return m.PerformancePpm
+	}
+	return 0
+}
+
+func (m *QueryPerformanceScorePreviewResponse) GetNewbieAdjustedPpm() uint32 {
+	if m != nil {
+		return m.NewbieAdjustedPpm
+	}
+	return 0
+}
+
+// QueryPerformanceScoresRequest pages the performance counter rows.
+type QueryPerformanceScoresRequest struct {
+	Page types.QueryPageRequestV1 `protobuf:"bytes,1,opt,name=page,proto3" json:"page"`
+}
+
+func (m *QueryPerformanceScoresRequest) Reset()         { *m = QueryPerformanceScoresRequest{} }
+func (m *QueryPerformanceScoresRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceScoresRequest) ProtoMessage()    {}
+func (*QueryPerformanceScoresRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{55}
+}
+func (m *QueryPerformanceScoresRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceScoresRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceScoresRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceScoresRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceScoresRequest.Merge(m, src)
+}
+func (m *QueryPerformanceScoresRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceScoresRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceScoresRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceScoresRequest proto.InternalMessageInfo
+
+func (m *QueryPerformanceScoresRequest) GetPage() types.QueryPageRequestV1 {
+	if m != nil {
+		return m.Page
+	}
+	return types.QueryPageRequestV1{}
+}
+
+// PerformanceScoreEntryV1 is one counter row's scores, computed from live
+// counters and bucket totals for reference. Dispatch reads the values frozen
+// into snapshot members instead.
+type PerformanceScoreEntryV1 struct {
+	OperatorAddress string     `protobuf:"bytes,1,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
+	BucketId        []byte     `protobuf:"bytes,2,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
+	Duty            types.Duty `protobuf:"varint,3,opt,name=duty,proto3,enum=shared.v1.Duty" json:"duty,omitempty"`
+	// Same order and meaning as QueryPerformanceScorePreviewResponse.
+	ItemScoresPpm     []uint32 `protobuf:"varint,4,rep,packed,name=item_scores_ppm,json=itemScoresPpm,proto3" json:"item_scores_ppm,omitempty"`
+	PerformancePpm    uint32   `protobuf:"varint,5,opt,name=performance_ppm,json=performancePpm,proto3" json:"performance_ppm,omitempty"`
+	NewbieAdjustedPpm uint32   `protobuf:"varint,6,opt,name=newbie_adjusted_ppm,json=newbieAdjustedPpm,proto3" json:"newbie_adjusted_ppm,omitempty"`
+	// The duty's current penalty factor; 1000000 without a penalty.
+	PenaltyFactorPpm uint32 `protobuf:"varint,7,opt,name=penalty_factor_ppm,json=penaltyFactorPpm,proto3" json:"penalty_factor_ppm,omitempty"`
+}
+
+func (m *PerformanceScoreEntryV1) Reset()         { *m = PerformanceScoreEntryV1{} }
+func (m *PerformanceScoreEntryV1) String() string { return proto.CompactTextString(m) }
+func (*PerformanceScoreEntryV1) ProtoMessage()    {}
+func (*PerformanceScoreEntryV1) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{56}
+}
+func (m *PerformanceScoreEntryV1) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *PerformanceScoreEntryV1) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_PerformanceScoreEntryV1.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *PerformanceScoreEntryV1) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_PerformanceScoreEntryV1.Merge(m, src)
+}
+func (m *PerformanceScoreEntryV1) XXX_Size() int {
+	return m.Size()
+}
+func (m *PerformanceScoreEntryV1) XXX_DiscardUnknown() {
+	xxx_messageInfo_PerformanceScoreEntryV1.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_PerformanceScoreEntryV1 proto.InternalMessageInfo
+
+func (m *PerformanceScoreEntryV1) GetOperatorAddress() string {
+	if m != nil {
+		return m.OperatorAddress
+	}
+	return ""
+}
+
+func (m *PerformanceScoreEntryV1) GetBucketId() []byte {
+	if m != nil {
+		return m.BucketId
+	}
+	return nil
+}
+
+func (m *PerformanceScoreEntryV1) GetDuty() types.Duty {
+	if m != nil {
+		return m.Duty
+	}
+	return types.Duty_DUTY_UNSPECIFIED
+}
+
+func (m *PerformanceScoreEntryV1) GetItemScoresPpm() []uint32 {
+	if m != nil {
+		return m.ItemScoresPpm
+	}
+	return nil
+}
+
+func (m *PerformanceScoreEntryV1) GetPerformancePpm() uint32 {
+	if m != nil {
+		return m.PerformancePpm
+	}
+	return 0
+}
+
+func (m *PerformanceScoreEntryV1) GetNewbieAdjustedPpm() uint32 {
+	if m != nil {
+		return m.NewbieAdjustedPpm
+	}
+	return 0
+}
+
+func (m *PerformanceScoreEntryV1) GetPenaltyFactorPpm() uint32 {
+	if m != nil {
+		return m.PenaltyFactorPpm
+	}
+	return 0
+}
+
+// QueryPerformanceScoresResponse is one page of counter rows with their scores.
+type QueryPerformanceScoresResponse struct {
+	Entries []PerformanceScoreEntryV1 `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries"`
+	Page    types.QueryPageResponseV1 `protobuf:"bytes,2,opt,name=page,proto3" json:"page"`
+}
+
+func (m *QueryPerformanceScoresResponse) Reset()         { *m = QueryPerformanceScoresResponse{} }
+func (m *QueryPerformanceScoresResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceScoresResponse) ProtoMessage()    {}
+func (*QueryPerformanceScoresResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{57}
+}
+func (m *QueryPerformanceScoresResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceScoresResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceScoresResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceScoresResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceScoresResponse.Merge(m, src)
+}
+func (m *QueryPerformanceScoresResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceScoresResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceScoresResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceScoresResponse proto.InternalMessageInfo
+
+func (m *QueryPerformanceScoresResponse) GetEntries() []PerformanceScoreEntryV1 {
+	if m != nil {
+		return m.Entries
+	}
+	return nil
+}
+
+func (m *QueryPerformanceScoresResponse) GetPage() types.QueryPageResponseV1 {
+	if m != nil {
+		return m.Page
+	}
+	return types.QueryPageResponseV1{}
+}
+
+// QueryPerformanceBucketTotalsRequest selects one bucket and duty.
+type QueryPerformanceBucketTotalsRequest struct {
+	BucketId []byte     `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
+	Duty     types.Duty `protobuf:"varint,2,opt,name=duty,proto3,enum=shared.v1.Duty" json:"duty,omitempty"`
+}
+
+func (m *QueryPerformanceBucketTotalsRequest) Reset()         { *m = QueryPerformanceBucketTotalsRequest{} }
+func (m *QueryPerformanceBucketTotalsRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceBucketTotalsRequest) ProtoMessage()    {}
+func (*QueryPerformanceBucketTotalsRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{58}
+}
+func (m *QueryPerformanceBucketTotalsRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceBucketTotalsRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceBucketTotalsRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceBucketTotalsRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceBucketTotalsRequest.Merge(m, src)
+}
+func (m *QueryPerformanceBucketTotalsRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceBucketTotalsRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceBucketTotalsRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceBucketTotalsRequest proto.InternalMessageInfo
+
+func (m *QueryPerformanceBucketTotalsRequest) GetBucketId() []byte {
+	if m != nil {
+		return m.BucketId
+	}
+	return nil
+}
+
+func (m *QueryPerformanceBucketTotalsRequest) GetDuty() types.Duty {
+	if m != nil {
+		return m.Duty
+	}
+	return types.Duty_DUTY_UNSPECIFIED
+}
+
+// QueryPerformanceBucketTotalsResponse returns the stored totals.
+type QueryPerformanceBucketTotalsResponse struct {
+	Totals PerformanceBucketTotalsState `protobuf:"bytes,1,opt,name=totals,proto3" json:"totals"`
+	// The counting day at the query height; sum only slots dated in
+	// [current_day - 6, current_day].
+	CurrentDay uint64 `protobuf:"varint,2,opt,name=current_day,json=currentDay,proto3" json:"current_day,omitempty"`
+}
+
+func (m *QueryPerformanceBucketTotalsResponse) Reset()         { *m = QueryPerformanceBucketTotalsResponse{} }
+func (m *QueryPerformanceBucketTotalsResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceBucketTotalsResponse) ProtoMessage()    {}
+func (*QueryPerformanceBucketTotalsResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{59}
+}
+func (m *QueryPerformanceBucketTotalsResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceBucketTotalsResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceBucketTotalsResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceBucketTotalsResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceBucketTotalsResponse.Merge(m, src)
+}
+func (m *QueryPerformanceBucketTotalsResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceBucketTotalsResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceBucketTotalsResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceBucketTotalsResponse proto.InternalMessageInfo
+
+func (m *QueryPerformanceBucketTotalsResponse) GetTotals() PerformanceBucketTotalsState {
+	if m != nil {
+		return m.Totals
+	}
+	return PerformanceBucketTotalsState{}
+}
+
+func (m *QueryPerformanceBucketTotalsResponse) GetCurrentDay() uint64 {
+	if m != nil {
+		return m.CurrentDay
+	}
+	return 0
+}
+
+// QueryPerformanceBucketIDRequest selects one profile.
+type QueryPerformanceBucketIDRequest struct {
+	ModelId        []byte `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	ProfileVersion uint32 `protobuf:"varint,2,opt,name=profile_version,json=profileVersion,proto3" json:"profile_version,omitempty"`
+}
+
+func (m *QueryPerformanceBucketIDRequest) Reset()         { *m = QueryPerformanceBucketIDRequest{} }
+func (m *QueryPerformanceBucketIDRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceBucketIDRequest) ProtoMessage()    {}
+func (*QueryPerformanceBucketIDRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{60}
+}
+func (m *QueryPerformanceBucketIDRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceBucketIDRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceBucketIDRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceBucketIDRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceBucketIDRequest.Merge(m, src)
+}
+func (m *QueryPerformanceBucketIDRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceBucketIDRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceBucketIDRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceBucketIDRequest proto.InternalMessageInfo
+
+func (m *QueryPerformanceBucketIDRequest) GetModelId() []byte {
+	if m != nil {
+		return m.ModelId
+	}
+	return nil
+}
+
+func (m *QueryPerformanceBucketIDRequest) GetProfileVersion() uint32 {
+	if m != nil {
+		return m.ProfileVersion
+	}
+	return 0
+}
+
+// QueryPerformanceBucketIDResponse returns the bucket and its verification
+// mode (1 = logprob verification, 2 = anchor audit).
+type QueryPerformanceBucketIDResponse struct {
+	BucketId         []byte `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
+	VerificationMode uint32 `protobuf:"varint,2,opt,name=verification_mode,json=verificationMode,proto3" json:"verification_mode,omitempty"`
+}
+
+func (m *QueryPerformanceBucketIDResponse) Reset()         { *m = QueryPerformanceBucketIDResponse{} }
+func (m *QueryPerformanceBucketIDResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryPerformanceBucketIDResponse) ProtoMessage()    {}
+func (*QueryPerformanceBucketIDResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{61}
+}
+func (m *QueryPerformanceBucketIDResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPerformanceBucketIDResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPerformanceBucketIDResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPerformanceBucketIDResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPerformanceBucketIDResponse.Merge(m, src)
+}
+func (m *QueryPerformanceBucketIDResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPerformanceBucketIDResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPerformanceBucketIDResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPerformanceBucketIDResponse proto.InternalMessageInfo
+
+func (m *QueryPerformanceBucketIDResponse) GetBucketId() []byte {
+	if m != nil {
+		return m.BucketId
+	}
+	return nil
+}
+
+func (m *QueryPerformanceBucketIDResponse) GetVerificationMode() uint32 {
+	if m != nil {
+		return m.VerificationMode
+	}
+	return 0
+}
+
+// QueryPenaltyStateRequest selects one node.
+type QueryPenaltyStateRequest struct {
+	OperatorAddress string `protobuf:"bytes,1,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
+}
+
+func (m *QueryPenaltyStateRequest) Reset()         { *m = QueryPenaltyStateRequest{} }
+func (m *QueryPenaltyStateRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryPenaltyStateRequest) ProtoMessage()    {}
+func (*QueryPenaltyStateRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{62}
+}
+func (m *QueryPenaltyStateRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPenaltyStateRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPenaltyStateRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPenaltyStateRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPenaltyStateRequest.Merge(m, src)
+}
+func (m *QueryPenaltyStateRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPenaltyStateRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPenaltyStateRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPenaltyStateRequest proto.InternalMessageInfo
+
+func (m *QueryPenaltyStateRequest) GetOperatorAddress() string {
+	if m != nil {
+		return m.OperatorAddress
+	}
+	return ""
+}
+
+// QueryPenaltyStateResponse returns the stored rows (empty when the node has
+// no penalty) and the factor per duty (1,000,000 without a penalty).
+type QueryPenaltyStateResponse struct {
+	States                   []PenaltyState `protobuf:"bytes,1,rep,name=states,proto3" json:"states"`
+	WorkerPenaltyFactorPpm   uint32         `protobuf:"varint,2,opt,name=worker_penalty_factor_ppm,json=workerPenaltyFactorPpm,proto3" json:"worker_penalty_factor_ppm,omitempty"`
+	VerifierPenaltyFactorPpm uint32         `protobuf:"varint,3,opt,name=verifier_penalty_factor_ppm,json=verifierPenaltyFactorPpm,proto3" json:"verifier_penalty_factor_ppm,omitempty"`
+}
+
+func (m *QueryPenaltyStateResponse) Reset()         { *m = QueryPenaltyStateResponse{} }
+func (m *QueryPenaltyStateResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryPenaltyStateResponse) ProtoMessage()    {}
+func (*QueryPenaltyStateResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{63}
+}
+func (m *QueryPenaltyStateResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryPenaltyStateResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryPenaltyStateResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryPenaltyStateResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryPenaltyStateResponse.Merge(m, src)
+}
+func (m *QueryPenaltyStateResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryPenaltyStateResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryPenaltyStateResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryPenaltyStateResponse proto.InternalMessageInfo
+
+func (m *QueryPenaltyStateResponse) GetStates() []PenaltyState {
+	if m != nil {
+		return m.States
+	}
+	return nil
+}
+
+func (m *QueryPenaltyStateResponse) GetWorkerPenaltyFactorPpm() uint32 {
+	if m != nil {
+		return m.WorkerPenaltyFactorPpm
+	}
+	return 0
+}
+
+func (m *QueryPenaltyStateResponse) GetVerifierPenaltyFactorPpm() uint32 {
+	if m != nil {
+		return m.VerifierPenaltyFactorPpm
+	}
+	return 0
+}
+
+// QueryCandidateSlotWaitlistRequest pages the waitlist.
+type QueryCandidateSlotWaitlistRequest struct {
+	Page types.QueryPageRequestV1 `protobuf:"bytes,1,opt,name=page,proto3" json:"page"`
+}
+
+func (m *QueryCandidateSlotWaitlistRequest) Reset()         { *m = QueryCandidateSlotWaitlistRequest{} }
+func (m *QueryCandidateSlotWaitlistRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryCandidateSlotWaitlistRequest) ProtoMessage()    {}
+func (*QueryCandidateSlotWaitlistRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{64}
+}
+func (m *QueryCandidateSlotWaitlistRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryCandidateSlotWaitlistRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryCandidateSlotWaitlistRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryCandidateSlotWaitlistRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryCandidateSlotWaitlistRequest.Merge(m, src)
+}
+func (m *QueryCandidateSlotWaitlistRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryCandidateSlotWaitlistRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryCandidateSlotWaitlistRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryCandidateSlotWaitlistRequest proto.InternalMessageInfo
+
+func (m *QueryCandidateSlotWaitlistRequest) GetPage() types.QueryPageRequestV1 {
+	if m != nil {
+		return m.Page
+	}
+	return types.QueryPageRequestV1{}
+}
+
+// QueryCandidateSlotWaitlistResponse returns waitlist entries in key order.
+type QueryCandidateSlotWaitlistResponse struct {
+	Entries []CandidateSlotWaitlistState `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries"`
+	Page    types.QueryPageResponseV1    `protobuf:"bytes,2,opt,name=page,proto3" json:"page"`
+}
+
+func (m *QueryCandidateSlotWaitlistResponse) Reset()         { *m = QueryCandidateSlotWaitlistResponse{} }
+func (m *QueryCandidateSlotWaitlistResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryCandidateSlotWaitlistResponse) ProtoMessage()    {}
+func (*QueryCandidateSlotWaitlistResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_5608d5d44e16f4bb, []int{65}
+}
+func (m *QueryCandidateSlotWaitlistResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryCandidateSlotWaitlistResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryCandidateSlotWaitlistResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryCandidateSlotWaitlistResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryCandidateSlotWaitlistResponse.Merge(m, src)
+}
+func (m *QueryCandidateSlotWaitlistResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryCandidateSlotWaitlistResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryCandidateSlotWaitlistResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryCandidateSlotWaitlistResponse proto.InternalMessageInfo
+
+func (m *QueryCandidateSlotWaitlistResponse) GetEntries() []CandidateSlotWaitlistState {
+	if m != nil {
+		return m.Entries
+	}
+	return nil
+}
+
+func (m *QueryCandidateSlotWaitlistResponse) GetPage() types.QueryPageResponseV1 {
+	if m != nil {
+		return m.Page
+	}
+	return types.QueryPageResponseV1{}
+}
+
 func init() {
 	proto.RegisterType((*QueryHubParamsRequest)(nil), "hub.v1.QueryHubParamsRequest")
 	proto.RegisterType((*QueryHubParamsResponse)(nil), "hub.v1.QueryHubParamsResponse")
@@ -2986,148 +3862,194 @@ func init() {
 	proto.RegisterType((*QueryCandidatePoolMembersResponse)(nil), "hub.v1.QueryCandidatePoolMembersResponse")
 	proto.RegisterType((*CurrentServiceKeyViewV1)(nil), "hub.v1.CurrentServiceKeyViewV1")
 	proto.RegisterType((*ServiceLifecycleViewV1)(nil), "hub.v1.ServiceLifecycleViewV1")
+	proto.RegisterType((*QueryPerformanceCounterRequest)(nil), "hub.v1.QueryPerformanceCounterRequest")
+	proto.RegisterType((*QueryPerformanceCounterResponse)(nil), "hub.v1.QueryPerformanceCounterResponse")
+	proto.RegisterType((*QueryPerformanceScorePreviewRequest)(nil), "hub.v1.QueryPerformanceScorePreviewRequest")
+	proto.RegisterType((*QueryPerformanceScorePreviewResponse)(nil), "hub.v1.QueryPerformanceScorePreviewResponse")
+	proto.RegisterType((*QueryPerformanceScoresRequest)(nil), "hub.v1.QueryPerformanceScoresRequest")
+	proto.RegisterType((*PerformanceScoreEntryV1)(nil), "hub.v1.PerformanceScoreEntryV1")
+	proto.RegisterType((*QueryPerformanceScoresResponse)(nil), "hub.v1.QueryPerformanceScoresResponse")
+	proto.RegisterType((*QueryPerformanceBucketTotalsRequest)(nil), "hub.v1.QueryPerformanceBucketTotalsRequest")
+	proto.RegisterType((*QueryPerformanceBucketTotalsResponse)(nil), "hub.v1.QueryPerformanceBucketTotalsResponse")
+	proto.RegisterType((*QueryPerformanceBucketIDRequest)(nil), "hub.v1.QueryPerformanceBucketIDRequest")
+	proto.RegisterType((*QueryPerformanceBucketIDResponse)(nil), "hub.v1.QueryPerformanceBucketIDResponse")
+	proto.RegisterType((*QueryPenaltyStateRequest)(nil), "hub.v1.QueryPenaltyStateRequest")
+	proto.RegisterType((*QueryPenaltyStateResponse)(nil), "hub.v1.QueryPenaltyStateResponse")
+	proto.RegisterType((*QueryCandidateSlotWaitlistRequest)(nil), "hub.v1.QueryCandidateSlotWaitlistRequest")
+	proto.RegisterType((*QueryCandidateSlotWaitlistResponse)(nil), "hub.v1.QueryCandidateSlotWaitlistResponse")
 }
 
 func init() { proto.RegisterFile("hub/v1/query_registry.proto", fileDescriptor_5608d5d44e16f4bb) }
 
 var fileDescriptor_5608d5d44e16f4bb = []byte{
-	// 2172 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xcc, 0x59, 0x4d, 0x6f, 0xdc, 0xc8,
-	0xd1, 0x16, 0xa5, 0xd1, 0xcc, 0xa8, 0xac, 0x2f, 0xd3, 0xb2, 0x34, 0x92, 0x6d, 0x59, 0xe6, 0xda,
-	0xbb, 0x7a, 0xf7, 0x4d, 0x34, 0xb6, 0xb2, 0x88, 0xb3, 0xc8, 0xc2, 0x81, 0x46, 0x76, 0x30, 0x5e,
-	0xaf, 0xbd, 0x5a, 0x8e, 0x57, 0x1b, 0x04, 0x48, 0x08, 0x0e, 0xd9, 0x9a, 0x61, 0x34, 0xc3, 0xa6,
-	0x9b, 0x4d, 0xed, 0x4e, 0x4e, 0xf9, 0x38, 0xc4, 0x41, 0x2e, 0x41, 0xce, 0x39, 0xe4, 0x18, 0x20,
-	0x97, 0x20, 0xc8, 0x31, 0x3f, 0xc0, 0xa7, 0x60, 0x91, 0x53, 0x4e, 0x41, 0x60, 0x1f, 0xf2, 0x03,
-	0xf2, 0x07, 0x02, 0x76, 0x57, 0x37, 0x3f, 0x34, 0xb2, 0x65, 0x58, 0x09, 0xf6, 0x22, 0x0c, 0xab,
-	0x9f, 0xaa, 0x7a, 0xaa, 0xba, 0x58, 0x5d, 0x6c, 0xc1, 0xa5, 0x7e, 0xd2, 0x6d, 0x1e, 0xdd, 0x6a,
-	0x3e, 0x49, 0x08, 0x1b, 0x39, 0x8c, 0xf4, 0x82, 0x98, 0xb3, 0xd1, 0x56, 0xc4, 0x28, 0xa7, 0x66,
-	0xb5, 0x9f, 0x74, 0xb7, 0x8e, 0x6e, 0xad, 0x9d, 0x77, 0x87, 0x41, 0x48, 0x9b, 0xe2, 0xaf, 0x5c,
-	0x5a, 0x5b, 0xf5, 0x68, 0x3c, 0xa4, 0xb1, 0x23, 0x9e, 0x9a, 0xf2, 0x01, 0x97, 0x96, 0x7a, 0xb4,
-	0x47, 0xa5, 0x3c, 0xfd, 0x85, 0xd2, 0x0b, 0xe8, 0xa8, 0x4b, 0x5c, 0x8f, 0x86, 0x0a, 0xaa, 0x84,
-	0x49, 0x30, 0xf0, 0x09, 0x43, 0xa9, 0xe2, 0xe4, 0xb9, 0xa1, 0x1f, 0xf8, 0x2e, 0x27, 0x4e, 0x44,
-	0xe9, 0xa0, 0x64, 0xc7, 0xa3, 0xc3, 0xa1, 0xb6, 0xb3, 0x86, 0x42, 0xdf, 0x0d, 0x06, 0x23, 0x27,
-	0x4e, 0xa2, 0x88, 0x32, 0x8e, 0x6b, 0x26, 0xae, 0x1d, 0xb8, 0xc9, 0x40, 0xc9, 0x36, 0x50, 0x36,
-	0xa4, 0x3e, 0x19, 0xa4, 0x31, 0x1c, 0x04, 0x03, 0xe2, 0xc4, 0xdc, 0xe5, 0xa4, 0xe4, 0x26, 0x72,
-	0x99, 0x3b, 0x54, 0x91, 0x5d, 0xcb, 0x84, 0x3c, 0xf0, 0x82, 0xc8, 0x0d, 0xb9, 0x13, 0xf8, 0x24,
-	0xe4, 0x01, 0x1f, 0x95, 0xf4, 0x18, 0xf9, 0xdc, 0x65, 0xbe, 0x4a, 0x16, 0x0a, 0x63, 0xc2, 0x8e,
-	0x02, 0x8f, 0x38, 0x5d, 0x1a, 0xaa, 0xa5, 0xe5, 0xb8, 0xef, 0x32, 0xe2, 0x1f, 0x8f, 0x28, 0x93,
-	0xcb, 0xad, 0x89, 0xdc, 0x9e, 0xe2, 0x76, 0x25, 0x5b, 0x63, 0x24, 0xe6, 0x0e, 0x09, 0x3d, 0xea,
-	0x07, 0x61, 0x4f, 0x2e, 0x5b, 0x2b, 0x70, 0xf1, 0x93, 0x54, 0xa5, 0x9d, 0x74, 0xf7, 0x04, 0x7b,
-	0x9b, 0x3c, 0x49, 0x48, 0xcc, 0xad, 0x5f, 0x19, 0xb0, 0x5c, 0x5e, 0x89, 0x23, 0x1a, 0xc6, 0xc4,
-	0xfc, 0x26, 0x54, 0x65, 0xa4, 0x0d, 0x63, 0xc3, 0xd8, 0x3c, 0xb7, 0x7d, 0x61, 0x4b, 0x6e, 0xfd,
-	0x96, 0x86, 0xee, 0x6f, 0xb7, 0x66, 0x9e, 0xfd, 0xe3, 0xea, 0xc4, 0xef, 0xff, 0xf5, 0xc7, 0x77,
-	0x0d, 0x1b, 0xd1, 0xe6, 0xfb, 0x50, 0x19, 0x12, 0xee, 0x36, 0x26, 0x85, 0xd6, 0xda, 0x31, 0xad,
-	0x87, 0x84, 0xbb, 0x9d, 0x34, 0xad, 0x79, 0x65, 0xa1, 0x62, 0x7d, 0x0d, 0x4c, 0x41, 0xa6, 0x25,
-	0x0a, 0x02, 0x39, 0x9a, 0xcb, 0x50, 0xed, 0x93, 0xa0, 0xd7, 0xe7, 0x82, 0x48, 0xc5, 0xc6, 0x27,
-	0xab, 0x0d, 0x17, 0x0a, 0x68, 0xe4, 0x7d, 0x0b, 0xaa, 0xb2, 0xa0, 0xca, 0xbc, 0x25, 0x4e, 0xba,
-	0xae, 0xa4, 0xae, 0x6d, 0x04, 0x5a, 0x07, 0x98, 0x84, 0x96, 0xac, 0xb9, 0x0e, 0xe1, 0xca, 0x77,
-	0xa3, 0xe8, 0xbb, 0x3d, 0xa1, 0xbc, 0x9b, 0x6f, 0xc3, 0x3c, 0x96, 0xa8, 0x13, 0x93, 0x74, 0xcf,
-	0x45, 0xc0, 0x33, 0xed, 0x09, 0x7b, 0xb6, 0xab, 0xcd, 0xdc, 0xf7, 0x5b, 0x00, 0xf5, 0x98, 0x0c,
-	0x88, 0xc7, 0x29, 0xb3, 0x1e, 0xc0, 0xca, 0x31, 0x3f, 0xc8, 0xfa, 0x26, 0x4c, 0xc5, 0x84, 0x23,
-	0xe5, 0x86, 0xa6, 0xac, 0x81, 0xfb, 0x01, 0xf9, 0x7c, 0xff, 0x16, 0xf2, 0x4e, 0xa1, 0xd6, 0x9f,
-	0xa6, 0x60, 0xb1, 0xbc, 0x6e, 0x6e, 0xc1, 0x85, 0x3c, 0xab, 0x23, 0xc2, 0xe2, 0x00, 0x33, 0x51,
-	0xb1, 0xcf, 0x67, 0xc4, 0xf6, 0xe5, 0x82, 0x79, 0x7d, 0x7c, 0x14, 0xc5, 0x18, 0xcc, 0x2d, 0x58,
-	0xcc, 0xa3, 0xfa, 0x6e, 0xdc, 0x6f, 0x4c, 0x6d, 0x18, 0x9b, 0xb3, 0xad, 0xca, 0xb3, 0x7f, 0x37,
-	0x26, 0xed, 0xf9, 0x0c, 0xdd, 0x76, 0xe3, 0xbe, 0xf9, 0x7f, 0xb0, 0x48, 0x0e, 0x0e, 0x88, 0xc7,
-	0x83, 0x23, 0xe2, 0x60, 0xfe, 0x2a, 0x82, 0xc2, 0x82, 0x96, 0xb7, 0x65, 0x1a, 0x77, 0x60, 0xc1,
-	0x95, 0x38, 0xb4, 0x11, 0x37, 0xa6, 0x37, 0xa6, 0x36, 0x67, 0x5a, 0x8d, 0xbf, 0xfd, 0xf9, 0xeb,
-	0x4b, 0xd8, 0x44, 0x76, 0x7c, 0x9f, 0x91, 0x38, 0xee, 0x70, 0x16, 0x84, 0x3d, 0x7b, 0x5e, 0x2a,
-	0x60, 0xec, 0xb1, 0x79, 0x13, 0x96, 0x8a, 0x26, 0x1c, 0x8f, 0x26, 0x21, 0x6f, 0x54, 0x37, 0x8c,
-	0xcd, 0x39, 0xdb, 0x2c, 0xa0, 0x77, 0xd3, 0x15, 0xf3, 0x03, 0x38, 0xd7, 0xa5, 0xfe, 0x48, 0xbc,
-	0xdd, 0x49, 0xdc, 0xa8, 0x6d, 0x18, 0x9b, 0xf3, 0xdb, 0x97, 0xb6, 0xe4, 0x3b, 0x94, 0xe6, 0xbd,
-	0xc3, 0x29, 0x23, 0x7e, 0x8b, 0xfa, 0xa3, 0x8e, 0x80, 0xd8, 0xd0, 0xd5, 0xbf, 0xcd, 0x4d, 0x98,
-	0x8b, 0x58, 0x12, 0x12, 0x5f, 0x85, 0x56, 0xc7, 0xd2, 0x98, 0x95, 0x62, 0x19, 0xd9, 0x53, 0xc3,
-	0x68, 0x2d, 0xc2, 0xbc, 0x53, 0x80, 0x5a, 0xdf, 0x53, 0x35, 0x2b, 0xe9, 0xa8, 0x32, 0xdb, 0x81,
-	0x05, 0xc5, 0xdd, 0x95, 0xb1, 0x8a, 0x2d, 0x7b, 0x69, 0x16, 0x50, 0x01, 0xa5, 0xd6, 0x47, 0xb0,
-	0x54, 0xb4, 0x8c, 0x85, 0xf5, 0x1e, 0xd4, 0x10, 0x89, 0xc5, 0xb5, 0x54, 0x2e, 0xae, 0xdc, 0x0b,
-	0xa1, 0xa0, 0xd6, 0xc7, 0x45, 0x6b, 0xaa, 0x5f, 0x98, 0xb7, 0xa1, 0x92, 0x76, 0x1d, 0x34, 0x75,
-	0x25, 0x97, 0x32, 0x01, 0xdf, 0x73, 0x7b, 0x04, 0xa1, 0xba, 0x58, 0x85, 0x82, 0xf5, 0x4b, 0x03,
-	0x5b, 0x50, 0x66, 0x51, 0xf7, 0x99, 0xba, 0xde, 0x7a, 0x63, 0x63, 0xea, 0x15, 0x0c, 0x35, 0xd6,
-	0xfc, 0x16, 0x52, 0x91, 0x7d, 0x66, 0x7d, 0x3c, 0x15, 0xe9, 0xa3, 0xc4, 0xe5, 0x3d, 0x38, 0x2f,
-	0x20, 0xdf, 0x4d, 0xdb, 0xbf, 0x8a, 0xec, 0x2a, 0xd4, 0xc5, 0x71, 0x90, 0xbe, 0x03, 0x46, 0xae,
-	0xb6, 0x6b, 0x42, 0x7a, 0xdf, 0xb7, 0x9e, 0x1a, 0xd8, 0x9d, 0x50, 0x0d, 0xe9, 0x6f, 0xc3, 0xb4,
-	0x40, 0x60, 0x4a, 0x96, 0x15, 0x77, 0x9b, 0x0e, 0x88, 0x40, 0xe6, 0xd9, 0x4b, 0xa8, 0x79, 0x07,
-	0xe6, 0xe2, 0x81, 0x1b, 0xf7, 0x9d, 0x38, 0x19, 0x0e, 0x5d, 0x36, 0xc2, 0x18, 0x56, 0x95, 0x6e,
-	0x27, 0x5d, 0xec, 0xc8, 0x35, 0xa1, 0x6e, 0xcf, 0xc6, 0x39, 0x91, 0xf5, 0x21, 0xee, 0xce, 0x3d,
-	0x97, 0x85, 0x41, 0xd8, 0xd3, 0xbb, 0xb3, 0x0d, 0xb5, 0xd3, 0x96, 0x8f, 0x02, 0x5a, 0x7b, 0xb8,
-	0x2f, 0x99, 0x2d, 0x0c, 0xec, 0x36, 0xd4, 0x09, 0xca, 0x30, 0xb6, 0x8b, 0x8a, 0x9f, 0xc2, 0x16,
-	0x36, 0x46, 0x81, 0x75, 0x7a, 0x1f, 0xa6, 0x27, 0x69, 0x2e, 0xbd, 0xf2, 0x64, 0x2d, 0xa7, 0x57,
-	0x48, 0xef, 0xfb, 0xd6, 0x5d, 0xcc, 0x2e, 0x6a, 0x21, 0x89, 0x2d, 0x98, 0x16, 0x00, 0x64, 0x60,
-	0x2a, 0x06, 0x02, 0x55, 0xc8, 0xac, 0x80, 0x59, 0x0f, 0xf3, 0x56, 0xde, 0xbc, 0x6a, 0x7f, 0x6a,
-	0xe0, 0xfb, 0xaa, 0xec, 0xe9, 0x6e, 0x5d, 0x15, 0xfe, 0x54, 0xc5, 0x9e, 0xcc, 0x0b, 0x71, 0x6f,
-	0x50, 0xad, 0x0e, 0x52, 0xd8, 0x93, 0x23, 0xc9, 0x69, 0x13, 0x6a, 0xbe, 0x03, 0x0b, 0x6a, 0x8a,
-	0x51, 0xc7, 0xc0, 0xa4, 0xe8, 0x88, 0xf3, 0x28, 0xc6, 0x33, 0x40, 0x77, 0x0e, 0xed, 0x20, 0xeb,
-	0x1c, 0x88, 0x2c, 0x77, 0x0e, 0x44, 0x16, 0x3a, 0x07, 0x42, 0xad, 0x1f, 0xe0, 0x59, 0xba, 0x4b,
-	0x19, 0x27, 0x5f, 0x3c, 0xa2, 0xbe, 0x66, 0xbc, 0x0b, 0x8b, 0x34, 0x22, 0xcc, 0xe5, 0xf4, 0xf4,
-	0x5d, 0x6e, 0x41, 0x69, 0x64, 0x6d, 0x6e, 0xe5, 0x98, 0x79, 0x7d, 0xf0, 0x57, 0x42, 0xea, 0x2b,
-	0xb2, 0x2b, 0x8a, 0x6c, 0x86, 0xcc, 0xf3, 0x15, 0x50, 0xeb, 0x87, 0x68, 0xad, 0x23, 0xa7, 0xb0,
-	0x16, 0x0d, 0xfd, 0x33, 0x65, 0xfb, 0x08, 0x1a, 0xc7, 0xed, 0xeb, 0xc6, 0x51, 0x49, 0x87, 0xbe,
-	0xf2, 0x91, 0x9f, 0x83, 0x16, 0xf8, 0xa6, 0x58, 0xeb, 0x08, 0xf9, 0x7e, 0x46, 0xd9, 0x21, 0x61,
-	0x9f, 0x24, 0x94, 0xbb, 0x67, 0xc9, 0x37, 0x1d, 0xb5, 0x22, 0xc2, 0x02, 0x2a, 0xc7, 0x80, 0x8a,
-	0x8d, 0x4f, 0xd6, 0x6f, 0x27, 0x31, 0x90, 0x82, 0x63, 0x0c, 0x24, 0x53, 0x32, 0xf2, 0x4a, 0xe6,
-	0x12, 0x4c, 0x3f, 0x49, 0x81, 0x68, 0x4b, 0x3e, 0x98, 0x37, 0x60, 0x9e, 0x91, 0x74, 0xea, 0x25,
-	0xbe, 0x73, 0xe4, 0x0e, 0x12, 0x22, 0x26, 0x89, 0x8a, 0x3d, 0xa7, 0xa4, 0xfb, 0xa9, 0xd0, 0x7c,
-	0x0b, 0xe6, 0x62, 0xc2, 0xf9, 0x40, 0xa3, 0xe4, 0xfc, 0x30, 0x8b, 0x42, 0x09, 0xba, 0x0c, 0x33,
-	0x8c, 0x0c, 0xdd, 0x20, 0xed, 0x3b, 0x8d, 0x69, 0x01, 0xc8, 0x04, 0xe6, 0x1a, 0xd4, 0x49, 0x78,
-	0x40, 0x99, 0x47, 0x7c, 0x31, 0x0b, 0xd4, 0x6d, 0xfd, 0x9c, 0xbe, 0x1c, 0x7e, 0x10, 0x47, 0x2e,
-	0xf7, 0xfa, 0x4e, 0xe4, 0x26, 0x31, 0xf1, 0xc5, 0x14, 0x50, 0xb7, 0xe7, 0x95, 0x78, 0x4f, 0x48,
-	0x53, 0x1e, 0x62, 0xdd, 0x61, 0xc4, 0x8d, 0x69, 0x18, 0x8b, 0xc3, 0x7e, 0xce, 0x9e, 0x15, 0x42,
-	0x5b, 0xca, 0xac, 0xbf, 0x1a, 0x70, 0x25, 0xbf, 0xcf, 0x9f, 0x86, 0xe9, 0x6e, 0xe5, 0x3b, 0xf3,
-	0x99, 0xec, 0x4e, 0x13, 0xaa, 0x38, 0xb1, 0x4c, 0x8a, 0x89, 0x45, 0x97, 0xb8, 0xf6, 0x87, 0xd3,
-	0x0a, 0xc2, 0x74, 0xdf, 0x9b, 0x7a, 0xdd, 0xbe, 0xf7, 0x1b, 0x03, 0xd6, 0x4f, 0x0a, 0x48, 0x1f,
-	0xdb, 0x35, 0x12, 0x72, 0x16, 0x10, 0xd5, 0x03, 0x97, 0xc7, 0xb2, 0xd1, 0xfd, 0x01, 0xc1, 0x6f,
-	0xd0, 0x08, 0xff, 0xa0, 0xb2, 0xbc, 0x9b, 0x30, 0x46, 0x42, 0x8e, 0xdc, 0x1e, 0x90, 0x91, 0xca,
-	0xf2, 0x3d, 0x58, 0xcc, 0x7f, 0x87, 0xf1, 0x51, 0x24, 0xbb, 0xc1, 0xfc, 0xf6, 0x5a, 0xce, 0xcf,
-	0x5e, 0x06, 0x79, 0x3c, 0x8a, 0x88, 0xbd, 0x10, 0x15, 0x05, 0x63, 0x37, 0x6b, 0xf2, 0x75, 0x5f,
-	0x7d, 0x17, 0x33, 0x38, 0x86, 0x2c, 0x66, 0xf0, 0x3b, 0x50, 0xeb, 0x06, 0x22, 0x51, 0xd8, 0x03,
-	0xae, 0xea, 0x96, 0x55, 0xd6, 0x29, 0x4c, 0xff, 0x4a, 0x2b, 0x4b, 0x08, 0x02, 0xef, 0x92, 0xd8,
-	0x63, 0x41, 0xc4, 0x29, 0xfb, 0x2a, 0x26, 0xe4, 0xa0, 0x58, 0x52, 0x79, 0xb2, 0x98, 0x90, 0xbb,
-	0x00, 0xbe, 0x96, 0x62, 0x4e, 0xd6, 0x4b, 0x7d, 0x31, 0x53, 0xcb, 0x57, 0x57, 0x4e, 0xcf, 0xfa,
-	0xb9, 0x01, 0x97, 0xb2, 0x33, 0x7b, 0xd7, 0x8d, 0xdc, 0x6e, 0x30, 0x08, 0xf8, 0xe8, 0x4c, 0x5f,
-	0xc5, 0xfc, 0xe9, 0x3b, 0x39, 0x6e, 0x9c, 0xe9, 0xc2, 0xe5, 0xf1, 0x24, 0x30, 0xd6, 0x16, 0x80,
-	0xa7, 0xa5, 0x18, 0xeb, 0xe5, 0xc2, 0x14, 0x91, 0x29, 0x15, 0x22, 0xcd, 0xb4, 0xac, 0x9f, 0x18,
-	0xd8, 0x95, 0xe5, 0xd4, 0x21, 0xaf, 0x38, 0xfe, 0xb7, 0x61, 0xee, 0xc3, 0xea, 0x18, 0x06, 0x18,
-	0xe3, 0xfb, 0x50, 0xc3, 0x7b, 0x17, 0x0c, 0x70, 0xb5, 0x38, 0x26, 0xc9, 0xb5, 0x42, 0x97, 0x40,
-	0xbc, 0x95, 0x60, 0x64, 0x77, 0xdd, 0x60, 0x30, 0xfa, 0x6f, 0x44, 0xb6, 0x04, 0xd3, 0x24, 0xa2,
-	0x5e, 0x5f, 0x1d, 0x4e, 0xe2, 0x41, 0x87, 0x53, 0x74, 0xfb, 0xca, 0x70, 0xf2, 0xf0, 0xb1, 0xe1,
-	0x78, 0x58, 0x0d, 0x58, 0xc4, 0x1f, 0x05, 0x07, 0xc4, 0x1b, 0x79, 0x83, 0xb3, 0x1d, 0x8d, 0xbc,
-	0x62, 0x37, 0xc8, 0x39, 0xd1, 0x35, 0x37, 0x33, 0x50, 0xc2, 0x13, 0x5e, 0x2f, 0xad, 0x54, 0xe8,
-	0x38, 0x99, 0x9a, 0x65, 0xc1, 0x46, 0xbe, 0xad, 0xed, 0xaa, 0xfb, 0xb8, 0x3d, 0x4a, 0xd5, 0xac,
-	0x6f, 0xfd, 0x08, 0xae, 0xbd, 0x04, 0x83, 0x64, 0xee, 0x41, 0x3d, 0x0e, 0xdd, 0x28, 0xee, 0x53,
-	0x95, 0xce, 0xb7, 0x74, 0xfb, 0xcb, 0x2b, 0x74, 0x10, 0x54, 0x20, 0xa4, 0x55, 0xad, 0x0f, 0x95,
-	0xaf, 0x71, 0x3a, 0x2a, 0xbd, 0x37, 0xe0, 0x9c, 0x52, 0x28, 0x8f, 0xcb, 0xa0, 0x16, 0xee, 0xfb,
-	0xd6, 0x21, 0x58, 0x2f, 0xb3, 0x75, 0xb6, 0xc4, 0x29, 0x5c, 0x3d, 0xee, 0xec, 0x21, 0x19, 0x76,
-	0xb3, 0x5b, 0x81, 0xd3, 0xd1, 0x4e, 0x27, 0xaa, 0xec, 0x5a, 0x34, 0x1e, 0x50, 0x8e, 0x73, 0xfe,
-	0x9c, 0x96, 0x76, 0x06, 0x34, 0xad, 0xc1, 0x8d, 0x93, 0x1d, 0xea, 0x23, 0xa9, 0x3a, 0x14, 0x12,
-	0x8c, 0xec, 0xda, 0xd8, 0xc8, 0xa4, 0x52, 0x21, 0x2e, 0x54, 0xb3, 0x7e, 0x66, 0x9c, 0xec, 0x25,
-	0x7e, 0xcd, 0xb8, 0x6e, 0x17, 0x26, 0x85, 0xd7, 0x98, 0x5e, 0x7e, 0x67, 0x8c, 0x2b, 0x0a, 0x4d,
-	0x02, 0x63, 0xdd, 0x81, 0x9a, 0x24, 0xad, 0x06, 0x98, 0x53, 0x07, 0xab, 0xf4, 0xde, 0x60, 0x96,
-	0xf9, 0x4b, 0x1d, 0x56, 0x4e, 0x38, 0xe5, 0xbf, 0x4a, 0x87, 0xb6, 0xb9, 0x03, 0x0b, 0xea, 0x86,
-	0x5a, 0xd9, 0x98, 0x7a, 0xd5, 0xc5, 0x14, 0x2a, 0x28, 0x13, 0xff, 0x0f, 0x4a, 0xe2, 0x44, 0x49,
-	0xf7, 0x90, 0x8c, 0xc4, 0x28, 0x2f, 0x37, 0xdc, 0xb0, 0xe7, 0x70, 0x6d, 0x4f, 0x2c, 0x99, 0x77,
-	0xe0, 0x92, 0xf6, 0x97, 0xf0, 0x3e, 0x65, 0xc1, 0x8f, 0x5d, 0x1e, 0xd0, 0xd0, 0x09, 0x69, 0xe8,
-	0x11, 0x9c, 0xf1, 0x57, 0x95, 0x87, 0x3c, 0xe2, 0x51, 0x0a, 0x30, 0x3f, 0x85, 0x55, 0x4f, 0x7c,
-	0xef, 0x39, 0xca, 0xcc, 0x21, 0xd1, 0xf7, 0x7c, 0x55, 0x91, 0xc4, 0xf2, 0x97, 0xd6, 0x03, 0x82,
-	0x17, 0x7b, 0xed, 0x09, 0x7b, 0x59, 0x2a, 0x97, 0x57, 0xcc, 0xcf, 0x60, 0x2d, 0xbb, 0x00, 0x3d,
-	0x66, 0xb7, 0xf6, 0x4a, 0xbb, 0x2b, 0xfa, 0x82, 0xb4, 0x64, 0xf8, 0x03, 0x58, 0xf3, 0x64, 0x19,
-	0x38, 0xd9, 0x08, 0xa3, 0xbf, 0xd7, 0xc5, 0xc5, 0xa2, 0xdd, 0x40, 0x44, 0x36, 0xfa, 0xa8, 0xdb,
-	0xdb, 0x7d, 0x58, 0x8c, 0x88, 0x98, 0x05, 0x1d, 0x46, 0xb9, 0x48, 0x43, 0x63, 0x46, 0xd4, 0xe2,
-	0xdb, 0xfa, 0x53, 0x5d, 0xae, 0xe7, 0xc6, 0x4f, 0x04, 0x8a, 0x73, 0xaa, 0x6d, 0xd8, 0x0b, 0x68,
-	0x41, 0xc9, 0x9f, 0x1a, 0x86, 0xb9, 0x03, 0x2b, 0x11, 0x23, 0x47, 0x01, 0x4d, 0x62, 0xa7, 0xb4,
-	0x77, 0x90, 0xed, 0x5d, 0x7b, 0xd2, 0xbe, 0xa8, 0x60, 0x9d, 0xfc, 0x2e, 0xa6, 0x26, 0x1e, 0xc3,
-	0xf5, 0x63, 0x26, 0xc6, 0xed, 0xe8, 0x39, 0x71, 0x77, 0x3a, 0x65, 0x5f, 0x2b, 0x59, 0x3a, 0xbe,
-	0xb7, 0xa9, 0xd5, 0x6f, 0xe7, 0x88, 0x31, 0xc2, 0x03, 0x96, 0x5d, 0xc2, 0xce, 0x0a, 0x43, 0x95,
-	0x8c, 0x92, 0x2d, 0xd7, 0xf5, 0x6d, 0xac, 0xf9, 0x6e, 0xfa, 0xe5, 0x79, 0x44, 0x0f, 0x33, 0x9d,
-	0x39, 0xa1, 0x33, 0x9d, 0x7e, 0x7b, 0x0a, 0x79, 0x76, 0x73, 0xbb, 0x04, 0x66, 0xfe, 0x1d, 0x94,
-	0x1b, 0xdd, 0xba, 0x00, 0xe7, 0x9d, 0x72, 0xc2, 0x5b, 0x6b, 0xd0, 0x70, 0x4e, 0xc8, 0x56, 0xeb,
-	0x1d, 0xb8, 0xe1, 0x9c, 0x26, 0x0d, 0x45, 0x23, 0xc5, 0xc8, 0x5a, 0xe7, 0x61, 0xc1, 0x29, 0x12,
-	0xb7, 0x7e, 0x61, 0xc0, 0xf2, 0xf8, 0x13, 0xdb, 0xbc, 0x79, 0xaa, 0x5b, 0x90, 0x36, 0xde, 0x80,
-	0xa4, 0x79, 0x51, 0x17, 0x11, 0x93, 0xa7, 0xbf, 0x88, 0x68, 0xd5, 0x60, 0xda, 0x49, 0xf5, 0x5b,
-	0x77, 0x9e, 0x3d, 0x5f, 0x37, 0xbe, 0x7c, 0xbe, 0x6e, 0xfc, 0xf3, 0xf9, 0xba, 0xf1, 0xeb, 0x17,
-	0xeb, 0x13, 0x5f, 0xbe, 0x58, 0x9f, 0xf8, 0xfb, 0x8b, 0xf5, 0x89, 0xef, 0x5f, 0xef, 0x05, 0x3c,
-	0x35, 0xe5, 0xd1, 0x61, 0xf3, 0x31, 0x4b, 0xc8, 0xc7, 0x11, 0x09, 0x9b, 0xa9, 0x4e, 0xf3, 0x8b,
-	0x66, 0x3f, 0xe9, 0x36, 0xd3, 0xbe, 0x16, 0x77, 0xab, 0xe2, 0x1f, 0x54, 0xdf, 0xf8, 0x4f, 0x00,
-	0x00, 0x00, 0xff, 0xff, 0x98, 0x02, 0xdc, 0xdf, 0x75, 0x1c, 0x00, 0x00,
+	// 2660 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xcc, 0x5a, 0xcf, 0x6f, 0x24, 0x47,
+	0xf5, 0x77, 0x8f, 0xc7, 0x63, 0xfb, 0xad, 0x7f, 0xf6, 0x3a, 0xf6, 0xd8, 0x9b, 0x78, 0xbd, 0x9d,
+	0x4d, 0xb2, 0xdf, 0x24, 0x5f, 0x3b, 0x6b, 0x22, 0x42, 0x44, 0x08, 0xf2, 0xec, 0x6e, 0x64, 0x27,
+	0xd9, 0x64, 0xd2, 0xb3, 0x71, 0x22, 0x04, 0xb4, 0x7a, 0xba, 0xcb, 0x9e, 0x8e, 0x67, 0xba, 0x3a,
+	0xdd, 0xd5, 0xde, 0x0c, 0x27, 0x7e, 0x1c, 0x08, 0xca, 0x05, 0x71, 0x85, 0x03, 0xe2, 0x84, 0x84,
+	0x90, 0x10, 0xe2, 0xc8, 0x1f, 0x10, 0x38, 0xa0, 0x08, 0x09, 0x09, 0x2e, 0x08, 0x25, 0x07, 0xfe,
+	0x00, 0xfe, 0x01, 0x54, 0x55, 0xaf, 0xaa, 0x7f, 0x4c, 0xdb, 0xeb, 0x95, 0x4d, 0xb4, 0x97, 0x95,
+	0xe7, 0xd5, 0xe7, 0xbd, 0x7a, 0xbf, 0xea, 0xd5, 0xab, 0xd7, 0x0b, 0x57, 0x7a, 0x69, 0x77, 0xeb,
+	0xf8, 0xe6, 0xd6, 0x87, 0x29, 0x89, 0x87, 0x4e, 0x4c, 0x0e, 0x83, 0x84, 0xc5, 0xc3, 0xcd, 0x28,
+	0xa6, 0x8c, 0x9a, 0x8d, 0x5e, 0xda, 0xdd, 0x3c, 0xbe, 0xb9, 0xb6, 0xe8, 0x0e, 0x82, 0x90, 0x6e,
+	0x89, 0x7f, 0xe5, 0xd2, 0xda, 0xaa, 0x47, 0x93, 0x01, 0x4d, 0x1c, 0xf1, 0x6b, 0x4b, 0xfe, 0xc0,
+	0xa5, 0xa5, 0x43, 0x7a, 0x48, 0x25, 0x9d, 0xff, 0x85, 0xd4, 0xcb, 0xb8, 0x51, 0x97, 0xb8, 0x1e,
+	0x0d, 0x15, 0x54, 0x11, 0xd3, 0xa0, 0xef, 0x93, 0x18, 0xa9, 0x4a, 0x27, 0xcf, 0x0d, 0xfd, 0xc0,
+	0x77, 0x19, 0x71, 0x22, 0x4a, 0xfb, 0x25, 0x39, 0x1e, 0x1d, 0x0c, 0xb4, 0x9c, 0x35, 0x24, 0xfa,
+	0x6e, 0xd0, 0x1f, 0x3a, 0x49, 0x1a, 0x45, 0x34, 0x66, 0xb8, 0x66, 0xe2, 0xda, 0x81, 0x9b, 0xf6,
+	0x15, 0x6d, 0x03, 0x69, 0x03, 0xea, 0x93, 0x3e, 0xb7, 0xe1, 0x20, 0xe8, 0x13, 0x27, 0x61, 0x2e,
+	0x23, 0xa5, 0x6d, 0x22, 0x37, 0x76, 0x07, 0xca, 0xb2, 0x6b, 0x19, 0x91, 0x05, 0x5e, 0x10, 0xb9,
+	0x21, 0x73, 0x02, 0x9f, 0x84, 0x2c, 0x60, 0xe8, 0xb2, 0xb5, 0xa6, 0x82, 0x90, 0xf8, 0x80, 0xc6,
+	0x03, 0x37, 0xf4, 0xca, 0x12, 0x63, 0x72, 0xdf, 0x8d, 0x7d, 0xe5, 0x46, 0x24, 0x26, 0x24, 0x3e,
+	0x0e, 0x3c, 0xe2, 0x74, 0x69, 0xa8, 0x96, 0x96, 0x93, 0x9e, 0x1b, 0x13, 0x7f, 0xd4, 0xd6, 0x8c,
+	0x2e, 0x83, 0x16, 0xb9, 0x87, 0x6a, 0x8f, 0x27, 0xb2, 0xb5, 0x98, 0x24, 0xcc, 0x21, 0xa1, 0x47,
+	0xfd, 0x20, 0x3c, 0x94, 0xcb, 0xd6, 0x0a, 0x3c, 0xf6, 0x0e, 0x67, 0xd9, 0x4d, 0xbb, 0x6d, 0x61,
+	0x97, 0x4d, 0x3e, 0x4c, 0x49, 0xc2, 0xac, 0x4f, 0x0c, 0x58, 0x2e, 0xaf, 0x24, 0x11, 0x0d, 0x13,
+	0x62, 0x7e, 0x15, 0x1a, 0xd2, 0x07, 0x4d, 0x63, 0xc3, 0xb8, 0x71, 0x69, 0xfb, 0xf2, 0xa6, 0x4c,
+	0x8a, 0x4d, 0x0d, 0xdd, 0xdf, 0x6e, 0x4d, 0x7f, 0xfa, 0xcf, 0xab, 0x63, 0xbf, 0xfe, 0xf7, 0xef,
+	0x9e, 0x35, 0x6c, 0x44, 0x9b, 0x2f, 0x43, 0x7d, 0x40, 0x98, 0xdb, 0xac, 0x09, 0xae, 0xb5, 0x11,
+	0xae, 0xbb, 0x84, 0xb9, 0x1d, 0xee, 0xf0, 0x3c, 0xb3, 0x60, 0xb1, 0x9e, 0x07, 0x53, 0x28, 0xd3,
+	0x12, 0xa9, 0x82, 0x3a, 0x9a, 0xcb, 0xd0, 0xe8, 0x91, 0xe0, 0xb0, 0xc7, 0x84, 0x22, 0x75, 0x1b,
+	0x7f, 0x59, 0xbb, 0x70, 0xb9, 0x80, 0x46, 0xbd, 0x6f, 0x42, 0x43, 0xa6, 0x5a, 0x59, 0x6f, 0x89,
+	0x93, 0x5b, 0xd7, 0xf9, 0xd6, 0x36, 0x02, 0xad, 0x03, 0x74, 0x42, 0x4b, 0x66, 0x63, 0x87, 0x30,
+	0xb5, 0x77, 0xb3, 0xb8, 0xf7, 0xee, 0x98, 0xda, 0xdd, 0x7c, 0x1a, 0xe6, 0x30, 0x79, 0x9d, 0x84,
+	0xf0, 0x6c, 0x10, 0x06, 0x4f, 0xef, 0x8e, 0xd9, 0x33, 0x5d, 0x2d, 0x66, 0xcf, 0x6f, 0x01, 0x4c,
+	0x25, 0xa4, 0x4f, 0x3c, 0x46, 0x63, 0xeb, 0x0d, 0x58, 0x19, 0xd9, 0x07, 0xb5, 0x7e, 0x01, 0xc6,
+	0x13, 0xc2, 0x50, 0xe5, 0xa6, 0x56, 0x59, 0x03, 0xf7, 0x03, 0x72, 0x7f, 0xff, 0x26, 0xea, 0xcd,
+	0xa1, 0xd6, 0xef, 0xc7, 0x61, 0xa1, 0xbc, 0x6e, 0x6e, 0xc2, 0xe5, 0xbc, 0x56, 0xc7, 0x24, 0x4e,
+	0x02, 0xf4, 0x44, 0xdd, 0x5e, 0xcc, 0x14, 0xdb, 0x97, 0x0b, 0xe6, 0xf5, 0x6a, 0x2b, 0x8a, 0x36,
+	0x98, 0x9b, 0xb0, 0x90, 0x47, 0xf5, 0xdc, 0xa4, 0xd7, 0x1c, 0xdf, 0x30, 0x6e, 0xcc, 0xb4, 0xea,
+	0x9f, 0xfe, 0xa7, 0x59, 0xb3, 0xe7, 0x32, 0xf4, 0xae, 0x9b, 0xf4, 0xcc, 0xff, 0x83, 0x05, 0x72,
+	0x70, 0x40, 0x3c, 0x16, 0x1c, 0x13, 0x07, 0xfd, 0x57, 0x17, 0x2a, 0xcc, 0x6b, 0xfa, 0xae, 0x74,
+	0xe3, 0x0e, 0xcc, 0xbb, 0x12, 0x87, 0x32, 0x92, 0xe6, 0xc4, 0xc6, 0xf8, 0x8d, 0xe9, 0x56, 0xf3,
+	0xaf, 0x7f, 0xf8, 0xff, 0x25, 0x2c, 0x2f, 0x3b, 0xbe, 0x1f, 0x93, 0x24, 0xe9, 0xb0, 0x38, 0x08,
+	0x0f, 0xed, 0x39, 0xc9, 0x80, 0xb6, 0x27, 0xe6, 0x0b, 0xb0, 0x54, 0x14, 0xe1, 0x78, 0x34, 0x0d,
+	0x59, 0xb3, 0xb1, 0x61, 0xdc, 0x98, 0xb5, 0xcd, 0x02, 0xfa, 0x16, 0x5f, 0x31, 0x5f, 0x81, 0x4b,
+	0x5d, 0xea, 0x0f, 0xc5, 0xb9, 0x4f, 0x93, 0xe6, 0xe4, 0x86, 0x71, 0x63, 0x6e, 0xfb, 0xca, 0xa6,
+	0x3c, 0x43, 0xdc, 0xef, 0x1d, 0x46, 0x63, 0xe2, 0xb7, 0xa8, 0x3f, 0xec, 0x08, 0x88, 0x0d, 0x5d,
+	0xfd, 0xb7, 0x79, 0x03, 0x66, 0xa3, 0x38, 0x0d, 0x89, 0xaf, 0x4c, 0x9b, 0xc2, 0xd4, 0x98, 0x91,
+	0x64, 0x69, 0xd9, 0xc7, 0x86, 0xd1, 0x5a, 0x80, 0x39, 0xa7, 0x00, 0xb5, 0xde, 0x57, 0x39, 0x2b,
+	0xd5, 0x51, 0x69, 0xb6, 0x03, 0xf3, 0x4a, 0x77, 0x57, 0xda, 0x2a, 0x42, 0x76, 0xaa, 0x17, 0x90,
+	0x01, 0xa9, 0xd6, 0x9b, 0xb0, 0x54, 0x94, 0x8c, 0x89, 0xf5, 0x22, 0x4c, 0x22, 0x12, 0x93, 0x6b,
+	0xa9, 0x9c, 0x5c, 0xb9, 0x03, 0xa1, 0xa0, 0xd6, 0xdb, 0x45, 0x69, 0xaa, 0x5e, 0x98, 0x2f, 0x41,
+	0x9d, 0x57, 0x1d, 0x14, 0xf5, 0x44, 0xce, 0x65, 0x02, 0xde, 0x76, 0x0f, 0x09, 0x42, 0x75, 0xb2,
+	0x0a, 0x06, 0xeb, 0x27, 0x06, 0x96, 0xa0, 0x4c, 0xa2, 0xae, 0x33, 0x53, 0x3a, 0xf4, 0xc6, 0xc6,
+	0xf8, 0x03, 0x34, 0xd4, 0x58, 0xf3, 0x6b, 0xa8, 0x8a, 0xac, 0x33, 0xeb, 0xd5, 0xaa, 0xc8, 0x3d,
+	0x4a, 0xba, 0xbc, 0x08, 0x8b, 0x02, 0xf2, 0x1a, 0xbf, 0x18, 0x94, 0x65, 0x57, 0x61, 0x4a, 0x5c,
+	0x14, 0xfc, 0x0c, 0x18, 0xb9, 0xdc, 0x9e, 0x14, 0xd4, 0x3d, 0xdf, 0xfa, 0xd8, 0xc0, 0xea, 0x84,
+	0x6c, 0xa8, 0xfe, 0x36, 0x4c, 0x08, 0x04, 0xba, 0x64, 0x59, 0xe9, 0x6e, 0xd3, 0x3e, 0x11, 0xc8,
+	0xbc, 0xf6, 0x12, 0x6a, 0xbe, 0x0a, 0xb3, 0x49, 0xdf, 0x4d, 0x7a, 0x4e, 0x92, 0x0e, 0x06, 0x6e,
+	0x3c, 0x44, 0x1b, 0x56, 0x15, 0x6f, 0x87, 0x2f, 0x76, 0xe4, 0x9a, 0x60, 0xb7, 0x67, 0x92, 0x1c,
+	0xc9, 0x7a, 0x1d, 0xa3, 0x73, 0xc7, 0x8d, 0xc3, 0x20, 0x3c, 0xd4, 0xd1, 0xd9, 0x86, 0xc9, 0xb3,
+	0xa6, 0x8f, 0x02, 0x5a, 0x6d, 0x8c, 0x4b, 0x26, 0x0b, 0x0d, 0x7b, 0x09, 0xa6, 0x08, 0xd2, 0xd0,
+	0xb6, 0xc7, 0x94, 0x7e, 0x0a, 0x5b, 0x08, 0x8c, 0x02, 0x6b, 0xf7, 0xde, 0xe5, 0x77, 0x6c, 0xce,
+	0xbd, 0xf2, 0xce, 0x2d, 0xbb, 0x57, 0x50, 0xf7, 0x7c, 0xeb, 0x36, 0x7a, 0x17, 0xb9, 0x50, 0x89,
+	0x4d, 0x98, 0x10, 0x00, 0xd4, 0xc0, 0x54, 0x1a, 0x08, 0x54, 0xc1, 0xb3, 0x02, 0x66, 0xdd, 0xcd,
+	0x4b, 0x39, 0x7f, 0xd6, 0xfe, 0xc0, 0xc0, 0xf3, 0xaa, 0xe4, 0xe9, 0x6a, 0xdd, 0x10, 0xfb, 0xa9,
+	0x8c, 0x3d, 0x59, 0x2f, 0xc4, 0x9d, 0x23, 0x5b, 0x1d, 0x54, 0xa1, 0x2d, 0x9b, 0x95, 0xb3, 0x3a,
+	0xd4, 0x7c, 0x06, 0xe6, 0x55, 0x7f, 0xa3, 0xae, 0x81, 0x9a, 0xa8, 0x88, 0x73, 0x48, 0xc6, 0x3b,
+	0x40, 0x57, 0x0e, 0xbd, 0x41, 0x56, 0x39, 0x10, 0x59, 0xae, 0x1c, 0x88, 0x2c, 0x54, 0x0e, 0x84,
+	0x5a, 0xdf, 0xc1, 0xbb, 0xf4, 0x16, 0x8d, 0x19, 0xf9, 0xe8, 0x2d, 0xea, 0x6b, 0x8d, 0x6f, 0xc1,
+	0x02, 0x8d, 0x48, 0xec, 0x32, 0x7a, 0xf6, 0x2a, 0x37, 0xaf, 0x38, 0xb2, 0x32, 0xb7, 0x32, 0x22,
+	0x5e, 0x5f, 0xfc, 0xf5, 0x90, 0xfa, 0x4a, 0xd9, 0x15, 0xa5, 0x6c, 0x86, 0xcc, 0xeb, 0x2b, 0xa0,
+	0xd6, 0x77, 0x51, 0x5a, 0x47, 0x76, 0x61, 0x2d, 0x1a, 0xfa, 0x17, 0xaa, 0xed, 0x5b, 0xd0, 0x1c,
+	0x95, 0xaf, 0x0b, 0x47, 0x9d, 0x37, 0x7d, 0xe5, 0x2b, 0x3f, 0x07, 0x2d, 0xe8, 0xcb, 0xb1, 0xd6,
+	0x31, 0xea, 0xfb, 0x1e, 0x8d, 0x8f, 0x48, 0xfc, 0x4e, 0x4a, 0x99, 0x7b, 0x91, 0xfa, 0xf2, 0x56,
+	0x2b, 0x22, 0x71, 0x40, 0x65, 0x1b, 0x50, 0xb7, 0xf1, 0x97, 0xf5, 0x8b, 0x1a, 0x1a, 0x52, 0xd8,
+	0x18, 0x0d, 0xc9, 0x98, 0x8c, 0x3c, 0x93, 0xb9, 0x04, 0x13, 0x1f, 0x72, 0x20, 0xca, 0x92, 0x3f,
+	0xcc, 0xa7, 0x60, 0x2e, 0x26, 0xbc, 0xeb, 0x25, 0xbe, 0x73, 0xec, 0xf6, 0x53, 0x22, 0x3a, 0x89,
+	0xba, 0x3d, 0xab, 0xa8, 0xfb, 0x9c, 0x68, 0x3e, 0x09, 0xb3, 0x09, 0x61, 0xac, 0xaf, 0x51, 0xb2,
+	0x7f, 0x98, 0x41, 0xa2, 0x04, 0x3d, 0x0e, 0xd3, 0x31, 0x19, 0xb8, 0x01, 0xaf, 0x3b, 0xcd, 0x09,
+	0x01, 0xc8, 0x08, 0xe6, 0x1a, 0x4c, 0x91, 0xf0, 0x80, 0xc6, 0x1e, 0xf1, 0x45, 0x2f, 0x30, 0x65,
+	0xeb, 0xdf, 0xfc, 0x70, 0xf8, 0x41, 0x12, 0xb9, 0xcc, 0xeb, 0x39, 0x91, 0x9b, 0x26, 0xc4, 0x17,
+	0x5d, 0xc0, 0x94, 0x3d, 0xa7, 0xc8, 0x6d, 0x41, 0xe5, 0x7a, 0x88, 0x75, 0x27, 0x26, 0x6e, 0x42,
+	0xc3, 0x44, 0x5c, 0xf6, 0xb3, 0xf6, 0x8c, 0x20, 0xda, 0x92, 0x66, 0xfd, 0xc5, 0x80, 0x27, 0xf2,
+	0x71, 0x7e, 0x37, 0xe4, 0xd1, 0xca, 0x57, 0xe6, 0x0b, 0x89, 0xce, 0x16, 0x34, 0xb0, 0x63, 0xa9,
+	0x89, 0x8e, 0x45, 0xa7, 0xb8, 0xde, 0x0f, 0xbb, 0x15, 0x84, 0xe9, 0xba, 0x37, 0xfe, 0xb0, 0x75,
+	0xef, 0x67, 0x06, 0xac, 0x9f, 0x64, 0x90, 0xbe, 0xb6, 0x27, 0x49, 0xc8, 0xe2, 0x80, 0xa8, 0x1a,
+	0xb8, 0x5c, 0xa9, 0x8d, 0xae, 0x0f, 0x08, 0x3e, 0x47, 0x21, 0xfc, 0x8d, 0xf2, 0xf2, 0xad, 0x34,
+	0x8e, 0x49, 0xc8, 0x50, 0xb7, 0x37, 0xc8, 0x50, 0x79, 0xf9, 0x0e, 0x2c, 0xe4, 0x5f, 0x68, 0x6c,
+	0x18, 0xc9, 0x6a, 0x30, 0xb7, 0xbd, 0x96, 0xdb, 0xa7, 0x9d, 0x41, 0xee, 0x0d, 0x23, 0x62, 0xcf,
+	0x47, 0x45, 0x42, 0x65, 0xb0, 0x6a, 0x0f, 0x7b, 0xf4, 0x5d, 0xf4, 0x60, 0x85, 0xb2, 0xe8, 0xc1,
+	0x6f, 0xc2, 0x64, 0x37, 0x10, 0x8e, 0xc2, 0x1a, 0x70, 0x55, 0x97, 0xac, 0x32, 0x4f, 0xa1, 0xfb,
+	0x57, 0x5c, 0x99, 0x43, 0x10, 0x78, 0x9b, 0x24, 0x5e, 0x1c, 0x44, 0x8c, 0xc6, 0x8f, 0xa2, 0x43,
+	0x0e, 0x8a, 0x29, 0x95, 0x57, 0x16, 0x1d, 0x72, 0x1b, 0xc0, 0xd7, 0x54, 0xf4, 0xc9, 0x7a, 0xa9,
+	0x2e, 0x66, 0x6c, 0xf9, 0xec, 0xca, 0xf1, 0x59, 0x3f, 0x32, 0xe0, 0x4a, 0x76, 0x67, 0xdf, 0x72,
+	0x23, 0xb7, 0x1b, 0xf4, 0x03, 0x36, 0xbc, 0xd0, 0xa3, 0x98, 0xbf, 0x7d, 0x6b, 0x55, 0xed, 0x4c,
+	0x17, 0x1e, 0xaf, 0x56, 0x02, 0x6d, 0x6d, 0x01, 0x78, 0x9a, 0x8a, 0xb6, 0x3e, 0x5e, 0xe8, 0x22,
+	0x32, 0xa6, 0x82, 0xa5, 0x19, 0x97, 0xf5, 0x7d, 0x03, 0xab, 0xb2, 0xec, 0x3a, 0xe4, 0xf0, 0xe3,
+	0xcb, 0x35, 0x73, 0x1f, 0x56, 0x2b, 0x34, 0x40, 0x1b, 0x5f, 0x86, 0x49, 0x9c, 0xc8, 0xa0, 0x81,
+	0xab, 0xc5, 0x36, 0x49, 0xae, 0x15, 0xaa, 0x04, 0xe2, 0xad, 0x14, 0x2d, 0xbb, 0xed, 0x06, 0xfd,
+	0xe1, 0xff, 0xc2, 0xb2, 0x25, 0x98, 0x20, 0x11, 0xf5, 0x7a, 0xea, 0x72, 0x12, 0x3f, 0xb4, 0x39,
+	0xc5, 0x6d, 0x1f, 0x68, 0x4e, 0x1e, 0x5e, 0x69, 0x8e, 0x87, 0xd9, 0x80, 0x49, 0xfc, 0x66, 0x70,
+	0x40, 0xbc, 0xa1, 0xd7, 0xbf, 0xd8, 0xd6, 0xc8, 0x2b, 0x56, 0x83, 0xdc, 0x26, 0x3a, 0xe7, 0xa6,
+	0xfb, 0x8a, 0x78, 0xc2, 0xf1, 0xd2, 0x4c, 0x85, 0x8a, 0x93, 0xb1, 0x59, 0x16, 0x6c, 0xe4, 0xcb,
+	0xda, 0x2d, 0x35, 0xa9, 0x6b, 0x53, 0xaa, 0x7a, 0x7d, 0xeb, 0x03, 0xb8, 0x76, 0x0a, 0x06, 0x95,
+	0xb9, 0x03, 0x53, 0x49, 0xe8, 0x46, 0x49, 0x8f, 0x2a, 0x77, 0x3e, 0xa9, 0xcb, 0x5f, 0x9e, 0xa1,
+	0x83, 0xa0, 0x82, 0x42, 0x9a, 0xd5, 0x7a, 0x5d, 0xed, 0x55, 0xc5, 0xa3, 0xdc, 0xfb, 0x14, 0x5c,
+	0x52, 0x0c, 0xe5, 0x76, 0x19, 0xd4, 0xc2, 0x9e, 0x6f, 0x1d, 0x81, 0x75, 0x9a, 0xac, 0x8b, 0x55,
+	0x9c, 0xc2, 0xd5, 0xd1, 0xcd, 0xee, 0x92, 0x41, 0x37, 0x9b, 0x0a, 0x9c, 0x4d, 0x6d, 0xde, 0x51,
+	0x65, 0x03, 0xd3, 0xa4, 0x4f, 0x19, 0xf6, 0xf9, 0xb3, 0x9a, 0xda, 0xe9, 0x53, 0x9e, 0x83, 0x1b,
+	0x27, 0x6f, 0xa8, 0xaf, 0xa4, 0xc6, 0x40, 0x50, 0xd0, 0xb2, 0x6b, 0x95, 0x96, 0x49, 0xa6, 0x82,
+	0x5d, 0xc8, 0x66, 0xfd, 0xd0, 0x38, 0x79, 0x97, 0xe4, 0x21, 0xed, 0x7a, 0xa9, 0xd0, 0x29, 0x3c,
+	0x44, 0xf7, 0xf2, 0x4b, 0xa3, 0x2a, 0x29, 0xb4, 0x12, 0x68, 0xeb, 0x0e, 0x4c, 0x4a, 0xa5, 0x55,
+	0x03, 0x73, 0x66, 0x63, 0x15, 0xdf, 0x39, 0x7a, 0x99, 0x3f, 0x4e, 0xc1, 0xca, 0x09, 0xb7, 0xfc,
+	0xa3, 0x74, 0x69, 0x9b, 0x3b, 0x30, 0xaf, 0x26, 0xd4, 0x4a, 0xc6, 0xf8, 0x83, 0x06, 0x53, 0xc8,
+	0xa0, 0x44, 0x3c, 0x07, 0x8a, 0xe2, 0x44, 0x69, 0xf7, 0x88, 0x0c, 0x45, 0x2b, 0x2f, 0x03, 0x6e,
+	0xd8, 0xb3, 0xb8, 0xd6, 0x16, 0x4b, 0xe6, 0xab, 0x70, 0x45, 0xef, 0x97, 0xb2, 0x1e, 0x8d, 0x83,
+	0xef, 0xb9, 0x2c, 0xa0, 0xa1, 0x13, 0xd2, 0xd0, 0x23, 0xd8, 0xe3, 0xaf, 0xaa, 0x1d, 0xf2, 0x88,
+	0xb7, 0x38, 0xc0, 0x7c, 0x17, 0x56, 0x3d, 0xf1, 0xde, 0x73, 0x94, 0x98, 0x23, 0xa2, 0xe7, 0x7c,
+	0x0d, 0xe1, 0xc4, 0xf2, 0x4b, 0xeb, 0x0d, 0x82, 0x83, 0xbd, 0xdd, 0x31, 0x7b, 0x59, 0x32, 0x97,
+	0x57, 0xcc, 0xf7, 0x60, 0x2d, 0x1b, 0x80, 0x8e, 0xc8, 0x9d, 0x7c, 0xa0, 0xdc, 0x15, 0x3d, 0x20,
+	0x2d, 0x09, 0x7e, 0x05, 0xd6, 0x3c, 0x99, 0x06, 0x4e, 0xd6, 0xc2, 0xe8, 0xf7, 0xba, 0x18, 0x2c,
+	0xda, 0x4d, 0x44, 0x64, 0xad, 0x8f, 0x9a, 0xde, 0xee, 0xc3, 0x42, 0x44, 0x44, 0x2f, 0xe8, 0xc4,
+	0x94, 0x09, 0x37, 0x34, 0xa7, 0x45, 0x2e, 0x3e, 0xad, 0x9f, 0xea, 0x72, 0x3d, 0xd7, 0x7e, 0x22,
+	0x50, 0xdc, 0x53, 0xbb, 0x86, 0x3d, 0x8f, 0x12, 0x14, 0xfd, 0x63, 0xc3, 0x30, 0x77, 0x60, 0x25,
+	0x8a, 0xc9, 0x71, 0x40, 0xd3, 0xc4, 0x29, 0xc5, 0x0e, 0xb2, 0xd8, 0xed, 0xd6, 0xec, 0xc7, 0x14,
+	0xac, 0x93, 0x8f, 0x22, 0x17, 0x71, 0x0f, 0xae, 0x8f, 0x88, 0xa8, 0x8a, 0xe8, 0x25, 0x31, 0x3b,
+	0x1d, 0xb7, 0xaf, 0x95, 0x24, 0x8d, 0xc6, 0x96, 0x4b, 0xfd, 0x7a, 0x4e, 0xb1, 0x98, 0xb0, 0x20,
+	0xce, 0x86, 0xb0, 0x33, 0x42, 0x50, 0x3d, 0x53, 0xc9, 0x96, 0xeb, 0x7a, 0x1a, 0x6b, 0x3e, 0xcb,
+	0x5f, 0x9e, 0xc7, 0xf4, 0x28, 0xe3, 0x99, 0x15, 0x3c, 0x13, 0xfc, 0xed, 0x29, 0xe8, 0xd9, 0xe4,
+	0x76, 0x09, 0xcc, 0xfc, 0x19, 0x94, 0x81, 0x6e, 0x5d, 0x86, 0x45, 0xa7, 0xec, 0xf0, 0xd6, 0x1a,
+	0x34, 0x9d, 0x13, 0xbc, 0xd5, 0x7a, 0x06, 0x9e, 0x72, 0xce, 0xe2, 0x86, 0xa2, 0x90, 0xa2, 0x65,
+	0xad, 0x45, 0x98, 0x77, 0x8a, 0x8a, 0x5b, 0x3f, 0x36, 0x60, 0xb9, 0xfa, 0xc6, 0x36, 0x5f, 0x38,
+	0xd3, 0x14, 0x64, 0x17, 0x27, 0x20, 0xdc, 0x2f, 0x6a, 0x10, 0x51, 0x3b, 0xfb, 0x20, 0xa2, 0x35,
+	0x09, 0x13, 0x8e, 0x98, 0xa0, 0xfc, 0x56, 0xbd, 0x14, 0xdb, 0xd9, 0x77, 0x2f, 0x31, 0x64, 0xcf,
+	0xae, 0xb1, 0x0b, 0xe9, 0xd7, 0xae, 0xc1, 0x74, 0x37, 0xf5, 0x8e, 0xb2, 0x6f, 0x14, 0xea, 0xc6,
+	0x98, 0x92, 0xe4, 0x3d, 0xfe, 0x54, 0xaf, 0xfb, 0x29, 0x1b, 0x8a, 0x02, 0x35, 0xb7, 0x3d, 0x9f,
+	0xab, 0x95, 0xb7, 0x53, 0x36, 0xb4, 0xc5, 0x22, 0x7f, 0x1d, 0x5c, 0x3d, 0x51, 0xdf, 0xec, 0x61,
+	0xe6, 0x49, 0x52, 0xf9, 0x61, 0x36, 0xca, 0x54, 0x68, 0xf7, 0x90, 0xcb, 0xbc, 0x0a, 0x97, 0xf4,
+	0xa9, 0x76, 0x87, 0xd8, 0x62, 0x82, 0x3a, 0xc6, 0xee, 0xd0, 0xfa, 0x87, 0x01, 0x4f, 0x96, 0xb5,
+	0xe8, 0x78, 0x34, 0x26, 0x6d, 0x9e, 0x03, 0xe4, 0xfe, 0x97, 0xda, 0xc4, 0x57, 0x4d, 0x0a, 0xc7,
+	0xab, 0x26, 0x85, 0xda, 0xc3, 0xf5, 0xd3, 0x3c, 0xfc, 0x67, 0x03, 0xae, 0x9f, 0x6e, 0x1b, 0xba,
+	0xb9, 0x10, 0x52, 0xa3, 0x32, 0xa4, 0x4f, 0xc3, 0x7c, 0xc0, 0xc8, 0xc0, 0x49, 0x38, 0x7f, 0xe2,
+	0x44, 0xd1, 0xa0, 0x59, 0xdb, 0x18, 0xe7, 0xbd, 0x0d, 0x27, 0x0b, 0xa9, 0x49, 0x3b, 0x1a, 0x08,
+	0x0b, 0xb2, 0xdd, 0x04, 0x4e, 0x59, 0x90, 0x91, 0x39, 0x70, 0x13, 0x2e, 0x87, 0xe4, 0x7e, 0x37,
+	0xe0, 0xd7, 0xd9, 0x07, 0x69, 0xc2, 0x88, 0x2f, 0xc0, 0x75, 0x01, 0x5e, 0x94, 0x4b, 0x3b, 0xb8,
+	0xd2, 0x8e, 0x06, 0xd6, 0xfb, 0xd8, 0x53, 0x97, 0x6d, 0x39, 0xff, 0x68, 0xf9, 0x6f, 0x35, 0x58,
+	0x29, 0x4b, 0xbd, 0x13, 0xb2, 0x78, 0xb8, 0x7f, 0xf3, 0x91, 0x3a, 0x31, 0x55, 0x31, 0xa8, 0x9f,
+	0x31, 0x06, 0x13, 0x0f, 0x13, 0x83, 0xc6, 0x09, 0x31, 0x30, 0x9f, 0x07, 0x33, 0x22, 0xa1, 0xdb,
+	0x67, 0x43, 0xe7, 0xc0, 0xf5, 0xb8, 0x4f, 0x38, 0x7c, 0x52, 0xc0, 0x17, 0x70, 0xe5, 0x35, 0xb1,
+	0xc0, 0x23, 0xf6, 0xf3, 0x8a, 0x82, 0xa4, 0x42, 0x96, 0x9d, 0xef, 0xe2, 0xe8, 0xaa, 0xea, 0x7c,
+	0xe7, 0x03, 0x72, 0x71, 0x33, 0xac, 0xc1, 0xe8, 0xb9, 0x6f, 0x89, 0x68, 0xdc, 0xa3, 0xcc, 0xcd,
+	0x3e, 0x58, 0x9c, 0xe1, 0x68, 0xa8, 0xd8, 0xd5, 0x4e, 0x3b, 0x8b, 0x9f, 0x54, 0x9c, 0xc5, 0xe2,
+	0x7e, 0xfa, 0x69, 0xd8, 0x60, 0x82, 0x82, 0x89, 0x7c, 0xbd, 0xc2, 0x23, 0x79, 0xc6, 0xc2, 0x27,
+	0x0e, 0xc9, 0xf9, 0xe0, 0xaa, 0x77, 0x34, 0x5a, 0x7a, 0xa5, 0xcc, 0xbd, 0xdb, 0x17, 0xff, 0x55,
+	0x23, 0xc6, 0x87, 0x48, 0xe5, 0x66, 0x67, 0xaf, 0x40, 0xcf, 0xc1, 0xe2, 0x31, 0x89, 0x83, 0x83,
+	0xc0, 0x93, 0xd7, 0x35, 0xd7, 0x03, 0x77, 0x5c, 0xc8, 0x2f, 0xdc, 0xe5, 0x97, 0xa1, 0x83, 0x53,
+	0x8b, 0xb6, 0x4c, 0x4a, 0xf9, 0xe9, 0xee, 0x22, 0x9f, 0xf8, 0x7f, 0x32, 0x70, 0x40, 0x51, 0xdc,
+	0x41, 0x7f, 0x51, 0x10, 0x83, 0x5f, 0x32, 0xf2, 0x1d, 0x35, 0x8f, 0x56, 0x41, 0x93, 0x48, 0xf3,
+	0x65, 0x58, 0xbd, 0x2f, 0x66, 0xfa, 0x4e, 0xc5, 0x19, 0x93, 0x76, 0x2e, 0x4b, 0x40, 0xbb, 0x74,
+	0xd2, 0xcc, 0x6f, 0xc0, 0x15, 0xe9, 0x81, 0x6a, 0x66, 0x59, 0x80, 0x9b, 0x0a, 0x52, 0x66, 0xb7,
+	0xbe, 0x5d, 0x7e, 0xa4, 0xf1, 0x57, 0xea, 0x7b, 0x6e, 0xc0, 0xfa, 0x41, 0xc2, 0xce, 0x5d, 0x5e,
+	0x7f, 0x65, 0x94, 0x1f, 0xf3, 0x45, 0xf1, 0x3a, 0xef, 0x4b, 0xa5, 0xc0, 0x1a, 0x79, 0x04, 0xe6,
+	0xf9, 0x2e, 0x76, 0xa2, 0xdd, 0x7a, 0xf5, 0xd3, 0xcf, 0xd7, 0x8d, 0xcf, 0x3e, 0x5f, 0x37, 0xfe,
+	0xf5, 0xf9, 0xba, 0xf1, 0xd3, 0x2f, 0xd6, 0xc7, 0x3e, 0xfb, 0x62, 0x7d, 0xec, 0xef, 0x5f, 0xac,
+	0x8f, 0x7d, 0xeb, 0xfa, 0x61, 0xc0, 0xb8, 0x22, 0x1e, 0x1d, 0x6c, 0xdd, 0x8b, 0x53, 0xf2, 0x76,
+	0x44, 0xc2, 0x2d, 0xde, 0x70, 0x6d, 0x7d, 0xb4, 0xd5, 0x4b, 0xbb, 0x5b, 0xfc, 0x51, 0x98, 0x74,
+	0x1b, 0xe2, 0x7f, 0xf7, 0x7c, 0xe5, 0xbf, 0x01, 0x00, 0x00, 0xff, 0xff, 0x1b, 0x55, 0x79, 0x6e,
+	0xcc, 0x25, 0x00, 0x00,
 }
 
 func (m *QueryHubParamsRequest) Marshal() (dAtA []byte, err error) {
@@ -5207,6 +6129,646 @@ func (m *ServiceLifecycleViewV1_Node) MarshalToSizedBuffer(dAtA []byte) (int, er
 	}
 	return len(dAtA) - i, nil
 }
+func (m *QueryPerformanceCounterRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceCounterRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceCounterRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Duty != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.Duty))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.BucketId) > 0 {
+		i -= len(m.BucketId)
+		copy(dAtA[i:], m.BucketId)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.BucketId)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.OperatorAddress) > 0 {
+		i -= len(m.OperatorAddress)
+		copy(dAtA[i:], m.OperatorAddress)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.OperatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceCounterResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceCounterResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceCounterResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.CurrentDay != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.CurrentDay))
+		i--
+		dAtA[i] = 0x10
+	}
+	{
+		size, err := m.Counter.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0xa
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceScorePreviewRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceScorePreviewRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceScorePreviewRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Duty != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.Duty))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.ProfileVersion != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.ProfileVersion))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.ModelId) > 0 {
+		i -= len(m.ModelId)
+		copy(dAtA[i:], m.ModelId)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.ModelId)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.OperatorAddress) > 0 {
+		i -= len(m.OperatorAddress)
+		copy(dAtA[i:], m.OperatorAddress)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.OperatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceScorePreviewResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceScorePreviewResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceScorePreviewResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.NewbieAdjustedPpm != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.NewbieAdjustedPpm))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.PerformancePpm != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.PerformancePpm))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.ItemScoresPpm) > 0 {
+		dAtA35 := make([]byte, len(m.ItemScoresPpm)*10)
+		var j34 int
+		for _, num := range m.ItemScoresPpm {
+			for num >= 1<<7 {
+				dAtA35[j34] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j34++
+			}
+			dAtA35[j34] = uint8(num)
+			j34++
+		}
+		i -= j34
+		copy(dAtA[i:], dAtA35[:j34])
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(j34))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.BucketId) > 0 {
+		i -= len(m.BucketId)
+		copy(dAtA[i:], m.BucketId)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.BucketId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceScoresRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceScoresRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceScoresRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Page.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0xa
+	return len(dAtA) - i, nil
+}
+
+func (m *PerformanceScoreEntryV1) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *PerformanceScoreEntryV1) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *PerformanceScoreEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.PenaltyFactorPpm != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.PenaltyFactorPpm))
+		i--
+		dAtA[i] = 0x38
+	}
+	if m.NewbieAdjustedPpm != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.NewbieAdjustedPpm))
+		i--
+		dAtA[i] = 0x30
+	}
+	if m.PerformancePpm != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.PerformancePpm))
+		i--
+		dAtA[i] = 0x28
+	}
+	if len(m.ItemScoresPpm) > 0 {
+		dAtA38 := make([]byte, len(m.ItemScoresPpm)*10)
+		var j37 int
+		for _, num := range m.ItemScoresPpm {
+			for num >= 1<<7 {
+				dAtA38[j37] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j37++
+			}
+			dAtA38[j37] = uint8(num)
+			j37++
+		}
+		i -= j37
+		copy(dAtA[i:], dAtA38[:j37])
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(j37))
+		i--
+		dAtA[i] = 0x22
+	}
+	if m.Duty != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.Duty))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.BucketId) > 0 {
+		i -= len(m.BucketId)
+		copy(dAtA[i:], m.BucketId)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.BucketId)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.OperatorAddress) > 0 {
+		i -= len(m.OperatorAddress)
+		copy(dAtA[i:], m.OperatorAddress)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.OperatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceScoresResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceScoresResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceScoresResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Page.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x12
+	if len(m.Entries) > 0 {
+		for iNdEx := len(m.Entries) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Entries[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceBucketTotalsRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceBucketTotalsRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceBucketTotalsRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Duty != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.Duty))
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.BucketId) > 0 {
+		i -= len(m.BucketId)
+		copy(dAtA[i:], m.BucketId)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.BucketId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceBucketTotalsResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceBucketTotalsResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceBucketTotalsResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.CurrentDay != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.CurrentDay))
+		i--
+		dAtA[i] = 0x10
+	}
+	{
+		size, err := m.Totals.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0xa
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceBucketIDRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceBucketIDRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceBucketIDRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.ProfileVersion != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.ProfileVersion))
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.ModelId) > 0 {
+		i -= len(m.ModelId)
+		copy(dAtA[i:], m.ModelId)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.ModelId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPerformanceBucketIDResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPerformanceBucketIDResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPerformanceBucketIDResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.VerificationMode != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.VerificationMode))
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.BucketId) > 0 {
+		i -= len(m.BucketId)
+		copy(dAtA[i:], m.BucketId)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.BucketId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPenaltyStateRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPenaltyStateRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPenaltyStateRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.OperatorAddress) > 0 {
+		i -= len(m.OperatorAddress)
+		copy(dAtA[i:], m.OperatorAddress)
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(len(m.OperatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryPenaltyStateResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryPenaltyStateResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryPenaltyStateResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.VerifierPenaltyFactorPpm != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.VerifierPenaltyFactorPpm))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.WorkerPenaltyFactorPpm != 0 {
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(m.WorkerPenaltyFactorPpm))
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.States) > 0 {
+		for iNdEx := len(m.States) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.States[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryCandidateSlotWaitlistRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryCandidateSlotWaitlistRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryCandidateSlotWaitlistRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Page.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0xa
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryCandidateSlotWaitlistResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryCandidateSlotWaitlistResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryCandidateSlotWaitlistResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Page.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x12
+	if len(m.Entries) > 0 {
+		for iNdEx := len(m.Entries) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Entries[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintQueryRegistry(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
 func encodeVarintQueryRegistry(dAtA []byte, offset int, v uint64) int {
 	offset -= sovQueryRegistry(v)
 	base := offset
@@ -6072,6 +7634,276 @@ func (m *ServiceLifecycleViewV1_Node) Size() (n int) {
 		l = m.Node.Size()
 		n += 1 + l + sovQueryRegistry(uint64(l))
 	}
+	return n
+}
+func (m *QueryPerformanceCounterRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.OperatorAddress)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	l = len(m.BucketId)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	if m.Duty != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.Duty))
+	}
+	return n
+}
+
+func (m *QueryPerformanceCounterResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = m.Counter.Size()
+	n += 1 + l + sovQueryRegistry(uint64(l))
+	if m.CurrentDay != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.CurrentDay))
+	}
+	return n
+}
+
+func (m *QueryPerformanceScorePreviewRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.OperatorAddress)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	l = len(m.ModelId)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	if m.ProfileVersion != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.ProfileVersion))
+	}
+	if m.Duty != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.Duty))
+	}
+	return n
+}
+
+func (m *QueryPerformanceScorePreviewResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.BucketId)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	if len(m.ItemScoresPpm) > 0 {
+		l = 0
+		for _, e := range m.ItemScoresPpm {
+			l += sovQueryRegistry(uint64(e))
+		}
+		n += 1 + sovQueryRegistry(uint64(l)) + l
+	}
+	if m.PerformancePpm != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.PerformancePpm))
+	}
+	if m.NewbieAdjustedPpm != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.NewbieAdjustedPpm))
+	}
+	return n
+}
+
+func (m *QueryPerformanceScoresRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = m.Page.Size()
+	n += 1 + l + sovQueryRegistry(uint64(l))
+	return n
+}
+
+func (m *PerformanceScoreEntryV1) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.OperatorAddress)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	l = len(m.BucketId)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	if m.Duty != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.Duty))
+	}
+	if len(m.ItemScoresPpm) > 0 {
+		l = 0
+		for _, e := range m.ItemScoresPpm {
+			l += sovQueryRegistry(uint64(e))
+		}
+		n += 1 + sovQueryRegistry(uint64(l)) + l
+	}
+	if m.PerformancePpm != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.PerformancePpm))
+	}
+	if m.NewbieAdjustedPpm != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.NewbieAdjustedPpm))
+	}
+	if m.PenaltyFactorPpm != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.PenaltyFactorPpm))
+	}
+	return n
+}
+
+func (m *QueryPerformanceScoresResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.Entries) > 0 {
+		for _, e := range m.Entries {
+			l = e.Size()
+			n += 1 + l + sovQueryRegistry(uint64(l))
+		}
+	}
+	l = m.Page.Size()
+	n += 1 + l + sovQueryRegistry(uint64(l))
+	return n
+}
+
+func (m *QueryPerformanceBucketTotalsRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.BucketId)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	if m.Duty != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.Duty))
+	}
+	return n
+}
+
+func (m *QueryPerformanceBucketTotalsResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = m.Totals.Size()
+	n += 1 + l + sovQueryRegistry(uint64(l))
+	if m.CurrentDay != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.CurrentDay))
+	}
+	return n
+}
+
+func (m *QueryPerformanceBucketIDRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ModelId)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	if m.ProfileVersion != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.ProfileVersion))
+	}
+	return n
+}
+
+func (m *QueryPerformanceBucketIDResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.BucketId)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	if m.VerificationMode != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.VerificationMode))
+	}
+	return n
+}
+
+func (m *QueryPenaltyStateRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.OperatorAddress)
+	if l > 0 {
+		n += 1 + l + sovQueryRegistry(uint64(l))
+	}
+	return n
+}
+
+func (m *QueryPenaltyStateResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.States) > 0 {
+		for _, e := range m.States {
+			l = e.Size()
+			n += 1 + l + sovQueryRegistry(uint64(l))
+		}
+	}
+	if m.WorkerPenaltyFactorPpm != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.WorkerPenaltyFactorPpm))
+	}
+	if m.VerifierPenaltyFactorPpm != 0 {
+		n += 1 + sovQueryRegistry(uint64(m.VerifierPenaltyFactorPpm))
+	}
+	return n
+}
+
+func (m *QueryCandidateSlotWaitlistRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = m.Page.Size()
+	n += 1 + l + sovQueryRegistry(uint64(l))
+	return n
+}
+
+func (m *QueryCandidateSlotWaitlistResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.Entries) > 0 {
+		for _, e := range m.Entries {
+			l = e.Size()
+			n += 1 + l + sovQueryRegistry(uint64(l))
+		}
+	}
+	l = m.Page.Size()
+	n += 1 + l + sovQueryRegistry(uint64(l))
 	return n
 }
 
@@ -11302,6 +13134,1878 @@ func (m *ServiceLifecycleViewV1) Unmarshal(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if err := m.Bond.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceCounterRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceCounterRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceCounterRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field OperatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.OperatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BucketId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.BucketId = append(m.BucketId[:0], dAtA[iNdEx:postIndex]...)
+			if m.BucketId == nil {
+				m.BucketId = []byte{}
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Duty", wireType)
+			}
+			m.Duty = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Duty |= types.Duty(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceCounterResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceCounterResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceCounterResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Counter", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Counter.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CurrentDay", wireType)
+			}
+			m.CurrentDay = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.CurrentDay |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceScorePreviewRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceScorePreviewRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceScorePreviewRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field OperatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.OperatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ModelId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ModelId = append(m.ModelId[:0], dAtA[iNdEx:postIndex]...)
+			if m.ModelId == nil {
+				m.ModelId = []byte{}
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ProfileVersion", wireType)
+			}
+			m.ProfileVersion = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ProfileVersion |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Duty", wireType)
+			}
+			m.Duty = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Duty |= types.Duty(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceScorePreviewResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceScorePreviewResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceScorePreviewResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BucketId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.BucketId = append(m.BucketId[:0], dAtA[iNdEx:postIndex]...)
+			if m.BucketId == nil {
+				m.BucketId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType == 0 {
+				var v uint32
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowQueryRegistry
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					v |= uint32(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				m.ItemScoresPpm = append(m.ItemScoresPpm, v)
+			} else if wireType == 2 {
+				var packedLen int
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowQueryRegistry
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					packedLen |= int(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				if packedLen < 0 {
+					return ErrInvalidLengthQueryRegistry
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return ErrInvalidLengthQueryRegistry
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.ItemScoresPpm) == 0 {
+					m.ItemScoresPpm = make([]uint32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					for shift := uint(0); ; shift += 7 {
+						if shift >= 64 {
+							return ErrIntOverflowQueryRegistry
+						}
+						if iNdEx >= l {
+							return io.ErrUnexpectedEOF
+						}
+						b := dAtA[iNdEx]
+						iNdEx++
+						v |= uint32(b&0x7F) << shift
+						if b < 0x80 {
+							break
+						}
+					}
+					m.ItemScoresPpm = append(m.ItemScoresPpm, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field ItemScoresPpm", wireType)
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PerformancePpm", wireType)
+			}
+			m.PerformancePpm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PerformancePpm |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field NewbieAdjustedPpm", wireType)
+			}
+			m.NewbieAdjustedPpm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.NewbieAdjustedPpm |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceScoresRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceScoresRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceScoresRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Page", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Page.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *PerformanceScoreEntryV1) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: PerformanceScoreEntryV1: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: PerformanceScoreEntryV1: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field OperatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.OperatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BucketId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.BucketId = append(m.BucketId[:0], dAtA[iNdEx:postIndex]...)
+			if m.BucketId == nil {
+				m.BucketId = []byte{}
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Duty", wireType)
+			}
+			m.Duty = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Duty |= types.Duty(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType == 0 {
+				var v uint32
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowQueryRegistry
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					v |= uint32(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				m.ItemScoresPpm = append(m.ItemScoresPpm, v)
+			} else if wireType == 2 {
+				var packedLen int
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowQueryRegistry
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					packedLen |= int(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				if packedLen < 0 {
+					return ErrInvalidLengthQueryRegistry
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return ErrInvalidLengthQueryRegistry
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.ItemScoresPpm) == 0 {
+					m.ItemScoresPpm = make([]uint32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					for shift := uint(0); ; shift += 7 {
+						if shift >= 64 {
+							return ErrIntOverflowQueryRegistry
+						}
+						if iNdEx >= l {
+							return io.ErrUnexpectedEOF
+						}
+						b := dAtA[iNdEx]
+						iNdEx++
+						v |= uint32(b&0x7F) << shift
+						if b < 0x80 {
+							break
+						}
+					}
+					m.ItemScoresPpm = append(m.ItemScoresPpm, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field ItemScoresPpm", wireType)
+			}
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PerformancePpm", wireType)
+			}
+			m.PerformancePpm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PerformancePpm |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 6:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field NewbieAdjustedPpm", wireType)
+			}
+			m.NewbieAdjustedPpm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.NewbieAdjustedPpm |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PenaltyFactorPpm", wireType)
+			}
+			m.PenaltyFactorPpm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PenaltyFactorPpm |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceScoresResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceScoresResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceScoresResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Entries", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Entries = append(m.Entries, PerformanceScoreEntryV1{})
+			if err := m.Entries[len(m.Entries)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Page", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Page.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceBucketTotalsRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceBucketTotalsRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceBucketTotalsRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BucketId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.BucketId = append(m.BucketId[:0], dAtA[iNdEx:postIndex]...)
+			if m.BucketId == nil {
+				m.BucketId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Duty", wireType)
+			}
+			m.Duty = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Duty |= types.Duty(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceBucketTotalsResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceBucketTotalsResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceBucketTotalsResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Totals", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Totals.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CurrentDay", wireType)
+			}
+			m.CurrentDay = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.CurrentDay |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceBucketIDRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceBucketIDRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceBucketIDRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ModelId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ModelId = append(m.ModelId[:0], dAtA[iNdEx:postIndex]...)
+			if m.ModelId == nil {
+				m.ModelId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ProfileVersion", wireType)
+			}
+			m.ProfileVersion = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ProfileVersion |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPerformanceBucketIDResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPerformanceBucketIDResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPerformanceBucketIDResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BucketId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.BucketId = append(m.BucketId[:0], dAtA[iNdEx:postIndex]...)
+			if m.BucketId == nil {
+				m.BucketId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field VerificationMode", wireType)
+			}
+			m.VerificationMode = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.VerificationMode |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPenaltyStateRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPenaltyStateRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPenaltyStateRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field OperatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.OperatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryPenaltyStateResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryPenaltyStateResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryPenaltyStateResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field States", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.States = append(m.States, PenaltyState{})
+			if err := m.States[len(m.States)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field WorkerPenaltyFactorPpm", wireType)
+			}
+			m.WorkerPenaltyFactorPpm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.WorkerPenaltyFactorPpm |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field VerifierPenaltyFactorPpm", wireType)
+			}
+			m.VerifierPenaltyFactorPpm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.VerifierPenaltyFactorPpm |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryCandidateSlotWaitlistRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryCandidateSlotWaitlistRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryCandidateSlotWaitlistRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Page", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Page.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryRegistry(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryCandidateSlotWaitlistResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryRegistry
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryCandidateSlotWaitlistResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryCandidateSlotWaitlistResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Entries", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Entries = append(m.Entries, CandidateSlotWaitlistState{})
+			if err := m.Entries[len(m.Entries)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Page", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryRegistry
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryRegistry
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Page.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
 			iNdEx = postIndex

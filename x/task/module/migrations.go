@@ -42,10 +42,14 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// version with its commitment; a retention shorter than the full life
 		// of a two-step audit is repaired. New store prefixes need no rewrite.
 		4: func(ctx sdk.Context) error { return k.RecommitTaskParams(ctx) },
-		// 5 -> 6 (isolated session base): backfill the derived
+		// 5 -> 6 (fee rule 3): the parameter body moves to fee rule 3 with both
+		// new rates zero. Tasks in flight keep their frozen fee rule; the new
+		// budget and settlement fields need no rewrite.
+		5: func(ctx sdk.Context) error { return k.MigrateFeeRuleV3(ctx) },
+		// 6 -> 7 (isolated session base): backfill the derived
 		// GasReimbursementByFeePayerIndex from retained TaskGasReimbursement rows
 		// so isolated owner adoption cannot capture an existing reimbursement fee payer.
-		5: func(ctx sdk.Context) error { return k.BackfillGasReimbursementByFeePayerIndex(ctx) },
+		6: func(ctx sdk.Context) error { return k.BackfillGasReimbursementByFeePayerIndex(ctx) },
 	}
 }
 

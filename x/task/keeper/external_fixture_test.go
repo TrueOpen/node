@@ -138,7 +138,7 @@ func taskGenesisV1(t *testing.T, chainID string) *tasktypes.GenesisState {
 	genesis.DispatchRecords = []tasktypes.DispatchRecordState{{TaskId: taskID, ServiceAuthorizationNonce: 1, BoundChangeHeight: 1, DispatchRecordHash: repeatByte(0xbc), DispatchTicketHash: repeatByte(0xcd), BuilderAddress: genesisBuilder, ReferenceHeight: 1, CandidatePoolSnapshotId: poolSnapshotID, VrfEpoch: 1, EarliestSubmitHeight: 5, VrfOutput: repeatByte(0xd1), VrfProof: bytes.Repeat([]byte{0xd2}, 80), RandomnessScheme: tasktypes.DispatchRandomnessSchemeV1_DISPATCH_RANDOMNESS_SCHEME_V1_BUILDER_VRF, StickyAnchorSequence: 1, StickyRunCount: 1, StickySnapshot: &tasktypes.DispatchStickySnapshotV1{}, Winner: member, RecordedHeight: 6, AcceptedEntryDigest: repeatByte(0xd3), ClaimWindowCloseHeight: 100, Rounds: []*tasktypes.DispatchRoundV1{{DispatchRound: 0, HandraiseRootDigest: repeatByte(0xd4), RosterHash: repeatByte(0xd5), Attempts: []*tasktypes.DispatchAttemptV1{{DispatchTicketHash: repeatByte(0xcd), Rank: 0, Member: member, Outcome: tasktypes.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED, RejectDigestOrZero32: make([]byte, 32)}}}}}}
 	genesis.TaskBudgets = []tasktypes.TaskBudgetState{{
 		TaskId:                 taskID,
-		FeeRuleVersion:         1,
+		FeeRuleVersion:         tasktypes.TaskFeeRuleVersionV2,
 		OriginalReservedAmount: shared.NewAmount(1000),
 		ReservedAmount:         shared.NewAmount(1000),
 		TxFeeReserveRemaining:  shared.NewAmount(100),

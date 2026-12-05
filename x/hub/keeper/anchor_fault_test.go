@@ -58,7 +58,7 @@ func TestAnchorFaultSlashesRequestedAmountAndJails(t *testing.T) {
 			require.NoError(t, err)
 			_, err = f.keeper.AcquireCandidatePoolTaskRef(f.ctx, taskID, pool.SnapshotId, 2)
 			require.NoError(t, err)
-			bond, ok := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), sdk.MustAccAddressFromBech32(identity.Address), 1)
+			bond, ok := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), sdk.MustAccAddressFromBech32(identity.Address), 1, false)
 			require.True(t, ok)
 			_, err = f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, types.FrozenFactLiabilityRequest{
 				TaskID: taskID, CandidatePoolSnapshotID: pool.SnapshotId,

@@ -19,7 +19,7 @@ import (
 
 func TestProtocolEventCodeRegistryMatchesFrozenCatalog(t *testing.T) {
 	// Phase 1 removes Worker assignment events and activates bounded value evidence.
-	want := make([]int, 0, 68)
+	want := make([]int, 0, 73)
 	for code := 1; code <= 30; code++ {
 		if code == 18 || code == 10 || code == 11 || code == 22 {
 			continue
@@ -33,7 +33,7 @@ func TestProtocolEventCodeRegistryMatchesFrozenCatalog(t *testing.T) {
 	for code := 109; code <= 113; code++ {
 		want = append(want, code)
 	}
-	for code := 120; code <= 145; code++ {
+	for code := 120; code <= 150; code++ {
 		want = append(want, code)
 	}
 

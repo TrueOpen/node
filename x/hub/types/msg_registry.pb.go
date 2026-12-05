@@ -313,9 +313,10 @@ func (m *MsgSetProfileStatusResponse) GetStatus() types.MutationStatusV1 {
 
 // RegisterServiceV1 is the first-stake branch of MsgStakeService (9.6b).
 type RegisterServiceV1 struct {
-	ServicePubkey   []byte       `protobuf:"bytes,1,opt,name=service_pubkey,json=servicePubkey,proto3" json:"service_pubkey,omitempty"`
-	ServiceKeyProof []byte       `protobuf:"bytes,2,opt,name=service_key_proof,json=serviceKeyProof,proto3" json:"service_key_proof,omitempty"`
-	Amount          types.Amount `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount"`
+	ServicePubkey   []byte `protobuf:"bytes,1,opt,name=service_pubkey,json=servicePubkey,proto3" json:"service_pubkey,omitempty"`
+	ServiceKeyProof []byte `protobuf:"bytes,2,opt,name=service_key_proof,json=serviceKeyProof,proto3" json:"service_key_proof,omitempty"`
+	// Positive, or zero when the Hub's stakeless_admission is true.
+	Amount types.Amount `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount"`
 }
 
 func (m *RegisterServiceV1) Reset()         { *m = RegisterServiceV1{} }

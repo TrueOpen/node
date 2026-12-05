@@ -711,7 +711,7 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 
 	versions, err := application.UpgradeKeeper.GetModuleVersionMap(finalizedCtx)
 	require.NoError(t, err)
-	versions[tasktypes.ModuleName] = 5
+	versions[tasktypes.ModuleName] = 6
 	require.NoError(t, application.UpgradeKeeper.SetModuleVersionMap(finalizedCtx, versions))
 	require.NoError(t, application.UpgradeKeeper.ScheduleUpgrade(finalizedCtx, upgradetypes.Plan{
 		Name:   IsolatedSessionBaseUpgradeName,
@@ -731,7 +731,7 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 	require.Equal(t, prior, reopened.LastBlockHeight())
 	require.NoError(t, reopened.EnsureLoadedStoreSchemas(), "reopened binary at plan.Height-1 must pass startup schema check")
 
-	// Advancing into upgradeHeight executes task 5 -> 6 backfill and afterMigrations.
+	// Advancing into upgradeHeight executes task 6 -> 7 backfill and afterMigrations.
 	require.Equal(t, upgradeHeight, advanceBlock(t, reopened, valHash))
 
 	ctxAfter := upgradeCtx(reopened)
@@ -740,7 +740,7 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 	require.Equal(t, (taskmodule.AppModule{}).ConsensusVersion(), afterVersions[tasktypes.ModuleName])
 	hasIdx, err := reopened.TaskKeeper.GasReimbursementByFeePayerIndex.Has(ctxAfter, idxKey)
 	require.NoError(t, err)
-	require.True(t, hasIdx, "task 5 -> 6 migration must backfill GasReimbursementByFeePayerIndex")
+	require.True(t, hasIdx, "task 6 -> 7 migration must backfill GasReimbursementByFeePayerIndex")
 	require.NoError(t, reopened.EnsureLoadedStoreSchemas())
 
 	// Construct two valid TaskGasReimbursement rows for the same fee_payer (both

@@ -184,7 +184,8 @@ func (k Keeper) prepareSettlementFaults(
 			types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_MATERIAL_UNAVAILABLE,
 			types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_LATE_EXPIRED:
 			// Not opening, not proving, and not keeping what was recorded
-			// retrievable are the same kind of omission: the smaller slash, no jail.
+			// retrievable are the same kind of omission: the smaller slash.
+			// The Hub maps it to a jail-tier penalty like the other omissions.
 			faultType, bps = hubtypes.FaultTypeAnchorTimeout, params.Verification.AnchorTimeoutSlashBps
 		}
 		fact := hubtypes.TaskRoleFaultFact{
@@ -225,6 +226,7 @@ func (k Keeper) prepareSettlementFaults(
 		}
 	}
 	faults = append(faults, k.applyAnchorPanelMemberFaults(ctx, inputs, rows, height)...)
+	k.releaseAnchorPanelAbstainers(ctx, inputs.Anchor, height)
 	divergenceFaults, err := k.applyAnchorChallengeDivergence(ctx, inputs, rows, height)
 	if err != nil {
 		return inputs, err

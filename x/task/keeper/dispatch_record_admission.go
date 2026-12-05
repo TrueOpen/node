@@ -47,6 +47,9 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err != nil {
 		return admission, state, liability, err
 	}
+	if err := validateDispatchPassMode(record, pool.StakelessAdmission, params.Verification.BatchSettlementPeriodBlocks); err != nil {
+		return admission, state, liability, err
+	}
 	if !bytes.Equal(accept.TaskId, admission.taskID[:]) || !bytes.Equal(accept.TaskHash, admission.taskHash[:]) || !bytes.Equal(accept.DispatchTicketHash, ticketHash[:]) || !sameCandidateMember(accept.Member, ticket.Target) {
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept differs from the winner ticket"))
 	}
@@ -154,21 +157,13 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 	if err != nil {
 		return empty, err
 	}
-	bond, found := k.hubKeeper.GetServiceBond(sdkContextFrom(ctx), sdk.AccAddress(raw), orderValue)
+	stakeless := pool.StakelessAdmission
+	bond, found := k.hubKeeper.GetServiceBond(sdkContextFrom(ctx), sdk.AccAddress(raw), orderValue, stakeless)
 	if !found {
 		return empty, fmt.Errorf("winner service bond authority is unavailable")
 	}
-	var reason types.DispatchWinnerIneligibleReasonV1
-	switch {
-	case bond.Status == hubtypes.ServiceBondStatusTombstoned:
-		reason = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED
-	case bond.Status == hubtypes.ServiceBondStatusUnbonding:
-		reason = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING
-	case bond.AvailableBond < admission.profile.MinStake:
-		reason = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT
-	case bond.RequiredTaskLiability == 0 || bond.AvailableBond < bond.RequiredTaskLiability:
-		reason = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT
-	}
+	hubParams := k.hubKeeper.GetHubParams(sdkContextFrom(ctx))
+	reason := dispatchWinnerBondRefusal(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap)
 	if reason != types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED {
 		return empty, &dispatchWinnerIneligibleError{reason: reason}
 	}
@@ -177,16 +172,19 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 	}
 	capability, capable := k.hubKeeper.GetModelCapability(sdkContextFrom(ctx), sdk.AccAddress(raw), admission.order.ModelId)
 	support, supported := k.hubKeeper.GetModelSupport(sdkContextFrom(ctx), sdk.AccAddress(raw), admission.order.ModelId)
-	hubParams := k.hubKeeper.GetHubParams(sdkContextFrom(ctx))
 	epochLength := hubParams.EpochLengthBlocks
 	if epochLength == 0 {
 		return empty, fmt.Errorf("winner support epoch length is unavailable")
 	}
-	if !capable || !supported || !capability.InferenceCapability || capability.CapabilityVersion == 0 || !candidateModelSupportAllowed(k.hubKeeper.GetModelStatus(sdkContextFrom(ctx), admission.order.ModelId), support, bond) || support.SupportVersion == 0 || support.SupportFreshUntilEpoch == 0 || height/epochLength >= support.SupportFreshUntilEpoch {
+	if !capable || !supported || !capability.InferenceCapability || capability.CapabilityVersion == 0 || !candidateModelSupportAllowed(k.hubKeeper.GetModelStatus(sdkContextFrom(ctx), admission.order.ModelId), support, bond, stakeless) || support.SupportVersion == 0 || support.SupportFreshUntilEpoch == 0 || height/epochLength >= support.SupportFreshUntilEpoch {
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("winner liability audit versions are unavailable"))
 	}
-	if err := workerBondRuleRefusal(bond, hubParams.WorkerQuota, admission.profile.ResourceTier); err != nil {
-		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
+	// With stakeless admission the quota only orders bonded Workers into
+	// batches and the tier floor no longer gates; neither refuses a winner.
+	if !stakeless {
+		if err := workerBondRuleRefusal(bond, hubParams.WorkerQuota, admission.profile.ResourceTier); err != nil {
+			return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
+		}
 	}
 	return hubtypes.FrozenFactLiabilityRequest{TaskID: admission.taskID[:], CandidatePoolSnapshotID: pool.SnapshotId, OperatorAddress: target.OperatorAddress, Duty: shared.DutyWorker,
 		OrderValue: orderValue, Slot: target.Slot, SlotVersion: target.SlotVersion, RequiredTaskLiability: bond.RequiredTaskLiability, ActiveBondSnapshot: bond.EffectiveActiveBond,
@@ -209,7 +207,11 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	if _, err := k.hubKeeper.ReserveTaskLiabilityFromFrozenFact(ctx, liability); err != nil {
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_LIABILITY_RESERVATION_FAILED, err)
 	}
-	if err := k.reserveWorkerQuota(ctx, liability.OperatorAddress, liability.OrderValue, height, params); err != nil {
+	pool, err := k.candidateSnapshotHeader(ctx, state.CandidatePoolSnapshotId)
+	if err != nil {
+		return err
+	}
+	if err := k.reserveWorkerQuota(ctx, liability.OperatorAddress, liability.OrderValue, height, params, pool.StakelessAdmission); err != nil {
 		return err
 	}
 	created, err = k.hubKeeper.AcquireBuilderSetTaskRef(ctx, admission.taskID[:], admission.selection.BuilderSetId, admission.selection.BuilderSetHash, height)
@@ -298,5 +300,26 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	if err := k.recordTaskGasReimbursementIntent(ctx, admission.taskID[:], itemIndex, types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD); err != nil {
 		return err
 	}
+	k.recordDispatchPerformance(ctx, state, admission.order, liability.OrderValue, pool.StakelessAdmission)
 	return emitTypedEvent(ctx, &types.EventDispatchRecorded{SessionId: admission.order.SessionId, TaskId: admission.taskID[:], OrderSequence: admission.order.OrderSequence, Builder: state.BuilderAddress, WinnerWorker: state.Winner.OperatorAddress, DispatchRecordHash: state.DispatchRecordHash, DispatchTicketHash: state.DispatchTicketHash, ReferenceHeight: state.ReferenceHeight, ReservedAmount: admission.order.MaxFee, InferDeadline: admission.assignment.InferDeadlineHeight})
+}
+
+// dispatchWinnerBondRefusal names why the winner's bond cannot take the duty
+// under the admission mode of its snapshot, or UNSPECIFIED when it can.
+func dispatchWinnerBondRefusal(bond hubtypes.ServiceBondSnapshot, minStake uint64, stakeless bool, inflightCap uint32) types.DispatchWinnerIneligibleReasonV1 {
+	switch {
+	case bond.Status == hubtypes.ServiceBondStatusTombstoned:
+		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED
+	case bond.Status == hubtypes.ServiceBondStatusUnbonding:
+		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING
+	case stakeless && bond.EffectiveActiveBond == 0:
+		if bond.ActiveTaskLiabilityCount >= inflightCap {
+			return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL
+		}
+	case !stakeless && bond.AvailableBond < minStake:
+		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT
+	case bond.RequiredTaskLiability == 0 || bond.AvailableBond < bond.RequiredTaskLiability:
+		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT
+	}
+	return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED
 }

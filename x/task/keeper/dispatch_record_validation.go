@@ -50,8 +50,6 @@ func validateDispatchRecordStructure(record *types.DispatchRecordV1, ticket *typ
 	if len(record.Rounds) == 0 {
 		return invalidDispatchTicket("record has no dispatch rounds")
 	}
-	var previous uint32
-	haveRank := false
 	skips := uint64(0)
 	seenTickets := make(map[string]struct{})
 	for i, round := range record.Rounds {
@@ -59,14 +57,13 @@ func validateDispatchRecordStructure(record *types.DispatchRecordV1, ticket *typ
 			return invalidDispatchTicket("dispatch rounds are incomplete or not sequential")
 		}
 		for j, attempt := range round.Attempts {
-			if attempt == nil || attempt.Member == nil || len(attempt.DispatchTicketHash) != types.Hash32Len || len(attempt.RejectDigestOrZero32) != types.Hash32Len || !bytes.Equal(attempt.Member.CandidatePoolSnapshotId, record.CandidatePoolSnapshotId) || (haveRank && attempt.Rank <= previous) {
-				return invalidDispatchTicket("dispatch attempt identity or rank is invalid")
+			if attempt == nil || attempt.Member == nil || len(attempt.DispatchTicketHash) != types.Hash32Len || len(attempt.RejectDigestOrZero32) != types.Hash32Len || !bytes.Equal(attempt.Member.CandidatePoolSnapshotId, record.CandidatePoolSnapshotId) {
+				return invalidDispatchTicket("dispatch attempt identity is invalid")
 			}
 			if _, duplicate := seenTickets[string(attempt.DispatchTicketHash)]; duplicate {
 				return invalidDispatchTicket("dispatch attempts repeat a ticket hash")
 			}
 			seenTickets[string(attempt.DispatchTicketHash)] = struct{}{}
-			previous, haveRank = attempt.Rank, true
 			last := i == len(record.Rounds)-1 && j == len(round.Attempts)-1
 			switch attempt.Outcome {
 			case types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED:
@@ -96,10 +93,70 @@ func validateDispatchRecordStructure(record *types.DispatchRecordV1, ticket *typ
 			if attempt.Outcome != types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_TIMEOUT && attempt.TimeoutTierOrZero != 0 {
 				return invalidDispatchTicket("non-timeout attempt has a timeout tier")
 			}
+			if !dispatchRejectReasonMatchesOutcome(attempt) {
+				return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_REJECT_REASON_INVALID, fmt.Errorf("dispatch attempt reject_reason does not match its outcome"))
+			}
 		}
+	}
+	if err := validateDispatchRanks(record); err != nil {
+		return invalidDispatchTicket(err.Error())
 	}
 	if skips > uint64(maxSkips) {
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_SKIP_LIMIT_EXCEEDED, fmt.Errorf("dispatch skip limit exceeded"))
+	}
+	return nil
+}
+
+// Dispatch passes under stakeless admission: bonded members with period quota
+// left, bonded members whose quota is used up, then members with no bond.
+const (
+	dispatchPassQuotaLeft uint32 = 1
+	dispatchPassQuotaUsed uint32 = 2
+	dispatchPassUnbonded  uint32 = 3
+)
+
+// validateDispatchRanks checks how ranks advance through a record. Either
+// every round leaves its pass at zero and ranks increase strictly across the
+// record, or every round names pass 1, 2 or 3, passes never decrease, ranks
+// increase strictly within a pass and no rank repeats in the record. Rounds and
+// attempts must already be non-nil.
+func validateDispatchRanks(record *types.DispatchRecordV1) error {
+	if len(record.Rounds) == 0 {
+		return nil
+	}
+	passes := record.Rounds[0].Pass != 0
+	var pass, previous uint32
+	started := false
+	seen := make(map[uint32]struct{})
+	for _, round := range record.Rounds {
+		if (round.Pass != 0) != passes || round.Pass > dispatchPassUnbonded || round.Pass < pass {
+			return fmt.Errorf("dispatch round passes are invalid")
+		}
+		if round.Pass != pass {
+			pass, started = round.Pass, false
+		}
+		for _, attempt := range round.Attempts {
+			if started && attempt.Rank <= previous {
+				return fmt.Errorf("dispatch ranks do not increase within a pass")
+			}
+			if _, repeated := seen[attempt.Rank]; repeated {
+				return fmt.Errorf("dispatch rank repeats in the record")
+			}
+			seen[attempt.Rank] = struct{}{}
+			previous, started = attempt.Rank, true
+		}
+	}
+	return nil
+}
+
+// validateDispatchPassMode ties the record's passes to the admission mode of
+// its snapshot: passes only under stakeless admission, and no quota-used pass
+// without a settlement period, since there is no quota then.
+func validateDispatchPassMode(record *types.DispatchRecordV1, stakeless bool, settlementPeriodBlocks uint64) error {
+	for _, round := range record.Rounds {
+		if (round.Pass != 0) != stakeless || round.Pass == dispatchPassQuotaUsed && settlementPeriodBlocks == 0 {
+			return invalidDispatchTicket("dispatch round pass does not fit the admission mode")
+		}
 	}
 	return nil
 }
@@ -167,4 +224,23 @@ func dispatchStickyWithinWindow(earliest, anchor, window uint64) bool {
 		elapsed = earliest - anchor
 	}
 	return elapsed <= window
+}
+
+// dispatchRejectReasonMatchesOutcome: a rejected attempt carries the reason
+// copied from the Worker's signed reject, and no other outcome carries one.
+// The reason decides whether the reject counts toward the reject rate.
+func dispatchRejectReasonMatchesOutcome(attempt *types.DispatchAttemptV1) bool {
+	if attempt.Outcome != types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_REJECTED {
+		return attempt.RejectReason == types.DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_UNSPECIFIED
+	}
+	switch attempt.RejectReason {
+	case types.DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_NO_CAPACITY,
+		types.DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE,
+		types.DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_EXPIRED,
+		types.DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_INVALID_TICKET,
+		types.DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED:
+		return true
+	default:
+		return false
+	}
 }

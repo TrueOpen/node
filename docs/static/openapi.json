@@ -374,6 +374,28 @@
       },
       "type": "object"
     },
+    "hub.v1.BucketDayV1": {
+      "description": "BucketDayV1 is one day slot of a bucket's totals.",
+      "properties": {
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "settled": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "speed_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "speed_sum": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "hub.v1.BuilderCompensationAccountState": {
       "description": "BuilderCompensationAccountState defines the canonical BuilderCompensationAccountState fields.",
       "properties": {
@@ -619,7 +641,7 @@
       "type": "object"
     },
     "hub.v1.CandidatePoolSnapshotMemberViewV1": {
-      "description": "CandidatePoolSnapshotMemberViewV1 reads only the frozen snapshot. With a\nmodel/profile selector, fields 6/7 are projections of the matching profiles[]\nentry, not independent live facts; candidate_weight uses that same entry and\nthe frozen member inputs and the snapshot header's Worker coefficients.\nNever substitute current Task parameters. No match means\nprofile_support_fresh=false and zero\ncandidate_weight/min_stake_snapshot. Missing weight_inputs on an in-pool member\nis an invalid snapshot, not permission to read current bond/support state.",
+      "description": "CandidatePoolSnapshotMemberViewV1 reads only the frozen snapshot. With a\nmodel/profile selector, fields 6/7 are projections of the matching profiles[]\nentry, not independent live facts; candidate_weight uses that same entry and\nthe frozen member inputs and the snapshot header's Worker coefficients.\nNever substitute current Task parameters. No match means\nprofile_support_fresh=false and zero\ncandidate_weight/min_stake_snapshot. Missing weight_inputs on an in-pool member\nis an invalid snapshot, not permission to read current bond/support state.\n\ncandidate_weight follows the formula of the header's weight_rule_version\n(rule 2: dispatch.CandidateWeightV2). It is zero when the member is\nunbonding or tombstoned, the profile is not inference-capable or its support\nis not fresh, or, unless the header's stakeless_admission is true, the\nactive or available bond is below the profile's min_stake_snapshot; under\nrule 1 also when candidate_jail_factor_ppm is zero. Otherwise it is at least\n1, so a non-zero weight still marks an eligible Worker under both rules.",
       "properties": {
         "binding_hash": {
           "format": "trueopen-hash32",
@@ -715,6 +737,10 @@
           "format": "uint64",
           "type": "string"
         },
+        "score_floor_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
         "slot_capacity": {
           "format": "int64",
           "type": "integer"
@@ -726,8 +752,16 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "stakeless_admission": {
+          "type": "boolean"
+        },
         "status": {
           "$ref": "#/definitions/hub.v1.CandidatePoolSnapshotStatus"
+        },
+        "weight_rule_version": {
+          "description": "The header's frozen weight rule, admission mode and score floor; all zero\nbefore activation. Builders read stakeless_admission to group the drawn\norder by dispatch class.",
+          "format": "int64",
+          "type": "integer"
         },
         "worker_performance_weight_ppm": {
           "format": "int64",
@@ -744,6 +778,14 @@
     "hub.v1.CandidateProfileWeightInputV1": {
       "description": "CandidateProfileWeightInputV1 is the authoritative model/profile-specific\neligibility input frozen in the snapshot. Match both model_id and\nprofile_version; never substitute the member-wide inference_capable flag.",
       "properties": {
+        "bucket_id": {
+          "description": "Performance bucket of this profile: model, resource tier and\nverification mode (TRUEOPEN_PERF_BUCKET_V1).",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
         "inference_capable": {
           "type": "boolean"
         },
@@ -763,6 +805,36 @@
         "profile_version": {
           "format": "int64",
           "type": "integer"
+        },
+        "verifier_performance_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker_performance_ppm": {
+          "description": "Method-version-2 performance scores of this member in the bucket, newbie\nadjustment applied, frozen at capture. Zero for a duty the member cannot\nserve: the Worker score needs inference_capable; the Verifier score needs\nverification capability in a logprob bucket and audit capability in an\nanchor-audit bucket, whose tasks draw no logprob Verifier. Written from the\nshadow period on; read only when the snapshot header's weight_rule_version\nis 2.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.CandidateSlotWaitlistState": {
+      "description": "CandidateSlotWaitlistState is one node waiting for a candidate slot\n(key = class, rank_key, operator_address). Class 0 is bonded, ranked by\nMaxUint64 - bond; class 1 has no bond, ranked by enqueue sequence. The Hub\nkeeps every amount within uint64 and rejects a larger Amount on input, so\nthe rank never saturates.",
+      "properties": {
+        "class": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "enqueued_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "operator_address": {
+          "type": "string"
+        },
+        "rank_key": {
+          "format": "uint64",
+          "type": "string"
         }
       },
       "type": "object"
@@ -789,6 +861,7 @@
           "type": "integer"
         },
         "performance_score_ppm": {
+          "description": "Weight rule 1 inputs. They stay 1,000,000 and method version 1 under every\nrule; rule 2 reads the per-profile scores and per-duty penalty factors\ninstead, and does not read candidate_jail_factor_ppm.",
           "format": "int64",
           "type": "integer"
         },
@@ -799,11 +872,24 @@
           },
           "type": "array"
         },
+        "staked": {
+          "description": "Effective active bond above zero. Selects the dispatch class when the\nsnapshot header's stakeless_admission is true.",
+          "type": "boolean"
+        },
         "tombstoned": {
           "type": "boolean"
         },
         "unbonding": {
           "type": "boolean"
+        },
+        "verifier_penalty_factor_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker_penalty_factor_ppm": {
+          "description": "Penalty factors per duty, replacing candidate_jail_factor_ppm when the\nsnapshot header's weight_rule_version is 2.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -962,6 +1048,171 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.DispatchWeightParamsV1": {
+      "description": "DispatchWeightParamsV1 governs candidate weights, method-version-2\nperformance scores, per-duty penalty factors and admission without a bond.\nweight_rule_version only moves from 1 to 2 and stakeless_admission only from\nfalse to true; stakeless_admission true requires weight_rule_version 2. Both\nare frozen into each candidate pool snapshot header on activation.\n\nThe group has no unset state: counting runs from the upgrade under rule 1,\nso the scores have history before rule 2 is switched on. The values the\nupgrade writes are starting points that governance calibrates, not fixed\nnetwork constants.",
+      "properties": {
+        "anchor_verifier_effective_week_min_settled": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "anchor_verifier_newbie_full_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "anchor_verifier_newbie_ramp_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "anchor_verifier_recovery_unit": {
+          "description": "Units one anchor-audit panel duty earns toward recovery.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "collision_window_blocks": {
+          "description": "Blocks within which a NO_CAPACITY reject and an accept collide. One\naccept offsets at most one such reject.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "effective_week_min_settled": {
+          "description": "Settled orders a week needs to count as an effective week.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_candidate_slot_waitlist_scan_per_release": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_idle_exit_items_per_block": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_jail_migration_items_per_block": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "newbie_full_count": {
+          "description": "Newbie protection: full score for the first count, linear ramp after.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "newbie_ramp_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "penalty_cheat_ppm": {
+          "description": "Penalty factors: cheat, and the three jail tiers (non-increasing, none\nbelow the cheat factor).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "penalty_jail_tier1_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "penalty_jail_tier2_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "penalty_jail_tier3_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "performance_day_blocks": {
+          "description": "Blocks per counting day, at least 1. Governance may change it; the update\nrecords a new PerformanceDayBaseState so day numbers stay continuous and\nexisting day slots are kept.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "rate_smoothing_count": {
+          "description": "Virtual normal events added to the denominator of rate items.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "recovery_cheat_units": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "recovery_jail_units": {
+          "description": "Fault-free released duties that lower one jail tier / lift a cheat mark.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "score_floor_ppm": {
+          "description": "Lowest score of every item; a score is floor + (1e6 - floor) * ratio / 1e6.\nIn 1..999,999, and score_floor_ppm * penalty_cheat_ppm \u003e= 1,000,000 so the\nlowest possible weight, floor * cheat / 1e6, is at least 1.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "seniority_full_weeks": {
+          "description": "Effective weeks at which seniority reaches full score.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "speed_smoothing_orders": {
+          "description": "Bucket-average orders mixed into the speed average.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "stakeless_admission": {
+          "type": "boolean"
+        },
+        "unstaked_idle_exit_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "unstaked_inflight_cap": {
+          "description": "In-flight duty cap of a node with no bond.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "unstaked_slot_idle_blocks": {
+          "description": "Inactivity after which a slot holder with no bond is replaced when such\na node is waiting, and after which a node with no bond and no in-flight\nduty is exited.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "unstaked_slot_share_ppm": {
+          "description": "Share of candidate slots nodes with no bond may hold.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_audited_weight_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_reliability_weight_ppm": {
+          "description": "Verifier performance items; the four sum to 1,000,000.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_response_weight_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_seniority_weight_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "weight_rule_version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker_reject_weight_ppm": {
+          "description": "Worker performance items; the four sum to 1,000,000.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker_seniority_weight_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker_speed_weight_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker_volume_weight_ppm": {
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -1268,6 +1519,9 @@
         "candidate_pool": {
           "$ref": "#/definitions/hub.v1.CandidatePoolParamsV1"
         },
+        "dispatch_weight": {
+          "$ref": "#/definitions/hub.v1.DispatchWeightParamsV1"
+        },
         "epoch": {
           "$ref": "#/definitions/hub.v1.EpochParamsV1"
         },
@@ -1556,6 +1810,7 @@
           "type": "string"
         },
         "support_active": {
+          "description": "Counted toward the model's ACTIVE threshold and reward eligibility. With\nstakeless admission candidacy no longer requires it.",
           "type": "boolean"
         },
         "support_fresh_until_epoch": {
@@ -1574,7 +1829,7 @@
     },
     "hub.v1.ModelSupportSuspendReason": {
       "default": "MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED",
-      "description": "ModelSupportSuspendReason distinguishes a suspended declaration from one\nthat has not yet been activated by a task.\n\n - MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED: Never written.\n - MODEL_SUPPORT_SUSPEND_REASON_NONE: The declaration is not suspended.\n - MODEL_SUPPORT_SUSPEND_REASON_JAIL: The operator is jailed.\n - MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN: The effective bond is below the active model threshold.\n - MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED: A raised model threshold became effective before the bond caught up.",
+      "description": "ModelSupportSuspendReason distinguishes a suspended declaration from one\nthat has not yet been activated by a task.\n\n - MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED: Never written.\n - MODEL_SUPPORT_SUSPEND_REASON_NONE: The declaration is not suspended.\n - MODEL_SUPPORT_SUSPEND_REASON_JAIL: The operator is jailed. Not produced once weight_rule_version is 2.\n - MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN: The effective bond is below the active model threshold.\n - MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED: A raised model threshold became effective before the bond caught up.",
       "enum": [
         "MODEL_SUPPORT_SUSPEND_REASON_UNSPECIFIED",
         "MODEL_SUPPORT_SUSPEND_REASON_NONE",
@@ -1648,6 +1903,42 @@
       },
       "type": "object"
     },
+    "hub.v1.PenaltyState": {
+      "description": "PenaltyState is one node's penalty for one duty (key = operator_address,\nduty). It is deleted when jail_tier is 0 and cheat is false.",
+      "properties": {
+        "cheat": {
+          "type": "boolean"
+        },
+        "cheat_recovery_progress": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "duty": {
+          "$ref": "#/definitions/shared.v1.Duty"
+        },
+        "jail_recovery_progress": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "jail_tier": {
+          "description": "0 to 3.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "operator_address": {
+          "type": "string"
+        },
+        "schema_version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "hub.v1.PendingServiceKeyRotationState": {
       "description": "PendingServiceKeyRotationState is at most one replacement per role/operator.\nRegistration in epoch E activates at epoch E+2, independently of material\ncounts or ordinary queue budgets. Rebuild activation/address indexes from\nthese primaries; the binding retains only one previous proof key.",
       "properties": {
@@ -1678,6 +1969,169 @@
         "registered_height": {
           "format": "uint64",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.PerformanceBucketTotalsState": {
+      "description": "PerformanceBucketTotalsState sums the settled and speed counters of every\nnode in one bucket for one duty (key = bucket_id, duty). Each slot equals\nthe sum of the members' slots of the same day.",
+      "properties": {
+        "bucket_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "days": {
+          "description": "Exactly 7 slots.",
+          "items": {
+            "$ref": "#/definitions/hub.v1.BucketDayV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "duty": {
+          "$ref": "#/definitions/shared.v1.Duty"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.PerformanceCounterState": {
+      "description": "PerformanceCounterState holds one node's counters in one performance bucket\nfor one duty (key = operator_address, bucket_id, duty).",
+      "properties": {
+        "bucket_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "days": {
+          "description": "Exactly 7 slots.",
+          "items": {
+            "$ref": "#/definitions/hub.v1.PerformanceDayV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "duty": {
+          "$ref": "#/definitions/shared.v1.Duty"
+        },
+        "effective_weeks": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "operator_address": {
+          "type": "string"
+        },
+        "reliability_days": {
+          "description": "Exactly 30 slots for Verifier rows; empty for Worker rows.",
+          "items": {
+            "$ref": "#/definitions/hub.v1.ReliabilityDayV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "total_settled": {
+          "description": "Lifetime settled count in this bucket; drives newbie protection.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "week": {
+          "description": "Current week (day / 7) and its settled count.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "week_settled": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.PerformanceDayV1": {
+      "description": "PerformanceDayV1 is one day slot of a performance counter. The slot index is\nday % 7; a write whose day differs from the slot's day clears the slot\nfirst, and a read only sums slots whose day falls inside the window.",
+      "properties": {
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "dispatched": {
+          "description": "Counted dispatch attempts and counted rejects (Worker). An exempt reject\n(a collision, or a liability exhaustion the chain confirmed) is counted in\nneither, and revoking a reject removes the dispatch it was counted with.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "handraised": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "rejected": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "settled": {
+          "description": "Worker: normally settled orders. Verifier: audits that earned a seat fee.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "speed_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "speed_sum": {
+          "description": "Sum and count of per-order speed values, blocks per output token scaled\nby 1,000,000 (Worker).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "windowed": {
+          "description": "Verifier: times in a candidate window, and times among the handraises.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.PerformanceScoreEntryV1": {
+      "description": "PerformanceScoreEntryV1 is one counter row's scores, computed from live\ncounters and bucket totals for reference. Dispatch reads the values frozen\ninto snapshot members instead.",
+      "properties": {
+        "bucket_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "duty": {
+          "$ref": "#/definitions/shared.v1.Duty"
+        },
+        "item_scores_ppm": {
+          "description": "Same order and meaning as QueryPerformanceScorePreviewResponse.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "newbie_adjusted_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "operator_address": {
+          "type": "string"
+        },
+        "penalty_factor_ppm": {
+          "description": "The duty's current penalty factor; 1000000 without a penalty.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "performance_ppm": {
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -2001,6 +2455,22 @@
       },
       "type": "object"
     },
+    "hub.v1.QueryCandidateSlotWaitlistResponse": {
+      "description": "QueryCandidateSlotWaitlistResponse returns waitlist entries in key order.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/hub.v1.CandidateSlotWaitlistState",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/definitions/shared.v1.QueryPageResponseV1"
+        }
+      },
+      "type": "object"
+    },
     "hub.v1.QueryCompetitionEpochResponse": {
       "description": "QueryCompetitionEpochResponse returns the authoritative competition aggregate.",
       "properties": {
@@ -2191,6 +2661,117 @@
       },
       "type": "object"
     },
+    "hub.v1.QueryPenaltyStateResponse": {
+      "description": "QueryPenaltyStateResponse returns the stored rows (empty when the node has\nno penalty) and the factor per duty (1,000,000 without a penalty).",
+      "properties": {
+        "states": {
+          "items": {
+            "$ref": "#/definitions/hub.v1.PenaltyState",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "verifier_penalty_factor_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker_penalty_factor_ppm": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryPerformanceBucketIDResponse": {
+      "description": "QueryPerformanceBucketIDResponse returns the bucket and its verification\nmode (1 = logprob verification, 2 = anchor audit).",
+      "properties": {
+        "bucket_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "verification_mode": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryPerformanceBucketTotalsResponse": {
+      "description": "QueryPerformanceBucketTotalsResponse returns the stored totals.",
+      "properties": {
+        "current_day": {
+          "description": "The counting day at the query height; sum only slots dated in\n[current_day - 6, current_day].",
+          "format": "uint64",
+          "type": "string"
+        },
+        "totals": {
+          "$ref": "#/definitions/hub.v1.PerformanceBucketTotalsState"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryPerformanceCounterResponse": {
+      "description": "QueryPerformanceCounterResponse returns the stored row.",
+      "properties": {
+        "counter": {
+          "$ref": "#/definitions/hub.v1.PerformanceCounterState"
+        },
+        "current_day": {
+          "description": "The counting day at the query height. Slots are not cleared when a row\ngoes idle, so a reader sums only slots dated in\n[current_day - 6, current_day] (reliability: [current_day - 29, current_day]).",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryPerformanceScorePreviewResponse": {
+      "description": "QueryPerformanceScorePreviewResponse lists the four item scores in fixed\norder (Worker: reject rate, speed, volume, seniority; Verifier: reliability,\nresponse, audited, seniority), the combined score and the score after\nnewbie protection.",
+      "properties": {
+        "bucket_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "item_scores_ppm": {
+          "description": "Four item scores with the floor applied, in order reject rate, speed,\nvolume, seniority for a Worker and reliability, response, audited volume,\nseniority for a Verifier. Their weighted sum is performance_ppm.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "newbie_adjusted_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "performance_ppm": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryPerformanceScoresResponse": {
+      "description": "QueryPerformanceScoresResponse is one page of counter rows with their scores.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/hub.v1.PerformanceScoreEntryV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/definitions/shared.v1.QueryPageResponseV1"
+        }
+      },
+      "type": "object"
+    },
     "hub.v1.QueryProfileResponse": {
       "description": "QueryProfileResponse is response type for Query/Profile.",
       "properties": {
@@ -2360,6 +2941,24 @@
         "settled_value": {
           "format": "uint64",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.ReliabilityDayV1": {
+      "description": "ReliabilityDayV1 is one day slot of a Verifier's 30-day reliability window;\nthe slot index is day % 30.",
+      "properties": {
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reliable": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "selected": {
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -2699,7 +3298,7 @@
     },
     "hub.v1.ServiceBondStatus": {
       "default": "SERVICE_BOND_STATUS_UNSPECIFIED",
-      "description": "ServiceBondStatus is the operator-global service bond lifecycle.\n\n - SERVICE_BOND_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nSERVICE_BOND_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_REGISTERED: Bond row created but not yet effective.\nSERVICE_BOND_STATUS_REGISTERED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_ACTIVE: Bond is effective and may back duties.\nSERVICE_BOND_STATUS_ACTIVE identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_JAILED: Recoverable jail: candidate eligibility follows the nonzero jail factor.\nSERVICE_BOND_STATUS_JAILED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_UNBONDING: Operator is unbonding to zero.\nSERVICE_BOND_STATUS_UNBONDING identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_EXITED: Bond reached zero with no outstanding liability.\nSERVICE_BOND_STATUS_EXITED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_TOMBSTONED: Permanently excluded.\nSERVICE_BOND_STATUS_TOMBSTONED identifies the corresponding protocol value.",
+      "description": "ServiceBondStatus is the operator-global service bond lifecycle.\n\n - SERVICE_BOND_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nSERVICE_BOND_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_REGISTERED: Bond row created but not yet effective.\nSERVICE_BOND_STATUS_REGISTERED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_ACTIVE: Bond is effective and may back duties.\nSERVICE_BOND_STATUS_ACTIVE identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_JAILED: Recoverable jail: candidate eligibility follows the nonzero jail factor.\nNot produced once weight_rule_version is 2, which replaces jail with\nper-duty penalty states and clears existing jails (EventJailMigrated).\nSERVICE_BOND_STATUS_JAILED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_UNBONDING: Operator is unbonding to zero.\nSERVICE_BOND_STATUS_UNBONDING identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_EXITED: Bond reached zero with no outstanding liability. With stakeless admission\nthis also covers a node with no bond that was exited after staying idle\n(EventServiceAutoExited).\nSERVICE_BOND_STATUS_EXITED identifies the corresponding protocol value.\n - SERVICE_BOND_STATUS_TOMBSTONED: Permanently excluded.\nSERVICE_BOND_STATUS_TOMBSTONED identifies the corresponding protocol value.",
       "enum": [
         "SERVICE_BOND_STATUS_UNSPECIFIED",
         "SERVICE_BOND_STATUS_REGISTERED",
@@ -3345,7 +3944,7 @@
     },
     "shared.v1.EvidenceKind": {
       "default": "EVIDENCE_KIND_UNSPECIFIED",
-      "description": "EvidenceKind is the single cross-module numeric authority for evidence\nopening semantics. Engine-local artifacts such as trace files and checkpoints\nare not evidence kinds.\nEvidenceKind defines the EvidenceKind wire type.\n\n - EVIDENCE_KIND_UNSPECIFIED: Never written; rejects an unset requirement or commitment.\nEVIDENCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_VALUE_OPENING: Selected Worker B-level value-tree opening.\nEVIDENCE_KIND_WORKER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_VERIFIER_VALUE_OPENING: Selected Verifier value and metric opening.\nEVIDENCE_KIND_VERIFIER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_SETTLEMENT_ROOT_OPENING: Settlement duty Builder opening against task_evidence_root.\nEVIDENCE_KIND_SETTLEMENT_ROOT_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_TOKEN_OPENING: Selected Worker A-level input and generated token-ID opening.\n - EVIDENCE_KIND_WORKER_ANCHOR_OPENING: Selected Worker anchor-commitment opening (ADR-0040): the engine-side\nper-position per-layer anchor Merkle root committed at inference time.",
+      "description": "EvidenceKind is the single cross-module numeric authority for evidence\nopening semantics. Engine-local artifacts such as trace files and checkpoints\nare not evidence kinds.\nEvidenceKind defines the EvidenceKind wire type.\n\n - EVIDENCE_KIND_UNSPECIFIED: Never written; rejects an unset requirement or commitment.\nEVIDENCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_VALUE_OPENING: Selected Worker B-level value-tree opening.\nEVIDENCE_KIND_WORKER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_VERIFIER_VALUE_OPENING: Selected Verifier value and metric opening.\nEVIDENCE_KIND_VERIFIER_VALUE_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_SETTLEMENT_ROOT_OPENING: Settlement duty Builder opening against task_evidence_root.\nEVIDENCE_KIND_SETTLEMENT_ROOT_OPENING identifies the corresponding protocol value.\n - EVIDENCE_KIND_WORKER_TOKEN_OPENING: Selected Worker A-level input and generated token-ID opening.\n - EVIDENCE_KIND_WORKER_ANCHOR_OPENING: Selected Worker anchor-commitment opening (ADR-0040): the engine-side\nper-position per-layer anchor Merkle root committed at inference time. For\ncommitment schema version 3 it is the Merkle root of the per-step\ndenoiser outputs and the delivered file\n(docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md).",
       "enum": [
         "EVIDENCE_KIND_UNSPECIFIED",
         "EVIDENCE_KIND_WORKER_VALUE_OPENING",
@@ -3417,7 +4016,7 @@
       "description": "InferEvidenceRequirementV1 freezes one evidence kind required from the\nselected Worker at InferReceipt admission.\nInferEvidenceRequirementV1 defines the InferEvidenceRequirementV1 wire type.",
       "properties": {
         "commitment_schema_version": {
-          "description": "For WORKER_ANCHOR_OPENING: 1 = one-step sampling; 2 = per-row commitment\nlist recorded after selection and two-step sampling\n(docs/ANCHOR_TWO_STEP_SAMPLING_V1.md). The value is part of\nevidence_schema_hash, so a version-2 Profile is always a new Profile version.",
+          "description": "For WORKER_ANCHOR_OPENING: 1 = one-step sampling; 2 = per-row commitment\nlist recorded after selection and two-step sampling\n(docs/ANCHOR_TWO_STEP_SAMPLING_V1.md); 3 = diffusion step sampling, only\nin a diffusion profile, where this entry is the only requirement\n(docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md). The value is part of\nevidence_schema_hash, so a profile of another version is always a new\nProfile version.",
           "format": "int64",
           "type": "integer"
         },
@@ -3425,11 +4024,12 @@
           "$ref": "#/definitions/shared.v1.EvidenceKind"
         },
         "max_encoded_size_bytes": {
+          "description": "For a version-3 entry: at least the largest opening file of the\nregistered specs.",
           "format": "uint64",
           "type": "string"
         },
         "registration_hash": {
-          "description": "WORKER_ANCHOR_OPENING only, optional: sha256 of the canonical\nregistration.json of the verification registration (which binds the\nweight commitments and thresholds) this Profile version is audited\nagainst. An entry that leaves it empty is encoded and hashed exactly as\nbefore; an entry that sets it includes it in evidence_schema_hash.",
+          "description": "WORKER_ANCHOR_OPENING only. Versions 1 and 2, optional: sha256 of the\ncanonical registration.json of the verification registration (which binds\nthe weight commitments and thresholds) this Profile version is audited\nagainst. Version 3, required: the step checker's model id of the one\nregistry model entry this Profile version is audited against\n(docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md section 3). An entry that\nleaves it empty is encoded and hashed exactly as before; an entry that\nsets it includes it in evidence_schema_hash.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -3466,7 +4066,7 @@
     },
     "shared.v1.NumericScale": {
       "default": "NUMERIC_SCALE_UNSPECIFIED",
-      "description": "NumericScale defines the fixed-point encoding used by verification metrics.\n\n - NUMERIC_SCALE_UNSPECIFIED: NUMERIC_SCALE_UNSPECIFIED is invalid in a registered profile.\n - NUMERIC_SCALE_FP_1E6: NUMERIC_SCALE_FP_1E6 stores values in fixed point with scale 1e6.",
+      "description": "NumericScale defines the fixed-point encoding used by verification metrics.\n\n - NUMERIC_SCALE_UNSPECIFIED: NUMERIC_SCALE_UNSPECIFIED is invalid in a text profile and required in a\ndiffusion profile, which has no token metrics.\n - NUMERIC_SCALE_FP_1E6: NUMERIC_SCALE_FP_1E6 stores values in fixed point with scale 1e6.",
       "enum": [
         "NUMERIC_SCALE_UNSPECIFIED",
         "NUMERIC_SCALE_FP_1E6"
@@ -3595,7 +4195,7 @@
     },
     "shared.v1.TaskType": {
       "default": "TASK_TYPE_UNSPECIFIED",
-      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: Values 3..6 are reserved for future profile generations. Phase 0 profile\nadmission accepts only TEXT_GENERATION and CHAT; enabling any value below\nrequires a new Wire release and matching execution/verification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.",
+      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: A text profile (runtime class CAUSAL_LM_PREFILL_LOGPROBS_V1) accepts only\nTEXT_GENERATION and CHAT. A diffusion profile (runtime class\nDIFFUSION_STEP_SAMPLE_V1) accepts only IMAGE_GENERATION and\nVIDEO_GENERATION; see docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md. Values 3,\n4 and 6 are reserved: enabling one requires a new Wire release and a\nmatching execution and verification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.\n - TASK_TYPE_VIDEO_GENERATION: TASK_TYPE_VIDEO_GENERATION accepts video generation tasks.",
       "enum": [
         "TASK_TYPE_UNSPECIFIED",
         "TASK_TYPE_TEXT_GENERATION",
@@ -3603,7 +4203,8 @@
         "TASK_TYPE_EMBEDDING",
         "TASK_TYPE_CLASSIFICATION",
         "TASK_TYPE_IMAGE_GENERATION",
-        "TASK_TYPE_MULTIMODAL"
+        "TASK_TYPE_MULTIMODAL",
+        "TASK_TYPE_VIDEO_GENERATION"
       ],
       "type": "string"
     },
@@ -3631,7 +4232,7 @@
     },
     "shared.v1.TokenScope": {
       "default": "TOKEN_SCOPE_UNSPECIFIED",
-      "description": "TokenScope defines which tokens contribute to verification metrics.\n\n - TOKEN_SCOPE_UNSPECIFIED: TOKEN_SCOPE_UNSPECIFIED is invalid in a registered profile.\n - TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS: TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS covers every generated output token.",
+      "description": "TokenScope defines which tokens contribute to verification metrics.\n\n - TOKEN_SCOPE_UNSPECIFIED: TOKEN_SCOPE_UNSPECIFIED is invalid in a text profile and required in a\ndiffusion profile, which has no token metrics.\n - TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS: TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS covers every generated output token.",
       "enum": [
         "TOKEN_SCOPE_UNSPECIFIED",
         "TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS"
@@ -3799,11 +4400,22 @@
       },
       "type": "object"
     },
+    "task.v1.AnchorAbstainReasonV1": {
+      "default": "ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED",
+      "description": "AnchorAbstainReasonV1 is why a panel member abstained on an audit of\ncommitment schema version 3. An abstention is a revealed vote that counts\ntoward no side, earns no seat and releases the member's liability without\njail-clear or penalty-recovery credit; it is never offered on an audit of\nversion 1 or 2.\n\n - ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED: ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED is carried by every vote that is not\nan abstention.\n - ANCHOR_ABSTAIN_REASON_V1_ENCODING_ENV: The recomputed pixels or frames match the commitment, but the member's\nencoder produced different file bytes: the Worker and the member differ in\nencoding environment, which is nobody's fault.\n - ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE: Every earlier check passed, but no Task Builder of the task serves a\ndelivered file that hashes to the receipt's output_hash: the Builders\nstored or served it wrongly.\n - ANCHOR_ABSTAIN_REASON_V1_REQUEST_INVALID: The order's work units name no spec of the registry model entry, the spec\ndoes not match the task type, or the order input is not a valid diffusion\nrequest: the dispatch Builder should not have dispatched it.",
+      "enum": [
+        "ANCHOR_ABSTAIN_REASON_V1_UNSPECIFIED",
+        "ANCHOR_ABSTAIN_REASON_V1_ENCODING_ENV",
+        "ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE",
+        "ANCHOR_ABSTAIN_REASON_V1_REQUEST_INVALID"
+      ],
+      "type": "string"
+    },
     "task.v1.AnchorAuditState": {
       "description": "AnchorAuditState is the per-task record of the anchor commitment audit\n(ADR-0040, first slice): the positions the chain sampled from the beacon,\nthe Worker's opening hash and the auditor's verdicts. The anchor commitment\nitself is the WORKER_ANCHOR_OPENING entry of the accepted InferReceipt.\nAnchorAuditState defines the AnchorAuditState wire type.",
       "properties": {
         "anchor_commit_uri": {
-          "description": "anchor_commit_uri locates the Worker's anchor_commit artifact in DA; its digest is the\nreceipt's WORKER_ANCHOR_OPENING commitment.",
+          "description": "anchor_commit_uri locates the Worker's anchor_commit artifact in DA; its digest is the\nreceipt's WORKER_ANCHOR_OPENING commitment. For commitment schema version 3 it\nlocates the order's input bytes, whose hash is the order's input_hash.",
           "type": "string"
         },
         "audit_basis": {
@@ -3811,7 +4423,7 @@
           "type": "string"
         },
         "audit_mode": {
-          "description": "audit_mode is anchor_audit_mode as frozen into the task: 2 = Verifier panel.",
+          "description": "audit_mode is anchor_audit_mode as frozen into the task: 2 = Verifier panel.\nAn audit of commitment schema version 3 is always 2, whatever the\nnetwork's anchor_audit_mode.",
           "format": "int64",
           "type": "integer"
         },
@@ -3877,7 +4489,7 @@
           "type": "string"
         },
         "opening_deadline_height": {
-          "description": "Height by which the Worker's opening must be recorded (ADR-0040 v6); later openings are refused.",
+          "description": "Height by which the Worker's opening must be recorded (ADR-0040 v6); later openings are refused.\nFor commitment schema version 3 it equals proof_deadline_height.",
           "format": "uint64",
           "type": "string"
         },
@@ -3932,7 +4544,7 @@
           "type": "string"
         },
         "positions": {
-          "description": "Sampled positions, strictly ascending, each in [0, rows).",
+          "description": "Sampled positions, strictly ascending, each in [0, rows). For commitment\nschema version 3: the two raw 64-bit sample values in derivation order,\nneither sorted nor required to differ; a verifier maps them to step\nnumbers (docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md section 5).",
           "items": {
             "format": "uint64",
             "type": "string"
@@ -4010,7 +4622,7 @@
           "type": "boolean"
         },
         "sampling_mode": {
-          "description": "sampling_mode is written at the first beacon from the task's Profile:\n0 = one step (the first beacon draws the coin and the positions);\n1 = two steps (the first beacon draws the coin only; the Worker of a\nselected task then records the hash of its per-row commitment list, and\nthe positions are drawn from beacons produced strictly after that record).\nAn unselected task carries the mode and nothing else of the flow.",
+          "description": "sampling_mode is written at the first beacon from the task's Profile:\n0 = one step (the first beacon draws the coin and the positions);\n1 = two steps (the first beacon draws the coin only; the Worker of a\nselected task then records the hash of its per-row commitment list, and\nthe positions are drawn from beacons produced strictly after that record).\nAn unselected task carries the mode and nothing else of the flow.\nCommitment schema version 3 samples in one step (0).",
           "format": "int64",
           "type": "integer"
         },
@@ -4079,7 +4691,7 @@
           "type": "string"
         },
         "worker_proof_hash": {
-          "description": "Worker-produced proof package covering the sampled positions (ADR-0040\nv2: the Worker proves on its own CPU while it keeps serving; a Verifier\nchecks the proof without the weights). Zero/empty until submitted.",
+          "description": "Worker-produced proof package covering the sampled positions (ADR-0040\nv2: the Worker proves on its own CPU while it keeps serving; a Verifier\nchecks the proof without the weights). Zero/empty until submitted. For\ncommitment schema version 3 there is no separate proof: accepting the\nopening writes its hash, size, URI and height here as well.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -4253,6 +4865,13 @@
         "kind": {
           "$ref": "#/definitions/task.v1.AnchorPanelRoundKindV1"
         },
+        "member_min_stake_met": {
+          "description": "One entry per member, in members order, frozen at the draw: whether the\nmember's effective active bond in its candidate fact reached the task's\nminimum stake snapshot. A REJECT quorum stands only when at least two of\nthe members that revealed REJECT have true here. Empty for a round drawn\nbefore the field existed, when every member had to meet the minimum stake;\nevery member then counts as meeting it. Otherwise its length equals the\nlength of members.",
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        },
         "members": {
           "description": "Drawn operators in draw order.",
           "items": {
@@ -4272,6 +4891,10 @@
         "panel_round": {
           "format": "int64",
           "type": "integer"
+        },
+        "reject_unbacked": {
+          "description": "The round reached a REJECT quorum without two such members and closed as\nNO_VERDICT instead.",
+          "type": "boolean"
         },
         "result": {
           "$ref": "#/definitions/task.v1.AnchorVerdictV1",
@@ -4303,13 +4926,17 @@
     "task.v1.AnchorPanelVoteState": {
       "description": "AnchorPanelVoteState is one panel member's vote in one round.",
       "properties": {
+        "abstain_reason": {
+          "$ref": "#/definitions/task.v1.AnchorAbstainReasonV1",
+          "description": "Set exactly when verdict is NO_VERDICT."
+        },
         "height": {
           "format": "uint64",
           "type": "string"
         },
         "verdict": {
           "$ref": "#/definitions/task.v1.AnchorVerdictV1",
-          "description": "PASS, REJECT or UNAVAILABLE."
+          "description": "PASS, REJECT or UNAVAILABLE; in an audit of commitment schema version 3\nalso NO_VERDICT, an abstention."
         },
         "verdicts": {
           "items": {
@@ -4328,6 +4955,7 @@
       "description": "AnchorPositionVerdictV1 is the auditor's verdict on one sampled position.\nAnchorPositionVerdictV1 defines the AnchorPositionVerdictV1 wire type.",
       "properties": {
         "position": {
+          "description": "In an audit of commitment schema version 3, the raw 64-bit sample value\nthe chain recorded, not a step number.",
           "format": "uint64",
           "type": "string"
         },
@@ -4416,7 +5044,7 @@
     },
     "task.v1.AnchorVerdictV1": {
       "default": "ANCHOR_VERDICT_V1_UNSPECIFIED",
-      "description": "AnchorVerdictV1 is the verdict of the anchor commitment audit (ADR-0040) on\none sampled position, or on the whole task after all positions are judged.\nAnchorVerdictV1 defines the AnchorVerdictV1 wire type.\n\n - ANCHOR_VERDICT_V1_UNSPECIFIED: ANCHOR_VERDICT_V1_UNSPECIFIED identifies the corresponding protocol value.\n - ANCHOR_VERDICT_V1_PASS: Every anchor, recurrent-state recomputation, direction statistic, glue row\nand token rule holds at the position.\n - ANCHOR_VERDICT_V1_REJECT: At least one rule failed at the position: the Worker did not compute it\nwith the registered weights under the registered precision class.\n - ANCHOR_VERDICT_V1_NO_VERDICT: The auditor could not judge the position (missing material, proof not\nestablished); attributable to the verifier, never to the Worker.\n - ANCHOR_VERDICT_V1_UNAVAILABLE: A validator vote or a panel reveal; never the verdict of a position or task. The\nvalidator could not obtain the opening, proof or manifest the Worker\nrecorded, from the location the Worker recorded, by the time it voted.\n\nA validator vote is accepted only in the second half of the verdict window (from\nproof_deadline_height + (verdict_deadline_height - proof_deadline_height) / 2)\nand a validator may replace it with PASS or REJECT while the window is\nopen. It is tallied in unavailable_power and never closes an audit early.\nAt verdict_deadline_height, on the votes as they then stand and at the\nvalidators' current power, an audit that neither PASS nor REJECT decided\nends:\n  - NO_VERDICT if PASS holds more than 1/3 (someone obtained and verified\n    the material, so it was obtainable);\n  - otherwise REJECT with source MATERIAL_UNAVAILABLE if REJECT and\n    UNAVAILABLE together hold \u003e= 2/3;\n  - otherwise NO_VERDICT.",
+      "description": "AnchorVerdictV1 is the verdict of the anchor commitment audit (ADR-0040) on\none sampled position, or on the whole task after all positions are judged.\nAnchorVerdictV1 defines the AnchorVerdictV1 wire type.\n\n - ANCHOR_VERDICT_V1_UNSPECIFIED: ANCHOR_VERDICT_V1_UNSPECIFIED identifies the corresponding protocol value.\n - ANCHOR_VERDICT_V1_PASS: Every anchor, recurrent-state recomputation, direction statistic, glue row\nand token rule holds at the position.\n - ANCHOR_VERDICT_V1_REJECT: At least one rule failed at the position: the Worker did not compute it\nwith the registered weights under the registered precision class.\n - ANCHOR_VERDICT_V1_NO_VERDICT: The auditor could not judge the position (missing material, proof not\nestablished); attributable to the verifier, never to the Worker.\n\nIn an audit of commitment schema version 3 it has two further uses: as a\npanel reveal it is an abstention, which always carries an\nAnchorAbstainReasonV1; as the verdict of a position inside a REJECT reveal\nit marks a position the member did not reach after an earlier check had\nalready failed.\n - ANCHOR_VERDICT_V1_UNAVAILABLE: A validator vote or a panel reveal; never the verdict of a position or task. The\nvalidator could not obtain the opening, proof or manifest the Worker\nrecorded, from the location the Worker recorded, by the time it voted.\n\nA validator vote is accepted only in the second half of the verdict window (from\nproof_deadline_height + (verdict_deadline_height - proof_deadline_height) / 2)\nand a validator may replace it with PASS or REJECT while the window is\nopen. It is tallied in unavailable_power and never closes an audit early.\nAt verdict_deadline_height, on the votes as they then stand and at the\nvalidators' current power, an audit that neither PASS nor REJECT decided\nends:\n  - NO_VERDICT if PASS holds more than 1/3 (someone obtained and verified\n    the material, so it was obtainable);\n  - otherwise REJECT with source MATERIAL_UNAVAILABLE if REJECT and\n    UNAVAILABLE together hold \u003e= 2/3;\n  - otherwise NO_VERDICT.",
       "enum": [
         "ANCHOR_VERDICT_V1_UNSPECIFIED",
         "ANCHOR_VERDICT_V1_PASS",
@@ -4900,7 +5528,12 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "reject_reason": {
+          "$ref": "#/definitions/task.v1.DispatchRejectReasonV1",
+          "description": "The reason copied from the Worker's signed DispatchRejectV1. Required\nwhen outcome is REJECTED and UNSPECIFIED otherwise."
+        },
         "timeout_tier_or_zero": {
+          "description": "For a TIMEOUT attempt, the wait the Builder actually applied, in\nmilliseconds (its RTT to the candidate plus the configured margin); zero\nfor every other outcome. The field name predates the margin rule.",
           "format": "int64",
           "type": "integer"
         }
@@ -5366,6 +5999,19 @@
       },
       "type": "object"
     },
+    "task.v1.DispatchRejectReasonV1": {
+      "default": "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
+      "description": "DispatchRejectReasonV1 is the closed DispatchRejectReasonV1 registry.\n\n - DISPATCH_REJECT_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_REJECT_REASON_V1_NO_CAPACITY: NO_CAPACITY is the no capacity value.\n - DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE: PROFILE_UNAVAILABLE is the profile unavailable value.\n - DISPATCH_REJECT_REASON_V1_EXPIRED: EXPIRED is the expired value.\n - DISPATCH_REJECT_REASON_V1_INVALID_TICKET: INVALID_TICKET is the invalid ticket value.\n - DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED: LIABILITY_EXHAUSTED means the Worker cannot reserve the liability this\norder needs: a bonded Worker's available bond is below the order's\nrequired liability, or an unbonded Worker is at the in-flight duty cap.\nThe chain checks the claim at record height and counts the reject only\nwhen it does not hold.",
+      "enum": [
+        "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
+        "DISPATCH_REJECT_REASON_V1_NO_CAPACITY",
+        "DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE",
+        "DISPATCH_REJECT_REASON_V1_EXPIRED",
+        "DISPATCH_REJECT_REASON_V1_INVALID_TICKET",
+        "DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED"
+      ],
+      "type": "string"
+    },
     "task.v1.DispatchRoundV1": {
       "description": "DispatchRoundV1 defines the canonical DispatchRoundV1 fields.",
       "properties": {
@@ -5386,6 +6032,11 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        },
+        "pass": {
+          "description": "The dispatch pass of the round when the snapshot header's\nstakeless_admission is true: 1 = bonded members with quota left,\n2 = bonded members whose period quota is used up, 3 = members with no bond.\nPasses never decrease across rounds, ranks increase strictly within a pass\nand never repeat in a record, and a round's roster holds only members of its\npass. Zero for every round otherwise.",
+          "format": "int64",
+          "type": "integer"
         },
         "roster_hash": {
           "format": "trueopen-hash32",
@@ -5420,13 +6071,14 @@
     },
     "task.v1.DispatchWinnerIneligibleReasonV1": {
       "default": "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED",
-      "description": "DispatchWinnerIneligibleReasonV1 is the closed DispatchWinnerIneligibleReasonV1 registry.\n\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT: BOND_INSUFFICIENT is the bond insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT: LIABILITY_INSUFFICIENT is the liability insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING: UNBONDING is the unbonding value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED: TOMBSTONED is the tombstoned value.",
+      "description": "DispatchWinnerIneligibleReasonV1 is the closed DispatchWinnerIneligibleReasonV1 registry.\n\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT: BOND_INSUFFICIENT is the bond insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT: LIABILITY_INSUFFICIENT is the liability insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING: UNBONDING is the unbonding value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED: TOMBSTONED is the tombstoned value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL: UNSTAKED_INFLIGHT_FULL means a winner with no bond is already at the\nin-flight duty cap and cannot take another duty.",
       "enum": [
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING",
-        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED"
+        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED",
+        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL"
       ],
       "type": "string"
     },
@@ -5967,8 +6619,12 @@
       "type": "object"
     },
     "task.v1.ProofVerdictResultV1": {
-      "description": "ProofVerdictResultV1 is the result a Verifier reveals on a round of the\nanchor-audit panel, in place of a logprob metric summary: the verdict it\nreached by checking the Worker's proof.\n\nIt is carried by the same commit and reveal messages as a logprob result.\nVerifyCommitV1 is unchanged. A ResultReceiptV3 that carries proof_verdict\nbinds it through verifier_value_root, which must equal\n\n  H_FIELDS_V1(\"TRUEOPEN_PROOF_VERDICT_RESULT_V1\",\n    chain_id, task_id, uint32_be(verify_round), verifier_operator_address_raw20,\n    opening_hash, proof_hash, uint32_be(verdict), position_verdicts)\n\nwhere verifier_operator_address_raw20 is decoded from the canonical account\naddress, and position_verdicts is one field: uint32_be(count) followed, for\neach entry in the frozen sampling order, by uint64_be(position) ||\nuint32_be(verdict),\n\nso the existing TRUEOPEN_RESULT_COMMITMENT_V3 preimage (which contains\nverifier_value_root and salt) commits to the verdict. The reason strings are\ninformational and are not part of the preimage.",
+      "description": "ProofVerdictResultV1 is the result a Verifier reveals on a round of the\nanchor-audit panel, in place of a logprob metric summary: the verdict it\nreached by checking the Worker's proof.\n\nIt is carried by the same commit and reveal messages as a logprob result.\nVerifyCommitV1 is unchanged. A ResultReceiptV3 that carries proof_verdict\nbinds it through verifier_value_root, which must equal\n\n  H_FIELDS_V1(\"TRUEOPEN_PROOF_VERDICT_RESULT_V1\",\n    chain_id, task_id, uint32_be(verify_round), verifier_operator_address_raw20,\n    opening_hash, proof_hash, uint32_be(verdict), position_verdicts)\n\nwhere verifier_operator_address_raw20 is decoded from the canonical account\naddress, and position_verdicts is one field: uint32_be(count) followed, for\neach entry in the frozen sampling order, by uint64_be(position) ||\nuint32_be(verdict),\n\nso the existing TRUEOPEN_RESULT_COMMITMENT_V3 preimage (which contains\nverifier_value_root and salt) commits to the verdict. The reason strings are\ninformational and are not part of the preimage.\n\nAn abstention (verdict NO_VERDICT, commitment schema version 3 only) appends\nuint32_be(abstain_reason) as a ninth field. Every other verdict keeps the\neight fields above, so its digest is unchanged.",
       "properties": {
+        "abstain_reason": {
+          "$ref": "#/definitions/task.v1.AnchorAbstainReasonV1",
+          "description": "Set exactly when verdict is NO_VERDICT."
+        },
         "opening_hash": {
           "description": "Must equal the opening hash recorded for the audit.",
           "format": "trueopen-hash32",
@@ -5978,7 +6634,7 @@
           "type": "string"
         },
         "proof_hash": {
-          "description": "Must equal the Worker proof hash recorded for the audit.",
+          "description": "Must equal the Worker proof hash recorded for the audit. For commitment\nschema version 3 that is the opening hash.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -5987,10 +6643,10 @@
         },
         "verdict": {
           "$ref": "#/definitions/task.v1.AnchorVerdictV1",
-          "description": "PASS, REJECT or UNAVAILABLE."
+          "description": "PASS, REJECT or UNAVAILABLE. For commitment schema version 3 also\nNO_VERDICT, an abstention."
         },
         "verdicts": {
-          "description": "PASS lists exactly the sampled positions, all PASS. REJECT lists the same\npositions with at least one REJECT. UNAVAILABLE has no position verdicts.",
+          "description": "PASS lists exactly the sampled positions, all PASS. REJECT lists the same\npositions with at least one REJECT; for commitment schema version 3 each\nREJECT position verdict is PASS, REJECT or NO_VERDICT, and none needs to\nbe REJECT; the entries name the audit's two raw values in recorded order,\nequal values included. UNAVAILABLE and an abstention have no position\nverdicts.",
           "items": {
             "$ref": "#/definitions/task.v1.AnchorPositionVerdictV1",
             "type": "object"
@@ -8872,7 +9528,7 @@
           "type": "string"
         },
         "anchor_panel_size": {
-          "description": "Target size of the initial Verifier panel.",
+          "description": "Target size of the initial Verifier panel; 1..15 when panel mode is\nenabled. Orders of anchor commitment schema version 3 are always audited\nby a panel, so they are admitted only while the parameters, read in panel\nmode, pass every panel-mode check (these three fields, and a\ncleanup.task_terminal_summary_retention_blocks longer than the longest\nlife of a panel audit), whatever anchor_audit_mode is.",
           "format": "int64",
           "type": "integer"
         },
@@ -8882,7 +9538,7 @@
           "type": "integer"
         },
         "anchor_panel_vote_window_blocks": {
-          "description": "Combined window for the signed commit and reveal after assignment.",
+          "description": "Combined window for the signed commit and reveal after assignment; at\nleast 2 when panel mode is enabled.",
           "format": "uint64",
           "type": "string"
         },
@@ -10103,6 +10759,47 @@
         ]
       }
     },
+    "/TrueOpen/hub/v1/candidate_slot_waitlist": {
+      "get": {
+        "operationId": "Query_CandidateSlotWaitlist",
+        "parameters": [
+          {
+            "description": "Empty on the first page. Otherwise the opaque next_page_token returned by the preceding page: it is bound to this RPC, chain, selectors and query height, and must be replayed byte for byte.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+            "format": "byte",
+            "in": "query",
+            "name": "page.page_token",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Optional page size. 0 uses max_query_page_limit; a non-zero value above that cap is rejected with InvalidArgument and is never silently clamped.",
+            "format": "int64",
+            "in": "query",
+            "name": "page.limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryCandidateSlotWaitlistResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "CandidateSlotWaitlist pages the candidate slot waitlist in key order.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/hub/v1/competition_epoch/{reward_bucket}/{epoch}": {
       "get": {
         "operationId": "Query_CompetitionEpoch",
@@ -10661,6 +11358,283 @@
           }
         },
         "summary": "Params returns Hub parameters.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/penalty_state/{operator_address}": {
+      "get": {
+        "operationId": "Query_PenaltyState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryPenaltyStateResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PenaltyState returns a node's penalty per duty and the resulting factors.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/performance_bucket_id/{model_id}/{profile_version}": {
+      "get": {
+        "operationId": "Query_PerformanceBucketID",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "int64",
+            "in": "path",
+            "name": "profile_version",
+            "required": true,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryPerformanceBucketIDResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PerformanceBucketID derives the performance bucket of a profile.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/performance_bucket_totals/{bucket_id}": {
+      "get": {
+        "operationId": "Query_PerformanceBucketTotals",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "bucket_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "default": "DUTY_UNSPECIFIED",
+            "description": " - DUTY_UNSPECIFIED: Never written; rejects zero-value rows and selectors.\nDUTY_UNSPECIFIED identifies the corresponding protocol value.\n - DUTY_WORKER: Inference worker duty.\nDUTY_WORKER identifies the corresponding protocol value.\n - DUTY_VERIFIER: Verification duty.\nDUTY_VERIFIER identifies the corresponding protocol value.",
+            "enum": [
+              "DUTY_UNSPECIFIED",
+              "DUTY_WORKER",
+              "DUTY_VERIFIER"
+            ],
+            "in": "query",
+            "name": "duty",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryPerformanceBucketTotalsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PerformanceBucketTotals returns one bucket's day totals for one duty.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/performance_counter/{operator_address}/{bucket_id}": {
+      "get": {
+        "operationId": "Query_PerformanceCounter",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "bucket_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "default": "DUTY_UNSPECIFIED",
+            "description": " - DUTY_UNSPECIFIED: Never written; rejects zero-value rows and selectors.\nDUTY_UNSPECIFIED identifies the corresponding protocol value.\n - DUTY_WORKER: Inference worker duty.\nDUTY_WORKER identifies the corresponding protocol value.\n - DUTY_VERIFIER: Verification duty.\nDUTY_VERIFIER identifies the corresponding protocol value.",
+            "enum": [
+              "DUTY_UNSPECIFIED",
+              "DUTY_WORKER",
+              "DUTY_VERIFIER"
+            ],
+            "in": "query",
+            "name": "duty",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryPerformanceCounterResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PerformanceCounter returns one node's counters in one bucket for one duty.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/performance_score_preview/{operator_address}/{model_id}/{profile_version}": {
+      "get": {
+        "operationId": "Query_PerformanceScorePreview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "int64",
+            "in": "path",
+            "name": "profile_version",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "default": "DUTY_UNSPECIFIED",
+            "description": " - DUTY_UNSPECIFIED: Never written; rejects zero-value rows and selectors.\nDUTY_UNSPECIFIED identifies the corresponding protocol value.\n - DUTY_WORKER: Inference worker duty.\nDUTY_WORKER identifies the corresponding protocol value.\n - DUTY_VERIFIER: Verification duty.\nDUTY_VERIFIER identifies the corresponding protocol value.",
+            "enum": [
+              "DUTY_UNSPECIFIED",
+              "DUTY_WORKER",
+              "DUTY_VERIFIER"
+            ],
+            "in": "query",
+            "name": "duty",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryPerformanceScorePreviewResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PerformanceScorePreview computes a node's current performance items from\nlive bucket totals; dispatch only ever reads the frozen snapshot values.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/performance_scores": {
+      "get": {
+        "operationId": "Query_PerformanceScores",
+        "parameters": [
+          {
+            "description": "Empty on the first page. Otherwise the opaque next_page_token returned by the preceding page: it is bound to this RPC, chain, selectors and query height, and must be replayed byte for byte.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+            "format": "byte",
+            "in": "query",
+            "name": "page.page_token",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Optional page size. 0 uses max_query_page_limit; a non-zero value above that cap is rejected with InvalidArgument and is never silently clamped.",
+            "format": "int64",
+            "in": "query",
+            "name": "page.limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryPerformanceScoresResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PerformanceScores pages every performance counter row in key order with\nits scores computed as PerformanceScorePreview does.",
         "tags": [
           "Query"
         ]

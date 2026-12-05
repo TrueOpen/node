@@ -189,7 +189,7 @@ func seedJailAdmissionLiabilityFixture(t *testing.T, salt int) (*fixture, hubTes
 	require.NoError(t, err)
 	require.True(t, created)
 
-	bond, ok := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), sdk.MustAccAddressFromBech32(identity.Address), 1)
+	bond, ok := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx), sdk.MustAccAddressFromBech32(identity.Address), 1, false)
 	require.True(t, ok)
 
 	return f, identity, types.FrozenFactLiabilityRequest{

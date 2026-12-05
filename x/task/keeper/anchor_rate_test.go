@@ -1,11 +1,14 @@
 package keeper
 
 import (
+	"bytes"
 	"math/bits"
 	"testing"
 
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -53,4 +56,51 @@ func TestAnchorDeterrentIsTheCheaperExit(t *testing.T) {
 	// D = 1e6 effective bond, R = 1126 (devnet order): 25% would give 0.45%, the 5% timeout gives 2.2%.
 	require.Equal(t, uint32(45), anchorAuditRateBps(1126, 1_000_000, 2500, 10000, 0))
 	require.Equal(t, uint32(221), anchorAuditRateBps(1126, 1_000_000, 500, 10000, 0))
+}
+
+// anchorRateHub reports one bond and one snapshot admission mode.
+type anchorRateHub struct {
+	internalStubHubKeeper
+	stakeless bool
+	bond      uint64
+}
+
+func (h anchorRateHub) GetCandidatePoolSnapshot(_ sdk.Context, id []byte) (hubtypes.CandidatePoolSnapshotState, bool) {
+	return hubtypes.CandidatePoolSnapshotState{SnapshotId: id, StakelessAdmission: h.stakeless}, true
+}
+
+func (h anchorRateHub) GetServiceBondFacts(sdk.Context, string) hubtypes.ServiceBondFacts {
+	return hubtypes.ServiceBondFacts{ActiveBond: h.bond, EffectiveBond: h.bond, Found: true}
+}
+
+func TestAnchorAuditDrawFloorsUnbondedWorkersUnderStakelessAdmission(t *testing.T) {
+	worker := sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
+	taskID := bytes.Repeat([]byte{9}, 32)
+	cases := []struct {
+		name      string
+		stakeless bool
+		bond      uint64
+		floor     bool
+	}{
+		{"no bond without stakeless admission is always audited", false, 0, false},
+		{"no bond under stakeless admission takes the floor", true, 0, true},
+		{"a bond keeps the formula", true, 4_000, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := initInternalFixtureWithHub(t, anchorRateHub{stakeless: tc.stakeless, bond: tc.bond})
+			key := types.NewTaskKey(taskID)
+			require.NoError(t, f.keeper.WriteTaskAssignment(f.ctx, key, types.TaskAssignmentState{
+				TaskId: taskID, CandidatePoolSnapshotId: bytes.Repeat([]byte{3}, 32), WinnerWorker: worker,
+			}))
+			params := types.DefaultTaskParams()
+			draw := f.keeper.anchorAuditDraw(f.ctx, key, worker, bytes.Repeat([]byte{1}, 32), params)
+			v := params.Verification
+			want := anchorAuditRateBps(0, tc.bond, anchorDeterrentSlashBps(v), v.AnchorAuditRiskMarginBps, v.AnchorAuditMinRateBps)
+			if tc.floor {
+				want = v.AnchorAuditMinRateBps
+			}
+			require.Equal(t, want, draw.rate)
+		})
+	}
 }

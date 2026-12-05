@@ -194,7 +194,7 @@ func (k Keeper) advanceCandidateBuild(ctx context.Context, cursor types.Candidat
 			if err != nil {
 				return visited, err
 			}
-			if err := k.WriteCandidatePoolMember(ctx, memberKey, types.CandidatePoolMemberState{
+			if err := k.replaceBuildMember(ctx, memberKey, cursor.TargetEpoch, &types.CandidatePoolMemberState{
 				Epoch: cursor.TargetEpoch, Slot: slot, SlotVersion: current.SlotVersion,
 				OperatorAddress: current.OperatorAddress, BindingHash: append([]byte(nil), binding.BindingHash...),
 				WeightInputs: weights,
@@ -203,7 +203,7 @@ func (k Keeper) advanceCandidateBuild(ctx context.Context, cursor types.Candidat
 			}
 		} else {
 			segmentState.Bitmap[bit/8] &^= byte(1) << uint(bit%8)
-			if err := k.CandidatePoolMember.Remove(ctx, memberKey); err != nil && !errors.Is(err, collections.ErrNotFound) {
+			if err := k.replaceBuildMember(ctx, memberKey, cursor.TargetEpoch, nil); err != nil {
 				return visited, err
 			}
 		}

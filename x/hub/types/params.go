@@ -199,6 +199,7 @@ func DefaultHubParams() HubParamsV2 {
 			MaxBridgeCutoverInflightMessages: 10_000,
 			BridgeBootstrapMaxGas:            10_000_000,
 		},
+		DispatchWeight: DefaultDispatchWeightParams(),
 	}
 }
 
@@ -252,7 +253,8 @@ func (p HubParamsV2) Validate() error {
 		p.Service.MaxUnbondingWithdrawItemsPerTx == 0 || p.Service.MaxUnbondingMaturityItemsPerBlock == 0 ||
 		p.Service.RecordRetentionBlocks < p.Service.ServiceUnbondingPeriodBlocks || p.Service.MaxRoleFaultPruneItemsPerBlock == 0 ||
 		p.Service.ObjectiveForgerySlashBps == 0 || p.Service.ObjectiveForgerySlashBps > 10_000 ||
-		p.Service.MaxServiceBondEffectiveItemsPerBlock == 0 || p.Service.TaskLiabilityOrderCoverageBps != 10_000 ||
+		p.Service.MaxServiceBondEffectiveItemsPerBlock == 0 || p.Service.TaskLiabilityOrderCoverageBps < 10_000 ||
+		p.Service.TaskLiabilityOrderCoverageBps > MaxTaskLiabilityOrderCoverageBps ||
 		p.Service.MinStakeGracePeriodBlocks == 0 {
 		return fmt.Errorf("service parameters are invalid")
 	}
@@ -308,6 +310,9 @@ func (p HubParamsV2) Validate() error {
 		return err
 	}
 	if err := validateBridgeParams(p.Bridge); err != nil {
+		return err
+	}
+	if err := validateDispatchWeightParams(p.DispatchWeight); err != nil {
 		return err
 	}
 	return validateEndBlockCaps(p)
@@ -477,6 +482,9 @@ func validateEndBlockCaps(p HubParamsV2) error {
 		"max_treasury_spend_receipt_prune_items_per_block": p.Treasury.MaxTreasurySpendReceiptPruneItemsPerBlock,
 		"max_beacon_prune_items_per_block":                 p.Beacon.MaxBeaconPruneItemsPerBlock,
 		"max_bridge_usage_prune_items_per_block":           p.Bridge.MaxBridgeUsagePruneItemsPerBlock,
+		"max_candidate_slot_waitlist_scan_per_release":     p.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease,
+		"max_jail_migration_items_per_block":               p.DispatchWeight.MaxJailMigrationItemsPerBlock,
+		"max_idle_exit_items_per_block":                    p.DispatchWeight.MaxIdleExitItemsPerBlock,
 	} {
 		if value > global {
 			return fmt.Errorf("%s must fit the global EndBlock visited budget", name)
@@ -691,6 +699,7 @@ func canonicalHubParamsValues(p HubParamsV2) []canonicalHubParamsValue {
 			hubParamsScalar(shared.Uint32BE(p.Model.MaxResolverVersionBytes)), hubParamsScalar(shared.Uint32BE(p.Model.MaxRepoIdBytes)),
 			hubParamsScalar(shared.Uint32BE(p.Model.MaxRepoTypeBytes)), hubParamsScalar(shared.Uint32BE(p.Model.MaxManifestUriBytes)),
 		),
+		canonicalDispatchWeightParams(p.DispatchWeight),
 	}
 }
 
@@ -730,8 +739,7 @@ func GenesisOnlyHubParamsChanged(current, next HubParamsV2) (GenesisOnlyHubParam
 	case current.CandidatePool.CandidateSlotHardCapacity != next.CandidatePool.CandidateSlotHardCapacity ||
 		current.CandidatePool.CandidateBitmapSegmentBytes != next.CandidatePool.CandidateBitmapSegmentBytes:
 		return GenesisOnlyHubParamsField{Name: "candidate_pool.layout"}, true
-	case current.Service.TaskLiabilityOrderCoverageBps != next.Service.TaskLiabilityOrderCoverageBps ||
-		current.Service.RecordRetentionBlocks != next.Service.RecordRetentionBlocks:
+	case current.Service.RecordRetentionBlocks != next.Service.RecordRetentionBlocks:
 		return GenesisOnlyHubParamsField{Name: "service.frozen"}, true
 	case !reflect.DeepEqual(current.Reward.OrderValueBucketBoundaries, next.Reward.OrderValueBucketBoundaries) ||
 		current.Reward.RewardAuditRetentionEpochs != next.Reward.RewardAuditRetentionEpochs:

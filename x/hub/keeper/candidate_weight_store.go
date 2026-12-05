@@ -21,7 +21,9 @@ func candidateWeightInputsToStore(input *types.CandidateWeightInputsV1) (*intern
 	if err != nil {
 		return nil, err
 	}
-	if available > active || input.PerformanceScorePpm > uint32(types.CandidateWeightScale) || uint64(input.PerformanceMethodVersion) != types.PerformanceScoreMethodVersionV1 || input.CandidateJailFactorPpm > uint32(types.CandidateWeightScale) {
+	scale := uint32(types.CandidateWeightScale)
+	if available > active || input.PerformanceScorePpm > scale || uint64(input.PerformanceMethodVersion) != types.PerformanceScoreMethodVersionV1 || input.CandidateJailFactorPpm > scale ||
+		input.WorkerPenaltyFactorPpm > scale || input.VerifierPenaltyFactorPpm > scale {
 		return nil, fmt.Errorf("candidate weight facts are invalid")
 	}
 	stored := &internaltypes.CandidateWeightInputsStoreState{
@@ -29,6 +31,7 @@ func candidateWeightInputsToStore(input *types.CandidateWeightInputsV1) (*intern
 		PerformanceScorePpm: input.PerformanceScorePpm, PerformanceMethodVersion: input.PerformanceMethodVersion,
 		CandidateJailFactorPpm: input.CandidateJailFactorPpm,
 		InferenceCapable:       input.InferenceCapable, Unbonding: input.Unbonding, Tombstoned: input.Tombstoned,
+		WorkerPenaltyFactorPpm: input.WorkerPenaltyFactorPpm, VerifierPenaltyFactorPpm: input.VerifierPenaltyFactorPpm, Staked: input.Staked,
 	}
 	for i, profile := range input.Profiles {
 		if profile == nil || len(profile.ModelId) != shared.Hash32KeySize || profile.ProfileVersion == 0 || profile.ProfileVersion > types.MaxProfilesPerModel {
@@ -48,9 +51,15 @@ func candidateWeightInputsToStore(input *types.CandidateWeightInputsV1) (*intern
 		if minimum == 0 {
 			return nil, fmt.Errorf("candidate profile minimum stake must be positive")
 		}
+		// Rows captured before the weight rule 2 facts existed carry no bucket.
+		if (len(profile.BucketId) != 0 && len(profile.BucketId) != shared.Hash32KeySize) ||
+			profile.WorkerPerformancePpm > scale || profile.VerifierPerformancePpm > scale {
+			return nil, fmt.Errorf("candidate profile performance facts are invalid")
+		}
 		stored.Profiles = append(stored.Profiles, &internaltypes.CandidateProfileWeightInputStoreState{
 			ModelId: append([]byte(nil), profile.ModelId...), ProfileVersion: profile.ProfileVersion,
 			ProfileSupportFresh: profile.ProfileSupportFresh, MinStakeSnapshot: minimum, InferenceCapable: profile.InferenceCapable,
+			BucketId: append([]byte(nil), profile.BucketId...), WorkerPerformancePpm: profile.WorkerPerformancePpm, VerifierPerformancePpm: profile.VerifierPerformancePpm,
 		})
 	}
 	return stored, nil
@@ -65,6 +74,7 @@ func candidateWeightInputsFromStore(stored *internaltypes.CandidateWeightInputsS
 		PerformanceScorePpm: stored.PerformanceScorePpm, PerformanceMethodVersion: stored.PerformanceMethodVersion,
 		CandidateJailFactorPpm: stored.CandidateJailFactorPpm,
 		InferenceCapable:       stored.InferenceCapable, Unbonding: stored.Unbonding, Tombstoned: stored.Tombstoned,
+		WorkerPenaltyFactorPpm: stored.WorkerPenaltyFactorPpm, VerifierPenaltyFactorPpm: stored.VerifierPenaltyFactorPpm, Staked: stored.Staked,
 	}
 	for _, profile := range stored.Profiles {
 		if profile == nil {
@@ -73,6 +83,7 @@ func candidateWeightInputsFromStore(stored *internaltypes.CandidateWeightInputsS
 		input.Profiles = append(input.Profiles, &types.CandidateProfileWeightInputV1{
 			ModelId: append([]byte(nil), profile.ModelId...), ProfileVersion: profile.ProfileVersion,
 			ProfileSupportFresh: profile.ProfileSupportFresh, MinStakeSnapshot: shared.NewAmount(profile.MinStakeSnapshot), InferenceCapable: profile.InferenceCapable,
+			BucketId: append([]byte(nil), profile.BucketId...), WorkerPerformancePpm: profile.WorkerPerformancePpm, VerifierPerformancePpm: profile.VerifierPerformancePpm,
 		})
 	}
 	_, err := candidateWeightInputsToStore(input)

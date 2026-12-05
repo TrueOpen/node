@@ -32,10 +32,13 @@ func workerBondRuleRefusal(bond hubtypes.ServiceBondSnapshot, terms hubtypes.Wor
 // the winner's quota for the settlement period of the record height. Without a
 // settlement period there is no quota. An exhausted quota refuses this record
 // and nothing else.
-func (k Keeper) reserveWorkerQuota(ctx context.Context, operator string, orderValue, height uint64, params types.TaskParamsV1) error {
+func (k Keeper) reserveWorkerQuota(ctx context.Context, operator string, orderValue, height uint64, params types.TaskParamsV1, stakeless bool) error {
 	period, ok := hubtypes.WorkerSettlementPeriod(height, params.Verification.BatchSettlementPeriodBlocks)
 	if !ok {
 		return nil
+	}
+	if stakeless {
+		return k.hubKeeper.RecordWorkerQuotaUsage(ctx, operator, period, orderValue, height)
 	}
 	err := k.hubKeeper.ReserveWorkerQuota(ctx, operator, period, orderValue, height)
 	if errors.Is(err, hubtypes.ErrWorkerQuotaExceeded) {

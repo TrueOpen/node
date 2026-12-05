@@ -133,7 +133,17 @@ func (m msgServer) StakeService(ctx context.Context, req *types.MsgStakeService)
 	default:
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "exactly one stake action is required")
 	}
-	if err != nil || amount == 0 {
+	if err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid amount is required")
+	}
+	_, registering := req.Action.Action.(*types.ServiceStakeActionV1_Register)
+	stakeless, err := m.k.stakelessAdmission(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Stakeless admission registers a node without a bond; a top-up always
+	// moves a positive amount.
+	if amount == 0 && !(registering && stakeless) {
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid positive amount is required")
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
@@ -157,15 +167,23 @@ func (m msgServer) StakeService(ctx context.Context, req *types.MsgStakeService)
 	if err != nil {
 		return nil, err
 	}
-	coins, err := m.k.hubCoins(cache, amount)
-	if err != nil {
-		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, err.Error())
-	}
-	if err := m.k.bankKeeper.SendCoinsFromAccountToModule(cache, sdk.AccAddress(operatorBytes), types.ServiceBondModuleName, coins); err != nil {
-		return nil, errorsmod.Wrap(types.ErrInsufficientServiceBond, err.Error())
+	if amount > 0 {
+		coins, err := m.k.hubCoins(cache, amount)
+		if err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, err.Error())
+		}
+		if err := m.k.bankKeeper.SendCoinsFromAccountToModule(cache, sdk.AccAddress(operatorBytes), types.ServiceBondModuleName, coins); err != nil {
+			return nil, errorsmod.Wrap(types.ErrInsufficientServiceBond, err.Error())
+		}
 	}
 	if err := m.k.persistStakeService(cache, result); err != nil {
 		return nil, err
+	}
+	if registering {
+		// Registration starts the inactivity clock of a node without a bond.
+		if err := m.k.touchOperatorActivity(cache, operator, height); err != nil {
+			return nil, err
+		}
 	}
 	if err := m.k.syncCandidateSlotMembershipForEpoch(cache, operator, height, result.Bond.EffectiveBondEpoch); err != nil {
 		return nil, err
@@ -247,11 +265,30 @@ func (m msgServer) BeginServiceUnstake(ctx context.Context, req *types.MsgBeginS
 		return nil, err
 	}
 	amount, err := shared.ParseAmount(req.Amount)
-	if err != nil || amount == 0 {
-		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid positive amount is required")
+	if err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid amount is required")
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, commit := sdkCtx.CacheContext()
+	if amount == 0 {
+		// A node without a bond exits at once; there is no unbonding row.
+		stakeless, err := m.k.stakelessAdmission(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !stakeless {
+			return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid positive amount is required")
+		}
+		exited, err := m.k.exitZeroBondService(sdk.WrapSDKContext(cacheCtx), operator, sdkContextHeight(cacheCtx))
+		if err != nil {
+			return nil, err
+		}
+		if !exited {
+			return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "a zero-amount unstake needs a live node with no bond, unbonding or in-flight duty")
+		}
+		commit()
+		return &types.MsgBeginServiceUnstakeResponse{RemainingActiveBond: shared.NewAmount(0), Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
+	}
 	bond, unbonding, err := m.k.beginServiceUnstake(sdk.WrapSDKContext(cacheCtx), sdkCtx.ChainID(), operator, amount, sdkContextHeight(cacheCtx))
 	if err != nil {
 		return nil, err

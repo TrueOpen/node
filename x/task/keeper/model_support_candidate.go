@@ -9,6 +9,7 @@ func candidateModelSupportAllowed(
 	modelStatus hubtypes.ModelProfileStatus,
 	support hubtypes.ModelSupportSnapshot,
 	bond hubtypes.ServiceBondSnapshot,
+	stakeless bool,
 ) bool {
 	if !support.DeclaredSupport {
 		return false
@@ -18,6 +19,12 @@ func candidateModelSupportAllowed(
 	}
 	if modelStatus != hubtypes.ModelStatusActive {
 		return false
+	}
+	if stakeless {
+		// Without bonds a support row only says whether it counts toward an
+		// ACTIVE model; any declared row is a candidate. Freshness and the
+		// capability are the callers' own checks.
+		return true
 	}
 	if support.SupportActive {
 		return support.SuspendReason == hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_NONE
