@@ -43,6 +43,16 @@ func (gs GenesisState) Validate() error {
 	if !params.HasAnchorParams() {
 		params = params.WithAnchorDefaults()
 	}
+	// A genesis written under fee rule 2 is accepted the same way: InitGenesis
+	// moves it to fee rule 3 (MigrateFeeRuleV3) before any task is admitted.
+	// Its fee section is first checked as recorded, so a fee rule 2 body with a
+	// rate it cannot carry is refused rather than migrated.
+	if params.Fee.FeeRuleVersion == TaskFeeRuleVersionV2 {
+		if err := validateFeeParams(params.Fee, true); err != nil {
+			return err
+		}
+	}
+	params = params.WithFeeRuleV3()
 	if err := ValidateParamsVersionGenesis(gs); err != nil {
 		return err
 	}
@@ -390,8 +400,8 @@ func validateTaskBudgets(states []TaskBudgetState, assignments map[string]TaskAs
 		if _, ok := assignments[tid]; !ok {
 			return fmt.Errorf("task budget %s references missing task assignment", tid)
 		}
-		if s.FeeRuleVersion == 0 {
-			return fmt.Errorf("task budget %s fee_rule_version must be a registered nonzero version", tid)
+		if err := ValidateTaskBudgetFeeRule(s); err != nil {
+			return fmt.Errorf("task budget %s: %w", tid, err)
 		}
 		reserved, err := shared.ParseAmount(s.ReservedAmount)
 		if err != nil {
@@ -938,6 +948,9 @@ func validateExtendedGenesisRows(
 		if _, err := shared.ParseAmount(state.GasReimbursedTotal); err != nil {
 			return fmt.Errorf("task settlement %s gas_reimbursed_total: %w", tid, err)
 		}
+		if err := ValidateTaskSettlementFeeRule(state); err != nil {
+			return fmt.Errorf("task settlement %s: %w", tid, err)
+		}
 		settlements[tid] = state
 	}
 	retainedSeen := map[string]struct{}{}
@@ -953,6 +966,7 @@ func validateExtendedGenesisRows(
 		}
 	}
 	payoutSeen := map[string]struct{}{}
+	payoutMaintenance := map[string]uint64{}
 	for _, state := range gs.VerifierPayouts {
 		tid, err := taskRows("verifier payout", state.TaskId, payoutSeen, fmt.Sprintf("/%d", state.SelectedVerifierIndex))
 		if err != nil {
@@ -962,6 +976,18 @@ func validateExtendedGenesisRows(
 		if !ok || !bytes.Equal(state.SettlementId, settlement.SettlementId) {
 			return fmt.Errorf("verifier payout %s does not match settlement", tid)
 		}
+		maintenance, err := shared.ParseAmount(state.Maintenance)
+		if err != nil {
+			return fmt.Errorf("verifier payout %s maintenance: %w", tid, err)
+		}
+		sum, overflow := shared.CheckedAddUint64(payoutMaintenance[tid], maintenance)
+		if overflow {
+			return fmt.Errorf("verifier payout %s maintenance overflows", tid)
+		}
+		payoutMaintenance[tid] = sum
+	}
+	if err := validateFeeRule3Settlements(gs, payoutMaintenance); err != nil {
+		return err
 	}
 	for tid, core := range cores {
 		_, settled := settlements[tid]
@@ -1039,6 +1065,70 @@ func validateExtendedGenesisRows(
 		}
 		if _, running := epochCursorSeen[key]; running {
 			return fmt.Errorf("epoch %s has both summary cursor and receipt", key)
+		}
+	}
+	return nil
+}
+
+// validateFeeRule3Settlements checks a fee rule 3 settlement row against its
+// task: while the TaskBudget exists, both payees and both rates equal its
+// snapshot and neither fee exceeds its maximum; and the maintenance is the
+// Worker's, the Verifiers' and the unpaid seats', counted only while no
+// cleanup cursor has begun removing the task's payout rows.
+func validateFeeRule3Settlements(gs GenesisState, payoutMaintenance map[string]uint64) error {
+	budgets := make(map[string]TaskBudgetState, len(gs.TaskBudgets))
+	for _, budget := range gs.TaskBudgets {
+		budgets[hex.EncodeToString(budget.TaskId)] = budget
+	}
+	compacting := make(map[string]struct{}, len(gs.TaskCleanupCursors))
+	for _, cursor := range gs.TaskCleanupCursors {
+		compacting[hex.EncodeToString(cursor.TaskId)] = struct{}{}
+	}
+	for _, settlement := range gs.TaskSettlements {
+		if settlement.FeeRuleVersion != TaskFeeRuleVersionV3 {
+			continue
+		}
+		tid := hex.EncodeToString(settlement.TaskId)
+		if budget, ok := budgets[tid]; ok {
+			if settlement.RoutingFeePayee != budget.RoutingFeePayee || settlement.ModelRevenuePayee != budget.ModelRevenuePayee ||
+				settlement.RoutingFeeBps != budget.RoutingFeeBpsSnapshot || settlement.ModelRevenueBps != budget.ModelRevenueBpsSnapshot {
+				return fmt.Errorf("task settlement %s fee payees or rates differ from the budget snapshot", tid)
+			}
+			for _, fee := range []struct {
+				name        string
+				charged, max shared.Amount
+			}{
+				{"routing_fee", settlement.RoutingFee, budget.RoutingFeeMax},
+				{"model_revenue", settlement.ModelRevenue, budget.ModelRevenueMax},
+			} {
+				charged, err := shared.ParseAmount(fee.charged)
+				if err != nil {
+					return fmt.Errorf("task settlement %s %s: %w", tid, fee.name, err)
+				}
+				max, err := shared.ParseAmount(fee.max)
+				if err != nil {
+					return fmt.Errorf("task budget %s %s_max: %w", tid, fee.name, err)
+				}
+				if charged > max {
+					return fmt.Errorf("task settlement %s %s exceeds its budget maximum", tid, fee.name)
+				}
+			}
+		}
+		if _, ok := compacting[tid]; ok {
+			continue
+		}
+		var parts [3]uint64
+		for i, amount := range []shared.Amount{settlement.WorkerMaintenance, settlement.UnpaidSeatTotal, settlement.MaintenanceFee} {
+			value, err := shared.ParseAmount(amount)
+			if err != nil {
+				return fmt.Errorf("task settlement %s maintenance: %w", tid, err)
+			}
+			parts[i] = value
+		}
+		want, overflowWorker := shared.CheckedAddUint64(parts[0], payoutMaintenance[tid])
+		want, overflowSeats := shared.CheckedAddUint64(want, parts[1])
+		if overflowWorker || overflowSeats || want != parts[2] {
+			return fmt.Errorf("task settlement %s maintenance_fee is not the Worker's, the Verifiers' and the unpaid seats' maintenance", tid)
 		}
 	}
 	return nil

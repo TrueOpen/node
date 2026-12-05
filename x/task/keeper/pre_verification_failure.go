@@ -182,6 +182,14 @@ func (k Keeper) applyPreVerificationFailure(
 			return preVerificationFailureResult{}, fmt.Errorf("Hub returned a non-canonical worker timeout fault")
 		}
 		faults = append(faults, fault)
+		// A missed receipt counts as one reject of the winner.
+		k.notePerformance(ctx, "infer timeout", func(ctx context.Context) error {
+			bucket, _, err := k.taskPerformanceBucket(ctx, core.ModelId, core.ProfileVersion)
+			if err != nil {
+				return err
+			}
+			return k.hubKeeper.RecordInferTimeoutReject(ctx, assignment.WinnerWorker, bucket, currentHeight)
+		})
 	}
 	faultSummaryHash, err := preVerificationFaultSummaryHash(
 		sdk.UnwrapSDKContext(ctx).ChainID(), core.TaskId, faults,
@@ -246,6 +254,13 @@ func (k Keeper) applyPreVerificationFailure(
 		SettlementFactsHash:    factsHash[:], TaskRoundSummaryHash: roundSummaryHash[:],
 		SettlementBillHash: billHash,
 	}
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+		// Nothing was inferred for the user, so neither fee is charged; the
+		// plan still names the rates and payees frozen at admission.
+		plan.WorkerVerifyShareGross, plan.WorkerVerifyShareMaintenance = shared.NewAmount(0), shared.NewAmount(0)
+		plan.UnpaidSeatTotal = shared.NewAmount(0)
+		setPlanFeeSnapshots(&plan, budget, 0, 0)
+	}
 	planHash, err := types.SettlementPlanHash(sdk.UnwrapSDKContext(ctx).ChainID(), plan)
 	if err != nil {
 		return preVerificationFailureResult{}, err
@@ -257,6 +272,13 @@ func (k Keeper) applyPreVerificationFailure(
 		return preVerificationFailureResult{}, err
 	}
 
+	// A task joins its Worker's batch when it is recorded, so it may end here
+	// as a batch member with nothing held; the row says so, as a settled
+	// member's does.
+	batched, err := k.taskSettlesInBatch(ctx, taskKey)
+	if err != nil {
+		return preVerificationFailureResult{}, err
+	}
 	settlement := types.TaskSettlementState{
 		TaskId: append([]byte(nil), core.TaskId...), SettlementId: settlementID[:],
 		FeeRuleVersion: budget.FeeRuleVersion, EffectiveVerifyRound: 0,
@@ -270,8 +292,9 @@ func (k Keeper) applyPreVerificationFailure(
 		RefundAmount: shared.NewAmount(refund), OriginalReservedAmount: budget.OriginalReservedAmount,
 		SettlementFactsHash: factsHash[:], TaskRoundSummaryHash: roundSummaryHash[:],
 		SettlementBillHashOrZero32: billHash, SettlementPlanHash: planHash[:],
-		GasReimbursedTotal: shared.NewAmount(gasTotal),
+		GasReimbursedTotal: shared.NewAmount(gasTotal), WorkerNetHeldForBatch: batched,
 	}
+	setSettlementFeeFields(&settlement, plan)
 	if worker != "" {
 		settlement.XWorkerOperatorAddress = &types.TaskSettlementState_WorkerOperatorAddress{
 			WorkerOperatorAddress: worker,

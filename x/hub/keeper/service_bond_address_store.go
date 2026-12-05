@@ -102,7 +102,25 @@ func (k Keeper) WriteServiceBondValue(ctx context.Context, key string, state typ
 	if err != nil {
 		return err
 	}
+	var previous *types.ServiceBondState
+	if prior, found, err := k.loadServiceBond(ctx, key); err != nil {
+		return err
+	} else if found {
+		previous = &prior
+	}
 	if err := k.ServiceBond.Set(ctx, key, stored); err != nil {
+		return err
+	}
+	// Slot admission ranks holders and waiters by bond; this is the one place
+	// every bond change passes, so the indexes cannot drift from the bond.
+	if err := k.rekeyCandidateSlotHolder(ctx, previous, state); err != nil {
+		return err
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if err := k.syncUnstakedIdleIndex(ctx, params, state); err != nil {
 		return err
 	}
 	return k.refreshCandidateWeightInputs(ctx, state.OperatorAddress)

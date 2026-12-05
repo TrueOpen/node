@@ -27,6 +27,9 @@ type ProfileStateSnapshot struct {
 }
 
 type HubParamsSnapshot struct {
+	// DispatchWeight is the live parameter group; dispatch reads the rule and
+	// admission mode frozen in its snapshot instead.
+	DispatchWeight                        DispatchWeightParamsV1
 	EpochLengthBlocks                     uint64
 	DeltaWBlocks                          uint64
 	ServiceUnbondingPeriodBlocks          uint64
@@ -116,6 +119,9 @@ type ServiceBondSnapshot struct {
 	// DispatchPaused mirrors the bond: a paused Worker takes no new order.
 	DispatchPaused bool
 	PauseReasons   uint32
+	// ActiveTaskLiabilityCount is the node's in-flight duties, the bound on a
+	// node without a bond under stakeless admission.
+	ActiveTaskLiabilityCount uint32
 }
 
 type CurrentServiceKeySnapshot struct {
@@ -278,6 +284,9 @@ type HubKeeper interface {
 	ReleaseCandidatePoolTaskRef(ctx context.Context, taskID, snapshotID []byte, height uint64) (bool, error)
 
 	GetModelStatus(ctx sdk.Context, modelID []byte) ModelStatus
+	// GetModelProposerAddress returns the address that registered the model,
+	// the payee of the model revenue of a task admitted now.
+	GetModelProposerAddress(ctx sdk.Context, modelID []byte) (string, error)
 	GetProfileState(ctx sdk.Context, modelID []byte, profileVersion uint32) (ProfileStateSnapshot, bool)
 	IsProfileFrozen(ctx sdk.Context, modelID []byte, profileVersion uint32) bool
 	IsFreezeFailureWindowProtected(ctx context.Context, modelID []byte, profileVersion uint32, finalityHeight uint64) (bool, error)
@@ -285,7 +294,15 @@ type HubKeeper interface {
 	GetEndBlockBudget(ctx context.Context, height uint64) (EndBlockBudgetSnapshot, error)
 	ConsumeEndBlockBudget(ctx context.Context, height, visitedItems, serializedBytes uint64) error
 
-	GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, orderValue uint64) (ServiceBondSnapshot, bool)
+	// GetServiceBond computes the duty's reservation under the admission mode
+	// frozen in the snapshot the duty was drawn from.
+	GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, orderValue uint64, stakeless bool) (ServiceBondSnapshot, bool)
+	RecordDispatchAttempts(ctx context.Context, fact DispatchAttemptsFact) error
+	RecordDispatchIneligible(ctx context.Context, operator string, bucketID []byte, height uint64) error
+	RecordInferTimeoutReject(ctx context.Context, operator string, bucketID []byte, height uint64) error
+	RecordVerifierWindow(ctx context.Context, fact VerifierWindowFact) error
+	RecordSettlementPerformance(ctx context.Context, fact SettlementPerformanceFact) error
+	NoteAnchorPrep(ctx context.Context, operator string, from, until uint64) error
 	GetServiceBondFacts(ctx sdk.Context, operatorAddress string) ServiceBondFacts
 	GetRoleScoringSnapshot(ctx sdk.Context, roleAddress sdk.AccAddress, role string) (RoleScoringSnapshot, error)
 	ReserveTaskLiabilityFromFrozenFact(ctx context.Context, req FrozenFactLiabilityRequest) (TaskLiabilityReservationState, error)
@@ -299,6 +316,8 @@ type HubKeeper interface {
 	ApplyRoundEconomicEffect(ctx context.Context, req RoundEconomicEffectApplyRequest) (RoundEconomicEffectApplyReceipt, error)
 	ReleaseTaskLiabilities(ctx context.Context, sessionID, taskID string, height uint64) error
 	ReserveWorkerQuota(ctx context.Context, operatorAddress string, period, value, height uint64) error
+	RecordWorkerQuotaUsage(ctx context.Context, operatorAddress string, period, value, height uint64) error
+	WorkerQuotaUsedUp(ctx context.Context, operatorAddress string, period, value, height uint64) (bool, error)
 	SettleWorkerQuota(ctx context.Context, operatorAddress string, period, reserved, actual, height uint64) error
 	DeleteOneRoundSlashSummary(ctx context.Context, taskID, roundID []byte) (bool, error)
 	HasTaskRoleFaults(ctx context.Context, taskID []byte) (bool, error)
@@ -318,6 +337,10 @@ type HubKeeper interface {
 	// task before the task settles. Releasing a reservation that is already
 	// released, or that does not exist, changes nothing.
 	ReleaseTaskLiability(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error
+	// ReleaseTaskLiabilityWithoutCredit releases a reservation like
+	// ReleaseTaskLiability without counting it as a discharged duty: neither
+	// the jail-clear count nor penalty recovery advances.
+	ReleaseTaskLiabilityWithoutCredit(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error
 	// SetWorkerDispatchPause sets or clears one pause reason on the operator's
 	// service bond; it reports the reasons standing afterwards and whether
 	// anything changed.

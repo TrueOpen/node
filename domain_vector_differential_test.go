@@ -308,17 +308,21 @@ func TestGoldenVectorsMatchDomainRegistryFieldOrder(t *testing.T) {
 var registryFieldIdentifier = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 var registryDescriptiveFieldAliases = map[string]string{
-	"canonical HubParamsV2":            "params",
-	"canonical metric_summary":         "metric_summary",
-	"optional challenge_open_height":   "challenge_open_height",
-	"optional challenge_close_height":  "challenge_close_height",
-	"canonical TaskGasReimbursementV1": "gas_reimbursement",
-	"canonical SettlementPlanV1":       "settlement_plan",
+	"canonical HubParamsV2":             "params",
+	"canonical metric_summary":          "metric_summary",
+	"optional challenge_open_height":    "challenge_open_height",
+	"optional challenge_close_height":   "challenge_close_height",
+	"canonical TaskGasReimbursementV1":  "gas_reimbursement",
+	"canonical SettlementPlanV1":        "settlement_plan",
+	"canonical SettlementPlanV1 rule 3": "settlement_plan",
 }
 
 var registryDomainFieldAliases = map[string]map[string]string{
 	shared.DomainHubParamsV2: {
 		"new_version": "params_version",
+	},
+	shared.DomainModelIDV1: {
+		"proposer_address codec bytes": "proposer_address",
 	},
 	shared.DomainTaskRoundSummaryV1: {
 		"max_verify_round":  "max_closed_round",
@@ -686,6 +690,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 // scan; the release pin is their byte-level authority.
 var wirePublishedDomainVectorCoverage = map[string]string{
 	"TRUEOPEN_NEXUS_BUILDER_SYNC_V1":           "Wire testdata/v1/task/builder_sync_v1.json; Nexus owns this transport producer",
+	"TRUEOPEN_GPU_UUID_V1":                     "Wire testdata/v1/task/node_inventory_v1.json; Cortex produces it for the display-only inventory report, which never reaches the chain",
 	"TRUEOPEN_SDK_BODY_GET_DISPATCH_ROSTER_V1": "Wire testdata/v1/task/sdk_request_body_v1.json; Nexus owns this request body",
 	"TRUEOPEN_SDK_BODY_RESUME_OUTPUT_V1":       "Wire testdata/v1/task/sdk_request_body_v1.json; Nexus owns this request body",
 	"TRUEOPEN_VERIFIER_VALUE_EVIDENCE_V1":      "Wire testdata/v1/task/value_evidence_v1.json; Node uses the pinned shared digest and tests funded attribution separately",
@@ -693,7 +698,6 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 	shared.DomainBridgeDeploymentManifestV1:    "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
 	shared.DomainOrderInputTokensV1:            "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
 	"TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2": "Wire testdata/v1/task/builder_confirmation_v1.json",
-	shared.DomainModelIDV1:                     "Wire testdata/v1/hub/model_id_v1.json, bound to DeriveModelIDV1 by TestModelIDMatchesWireVectors",
 	"TRUEOPEN_OUTPUT_STREAM_HEADER_V1":         "Wire testdata/v1/task/output_stream_header_v1.json",
 	"TRUEOPEN_PREFILL_TOKEN_METRIC_LEAF_V3":    "Wire testdata/v1/task/metric_leaf_v3.json",
 	"TRUEOPEN_PREFILL_VERIFIER_TOPK_V1":        "Wire testdata/v1/task/verifier_value_leaf_v1.json",
@@ -821,7 +825,7 @@ func TestDomainVectorCoverageWithoutFieldOrderIsFrozen(t *testing.T) {
 // H_V1, MERKLE_ROOT_V1 or MMR_ROOT_V1 framing and are therefore out of this file's scope.
 // TestDomainRegistryV1FramingCountsAreFrozen pins it against the registry so the
 // arithmetic above cannot drift.
-const domainRegistryNonHFieldsV1Count = 11
+const domainRegistryNonHFieldsV1Count = 12
 
 func TestDomainRegistryV1FramingCountsAreFrozen(t *testing.T) {
 	counts := make(map[shared.Framing]int, 4)

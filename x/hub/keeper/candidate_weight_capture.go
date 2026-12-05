@@ -58,7 +58,7 @@ func (k Keeper) refreshCandidateWeightInputs(ctx context.Context, operator strin
 		if err != nil {
 			return err
 		}
-		if err = k.WriteCandidatePoolMember(ctx, key, row); err != nil {
+		if err = k.replaceBuildMember(ctx, key, epoch, &row); err != nil {
 			return err
 		}
 	}
@@ -85,17 +85,22 @@ func (k Keeper) captureCandidateWeightInputs(ctx context.Context, operator strin
 	if uint64(len(supports)) > uint64(params.Support.MaxSupportedModelsPerOperator) {
 		return nil, fmt.Errorf("candidate support count exceeds the configured bound")
 	}
+	capabilities := make(map[string]types.ModelCapabilityState, len(supports))
 	for _, support := range supports {
 		capability, err := k.GetModelCapabilityState(ctx, operator, support.ModelId)
 		if err != nil {
 			return nil, err
 		}
+		capabilities[string(support.ModelId)] = capability
 		profiles, err := k.candidateProfileWeightInputs(ctx, support, capability.InferenceCapability, epoch)
 		if err != nil {
 			return nil, err
 		}
 		inputs.Profiles = append(inputs.Profiles, profiles...)
 		inputs.InferenceCapable = inputs.InferenceCapable || capability.InferenceCapability
+	}
+	if err := k.capturePerformanceFacts(ctx, params, operator, epoch, inputs, capabilities); err != nil {
+		return nil, err
 	}
 	return inputs, nil
 }

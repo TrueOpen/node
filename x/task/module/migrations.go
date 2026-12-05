@@ -42,6 +42,10 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// version with its commitment; a retention shorter than the full life
 		// of a two-step audit is repaired. New store prefixes need no rewrite.
 		4: func(ctx sdk.Context) error { return k.RecommitTaskParams(ctx) },
+		// 5 -> 6 (fee rule 3): the parameter body moves to fee rule 3 with both
+		// new rates zero. Tasks in flight keep their frozen fee rule; the new
+		// budget and settlement fields need no rewrite.
+		5: func(ctx sdk.Context) error { return k.MigrateFeeRuleV3(ctx) },
 	}
 }
 

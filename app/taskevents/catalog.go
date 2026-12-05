@@ -245,6 +245,16 @@ func classifyTypedEvent(payload proto.Message) (chainEvent, bool) {
 		pending := event.GetPendingRotation()
 		targets := eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, pending.OperatorAddress)
 		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SERVICE_KEY_ROTATION_REGISTERED, targets...)
+	case *hubtypes.EventPenaltyChanged:
+		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_PENALTY_CHANGED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
+	case *hubtypes.EventCandidateSlotWaitlisted:
+		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_CANDIDATE_SLOT_WAITLISTED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
+	case *hubtypes.EventCandidateSlotEvicted:
+		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_CANDIDATE_SLOT_EVICTED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
+	case *hubtypes.EventJailMigrated:
+		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_JAIL_MIGRATED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
+	case *hubtypes.EventServiceAutoExited:
+		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
 	default:
 		return chainEvent{}, false
 	}
@@ -507,6 +517,16 @@ func setProtocolEventPayload(envelope *hubtypes.ProtocolEvent, payload proto.Mes
 		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_BuilderVrfKeyRegistered{BuilderVrfKeyRegistered: event}
 	case *hubtypes.EventServiceKeyRotationRegistered:
 		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_ServiceKeyRotationRegistered{ServiceKeyRotationRegistered: event}
+	case *hubtypes.EventPenaltyChanged:
+		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_PenaltyChanged{PenaltyChanged: event}
+	case *hubtypes.EventCandidateSlotWaitlisted:
+		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_CandidateSlotWaitlisted{CandidateSlotWaitlisted: event}
+	case *hubtypes.EventCandidateSlotEvicted:
+		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_CandidateSlotEvicted{CandidateSlotEvicted: event}
+	case *hubtypes.EventJailMigrated:
+		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_JailMigrated{JailMigrated: event}
+	case *hubtypes.EventServiceAutoExited:
+		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_ServiceAutoExited{ServiceAutoExited: event}
 	default:
 		return false
 	}

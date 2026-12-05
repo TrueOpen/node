@@ -78,7 +78,16 @@ func (f *anchorPanelFixture) openChallenge(t *testing.T, opener string) *types.M
 // an inconclusive bond slash of 25% and a challenge slash of 20%.
 func newChallengeFixture(t *testing.T, candidates int, tune ...func(*types.TaskParamsV1)) (*anchorPanelFixture, *challengeLedger) {
 	t.Helper()
-	f := newTunedAnchorPanelFixture(t, 4_000, candidates, func(p *types.TaskParamsV1) {
+	return newChallengeFixtureWithSchema(t, candidates, shared.WorkerAnchorCommitmentSchemaVersionV1, tune...)
+}
+
+// newChallengeFixtureWithSchema is newChallengeFixture on a Profile whose
+// anchor requirement has the given commitment schema version. A version-3
+// order is given the work units of the text fixture's receipt, so the round
+// and slot fees are the same.
+func newChallengeFixtureWithSchema(t *testing.T, candidates int, schemaVersion uint32, tune ...func(*types.TaskParamsV1)) (*anchorPanelFixture, *challengeLedger) {
+	t.Helper()
+	f := newAnchorPanelFixtureWithSchema(t, 4_000, candidates, schemaVersion, func(p *types.TaskParamsV1) {
 		p.Challenge.ChallengeOpenBond = shared.NewAmount(challengeBond)
 		p.Challenge.ChallengeInconclusiveBondSlashBps = 2_500
 		p.Challenge.ChallengeFaultSlashBps = challengeSlashBps
@@ -90,6 +99,9 @@ func newChallengeFixture(t *testing.T, candidates int, tune ...func(*types.TaskP
 		budget, err := base.keeper.TaskBudget.Get(base.ctx, base.taskKey)
 		require.NoError(t, err)
 		budget.PriceBid = shared.NewAmount(batchPrice)
+		if base.diffusion {
+			budget.MaxOutputTokens = anchorOnlyGenerated
+		}
 		require.NoError(t, base.keeper.TaskBudget.Set(base.ctx, base.taskKey, budget))
 		base.priceTokens = batchPrice
 	})

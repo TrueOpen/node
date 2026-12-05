@@ -51,7 +51,17 @@ func (q *queryServer) Settlement(ctx context.Context, req *types.QuerySettlement
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	return &types.QuerySettlementResponse{Settlement: settlement, Plan: plan}, nil
+	// The settlement row and TaskCore are removed in the same compaction, so
+	// the session owner the refund item names is always still readable here.
+	core, err := q.k.TaskCore.Get(ctx, taskKey)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "settled task has no task core")
+	}
+	items, err := types.SettlementItems(plan, settlement.GetWorkerOperatorAddress(), core.UserAddress, settlement.WorkerNetHeldForBatch)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QuerySettlementResponse{Settlement: settlement, Plan: plan, Items: items}, nil
 }
 
 func (q *queryServer) VerificationRound(ctx context.Context, req *types.QueryVerificationRoundRequest) (*types.QueryVerificationRoundResponse, error) {
@@ -262,7 +272,11 @@ func (k Keeper) reconstructSettlementPlan(ctx context.Context, settlement types.
 		MaintenanceFee: settlement.MaintenanceFee, RefundAmount: settlement.RefundAmount,
 		OriginalReservedAmount: settlement.OriginalReservedAmount,
 		SettlementFactsHash:    settlement.SettlementFactsHash, TaskRoundSummaryHash: settlement.TaskRoundSummaryHash,
-		SettlementBillHash: settlement.SettlementBillHashOrZero32,
+		SettlementBillHash:     settlement.SettlementBillHashOrZero32,
+		WorkerVerifyShareGross: settlement.WorkerVerifyShareGross, WorkerVerifyShareMaintenance: settlement.WorkerVerifyShareMaintenance,
+		UnpaidSeatTotal: settlement.UnpaidSeatTotal,
+		RoutingFeeBps:   settlement.RoutingFeeBps, RoutingFeePayee: settlement.RoutingFeePayee, RoutingFee: settlement.RoutingFee,
+		ModelRevenueBps: settlement.ModelRevenueBps, ModelRevenuePayee: settlement.ModelRevenuePayee, ModelRevenue: settlement.ModelRevenue,
 	}
 	hash, err := types.SettlementPlanHash(sdkContextFrom(ctx).ChainID(), plan)
 	if err != nil || !bytes.Equal(hash[:], settlement.SettlementPlanHash) {

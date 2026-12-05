@@ -238,7 +238,11 @@ func (k Keeper) applyServiceSlashInCache(ctx context.Context, req ApplyServiceSl
 			return ApplyServiceSlashResult{}, fmt.Errorf("service bond version overflow")
 		}
 		bond.BondVersion++
-		applyPostSlashBondStatus(&bond)
+		stakeless, err := k.stakelessAdmission(ctx)
+		if err != nil {
+			return ApplyServiceSlashResult{}, err
+		}
+		applyPostSlashBondStatus(&bond, stakeless)
 		if err := bond.Validate(); err != nil {
 			return ApplyServiceSlashResult{}, err
 		}
@@ -604,11 +608,21 @@ func (k Keeper) slashClaimableEarnings(ctx context.Context, operatorAddress stri
 // A bond that still carries open task reservations is not EXITED even at zero
 // balance: every reservation must be closed through
 // CloseTaskLiabilityReservation before the operator is considered gone.
-func applyPostSlashBondStatus(bond *types.ServiceBondState) {
+//
+// With stakeless admission a zero bond is a legal live state, so a live node
+// that reaches zero stays live unless it is already unbonding; it leaves only
+// through the zero-amount unstake or the inactivity exit.
+func applyPostSlashBondStatus(bond *types.ServiceBondState, stakeless bool) {
 	if bond.Status == types.ServiceBondStatusTombstoned {
 		return
 	}
 	if bond.ActiveBond != 0 {
+		return
+	}
+	if stakeless && types.IsLiveServiceBondStatus(bond.Status) {
+		if bond.PendingUnbondingTotal > 0 {
+			bond.Status = types.ServiceBondStatusUnbonding
+		}
 		return
 	}
 	if bond.PendingUnbondingTotal > 0 || bond.ReservedLiability > 0 {

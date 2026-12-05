@@ -80,7 +80,7 @@ func (verifierAdmissionHubStub) GetModelSupport(_ sdk.Context, address sdk.AccAd
 	}, true
 }
 
-func (verifierAdmissionHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (verifierAdmissionHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	return hubtypes.ServiceBondSnapshot{
 		OperatorAddress: address.String(), Status: hubtypes.ServiceBondStatusActive,
 		ActiveBond: 3_000_000, EffectiveActiveBond: 3_000_000, AvailableBond: 3_000_000,
@@ -178,6 +178,15 @@ func (s verifierAdmissionHubStub) ReleasePendingStageDuty(context.Context, strin
 		*s.pendingStageDuties--
 	}
 	return nil
+}
+
+// GetCandidatePoolSnapshot reports an activated rule 1 header, the shape every
+// pre-existing Verifier admission fixture assumes.
+func (s verifierAdmissionHubStub) GetCandidatePoolSnapshot(_ sdk.Context, snapshotID []byte) (hubtypes.CandidatePoolSnapshotState, bool) {
+	return hubtypes.CandidatePoolSnapshotState{
+		SnapshotId: append([]byte(nil), snapshotID...), Status: hubtypes.CandidatePoolSnapshotStatus_CANDIDATE_POOL_SNAPSHOT_STATUS_ACTIVE,
+		WeightRuleVersion: hubtypes.WeightRuleVersionV1, ScoreFloorPpm: hubtypes.DefaultDispatchWeightParams().ScoreFloorPpm,
+	}, true
 }
 
 func (s verifierAdmissionHubStub) ResolveCandidatePoolMember(_ context.Context, _ []byte, slot uint32) (hubtypes.CandidatePoolMemberState, hubtypes.CandidateSlotBindingState, error) {

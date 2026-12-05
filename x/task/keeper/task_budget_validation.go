@@ -52,8 +52,8 @@ func validateTaskBudgetAmounts(budget types.TaskBudgetState) error {
 	default:
 		return errorsmod.Wrap(types.ErrInvariantBroken, "task budget has no budget_status")
 	}
-	if budget.FeeRuleVersion == 0 {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "task budget has no registered fee_rule_version")
+	if err := types.ValidateTaskBudgetFeeRule(budget); err != nil {
+		return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	return nil
 }

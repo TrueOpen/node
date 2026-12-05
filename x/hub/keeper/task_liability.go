@@ -31,7 +31,7 @@ func taskLiabilityEconomics(params types.ServiceParamsV1) (slashBps uint32, minL
 	if err != nil || minLiability == 0 {
 		return 0, 0, 0, fmt.Errorf("min_task_liability is invalid")
 	}
-	if params.TaskLiabilityOrderCoverageBps == 0 || params.TaskLiabilityOrderCoverageBps > uint32(types.ObjectiveForgerySlashDenom) {
+	if params.TaskLiabilityOrderCoverageBps == 0 || params.TaskLiabilityOrderCoverageBps > types.MaxTaskLiabilityOrderCoverageBps {
 		return 0, 0, 0, fmt.Errorf("task_liability_order_coverage_bps is invalid")
 	}
 	return params.ObjectiveForgerySlashBps, minLiability, params.TaskLiabilityOrderCoverageBps, nil
@@ -87,13 +87,20 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	ctx context.Context,
 	req types.FrozenFactLiabilityRequest,
 ) (types.TaskLiabilityReservationState, error) {
-	taskID, err := parseFrozenLiabilityRequest(req)
-	if err != nil {
-		return types.TaskLiabilityReservationState{}, err
-	}
 	snapshotKey, err := candidateHashKey(req.CandidatePoolSnapshotID)
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("candidate_pool_snapshot_id: %w", err)
+	}
+	// The reservation rule follows the admission mode frozen in the snapshot
+	// the duty was drawn from, never the live parameter.
+	snapshot, err := k.loadCandidatePoolSnapshot(ctx, snapshotKey)
+	if err != nil {
+		return types.TaskLiabilityReservationState{}, fmt.Errorf("candidate pool snapshot: %w", err)
+	}
+	stakeless := snapshot.StakelessAdmission
+	taskID, err := parseFrozenLiabilityRequest(req, stakeless)
+	if err != nil {
+		return types.TaskLiabilityReservationState{}, err
 	}
 	_, operator, err := k.requireCanonicalAddress("operator_address", req.OperatorAddress)
 	if err != nil {
@@ -191,19 +198,22 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	// at a reduced jail factor still has to take the duty, and the RELEASED branch
 	// below is the only caller that advances the jail-clear counter. Tombstone is
 	// already rejected above.
-	if !types.IsCandidateEligibleBondStatus(bond.Status) || bond.PendingUnbondingTotal >= effectiveBond {
+	if !types.IsCandidateEligibleBondStatus(bond.Status) || !bondReservable(bond, effectiveBond, stakeless) {
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("service bond is not reservable")
 	}
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, err
 	}
+	if stakeless && effectiveBond == 0 && node.ActiveTaskLiabilityCount >= params.DispatchWeight.UnstakedInflightCap {
+		return types.TaskLiabilityReservationState{}, fmt.Errorf("node without a bond is at the in-flight duty cap")
+	}
 	slashBps, minLiability, orderCoverageBps, err := taskLiabilityEconomics(params.Service)
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, err
 	}
-	requiredLiability, err := types.RequiredTaskLiability(
-		req.ActiveBondSnapshot, req.OrderValue, orderCoverageBps, slashBps, minLiability,
+	requiredLiability, err := types.RequiredTaskLiabilityForMode(
+		stakeless, req.ActiveBondSnapshot, req.OrderValue, orderCoverageBps, slashBps, minLiability,
 	)
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, err
@@ -231,7 +241,7 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	frozenCapabilityVersion, err := k.validateTaskLiabilityCapability(
 		ctx, operator, req.Duty, req.ModelID, req.ProfileVersion,
 		req.CapabilityVersionSnapshot, req.SupportVersionSnapshot, currentEpoch, effectiveBond, bond.Status,
-		req.AuditPanel,
+		req.AuditPanel, stakeless,
 	)
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, err
@@ -250,7 +260,7 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 		BondVersion: req.BondVersionSnapshot, CapabilityVersion: frozenCapabilityVersion,
 		ReservedAmount: req.RequiredTaskLiability, Status: types.TaskLiabilityStatusReserved,
 		CandidatePoolSnapshotId: append([]byte(nil), req.CandidatePoolSnapshotID...),
-		Slot:                    req.Slot, SlotVersion: req.SlotVersion,
+		Slot:                    req.Slot, SlotVersion: req.SlotVersion, AuditPanel: req.AuditPanel,
 	}
 	if err := reservation.Validate(); err != nil {
 		return types.TaskLiabilityReservationState{}, err
@@ -282,16 +292,33 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	return reservation, nil
 }
 
-func parseFrozenLiabilityRequest(req types.FrozenFactLiabilityRequest) (shared.Hash32Key, error) {
+func parseFrozenLiabilityRequest(req types.FrozenFactLiabilityRequest, stakeless bool) (shared.Hash32Key, error) {
 	if len(req.TaskID) != 32 || len(req.CandidatePoolSnapshotID) != 32 || req.OrderValue == 0 || req.SlotVersion == 0 ||
-		req.RequiredTaskLiability == 0 || req.ActiveBondSnapshot == 0 || req.AvailableBondSnapshot < req.RequiredTaskLiability ||
+		req.AvailableBondSnapshot < req.RequiredTaskLiability ||
 		req.MinStakeSnapshot == 0 || req.BondVersionSnapshot == 0 || req.CapabilityVersionSnapshot == 0 || req.SupportVersionSnapshot == 0 ||
-		req.ActiveBondSnapshot < req.MinStakeSnapshot ||
 		len(req.ModelID) != shared.Hash32KeySize || req.ProfileVersion == 0 || req.Height == 0 ||
 		(req.Duty != shared.DutyWorker && req.Duty != shared.DutyVerifier) {
 		return nil, fmt.Errorf("frozen task liability request is incomplete")
 	}
+	if stakeless {
+		// A node without a bond reserves nothing; a bonded node always reserves.
+		if (req.ActiveBondSnapshot == 0) != (req.RequiredTaskLiability == 0) {
+			return nil, fmt.Errorf("frozen task liability request pairs bond and reservation inconsistently")
+		}
+	} else if req.RequiredTaskLiability == 0 || req.ActiveBondSnapshot == 0 || req.ActiveBondSnapshot < req.MinStakeSnapshot {
+		return nil, fmt.Errorf("frozen task liability request is incomplete")
+	}
 	return append(shared.Hash32Key(nil), req.TaskID...), nil
+}
+
+// bondReservable: a bonded node may reserve while unbonding has not consumed
+// its effective bond; a node without a bond only under stakeless admission and
+// only while nothing is unbonding.
+func bondReservable(bond types.ServiceBondState, effectiveBond uint64, stakeless bool) bool {
+	if effectiveBond == 0 {
+		return stakeless && bond.PendingUnbondingTotal == 0
+	}
+	return bond.PendingUnbondingTotal < effectiveBond
 }
 
 func (k Keeper) validateTaskLiabilityCapability(
@@ -302,7 +329,7 @@ func (k Keeper) validateTaskLiabilityCapability(
 	profileVersion uint32,
 	expectedCapabilityVersion, expectedSupportVersion, currentEpoch, effectiveBond uint64,
 	bondStatus types.ServiceBondStatus,
-	auditPanel bool,
+	auditPanel, stakeless bool,
 ) (uint64, error) {
 	model, err := k.GetModel(ctx, modelID)
 	if err != nil || (model.Status != types.ModelStatusRegistered && model.Status != types.ModelStatusActive) {
@@ -312,7 +339,7 @@ func (k Keeper) validateTaskLiabilityCapability(
 	if err != nil || profile.Status != types.ModelStatusRegistered {
 		return 0, fmt.Errorf("profile is not accepting task liability")
 	}
-	if effectiveBond < RequiredServiceBondForProfile(profile) {
+	if !stakeless && effectiveBond < RequiredServiceBondForProfile(profile) {
 		return 0, fmt.Errorf("effective active bond is below profile min_stake")
 	}
 	capability, err := k.GetModelCapabilityState(ctx, operatorAddress, modelID)
@@ -357,7 +384,9 @@ func (k Keeper) validateTaskLiabilityCapability(
 	if support.SupportFreshUntilEpoch == 0 || currentEpoch >= support.SupportFreshUntilEpoch {
 		return 0, fmt.Errorf("task liability model support is stale")
 	}
-	if duty == shared.DutyWorker && profile.Status == types.ModelStatusActive && !support.SupportActive && bondStatus != types.ServiceBondStatusJailed {
+	// Under stakeless admission a node may serve before its support counts
+	// toward ACTIVE, which needs a bond.
+	if !stakeless && duty == shared.DutyWorker && profile.Status == types.ModelStatusActive && !support.SupportActive && bondStatus != types.ServiceBondStatusJailed {
 		return 0, fmt.Errorf("active profile requires active model support")
 	}
 	return capability.CapabilityVersion, nil
@@ -492,6 +521,19 @@ func (k Keeper) ReleaseTaskLiabilities(ctx context.Context, sessionID, taskID st
 // ReleaseTaskLiabilities. A reservation that does not exist or is already
 // released is left as it is.
 func (k Keeper) ReleaseTaskLiability(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error {
+	return k.releaseTaskLiability(ctx, taskID, duty, operatorAddress, height, true)
+}
+
+// ReleaseTaskLiabilityWithoutCredit releases one operator's reservation like
+// ReleaseTaskLiability, but the release is not a discharged duty: it advances
+// neither the jail-clear count nor penalty recovery. It is for a panel member
+// that abstained, whose reveal shows no check the chain can confirm; crediting
+// it would let a member under a penalty work the penalty off by abstaining.
+func (k Keeper) ReleaseTaskLiabilityWithoutCredit(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64) error {
+	return k.releaseTaskLiability(ctx, taskID, duty, operatorAddress, height, false)
+}
+
+func (k Keeper) releaseTaskLiability(ctx context.Context, taskID []byte, duty shared.Duty, operatorAddress string, height uint64, credit bool) error {
 	if len(taskID) != shared.Hash32KeySize || height == 0 {
 		return fmt.Errorf("task_id must be a Hash32 and the release height positive")
 	}
@@ -512,8 +554,8 @@ func (k Keeper) ReleaseTaskLiability(ctx context.Context, taskID []byte, duty sh
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, write := sdkCtx.CacheContext()
-	if _, err := k.closeTaskLiabilityReservationInCache(sdk.WrapSDKContext(cacheCtx), taskKey, operator, duty,
-		types.TaskLiabilityStatusReleased, 0, height, nil); err != nil {
+	if _, err := k.closeTaskLiabilityReservation(sdk.WrapSDKContext(cacheCtx), taskKey, operator, duty,
+		types.TaskLiabilityStatusReleased, 0, height, nil, credit); err != nil {
 		return err
 	}
 	write()
@@ -597,6 +639,23 @@ func (k Keeper) closeTaskLiabilityReservationInCache(
 	requestedSlash, height uint64,
 	slashMetadata *applyServiceSlashMetadata,
 ) (ApplyServiceSlashResult, error) {
+	return k.closeTaskLiabilityReservation(ctx, taskID, operatorAddress, duty, outcome, requestedSlash, height, slashMetadata, true)
+}
+
+// closeTaskLiabilityReservation is closeTaskLiabilityReservationInCache with
+// the credit of a release chosen: credit false closes a RELEASED reservation
+// without counting it as a discharged duty (ReleaseTaskLiabilityWithoutCredit).
+// A SLASHED close never credits.
+func (k Keeper) closeTaskLiabilityReservation(
+	ctx context.Context,
+	taskID shared.Hash32Key,
+	operatorAddress string,
+	duty shared.Duty,
+	outcome types.LiabilityStatus,
+	requestedSlash, height uint64,
+	slashMetadata *applyServiceSlashMetadata,
+	credit bool,
+) (ApplyServiceSlashResult, error) {
 	if outcome != types.TaskLiabilityStatusReleased && outcome != types.TaskLiabilityStatusSlashed {
 		return ApplyServiceSlashResult{}, fmt.Errorf("task liability outcome must be RELEASED or SLASHED")
 	}
@@ -668,7 +727,11 @@ func (k Keeper) closeTaskLiabilityReservationInCache(
 	}
 
 	bond.ReservedLiability -= reservation.ReservedAmount
-	applyPostSlashBondStatus(&bond)
+	stakeless, err := k.stakelessAdmission(ctx)
+	if err != nil {
+		return ApplyServiceSlashResult{}, err
+	}
+	applyPostSlashBondStatus(&bond, stakeless)
 	if identityLive {
 		node.ActiveTaskLiabilityCount--
 	}
@@ -716,10 +779,16 @@ func (k Keeper) closeTaskLiabilityReservationInCache(
 	}
 
 	if outcome == types.TaskLiabilityStatusReleased {
+		if !credit {
+			return ApplyServiceSlashResult{}, nil
+		}
 		// This is the only authoritative Hub-side fact for "the operator fully
 		// discharged one protocol-assigned duty without a fault", which is
 		// the jail-clear trigger. The SLASHED branch must never advance it.
 		if _, err := k.advanceJailClearCounter(ctx, operatorAddress, duty, height); err != nil {
+			return ApplyServiceSlashResult{}, err
+		}
+		if err := k.advancePenaltyRecovery(ctx, operatorAddress, duty, reservation.AuditPanel, height); err != nil {
 			return ApplyServiceSlashResult{}, err
 		}
 		return ApplyServiceSlashResult{}, nil

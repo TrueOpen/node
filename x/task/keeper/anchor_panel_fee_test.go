@@ -32,7 +32,7 @@ func TestPanelPayoutsFollowSeatsVotesAndBudget(t *testing.T) {
 	first := feeRound(true, true, false)
 	second := feeRound(true, false, false)
 
-	payouts, seat, net, maintenance, err := appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{first, second}, nil, fee, maintenanceBps, 285, 15, 0, 1_000)
+	payouts, seat, net, maintenance, unpaid, err := appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{first, second}, nil, fee, maintenanceBps, 285, 15, 0, 1_000)
 	require.NoError(t, err)
 	require.Equal(t, uint64(25), seat)
 	require.Len(t, payouts, 3)
@@ -46,18 +46,23 @@ func TestPanelPayoutsFollowSeatsVotesAndBudget(t *testing.T) {
 	require.Equal(t, second.Members[0], payouts[2].OperatorAddress)
 	require.Equal(t, uint64(285+3*24), net)
 	require.Equal(t, uint64(15+3*1+3*25), maintenance, "three unvoted seats go to the treasury")
+	require.Equal(t, uint64(3*25), unpaid, "the unvoted seats are reported apart, inside the maintenance total")
 
-	// 300 already committed and 100 of gas: 500 covers one round fee, not two.
-	payouts, _, net, maintenance, err = appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{first, second}, nil, fee, maintenanceBps, 285, 15, 100, 500)
+	// 300 already committed and 100 spent outside the payouts (gas, and under
+	// fee rule 3 the routing fee and the model revenue): 500 covers one round
+	// fee, not two.
+	payouts, _, net, maintenance, unpaid, err = appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{first, second}, nil, fee, maintenanceBps, 285, 15, 100, 500)
 	require.NoError(t, err)
 	require.Len(t, payouts, 2, "the second round does not fit the budget and is not paid")
 	require.Equal(t, uint64(285+2*24), net)
 	require.Equal(t, uint64(15+2*1+25), maintenance)
+	require.Equal(t, uint64(25), unpaid, "only the seats of a paid round are counted")
 
-	payouts, seat, _, _, err = appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{first}, nil, 0, maintenanceBps, 0, 0, 0, 1_000)
+	payouts, seat, _, _, unpaid, err = appendAnchorPanelPayouts(nil, []types.AnchorPanelRoundState{first}, nil, 0, maintenanceBps, 0, 0, 0, 1_000)
 	require.NoError(t, err)
 	require.Empty(t, payouts, "a task that is worth nothing pays no panel")
 	require.Zero(t, seat)
+	require.Zero(t, unpaid)
 }
 
 // The rounds a task pays for: drawn and closed, the re-audit excluded; and

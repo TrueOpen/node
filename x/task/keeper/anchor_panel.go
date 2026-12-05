@@ -233,6 +233,11 @@ func (k Keeper) closeAnchorPanelRound(
 		return nil
 	}
 	round := &audit.PanelRounds[index]
+	if result == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT && !anchorPanelRejectBacked(*round) {
+		// Members without a bond can outvote but not convict on their own.
+		result = types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
+		round.RejectUnbacked = true
+	}
 	round.Result = result
 	round.ClosedHeight = height
 	if err := k.dropAnchorPanelSelection(ctx, taskKey); err != nil {
@@ -243,7 +248,7 @@ func (k Keeper) closeAnchorPanelRound(
 	}
 	if err := emitTypedEvent(ctx, &types.EventAnchorPanelRoundClosed{
 		TaskId: append([]byte(nil), audit.TaskId...), PanelRound: round.PanelRound, Result: result,
-		VoteCount: uint32(len(round.Votes)),
+		VoteCount: uint32(len(round.Votes)), RejectUnbacked: round.RejectUnbacked,
 	}); err != nil {
 		return err
 	}
@@ -383,6 +388,9 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			break
 		}
 		members, selectedHash, beaconFound, drawn := k.drawAnchorPanel(ctx, selection, params, k.anchorPanelRoundSize(ctx, audit, params), height)
+		if beaconFound {
+			k.recordVerifierWindowPerformance(ctx, audit.TaskId, selection.Members, selection.Facts, height)
+		}
 		switch {
 		case !beaconFound && height < window.AssignmentDeadlineHeight:
 			err = k.setAnchorPanelDue(ctx, taskKey, height+1)
@@ -394,13 +402,15 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
 				break
 			}
-			if k.reserveAnchorPanelLiabilities(ctx, taskKey, selection, members, height) != nil {
+			minStakeMet, metErr := anchorPanelMinStakeMet(members, selection.Facts)
+			if metErr != nil || k.reserveAnchorPanelLiabilities(ctx, taskKey, selection, members, height) != nil {
 				// A drawn member cannot take the Verifier liability: the
 				// round cannot be formed.
 				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
 				break
 			}
 			round.Members = members
+			round.MemberMinStakeMet = minStakeMet
 			round.AssignmentHeight = height
 			round.VoteDeadlineHeight = deadline
 			round.SelectedVerifiersHash = selectedHash

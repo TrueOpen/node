@@ -31,6 +31,10 @@ import (
 //     commit_no_result with the task's frozen result_reveal_missing_slash_bps,
 //     through the Hub's task role fault entry, on the task's settlement
 //     classification. A member that revealed gets nothing, whatever it revealed.
+//   - A member that abstained (anchor commitment schema version 3) is released
+//     without credit, before the task's other liabilities: its reveal shows no
+//     check the chain can confirm, so it must not advance the member's jail
+//     clearing or penalty recovery.
 //
 // A member is faulted only on facts that show it had its turn: no commit is a
 // miss only when the round ran past its commit deadline, and a missing result
@@ -94,17 +98,46 @@ func (k Keeper) reserveAnchorPanelLiabilities(
 }
 
 // releaseAnchorPanelRevealed releases the reservation of every member of a
-// closed round that revealed a verdict. It is used for a round that the round
-// of a late submission follows. A release that cannot be made is left for the
-// task's settlement.
+// closed round that revealed a verdict, an abstention without credit. It is
+// used for a round that the round of a late submission follows. A release that
+// cannot be made is left for the task's settlement.
 func (k Keeper) releaseAnchorPanelRevealed(ctx context.Context, taskID []byte, round types.AnchorPanelRoundState, height uint64) {
 	for _, member := range round.Members {
-		if _, revealed := anchorPanelVoteOf(round, member); !revealed {
+		vote, revealed := anchorPanelVoteOf(round, member)
+		if !revealed {
 			continue
 		}
+		release := k.hubKeeper.ReleaseTaskLiability
+		if vote.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
+			release = k.hubKeeper.ReleaseTaskLiabilityWithoutCredit
+		}
 		cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
-		if err := k.hubKeeper.ReleaseTaskLiability(sdk.WrapSDKContext(cacheCtx), taskID, shared.DutyVerifier, member, height); err == nil {
+		if err := release(sdk.WrapSDKContext(cacheCtx), taskID, shared.DutyVerifier, member, height); err == nil {
 			write()
+		}
+	}
+}
+
+// releaseAnchorPanelAbstainers releases, at the task's settlement and before
+// the task's other liabilities are released with credit, the reservation of
+// every panel member that abstained, without credit. Only an audit of anchor
+// commitment schema version 3 has abstentions. A release the Hub cannot make
+// is left out, like a member fault: it must not hold up the settlement, and
+// the reservation is then released with the task's other liabilities.
+func (k Keeper) releaseAnchorPanelAbstainers(ctx context.Context, audit *types.AnchorAuditState, height uint64) {
+	if audit == nil || !isAnchorPanelAudit(*audit) {
+		return
+	}
+	for _, round := range audit.PanelRounds {
+		for _, member := range round.Members {
+			vote, revealed := anchorPanelVoteOf(round, member)
+			if !revealed || vote.Verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
+				continue
+			}
+			cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
+			if err := k.hubKeeper.ReleaseTaskLiabilityWithoutCredit(sdk.WrapSDKContext(cacheCtx), audit.TaskId, shared.DutyVerifier, member, height); err == nil {
+				write()
+			}
 		}
 	}
 }

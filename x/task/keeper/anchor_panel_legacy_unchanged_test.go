@@ -65,7 +65,7 @@ func (legacyHandraiseHubStub) GetModelSupport(_ sdk.Context, address sdk.AccAddr
 	}, true
 }
 
-func (legacyHandraiseHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (legacyHandraiseHubStub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	return hubtypes.ServiceBondSnapshot{
 		OperatorAddress: address.String(), Status: hubtypes.ServiceBondStatusActive,
 		ActiveBond: 1_000_000, EffectiveActiveBond: 1_000_000, AvailableBond: 900_000,
@@ -477,9 +477,15 @@ func (f *legacyHandraiseFixture) requireAcceptedProposal(t *testing.T, wantDataR
 // pair of the task module's KV store right after the accepted hand-raise
 // proposal, in iteration order, followed by the ABCI events the call emitted
 // (type and attributes, in order).
+//
+// Fee rule 3 changed two stored rows and nothing the hand-raise path writes:
+// the default parameter body carries fee_rule_version 3, and the task budget
+// row carries the two empty admission maxima (TaskBudgetState 21 and 22, six
+// bytes). The round-one fixture's budget also moved from the unregistered fee
+// rule 1 to fee rule 2.
 const (
-	legacyRoundOneHandraiseDigest       = "26ca0839153f51f4d03800deef07c935e2344d999263755e0ed4b150c1c68b00"
-	legacyChallengeRoundHandraiseDigest = "cc0a58e0df0c20ce6a167a464d3b4eae8faf13602c3f4d6fdef58da111a73824"
+	legacyRoundOneHandraiseDigest       = "56cbc8504746433291f4fb191b78d96bf289c6c19e10550633ecbe2f61b0abd7"
+	legacyChallengeRoundHandraiseDigest = "f2ba5ebb5425db134207d49a23b0d37190b13881332c3386532217fd886ae43e"
 )
 
 // A round-1 Verifier task takes hand-raises through the real handler and

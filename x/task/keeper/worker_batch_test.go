@@ -592,3 +592,19 @@ func TestMemberWithoutItsBatchRowIsPaidAtOnce(t *testing.T) {
 	require.Zero(t, f.transfers(shared.TaskEscrowModuleName, shared.TaskChallengeEffectModuleName))
 	require.Empty(t, *f.faults)
 }
+
+// A task joins its Worker's batch when it is recorded. If its inference then
+// times out, its settlement row is still a batch member's, with nothing held.
+func TestInferenceTimeoutOfABatchMemberIsMarkedAsAMember(t *testing.T) {
+	f := newAnchorOnlyFixture(t, 1_000_000_000, true)
+	lateParams(lateFreeCount)(&f.params)
+	require.NoError(t, f.keeper.joinWorkerBatch(f.ctx, f.taskKey, f.worker, f.receiptAt, f.params))
+	has, err := f.keeper.WorkerBatchTask.Has(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.True(t, has)
+	f.timeOutInference(t)
+	settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.True(t, settlement.WorkerNetHeldForBatch, "a batch member, as a settled member is")
+	require.Equal(t, shared.NewAmount(0), settlement.WorkerNet)
+}

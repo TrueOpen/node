@@ -54,6 +54,9 @@ message CandidateWeightInputsStoreState {
   bool unbonding = 7;
   bool tombstoned = 8;
   repeated CandidateProfileWeightInputStoreState profiles = 9;
+  uint32 worker_penalty_factor_ppm = 10;
+  uint32 verifier_penalty_factor_ppm = 11;
+  bool staked = 12;
 }
 
 // CandidateProfileWeightInputStoreState keeps raw32 model identity and compact stake.
@@ -63,4 +66,7 @@ message CandidateProfileWeightInputStoreState {
   bool profile_support_fresh = 3;
   uint64 min_stake_snapshot = 4;
   bool inference_capable = 5;
+  bytes bucket_id = 6;
+  uint32 worker_performance_ppm = 7;
+  uint32 verifier_performance_ppm = 8;
 }

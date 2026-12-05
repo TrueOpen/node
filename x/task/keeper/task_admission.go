@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	errorsmod "cosmossdk.io/errors"
 	"github.com/TrueOpen/wire/dispatch"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -69,11 +70,20 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	}
 	profile, found := k.hubKeeper.GetProfileState(sdkCtx, order.ModelId, order.ProfileVersion)
 	if !found || !isParentModelOpenForProfile(k.hubKeeper.GetModelStatus(sdkCtx, order.ModelId)) ||
-		(profile.Status != hubtypes.ModelStatusRegistered && profile.Status != hubtypes.ModelStatusActive) || !profileAllowsTaskType(profile.TaskTypes, order.TaskType) {
+		(profile.Status != hubtypes.ModelStatusRegistered && profile.Status != hubtypes.ModelStatusActive) ||
+		!profileAllowsTaskType(profile.ExecutionSnapshot.RuntimeClass, profile.TaskTypes, order.TaskType) {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, fmt.Errorf("model profile is unavailable for this task type"))
 	}
 	if err := validateExecutionProfile(profile); err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_VERIFICATION_PROFILE_UNSUPPORTED, err)
+	}
+	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
+		// Its audit always uses the Verifier panel, so the task must be
+		// admitted only on a body that can run one, whatever the network's
+		// audit mode.
+		if err := validateDiffusionPanelParams(params); err != nil {
+			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_VERIFICATION_PROFILE_UNSUPPORTED, err)
+		}
 	}
 	if order.GenerationParams.MaxOutputTokens > params.Generation.MaxOutputTokens {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, fmt.Errorf("max_output_tokens exceeds the registered Task limit"))
@@ -82,10 +92,14 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
 	}
-	workerMax, verifyMax, orderValue, err := types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps)
+	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV3 {
+		return result, fmt.Errorf("unsupported Task fee rule version")
+	}
+	costs, err := types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps, params.Fee.RoutingFeeBps, params.Fee.ModelRevenueBps)
 	if err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
 	}
+	orderValue := costs.OrderValue
 	orderValueNumber, err := shared.ParseAmount(orderValue)
 	if err != nil {
 		return result, err
@@ -109,8 +123,13 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err != nil {
 		return result, err
 	}
-	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV2 {
-		return result, fmt.Errorf("unsupported Task fee rule version")
+	// The model revenue payee is the registrant at admission: a later change
+	// to the registration does not move the revenue of a task admitted now.
+	// The model is registered (checked above), so a missing registrant is an
+	// invariant break that fails the whole Msg rather than a refusal.
+	modelRevenuePayee, err := k.hubKeeper.GetModelProposerAddress(sdkCtx, order.ModelId)
+	if err != nil {
+		return result, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	result = dispatchOrderAdmission{
 		order: order, taskID: taskID, taskHash: taskHash, stream: stream, profile: profile, builderSet: set, delegated: delegated, nextSpent: nextSpent,
@@ -142,12 +161,18 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 		},
 		budget: types.TaskBudgetState{
 			TaskId: taskID[:], FeeRuleVersion: params.Fee.FeeRuleVersion, OriginalReservedAmount: order.MaxFee, ReservedAmount: order.MaxFee,
-			TxFeeReserveRemaining: order.TxFeeReserve, PriceBid: order.PriceBid, WorkerMax: workerMax, VerifyMax: verifyMax,
+			TxFeeReserveRemaining: order.TxFeeReserve, PriceBid: order.PriceBid, WorkerMax: costs.WorkerMax, VerifyMax: costs.VerifyMax,
 			VerifyRatioBpsSnapshot: profile.PricingProfile.VerifyRatioBps, MaxOutputTokens: order.GenerationParams.MaxOutputTokens,
 			MaintenanceRateBpsSnapshot: params.Fee.MaintenanceRateBps, FeePolicyVersionSnapshot: params.Fee.FeePolicyVersion,
 			MaxReimbursableFeePerGasSnapshot: types.FeePerGasRateV1{Numerator: params.Fee.MaxReimbursableFeePerGasNumerator, Denominator: params.Fee.MaxReimbursableFeePerGasDenominator},
 			MaxReimbursementPerTxSnapshot:    params.Fee.MaxReimbursementPerTx, MaxReimbursementPerTaskSnapshot: params.Fee.MaxReimbursementPerTask,
 			GasReimbursedTotal: shared.NewAmount(0), BudgetStatus: types.TaskBudgetStatus_TASK_BUDGET_STATUS_RESERVED,
+			// The recording Builder is the routing fee payee, so a session that a
+			// takeover moves to another Builder pays each task's fee to the Builder
+			// that recorded that task.
+			RoutingFeeBpsSnapshot: params.Fee.RoutingFeeBps, ModelRevenueBpsSnapshot: params.Fee.ModelRevenueBps,
+			RoutingFeeMax: costs.RoutingFeeMax, ModelRevenueMax: costs.ModelRevenueMax,
+			RoutingFeePayee: builder, ModelRevenuePayee: modelRevenuePayee,
 		},
 	}
 	return result, nil
@@ -180,9 +205,15 @@ func orderedTaskBuilders(set hubtypes.BuilderSetState, dispatchBuilder string) (
 	return builders, nil
 }
 
-func profileAllowsTaskType(allowed []shared.TaskType, taskType shared.TaskType) bool {
+// profileAllowsTaskType reports whether a profile serves the order's task
+// type: one the profile declares and its runtime class executes - text and
+// chat for a text profile, image and video generation for a diffusion one.
+func profileAllowsTaskType(runtimeClass string, allowed []shared.TaskType, taskType shared.TaskType) bool {
 	for _, candidate := range allowed {
 		if candidate == taskType {
+			if shared.IsDiffusionRuntimeClass(runtimeClass) {
+				return shared.IsDiffusionTaskType(taskType)
+			}
 			return taskType == shared.TaskType_TASK_TYPE_TEXT_GENERATION || taskType == shared.TaskType_TASK_TYPE_CHAT
 		}
 	}
@@ -192,6 +223,20 @@ func profileAllowsTaskType(allowed []shared.TaskType, taskType shared.TaskType) 
 func validateExecutionProfile(profile hubtypes.ProfileStateSnapshot) error {
 	verification := profile.ExecutionSnapshot.VerificationProfile
 	batch := profile.ExecutionSnapshot.BatchVerification
+	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
+		// The Hub registered the profile under the diffusion rules; the
+		// executor checks again what it relies on: the identifiers, the one
+		// version-3 anchor requirement and no batch verification.
+		if _, ok := shared.DiffusionAnchorRequirement(verification.EvidenceSchema); !ok ||
+			len(profile.ExecutionSnapshotHash) != types.Hash32Len || len(verification.EvidenceSchemaHash) != types.Hash32Len ||
+			verification.JudgmentFunctionVersion != shared.DiffusionJudgmentFunctionVersionV1 ||
+			verification.CanonicalEncodingVersion != shared.RawFileCanonicalEncodingVersionV1 ||
+			verification.MetricAggregateProofVersion != "" ||
+			verification.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE || batch.Enabled {
+			return fmt.Errorf("verification profile is unsupported by the Task executor")
+		}
+		return nil
+	}
 	if len(profile.ExecutionSnapshotHash) != types.Hash32Len || len(verification.EvidenceSchemaHash) != types.Hash32Len ||
 		profile.ExecutionSnapshot.RuntimeClass != shared.RuntimeClassV1 ||
 		verification.JudgmentFunctionVersion != shared.JudgmentFunctionVersionV1 ||

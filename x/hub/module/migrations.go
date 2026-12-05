@@ -40,6 +40,11 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// frames the new fields, so the unchanged body is committed again as
 		// a new params version.
 		3: func(ctx sdk.Context) error { return k.RecommitParams(ctx) },
+		// 4 -> 5 (dispatch weight): the parameter group gets its defaults with
+		// both switches off and is recommitted; legacy jail counts become
+		// penalty tiers; slot indexes, activity clocks and the rule of
+		// already activated snapshot headers are written.
+		4: func(ctx sdk.Context) error { return k.MigrateDispatchWeight(ctx) },
 	}
 }
 

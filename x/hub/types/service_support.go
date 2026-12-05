@@ -63,9 +63,9 @@ func (s ServiceBondState) Validate() error {
 	// operator unslashable and panicked Genesis/invariants on legal post-slash
 	// rows. types.AvailableBond is the single reader that has to cope with it and
 	// reports the condition instead of wrapping the subtraction.
-	if s.ActiveBond == 0 && s.Status != ServiceBondStatusUnbonding && s.Status != ServiceBondStatusExited && s.Status != ServiceBondStatusTombstoned {
-		return fmt.Errorf("service bond active_bond must be positive for a live status")
-	}
+	// A live bond may be zero: stakeless admission registers nodes without a
+	// bond and keeps them live at zero. Genesis rejects such rows while the
+	// mode is off, where a zero bond still ends in UNBONDING or EXITED.
 	if s.Status == ServiceBondStatusExited && (s.ActiveBond != 0 || s.EffectiveActiveBond != 0 || s.ReservedLiability != 0 || s.PendingUnbondingTotal != 0) {
 		return fmt.Errorf("exited service bond must have zero balances")
 	}

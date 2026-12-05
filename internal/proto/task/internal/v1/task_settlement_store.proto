@@ -34,4 +34,17 @@ message TaskSettlementStoreState {
   bytes settlement_bill_hash_or_zero32 = 27;
   bytes settlement_plan_hash = 28;
   string gas_reimbursed_total_atomic_units = 29;
+  // Fields 30-39 carry TaskSettlementState fields 29-38. A row written before
+  // they existed reads empty strings, zero and false, which is the fee rule 2
+  // form of every one of them.
+  string worker_verify_share_gross_atomic_units = 30;
+  string worker_verify_share_maintenance_atomic_units = 31;
+  string unpaid_seat_total_atomic_units = 32;
+  uint32 routing_fee_bps = 33;
+  bytes routing_fee_payee = 34;
+  string routing_fee_atomic_units = 35;
+  uint32 model_revenue_bps = 36;
+  bytes model_revenue_payee = 37;
+  string model_revenue_atomic_units = 38;
+  bool worker_net_held_for_batch = 39;
 }

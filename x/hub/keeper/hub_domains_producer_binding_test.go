@@ -91,6 +91,11 @@ func TestHubKeeperDomainFixtureBindsProductionProducers(t *testing.T) {
 		)
 	})
 
+	bind("perf_bucket_v1", "PerformanceBucketID", func(vector domainfixture.Vector) ([]byte, error) {
+		return types.PerformanceBucketID(vector.Bytes(t, 0, "model_id"),
+			uint32(vector.Uint(t, 1, "resource_tier")), uint32(vector.Uint(t, 2, "verification_mode")))
+	})
+
 	domainfixture.RequireBoundSet(t, vectors, bound, nil)
 }
 

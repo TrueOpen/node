@@ -299,7 +299,10 @@ func (k Keeper) disprovedRoundOneSubjects(
 		}
 		seen[item.operator] = struct{}{}
 		snapshot, err := k.hubKeeper.GetTaskLiabilityReservation(ctx, taskKey, item.duty, item.operator)
-		if err != nil || snapshot.Status != hubtypes.TaskLiabilityStatusReserved && snapshot.Status != hubtypes.TaskLiabilityStatusSlashed || snapshot.ReservedAmount == 0 {
+		// A node admitted without a bond reserves nothing: its fault is
+		// recorded and its earnings disqualified like any other, with a zero
+		// slash (subject.reserved == 0 below).
+		if err != nil || snapshot.Status != hubtypes.TaskLiabilityStatusReserved && snapshot.Status != hubtypes.TaskLiabilityStatusSlashed {
 			return nil, errorsmod.Wrap(types.ErrInvariantBroken, "disproved operator liability is unavailable")
 		}
 		basis := snapshot.ReservedAmount
