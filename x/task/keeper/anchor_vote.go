@@ -587,8 +587,14 @@ func (m msgServer) RegisterAnchorVoteKey(ctx context.Context, req *types.MsgRegi
 		}
 		return &types.MsgRegisterAnchorVoteKeyResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
 	}
-	if _, canonical, err := m.k.canonicalAddress("vote_address", req.VoteAddress); err != nil || canonical != req.VoteAddress {
+	voteBytes, canonical, err := m.k.canonicalAddress("vote_address", req.VoteAddress)
+	if err != nil || canonical != req.VoteAddress {
 		return nil, status.Error(codes.InvalidArgument, "vote_address must be a canonical account address")
+	}
+	if restricted, err := m.k.IsIsolatedOwnerAccount(ctx, sdk.AccAddress(voteBytes)); err != nil {
+		return nil, err
+	} else if restricted {
+		return nil, types.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot be registered as an anchor vote key")
 	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {

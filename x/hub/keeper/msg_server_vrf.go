@@ -48,6 +48,9 @@ func (m msgServer) RegisterVrfKey(ctx context.Context, msg *types.MsgRegisterVrf
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	if err := m.k.requireNotIsolatedOwner(ctx, sdk.AccAddress(operatorBytes), "vrf operator"); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if len(msg.VrfPubkey) != types.VrfPubkeyLen {
 		return nil, status.Errorf(codes.InvalidArgument, "vrf_pubkey must be exactly %d bytes", types.VrfPubkeyLen)
 	}

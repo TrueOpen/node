@@ -120,6 +120,11 @@ func (k Keeper) closeSessionState(ctx context.Context, previous, stream types.St
 	if err := k.removeSessionByOwnerIndex(ctx, stream.OwnerUserAddress, stream.SessionId); err != nil {
 		return err
 	}
+	if funder := stream.GetFunder(); funder != nil && funder.Kind == types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+		if err := k.removeSessionByFunderIndex(ctx, funder.AccountAddress, stream.SessionId); err != nil {
+			return err
+		}
+	}
 	params, err := k.ParamsForSession(ctx, stream.SessionId)
 	if err != nil {
 		return err
@@ -159,15 +164,30 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 		payout = balance
 	}
 	if payout != 0 {
-		owner, err := k.sessionAddressToStore("session withdrawal owner", stream.OwnerUserAddress)
-		if err != nil {
-			return false, err
-		}
 		coins, err := k.sessionCoins(ctx, payout)
 		if err != nil {
 			return false, err
 		}
-		if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, shared.TaskEscrowModuleName, sdk.AccAddress(owner), coins); err != nil {
+		var recipient []byte
+		if refund := stream.GetRefundTarget(); refund != nil {
+			switch refund.Kind {
+			case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
+				recipient, err = k.sessionAddressToStore("session withdrawal refund target", refund.GetAccountAddress())
+				if err != nil {
+					return false, err
+				}
+			case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE:
+				return false, fmt.Errorf("SHIELD_NOTE session refund target is not enabled")
+			default:
+				return false, fmt.Errorf("unsupported session refund kind %d", refund.Kind)
+			}
+		} else {
+			recipient, err = k.sessionAddressToStore("session withdrawal owner", stream.OwnerUserAddress)
+			if err != nil {
+				return false, err
+			}
+		}
+		if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, shared.TaskEscrowModuleName, sdk.AccAddress(recipient), coins); err != nil {
 			return false, err
 		}
 	}
@@ -185,7 +205,16 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 	} else if err := k.WriteStream(ctx, row.sessionID, stream); err != nil {
 		return false, err
 	}
-	return true, emitTypedEvent(ctx, &types.EventSessionWithdrawEffective{SessionId: row.sessionID, Kind: kind, PaidAmount: shared.NewAmount(payout), RemainingBalance: stream.Balance})
+	event := &types.EventSessionWithdrawEffective{
+		SessionId:        row.sessionID,
+		Kind:             kind,
+		PaidAmount:       shared.NewAmount(payout),
+		RemainingBalance: stream.Balance,
+	}
+	if refund := stream.GetRefundTarget(); refund != nil {
+		event.XRefundTarget = &types.EventSessionWithdrawEffective_RefundTarget{RefundTarget: cloneRefundTarget(refund)}
+	}
+	return true, emitTypedEvent(ctx, event)
 }
 
 func (k Keeper) applyPendingSessionKeyChange(ctx context.Context, stream types.StreamState, row sessionPendingRow, height uint64) (bool, error) {

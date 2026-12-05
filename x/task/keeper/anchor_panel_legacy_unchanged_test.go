@@ -482,10 +482,13 @@ func (f *legacyHandraiseFixture) requireAcceptedProposal(t *testing.T, wantDataR
 // the default parameter body carries fee_rule_version 3, and the task budget
 // row carries the two empty admission maxima (TaskBudgetState 21 and 22, six
 // bytes). The round-one fixture's budget also moved from the unregistered fee
-// rule 1 to fee rule 2.
+// rule 1 to fee rule 2. Isolated session base added the non-nullable
+// TaskParamsV1.isolated_session submessage (appending the empty 2-byte field-14
+// tag 0x72 0x00 to the stored p_task row without altering any hand-raise row
+// or emitted event).
 const (
-	legacyRoundOneHandraiseDigest       = "56cbc8504746433291f4fb191b78d96bf289c6c19e10550633ecbe2f61b0abd7"
-	legacyChallengeRoundHandraiseDigest = "f2ba5ebb5425db134207d49a23b0d37190b13881332c3386532217fd886ae43e"
+	legacyRoundOneHandraiseDigest       = "40d25fc7ca990388c6b608a84e17d531a7bd3bfaf598c6d4af4c6a8dc6d4d245"
+	legacyChallengeRoundHandraiseDigest = "5185177c35d55ab39d4eeefab68c6705c749a67c4be5d9bd4b129ef2fa9270a2"
 )
 
 // A round-1 Verifier task takes hand-raises through the real handler and

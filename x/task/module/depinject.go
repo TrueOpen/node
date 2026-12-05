@@ -39,6 +39,9 @@ type ModuleInputs struct {
 	HubKeeper  types.HubKeeper
 	// StakingKeeper weighs anchor audit validator votes (ADR-0040 v4).
 	StakingKeeper types.StakingKeeper
+	// DistrWithdrawChecker is supplied by app wiring over x/distribution so
+	// isolated session creation rejects existing distribution withdraw addresses.
+	DistrWithdrawChecker types.DistributionWithdrawAddrChecker `optional:"true"`
 }
 
 // ModuleOutputs exposes the task keeper and module (the proven single-keeper
@@ -76,7 +79,7 @@ func ProvideModule(in ModuleInputs) ModuleOutputs {
 		in.AuthKeeper,
 		in.BankKeeper,
 		in.HubKeeper,
-	).WithStakingKeeper(in.StakingKeeper)
+	).WithStakingKeeper(in.StakingKeeper).WithDistributionWithdrawAddrChecker(in.DistrWithdrawChecker)
 	m := NewAppModule(in.Cdc, k)
 
 	return ModuleOutputs{

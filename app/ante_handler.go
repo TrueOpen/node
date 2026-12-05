@@ -34,6 +34,9 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewSigGasConsumeDecorator(app.AuthKeeper, trueopenSignatureGasConsumer),
 		strictVerifier,
 		ante.NewIncrementSequenceDecorator(app.AuthKeeper),
+		// Runs inside SetUpContextDecorator's OutOfGas recovery scope so all
+		// store lookups remain accounted in transaction and block gas.
+		newIsolatedOwnerAnteGuard(app.TaskKeeper),
 	)
 	bootstrap := appbridge.NewBootstrapFeeExemption(app.HubKeeper)
 	stakingGuard := appbridge.NewStakingExitGuard(app.StakingKeeper)
@@ -49,9 +52,7 @@ func (app *App) installBridgeAnteHandler() error {
 		// The exit guard only rejects and writes nothing, so it goes ahead of the
 		// writing decorator: a transaction it turns away never leaves bridge
 		// intents behind in the transient store.
-		ctx, err = stakingGuard.AnteHandle(ctx, tx, simulate, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
-			return ctx, nil
-		})
+		ctx, err = stakingGuard.AnteHandle(ctx, tx, simulate, terminal)
 		if err != nil {
 			return ctx, err
 		}

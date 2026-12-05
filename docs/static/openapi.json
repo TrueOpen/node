@@ -6427,6 +6427,27 @@
       },
       "type": "object"
     },
+    "task.v1.IsolatedSessionParamsV1": {
+      "description": "IsolatedSessionParamsV1 governs isolated session creation and funding modes.\nFramed in TRUEOPEN_TASK_PARAMS_V1 when TaskParamsV1.schema_version \u003e= 2.",
+      "properties": {
+        "isolated_session_admin_reserve": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Fixed non-refundable fee reserve transferred to an isolated session's one-time\nowner account at creation to pay for owner-signed management transactions."
+        },
+        "isolated_session_enabled": {
+          "description": "Master switch for isolated sessions. Default false.",
+          "type": "boolean"
+        },
+        "isolated_session_funder_types": {
+          "description": "Allowed funder kinds for isolated sessions (e.g. ACCOUNT on devnet, SHIELD_POOL on testnet).\nEmpty by default; entries must be distinct and nonzero.",
+          "items": {
+            "$ref": "#/definitions/task.v1.SessionFunderKindV1"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.MetricSummaryV1": {
       "description": "MetricSummaryV1 is the typed canonical verification summary. Field numbers and\norder are frozen because they are part of both\nmetric_summary_hash = H_FIELDS_V1(\"TRUEOPEN_METRIC_SUMMARY_V1\", canonical\nMetricSummaryV1) and result_receipt_signing_digest. Maps, free JSON, floats and\nimplementation-defined extensions are forbidden; whether fields 7 and 8 are\npresent is decided solely by the locked profile MetricSpec.\nMetricSummaryV1 defines the MetricSummaryV1 wire type.",
       "properties": {
@@ -7366,6 +7387,29 @@
       },
       "type": "object"
     },
+    "task.v1.SessionFunderKindV1": {
+      "default": "SESSION_FUNDER_KIND_V1_UNSPECIFIED",
+      "description": "SessionFunderKindV1 identifies what funded an isolated session.\n\n - SESSION_FUNDER_KIND_V1_UNSPECIFIED: Never stored inside a present SessionFunderV1; represents a public session when absent.\n - SESSION_FUNDER_KIND_V1_ACCOUNT: Funded by a regular account (used for localnet and devnet base verification; disabled on testnet).\n - SESSION_FUNDER_KIND_V1_SHIELD_POOL: Funded by the shielded pool module.",
+      "enum": [
+        "SESSION_FUNDER_KIND_V1_UNSPECIFIED",
+        "SESSION_FUNDER_KIND_V1_ACCOUNT",
+        "SESSION_FUNDER_KIND_V1_SHIELD_POOL"
+      ],
+      "type": "string"
+    },
+    "task.v1.SessionFunderV1": {
+      "description": "SessionFunderV1 records the funding source of an isolated session.",
+      "properties": {
+        "account_address": {
+          "description": "Canonical Cosmos address when kind is ACCOUNT; empty for SHIELD_POOL.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/task.v1.SessionFunderKindV1"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.SessionKeyChangeKindV1": {
       "default": "SESSION_KEY_CHANGE_KIND_V1_UNSPECIFIED",
       "description": "SessionKeyChangeKindV1 is the closed SessionKeyChangeKindV1 registry.\n\n - SESSION_KEY_CHANGE_KIND_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - SESSION_KEY_CHANGE_KIND_V1_SET: SET is the set value.\n - SESSION_KEY_CHANGE_KIND_V1_CLEAR: CLEAR is the clear value.",
@@ -7452,6 +7496,37 @@
         },
         "session_withdraw_delay_blocks": {
           "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.SessionRefundKindV1": {
+      "default": "SESSION_REFUND_KIND_V1_UNSPECIFIED",
+      "description": "SessionRefundKindV1 identifies where an isolated session's withdrawals and close refunds go.\n\n - SESSION_REFUND_KIND_V1_UNSPECIFIED: Never stored inside a present SessionRefundTargetV1; represents a public session when absent.\n - SESSION_REFUND_KIND_V1_ACCOUNT: Pays to a fixed Cosmos account address.\n - SESSION_REFUND_KIND_V1_SHIELD_NOTE: Returns funds to a fixed shielded pool note commitment recorded at session creation.",
+      "enum": [
+        "SESSION_REFUND_KIND_V1_UNSPECIFIED",
+        "SESSION_REFUND_KIND_V1_ACCOUNT",
+        "SESSION_REFUND_KIND_V1_SHIELD_NOTE"
+      ],
+      "type": "string"
+    },
+    "task.v1.SessionRefundTargetV1": {
+      "description": "SessionRefundTargetV1 fixes where an isolated session's withdrawals and close refunds are paid.",
+      "properties": {
+        "account_address": {
+          "description": "Canonical Cosmos address when kind is ACCOUNT.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/task.v1.SessionRefundKindV1"
+        },
+        "note_commitment": {
+          "description": "32-byte shielded note commitment when kind is SHIELD_NOTE.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         }
       },
@@ -7888,6 +7963,10 @@
         "frozen_total": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "funder": {
+          "$ref": "#/definitions/task.v1.SessionFunderV1",
+          "description": "Absent on a public session where the owner funds and receives refunds directly.\nPresent on an isolated session where funding is separated from the one-time owner."
+        },
         "last_active_height": {
           "format": "uint64",
           "type": "string"
@@ -7925,6 +8004,10 @@
         },
         "pending_withdraw_kind": {
           "$ref": "#/definitions/task.v1.SessionWithdrawKindV1"
+        },
+        "refund_target": {
+          "$ref": "#/definitions/task.v1.SessionRefundTargetV1",
+          "description": "Absent on a public session where withdrawals and close refunds return to owner.\nPresent and immutable on an isolated session."
         },
         "session_id": {
           "format": "trueopen-hash32",
@@ -8739,6 +8822,10 @@
         },
         "generation": {
           "$ref": "#/definitions/task.v1.GenerationLimitParamsV1"
+        },
+        "isolated_session": {
+          "$ref": "#/definitions/task.v1.IsolatedSessionParamsV1",
+          "description": "Present and framed in TRUEOPEN_TASK_PARAMS_V1 only when schema_version \u003e= 2.\nHistorical schema_version 1 bodies frame fields 1-13 and leave these values\ndisabled/empty/zero so their published parameter commitments stay unchanged."
         },
         "proposals": {
           "$ref": "#/definitions/task.v1.TaskProposalParamsV1"

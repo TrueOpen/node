@@ -29,6 +29,7 @@ type Keeper struct {
 	workerCandidateWeights        types.WorkerCandidateWeightProvider
 	consensusIdentities           types.ConsensusIdentityChecker
 	workerSettlement              types.WorkerSettlementView
+	isolatedOwners                types.IsolatedOwnerChecker
 	governanceActionReplayChecker *governanceActionReplayCheckerHolder
 	bridgeUpstream                *bridgeUpstreamHolder
 	vrfPoPVerifier                VrfPoPVerifier
@@ -577,6 +578,13 @@ func (k Keeper) WithWorkerCandidateWeights(provider types.WorkerCandidateWeightP
 // declaration is refused.
 func (k Keeper) WithConsensusIdentityChecker(checker types.ConsensusIdentityChecker) Keeper {
 	k.consensusIdentities = checker
+	return k
+}
+
+// WithIsolatedOwnerChecker supplies the isolated-session owner lookup used to
+// keep one-time isolated owner accounts out of Hub operator and service roles.
+func (k Keeper) WithIsolatedOwnerChecker(checker types.IsolatedOwnerChecker) Keeper {
+	k.isolatedOwners = checker
 	return k
 }
 

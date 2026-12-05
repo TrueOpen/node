@@ -280,6 +280,11 @@ func (k Keeper) registerServiceKey(ctx context.Context, participantType, operato
 }
 
 func (k Keeper) requireServiceAddressAvailable(ctx context.Context, serviceAddress string) error {
+	if raw, err := k.addressCodec.StringToBytes(serviceAddress); err == nil {
+		if err := k.requireNotIsolatedOwner(ctx, sdk.AccAddress(raw), "service"); err != nil {
+			return err
+		}
+	}
 	if reserved, err := k.PendingServiceAddressIndex.Has(ctx, serviceAddress); err != nil {
 		return err
 	} else if reserved {

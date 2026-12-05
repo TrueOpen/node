@@ -122,6 +122,7 @@ func AppConfig() depinject.Config {
 		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
 		depinject.Provide(ProvideGovernanceContentRuntime),
+		depinject.Provide(ProvideDistributionWithdrawAddrChecker),
 		depinject.Provide(ProvideVrfPoPVerifier),
 		// NOTE: no CalculateVoteResultsAndVotingPowerFn is supplied on purpose.
 		// x/gov's default tally is the only permitted one; this is a hard
@@ -199,6 +200,7 @@ func New(
 		panic(err)
 	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
+	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)
 
 	// add to default baseapp options

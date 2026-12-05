@@ -3,7 +3,11 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+
+	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 
@@ -146,6 +150,31 @@ func (k Keeper) streamToStore(state types.StreamState) (internaltypes.StreamStor
 	if state.XSessionKey != nil {
 		stored.XSessionKey = &internaltypes.StreamStoreState_SessionKey{SessionKey: bytes.Clone(state.GetSessionKey())}
 	}
+	if funder := state.GetFunder(); funder != nil {
+		storedFunder := &internaltypes.SessionFunderStoreV1{Kind: int32(funder.Kind)}
+		if funder.Kind == types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+			raw, err := k.sessionAddressToStore("session funder", funder.AccountAddress)
+			if err != nil {
+				return internaltypes.StreamStoreState{}, err
+			}
+			storedFunder.AccountAddress = raw
+		}
+		stored.Funder = storedFunder
+	}
+	if refund := state.GetRefundTarget(); refund != nil {
+		storedRefund := &internaltypes.SessionRefundTargetStoreV1{Kind: int32(refund.Kind)}
+		switch refund.Kind {
+		case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
+			raw, err := k.sessionAddressToStore("session refund target", refund.GetAccountAddress())
+			if err != nil {
+				return internaltypes.StreamStoreState{}, err
+			}
+			storedRefund.AccountAddress = raw
+		case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE:
+			storedRefund.NoteCommitment = bytes.Clone(refund.GetNoteCommitment())
+		}
+		stored.RefundTarget = storedRefund
+	}
 	if err := k.streamDispatchToStore(state, &stored); err != nil {
 		return internaltypes.StreamStoreState{}, err
 	}
@@ -167,6 +196,31 @@ func (k Keeper) ProjectStreamStore(stored internaltypes.StreamStoreState) (types
 	}
 	if stored.XSessionKey != nil {
 		state.XSessionKey = &types.StreamState_SessionKey{SessionKey: bytes.Clone(stored.GetSessionKey())}
+	}
+	if stored.Funder != nil {
+		funder := &types.SessionFunderV1{Kind: types.SessionFunderKindV1(stored.Funder.Kind)}
+		if funder.Kind == types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
+			addr, err := k.sessionAddressFromStore("session funder", stored.Funder.AccountAddress)
+			if err != nil {
+				return types.StreamState{}, err
+			}
+			funder.AccountAddress = addr
+		}
+		state.XFunder = &types.StreamState_Funder{Funder: funder}
+	}
+	if stored.RefundTarget != nil {
+		refund := &types.SessionRefundTargetV1{Kind: types.SessionRefundKindV1(stored.RefundTarget.Kind)}
+		switch refund.Kind {
+		case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
+			addr, err := k.sessionAddressFromStore("session refund target", stored.RefundTarget.AccountAddress)
+			if err != nil {
+				return types.StreamState{}, err
+			}
+			refund.Destination = &types.SessionRefundTargetV1_AccountAddress{AccountAddress: addr}
+		case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE:
+			refund.Destination = &types.SessionRefundTargetV1_NoteCommitment{NoteCommitment: bytes.Clone(stored.RefundTarget.NoteCommitment)}
+		}
+		state.XRefundTarget = &types.StreamState_RefundTarget{RefundTarget: refund}
 	}
 	if err := k.projectStreamDispatch(stored, &state); err != nil {
 		return types.StreamState{}, err
@@ -193,10 +247,36 @@ func (k Keeper) WriteStream(ctx context.Context, key types.SessionStoreKey, stat
 	if err != nil {
 		return err
 	}
+	existing, err := k.Stream.Get(ctx, key)
+	if err == nil {
+		if !bytes.Equal(existing.OwnerUserAddress, stored.OwnerUserAddress) || !sameStreamStoreIsolation(existing, stored) {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "stream identity is immutable")
+		}
+	} else if !errors.Is(err, collections.ErrNotFound) {
+		return err
+	}
 	if err := k.Stream.Set(ctx, key, stored); err != nil {
 		return err
 	}
 	return k.syncSessionWithdrawalIndex(ctx, state)
+}
+
+func sameStreamStoreIsolation(a, b internaltypes.StreamStoreState) bool {
+	if (a.Funder == nil) != (b.Funder == nil) {
+		return false
+	}
+	if a.Funder != nil && (a.Funder.Kind != b.Funder.Kind || !bytes.Equal(a.Funder.AccountAddress, b.Funder.AccountAddress)) {
+		return false
+	}
+	if (a.RefundTarget == nil) != (b.RefundTarget == nil) {
+		return false
+	}
+	if a.RefundTarget != nil && (a.RefundTarget.Kind != b.RefundTarget.Kind ||
+		!bytes.Equal(a.RefundTarget.AccountAddress, b.RefundTarget.AccountAddress) ||
+		!bytes.Equal(a.RefundTarget.NoteCommitment, b.RefundTarget.NoteCommitment)) {
+		return false
+	}
+	return true
 }
 
 func (k Keeper) exportStreams(ctx context.Context) ([]types.StreamState, error) {

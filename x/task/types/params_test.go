@@ -113,13 +113,23 @@ func TestTaskParamsHashCoversGroupedFields(t *testing.T) {
 }
 
 func TestTaskParamsHashCoversEveryField(t *testing.T) {
-	base := DefaultTaskParams()
-	unmutated, err := TaskParamsHashV1(taskParamsGoldenChainID, 1, base)
-	require.NoError(t, err)
+	makeBase := func() TaskParamsV1 {
+		params := DefaultTaskParamsV2()
+		params.IsolatedSession.IsolatedSessionFunderTypes = []SessionFunderKindV1{
+			SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT,
+		}
+		params.IsolatedSession.IsolatedSessionAdminReserve = shared.NewAmount(50_000)
+		return params
+	}
+	unmutated := taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, makeBase())
 	seen := map[string]string{hex.EncodeToString(unmutated): "<unmutated>"}
-	mutations := taskParamsFieldMutations(t)
+	mutations := taskParamsFieldMutations(t, makeBase)
 	require.NotEmpty(t, mutations)
 	for path, mutated := range mutations {
+		// Fee rule 3 fields are omitted from the fee_rule_version 2 frame by contract.
+		if path == "params.Fee.RoutingFeeBps" || path == "params.Fee.ModelRevenueBps" {
+			continue
+		}
 		digest := taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, mutated)
 		hash := hex.EncodeToString(digest)
 		if previous, exists := seen[hash]; exists {
@@ -127,7 +137,7 @@ func TestTaskParamsHashCoversEveryField(t *testing.T) {
 		}
 		seen[hash] = path
 	}
-	require.Len(t, seen, len(mutations)+1)
+	require.Len(t, seen, len(mutations)-2+1)
 }
 
 func taskParamsHashUncheckedForTest(t *testing.T, chainID string, version uint64, params TaskParamsV1) []byte {
@@ -139,16 +149,16 @@ func taskParamsHashUncheckedForTest(t *testing.T, chainID string, version uint64
 	return digest
 }
 
-func taskParamsFieldMutations(t *testing.T) map[string]TaskParamsV1 {
+func taskParamsFieldMutations(t *testing.T, makeBase func() TaskParamsV1) map[string]TaskParamsV1 {
 	t.Helper()
 	var paths []string
-	scratch := DefaultTaskParams()
+	scratch := makeBase()
 	walkTaskParamsLeaves(t, "params", reflect.ValueOf(&scratch).Elem(), func(path string, _ func()) {
 		paths = append(paths, path)
 	})
 	mutations := make(map[string]TaskParamsV1, len(paths))
 	for _, target := range paths {
-		mutated := DefaultTaskParams()
+		mutated := makeBase()
 		applied := false
 		walkTaskParamsLeaves(t, "params", reflect.ValueOf(&mutated).Elem(), func(path string, mutate func()) {
 			if path == target && !applied {

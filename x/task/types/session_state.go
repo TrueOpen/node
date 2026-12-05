@@ -113,5 +113,5 @@ func ValidateSessionState(state StreamState) error {
 			return fmt.Errorf("takeover candidate must differ from bound Builder")
 		}
 	}
-	return nil
+	return ValidateStreamIsolatedFields(state)
 }

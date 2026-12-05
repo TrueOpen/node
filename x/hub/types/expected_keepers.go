@@ -140,6 +140,14 @@ type WorkerSettlementView interface {
 	WorkerHasOpenObligations(ctx context.Context, operatorAddress string) (bool, error)
 }
 
+// IsolatedOwnerChecker reports whether an account is a registered one-time
+// isolated session owner account. Isolated owner accounts are restricted to
+// paying transaction fees for their session and must not register as Hub
+// operators, service keys, or bridge signers.
+type IsolatedOwnerChecker interface {
+	IsIsolatedOwnerAccount(ctx context.Context, addr sdk.AccAddress) (bool, error)
+}
+
 type TaskSafetyWindows struct {
 	ChallengeResolveWindowBlocks uint64
 	EvidenceResponseWindowBlocks uint64
@@ -160,4 +168,7 @@ type MsgServerDependencies struct {
 	// WorkerSettlementView is optional: without it the quota query reports no
 	// period and unbonding withdrawals keep today's conditions.
 	WorkerSettlementView WorkerSettlementView
+	// IsolatedOwnerChecker is optional in direct keeper fixtures and required in
+	// full app wiring so isolated owner accounts cannot take on Hub roles.
+	IsolatedOwnerChecker IsolatedOwnerChecker
 }
