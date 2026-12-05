@@ -1493,7 +1493,7 @@
       "contract_section": "Isolated session owner possession proof",
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
-      "note": "schema_version is uint32_be(1). owner_pubkey is the 33-byte compressed secp256k1 public key; owner_address is keccak256(uncompressed_secp256k1_pubkey[1:])[12:] (20 bytes). funder_kind is uint32_be(SessionFunderKindV1); funder_account is the 20-byte canonical funder address when funder_kind is ACCOUNT or empty bytes for SHIELD_POOL. refund_kind is uint32_be(SessionRefundKindV1); refund_target is the 20-byte canonical refund address when refund_kind is ACCOUNT or the 32-byte note commitment for SHIELD_NOTE. initial_builder is 20-byte canonical address. initial_deposit, admin_reserve, and session_key_spend_cap must be canonical decimal amounts fitting in uint64 (values above 2^64-1 are rejected) encoded as uint64_be. has_session_key is 1-byte bool (0x00 absent, 0x01 present); when absent, session_key_address is empty bytes and session_key_expiry_height and session_key_spend_cap are 0. Signed with a strict low-S 64-byte compact secp256k1 ECDSA signature over the 32-byte digest."
+      "note": "schema_version is uint32_be(1). owner_pubkey is the 33-byte compressed secp256k1 public key; owner_address is keccak256(uncompressed_secp256k1_pubkey[1:])[12:] (20 bytes). funder_kind is uint32_be(SessionFunderKindV1); funder_account is the 20-byte canonical funder address when funder_kind is ACCOUNT or empty bytes for SHIELD_POOL. refund_kind is uint32_be(SessionRefundKindV1); refund_target is the 20-byte canonical refund address when refund_kind is ACCOUNT or the 32-byte canonical BN254 Fr refund_owner_binding (< r) for SHIELD_NOTE. initial_builder is 20-byte canonical address. initial_deposit, admin_reserve, and session_key_spend_cap must be canonical decimal amounts fitting in uint64 (values above 2^64-1 are rejected) encoded as uint64_be. has_session_key is 1-byte bool (0x00 absent, 0x01 present); when absent, session_key_address is empty bytes and session_key_expiry_height and session_key_spend_cap are 0. Signed with a strict low-S 64-byte compact secp256k1 ECDSA signature over the 32-byte digest."
     },
     {
       "domain": "TRUEOPEN_METRIC_SUMMARY_V1",
@@ -2164,6 +2164,16 @@
           "fields": [
             "operator_address",
             "status"
+          ]
+        },
+        {
+          "key": "/shield.v1.Query/Circuits",
+          "note": "Discovery RPCs take only page, so the selector binds chain_id and the RPC digest without a placeholder input."
+        },
+        {
+          "key": "/shield.v1.Query/Notes",
+          "fields": [
+            "from_leaf_index"
           ]
         },
         {
@@ -2973,6 +2983,145 @@
       "note": "All four limits are typed Amount with no integer wrapper. The action writes exactly one BridgePendingLimitState row with effective_epoch set to the current reward epoch plus one; runtime limits never move through MsgUpdateHubParams.",
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false
+    },
+    {
+      "domain": "TRUEOPEN_SHIELD_CREATE_SESSION_BINDING_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "circuit_version",
+        "relayer_address",
+        "owner_pubkey",
+        "initial_builder",
+        "has_session_key",
+        "session_key_address",
+        "session_key_expiry_height",
+        "session_key_spend_cap",
+        "refund_owner_binding",
+        "initial_deposit",
+        "admin_reserve",
+        "relay_fee",
+        "change_commitment",
+        "change_encrypted_memo",
+        "refund_encrypted_memo"
+      ],
+      "producer": "Client SDK prover and Shield Keeper MsgCreateShieldedSession admission",
+      "consumers": "Shield Keeper Groth16 public input binding and Nexus ShieldRelayService pre-verification",
+      "store": "Not persisted; truncated via bytes32_to_fr_253 (digest[0] &= 0x1f) into the Groth16 binding_hash_fr public input",
+      "event": "202 shield_session_created",
+      "query": "QuerySession",
+      "contract_section": "Shielded pool session creation proof binding",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "schema_version is uint32_be(1). circuit_version is uint32_be. relayer_address and initial_builder are 20-byte canonical addresses. owner_pubkey is 33-byte compressed secp256k1 pubkey. has_session_key is 1-byte bool (0x00 absent, 0x01 present); when absent, session_key_address is empty bytes and expiry/spend_cap are 0. Amounts fit in uint64_be. refund_owner_binding and change_commitment are raw32 canonical BN254 Fr elements. change_encrypted_memo and refund_encrypted_memo are raw ciphertext bytes (empty when omitted). Projected into BN254 Fr via bytes32_to_fr_253."
+    },
+    {
+      "domain": "TRUEOPEN_SHIELD_DEPOSIT_SESSION_BINDING_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "circuit_version",
+        "relayer_address",
+        "session_id",
+        "refund_owner_binding",
+        "deposit_amount",
+        "relay_fee",
+        "change_commitment",
+        "change_encrypted_memo"
+      ],
+      "producer": "Client SDK prover and Shield Keeper MsgDepositShieldedSession admission",
+      "consumers": "Shield Keeper Groth16 public input binding and Nexus ShieldRelayService pre-verification",
+      "store": "Not persisted; truncated via bytes32_to_fr_253 (digest[0] &= 0x1f) into the Groth16 binding_hash_fr public input",
+      "event": "203 shield_session_deposited",
+      "query": "QuerySession",
+      "contract_section": "Shielded pool session top-up proof binding",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "schema_version is uint32_be(1). circuit_version is uint32_be. relayer_address is 20-byte canonical address. session_id, refund_owner_binding (read from StreamState.refund_target.note_commitment), and change_commitment are raw32. deposit_amount and relay_fee are uint64_be. change_encrypted_memo is raw ciphertext bytes (empty when omitted). Projected into BN254 Fr via bytes32_to_fr_253."
+    },
+    {
+      "domain": "TRUEOPEN_SHIELD_MERGE_SPLIT_BINDING_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "circuit_version",
+        "relayer_address",
+        "output_commitments",
+        "relay_fee",
+        "encrypted_memos"
+      ],
+      "producer": "Client SDK prover and Shield Keeper MsgMergeSplitShield admission",
+      "consumers": "Shield Keeper Groth16 public input binding and Nexus ShieldRelayService pre-verification",
+      "store": "Not persisted; truncated via bytes32_to_fr_253 (digest[0] &= 0x1f) into the Groth16 binding_hash_fr public input",
+      "event": "204 shield_merged_split",
+      "query": "QueryShieldPoolStatus",
+      "contract_section": "Shielded pool merge-split proof binding",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "schema_version is uint32_be(1). circuit_version is uint32_be. relayer_address is 20-byte canonical address. output_commitments is one nested FRAME_V1 field led by uint32_be(element_count) followed by each raw32 canonical BN254 Fr commitment (zero32 for unused output slots). relay_fee is uint64_be. encrypted_memos is one nested FRAME_V1 field led by uint32_be(element_count) followed by each raw ciphertext bytes (element_count is 0 when omitted or equals len(output_commitments)). Projected into BN254 Fr via bytes32_to_fr_253."
+    },
+    {
+      "domain": "TRUEOPEN_SHIELD_PARAMS_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "params_version",
+        "params"
+      ],
+      "producer": "Shield Keeper InitGenesis and MsgUpdateShieldParams",
+      "consumers": "ShieldParamsMetaState, ShieldParamsHistoryState, and governance parameter verification",
+      "store": "ShieldParamsMetaState.params_hash",
+      "event": "200 shield_params_updated",
+      "query": "QueryShieldParams",
+      "contract_section": "Shielded pool canonical parameter commitment",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "params frames ShieldParamsV1 fields 1-12 in ascending field-number order. shield_denominations is a nested repeated frame led by element_count (uint32) followed by Amount frames. testdata/v1/shared/params_v1.json publishes the conformance tree."
+    },
+    {
+      "domain": "TRUEOPEN_SHIELD_REFUND_SALT_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "session_id",
+        "payout_seq"
+      ],
+      "producer": "Shield Keeper EndBlock close-to-pool / withdrawal-to-pool refund note insertion and Client SDK note scanner",
+      "consumers": "Shield Keeper note commitment insertion and Client SDK refund note spending",
+      "store": "Not persisted separately; deterministically derived from (chain_id, session_id, payout_seq) and projected via bytes32_to_fr_253 into the Poseidon3(amount, refund_owner_binding, salt) note commitment",
+      "event": "206 shield_refund_note_inserted",
+      "query": "QueryShieldNote",
+      "contract_section": "Shielded pool session refund note salt derivation",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "chain_id is utf8, session_id is raw32, payout_seq is uint64_be (>= 1, strictly monotonic per session allocated from ShieldSessionRefundStateV1.next_payout_seq). Truncated via bytes32_to_fr_253 (digest[0] &= 0x1f). Note nullifiers separately bind leaf_index via Poseidon4(DOMAIN_NULLIFIER, nk, rho, leaf_index)."
+    },
+    {
+      "domain": "TRUEOPEN_SHIELD_WITHDRAW_BINDING_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "circuit_version",
+        "signer_address",
+        "recipient_address",
+        "withdraw_amount",
+        "relay_fee",
+        "change_commitment",
+        "change_encrypted_memo"
+      ],
+      "producer": "Client SDK prover and Shield Keeper MsgWithdrawShield admission",
+      "consumers": "Shield Keeper Groth16 public input binding and Nexus ShieldRelayService pre-verification",
+      "store": "Not persisted; truncated via bytes32_to_fr_253 (digest[0] &= 0x1f) into the Groth16 binding_hash_fr public input",
+      "event": "205 shield_withdrawn",
+      "query": "QueryShieldPoolStatus",
+      "contract_section": "Shielded pool withdrawal proof binding",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "schema_version is uint32_be(1). circuit_version is uint32_be. signer_address and recipient_address are 20-byte canonical addresses. withdraw_amount and relay_fee are uint64_be. change_commitment is raw32 canonical BN254 Fr (zero32 if no change). change_encrypted_memo is raw ciphertext bytes (empty when omitted). Projected into BN254 Fr via bytes32_to_fr_253."
     },
     {
       "domain": "TRUEOPEN_STANDING_HANDRAISE_V1",

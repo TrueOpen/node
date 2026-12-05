@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -26,6 +27,9 @@ func TestTrueOpenModuleAccountsAreRegisteredAndBlocked(t *testing.T) {
 		{name: tasktypes.ModuleName, wantBlocked: true, wantNoPerms: true},
 		{name: tasktypes.EscrowModuleName, wantBlocked: true, wantNoPerms: true},
 		{name: tasktypes.ChallengeEffectModuleName, wantBlocked: true, wantNoPerms: true},
+		// shield-owned accounts.
+		{name: shieldtypes.ModuleName, wantBlocked: true, wantNoPerms: true},
+		{name: shieldtypes.PoolModuleName, wantBlocked: true, wantNoPerms: true},
 	}
 
 	for _, tc := range cases {

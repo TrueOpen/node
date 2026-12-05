@@ -45,6 +45,7 @@ import (
 	"github.com/TrueOpen/node/app/taskevents"
 	"github.com/TrueOpen/node/docs"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
+	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -90,6 +91,7 @@ type App struct {
 	sm                 *module.SimulationManager
 	HubKeeper          hubkeeper.Keeper
 	TaskKeeper         taskkeeper.Keeper
+	ShieldKeeper       shieldkeeper.Keeper
 	trueopenInvariants *runtimeInvariantRegistry
 	taskEventServer    *taskevents.Server
 	bridgeUpstream     appbridge.UpstreamAdapter
@@ -194,11 +196,13 @@ func New(
 		&app.UpgradeKeeper,
 		&app.HubKeeper,
 		&app.TaskKeeper,
+		&app.ShieldKeeper,
 		&bridgeCore,
 		&bridgeWarp,
 	); err != nil {
 		panic(err)
 	}
+	app.TaskKeeper = app.TaskKeeper.WithShieldRefundHook(app.ShieldKeeper)
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
 	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)

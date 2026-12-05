@@ -23,6 +23,7 @@ import (
 func main() {
 	hubPath := flag.String("hub", "", "path to the hub OpenAPI document")
 	taskPath := flag.String("task", "", "path to the task OpenAPI document")
+	shieldPath := flag.String("shield", "", "optional path to the shield OpenAPI document")
 	outPath := flag.String("out", "", "path for the merged OpenAPI document")
 	descriptorPath := flag.String("descriptor", "wire/wire.binpb", "pinned wire FileDescriptorSet")
 	flag.Parse()
@@ -37,6 +38,19 @@ func main() {
 	task, err := readDocument(*taskPath)
 	if err != nil {
 		fatalf("read task document: %v", err)
+	}
+	if *shieldPath != "" {
+		shield, err := readDocument(*shieldPath)
+		if err != nil {
+			fatalf("read shield document: %v", err)
+		}
+		if err := mergeObjectField(task, shield, "paths"); err != nil {
+			fatalf("merge shield paths: %v", err)
+		}
+		if err := mergeObjectField(task, shield, "definitions"); err != nil {
+			fatalf("merge shield definitions: %v", err)
+		}
+		mergeUniqueArrayField(task, shield, "tags")
 	}
 	descriptors, err := loadOpenAPIDescriptors(*descriptorPath)
 	if err != nil {

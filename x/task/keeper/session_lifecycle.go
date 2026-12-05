@@ -119,6 +119,14 @@ func (k Keeper) advanceSessionLifecycleForIndex(ctx context.Context, sessionKey 
 			}
 			return sessionLifecycleResult{withdrawRequested: 1}, nil
 		}
+		if refund := stream.GetRefundTarget(); refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
+			if k.shieldRefundHook == nil {
+				return sessionLifecycleResult{}, errorsmod.Wrap(types.ErrInvariantBroken, "SHIELD_NOTE session refund hook is not wired")
+			}
+			if err := k.shieldRefundHook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), 0, true); err != nil {
+				return sessionLifecycleResult{}, err
+			}
+		}
 		if err := k.closeSessionState(ctx, previous, stream, currentHeight); err != nil {
 			return sessionLifecycleResult{}, err
 		}

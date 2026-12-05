@@ -244,7 +244,8 @@ const (
 	SessionRefundKindV1_SESSION_REFUND_KIND_V1_UNSPECIFIED SessionRefundKindV1 = 0
 	// Pays to a fixed Cosmos account address.
 	SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT SessionRefundKindV1 = 1
-	// Returns funds to a fixed shielded pool note commitment recorded at session creation.
+	// Returns funds to a fixed shielded pool owner binding recorded at session creation;
+	// each withdrawal or close payout derives its leaf commitment Poseidon3(amount, refund_owner_binding, salt_fr).
 	SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE SessionRefundKindV1 = 2
 )
 
@@ -845,7 +846,9 @@ func (m *SessionFunderV1) GetAccountAddress() string {
 type SessionRefundTargetV1 struct {
 	Kind SessionRefundKindV1 `protobuf:"varint,1,opt,name=kind,proto3,enum=task.v1.SessionRefundKindV1" json:"kind,omitempty"`
 	// Exactly one branch must be selected, matching kind. An unselected branch is
-	// omitted from canonical REST JSON; a selected note_commitment must be raw32.
+	// omitted from canonical REST JSON; a selected note_commitment must be raw32
+	// (and a nonzero canonical BN254 Fr scalar < r representing refund_owner_binding
+	// when kind is SHIELD_NOTE).
 	//
 	// Types that are valid to be assigned to Destination:
 	//	*SessionRefundTargetV1_AccountAddress

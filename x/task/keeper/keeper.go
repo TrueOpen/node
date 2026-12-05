@@ -42,8 +42,9 @@ type Keeper struct {
 	authKeeper            types.AuthKeeper
 	bankKeeper            types.BankKeeper
 	hubKeeper             types.HubKeeper
-	stakingKeeper         types.StakingKeeper // ADR-0040 v4: nil until the app binds it; validator votes then refuse
-	distrWithdrawChecker  types.DistributionWithdrawAddrChecker
+	stakingKeeper        types.StakingKeeper // nil until the app binds it; validator votes then refuse
+	distrWithdrawChecker types.DistributionWithdrawAddrChecker
+	shieldRefundHook     types.ShieldRefundHook
 
 	Schema     collections.Schema
 	Params     collections.Item[types.TaskParamsV1]
@@ -448,5 +449,12 @@ func (k Keeper) WithStakingKeeper(stakingKeeper types.StakingKeeper) Keeper {
 // used when creating an isolated session owner account.
 func (k Keeper) WithDistributionWithdrawAddrChecker(checker types.DistributionWithdrawAddrChecker) Keeper {
 	k.distrWithdrawChecker = checker
+	return k
+}
+
+// WithShieldRefundHook binds the optional x/shield refund hook used when
+// SHIELD_POOL-funded isolated sessions execute partial withdrawals or close.
+func (k Keeper) WithShieldRefundHook(hook types.ShieldRefundHook) Keeper {
+	k.shieldRefundHook = hook
 	return k
 }

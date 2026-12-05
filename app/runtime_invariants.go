@@ -9,6 +9,7 @@ import (
 
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -95,10 +96,11 @@ func (r *runtimeInvariantRegistry) runChecksWithTaskParams(ctx sdk.Context, scop
 func (app *App) installRuntimeInvariants() {
 	registry := newRuntimeInvariantRegistry()
 	expectedRoutes := map[string]int{
-		hubtypes.ModuleName:  len(app.HubKeeper.InvariantChecks()),
-		tasktypes.ModuleName: len(app.TaskKeeper.InvariantChecks()),
+		hubtypes.ModuleName:    len(app.HubKeeper.InvariantChecks()),
+		tasktypes.ModuleName:   len(app.TaskKeeper.InvariantChecks()),
+		shieldtypes.ModuleName: len(app.ShieldKeeper.InvariantChecks()),
 	}
-	for _, moduleName := range []string{hubtypes.ModuleName, tasktypes.ModuleName} {
+	for _, moduleName := range []string{hubtypes.ModuleName, tasktypes.ModuleName, shieldtypes.ModuleName} {
 		appModule, exists := app.ModuleManager.Modules[moduleName]
 		if !exists {
 			panic(fmt.Sprintf("runtime invariant module %s is not wired", moduleName))

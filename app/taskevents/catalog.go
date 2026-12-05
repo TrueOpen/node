@@ -8,6 +8,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -255,6 +256,32 @@ func classifyTypedEvent(payload proto.Message) (chainEvent, bool) {
 		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_JAIL_MIGRATED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
 	case *hubtypes.EventServiceAutoExited:
 		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
+
+	// ---- Shield-owned payloads (ShieldEvent envelope, codes 200-207) ----
+	case *shieldtypes.EventShieldParamsUpdated:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_PARAMS_UPDATED)
+	case *shieldtypes.EventShieldDeposited:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_DEPOSITED,
+			eventTargets(shared.EventRole_EVENT_ROLE_ACCOUNT, event.GetDepositorAddress())...)
+	case *shieldtypes.EventShieldSessionCreated:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_SESSION_CREATED,
+			append(
+				eventTargets(shared.EventRole_EVENT_ROLE_BUILDER, event.GetRelayerAddress()),
+				eventTargets(shared.EventRole_EVENT_ROLE_USER, event.GetOwnerAddress())...,
+			)...)
+	case *shieldtypes.EventShieldSessionDeposited:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_SESSION_DEPOSITED,
+			eventTargets(shared.EventRole_EVENT_ROLE_BUILDER, event.GetRelayerAddress())...)
+	case *shieldtypes.EventShieldMergedSplit:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_MERGED_SPLIT,
+			eventTargets(shared.EventRole_EVENT_ROLE_BUILDER, event.GetRelayerAddress())...)
+	case *shieldtypes.EventShieldWithdrawn:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_WITHDRAWN,
+			eventTargets(shared.EventRole_EVENT_ROLE_ACCOUNT, event.GetRecipientAddress())...)
+	case *shieldtypes.EventShieldRefundNoteInserted:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_REFUND_NOTE_INSERTED)
+	case *shieldtypes.EventShieldCircuitStatusUpdated:
+		return shieldEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_CIRCUIT_STATUS_UPDATED)
 	default:
 		return chainEvent{}, false
 	}
@@ -290,6 +317,10 @@ func taskEvent(payload proto.Message, code shared.ProtocolEventCodeV1, targets .
 
 func protocolEvent(payload proto.Message, code shared.ProtocolEventCodeV1, targets ...*shared.EventTarget) (chainEvent, bool) {
 	return chainEvent{Kind: eventKindProtocol, Code: code, Targets: targets, Payload: payload}, true
+}
+
+func shieldEvent(payload proto.Message, code shared.ProtocolEventCodeV1, targets ...*shared.EventTarget) (chainEvent, bool) {
+	return chainEvent{Kind: eventKindShield, Code: code, Targets: targets, Payload: payload}, true
 }
 
 func eventTargets(role shared.EventRole, addresses ...string) []*shared.EventTarget {
@@ -527,6 +558,32 @@ func setProtocolEventPayload(envelope *hubtypes.ProtocolEvent, payload proto.Mes
 		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_JailMigrated{JailMigrated: event}
 	case *hubtypes.EventServiceAutoExited:
 		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_ServiceAutoExited{ServiceAutoExited: event}
+	default:
+		return false
+	}
+	envelope.Payload = typed
+	return true
+}
+
+func setShieldEventPayload(envelope *shieldtypes.ShieldEvent, payload proto.Message) bool {
+	typed := &shieldtypes.ShieldProtocolEventPayloadV1{}
+	switch event := payload.(type) {
+	case *shieldtypes.EventShieldParamsUpdated:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldParamsUpdated{ShieldParamsUpdated: event}
+	case *shieldtypes.EventShieldDeposited:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldDeposited{ShieldDeposited: event}
+	case *shieldtypes.EventShieldSessionCreated:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldSessionCreated{ShieldSessionCreated: event}
+	case *shieldtypes.EventShieldSessionDeposited:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldSessionDeposited{ShieldSessionDeposited: event}
+	case *shieldtypes.EventShieldMergedSplit:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldMergedSplit{ShieldMergedSplit: event}
+	case *shieldtypes.EventShieldWithdrawn:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldWithdrawn{ShieldWithdrawn: event}
+	case *shieldtypes.EventShieldRefundNoteInserted:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldRefundNoteInserted{ShieldRefundNoteInserted: event}
+	case *shieldtypes.EventShieldCircuitStatusUpdated:
+		typed.TypedEvent = &shieldtypes.ShieldProtocolEventPayloadV1_ShieldCircuitStatusUpdated{ShieldCircuitStatusUpdated: event}
 	default:
 		return false
 	}

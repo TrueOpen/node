@@ -1,0 +1,1090 @@
+{
+  "bn254_fr_modulus_decimal": "21888242871839275222246405745257275088548364400416034343698204186575808495617",
+  "bn254_fr_modulus_hex": "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001",
+  "fr_boundary_cases": [
+    {
+      "expect": "accept",
+      "hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "name": "zero_scalar",
+      "reason": "0 is canonical in BN254 Fr (and represents absent change or unused merge-split output slot; never inserted as a leaf)"
+    },
+    {
+      "expect": "accept",
+      "hex": "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+      "name": "modulus_minus_one",
+      "reason": "r - 1 is the maximum canonical BN254 Fr element"
+    },
+    {
+      "expect": "reject",
+      "hex": "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001",
+      "name": "modulus_exact",
+      "reason": "values equal to r are non-canonical and would alias 0 modulo r"
+    },
+    {
+      "expect": "reject",
+      "hex": "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000002",
+      "name": "modulus_plus_one",
+      "reason": "values above r are non-canonical and would alias a smaller nullifier or commitment"
+    },
+    {
+      "expect": "reject",
+      "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "name": "all_ones_256bit",
+      "reason": "2^256 - 1 exceeds r and must be rejected before proof verification"
+    }
+  ],
+  "notes": [
+    "Canonical H_FIELDS_V1 binding hashes (including circuit_version and encrypted memos), refund-salt derivation, jointly valid shielded owner proof, and circomlibjs Poseidon note/nullifier/Merkle vectors.",
+    "Every binding digest and refund salt is projected into BN254 Fr via bytes32_to_fr_253: out[0] = digest[0] & 0x1f, leaving bytes 1..31 unchanged.",
+    "Nullifiers bind leaf_index via Poseidon4(DOMAIN_NULLIFIER, nk, rho, leaf_index), ensuring distinct leaves never collide on nullifier even if rho were reused.",
+    "All 32-byte BN254 Fr wire values (commitments, roots, nullifiers, refund bindings) must satisfy 0 <= value < r; values >= r are rejected prior to Groth16 decompression or pairing."
+  ],
+  "poseidon_vectors": {
+    "domain_constants": {
+      "DOMAIN_NOTE_SECRET": 3,
+      "DOMAIN_NULLIFIER": 4,
+      "DOMAIN_NULLIFIER_KEY": 2,
+      "DOMAIN_SPEND_PK": 1
+    },
+    "instantiation": "circomlib-poseidon-bn254-fr (t=n+1, x^5, R_F=8, R_P=[56,57,56,60] for n=1..4)",
+    "keys": {
+      "deposit_addr_hex": "3333333333333333333333333333333333333333",
+      "nk_hex": "28a970ce52826b3611cd5b4fa4148d69bcace48181cda445038d13ad304a97ec",
+      "note_secret_hex": "0db7f9dae9972e9dc2f1559ff8d0adaba49625933bac307738d9c44a63f9b96b",
+      "owner_binding_hex": "211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220",
+      "pk_hex": "18badb5cf703758c9777ceb8e3859be77362a7bbb3bcfba6523a093b5866e234",
+      "rho_hex": "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "sk_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    },
+    "merkle_depth_32": {
+      "empty_tree_root_hex": "2f68a1c58e257e42a17a6c61dff5551ed560b9922ab119d5ac8e184c9734ead9",
+      "leaf_0": {
+        "amount": "10000000",
+        "leaf_index": 0,
+        "note_commitment_hex": "0bcebeea938271c505781431d498fa30573b88cca185f785d06803ab4ed60dc6",
+        "nullifier_hex": "0fe04164d576a15c9724eecec2cae1d3eb6c4fa52ff23401a724500e25bfa2db",
+        "salt_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "leaf_1_refund_same_rho": {
+        "amount": "4250000",
+        "leaf_index": 1,
+        "note_commitment_hex": "0d1e589cc162edbe0d7b95b6b04ece8ed8fe08bb5565a5c6a4e320b4510422fb",
+        "nullifier_hex": "2aa10c07e8db095afe86a4fb48dafefdb0bff2b0fc55bc36bc28a127f37c6ac1",
+        "salt_hex": "027cabb0bf99dfcc54d244bf70a7fb1f71743406d9ef80a344e0b6bbce943b05"
+      },
+      "root_after_leaf0_hex": "0ab2fcb13f92ab4cb9a1d7714d94d4ba388db0849fe21460662f6b7067071c28",
+      "root_after_leaf1_hex": "11f3ee36ef57a9933e57e291aa4bf3ebbd58d88e337453104084b5127f6ef835",
+      "zero_level_1_hex": "2098f5fb9e239eab3ceac3f27b81e481dc3124d55ffed523a839ee8446b64864"
+    }
+  },
+  "schema": "trueopen.shield.pool.v1",
+  "source": "Shielded pool proof binding, refund salt, Poseidon commitment, and Merkle contract",
+  "vectors": [
+    {
+      "contract_section": "Shielded pool session creation proof binding",
+      "digest_hex": "c610b824acd0af6893107ecfb18f94233d8e5f42c9c33b352c1addc1f763e367",
+      "domain": "TRUEOPEN_SHIELD_CREATE_SESSION_BINDING_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "name": "circuit_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "hex": "1111111111111111111111111111111111111111",
+          "name": "relayer_address",
+          "type": "address"
+        },
+        {
+          "hex": "031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "name": "owner_pubkey",
+          "type": "bytes"
+        },
+        {
+          "hex": "2222222222222222222222222222222222222222",
+          "name": "initial_builder",
+          "type": "address"
+        },
+        {
+          "bool": true,
+          "name": "has_session_key",
+          "type": "bool"
+        },
+        {
+          "hex": "4444444444444444444444444444444444444444",
+          "name": "session_key_address",
+          "type": "bytes"
+        },
+        {
+          "name": "session_key_expiry_height",
+          "type": "uint64",
+          "value": 50000
+        },
+        {
+          "name": "session_key_spend_cap",
+          "type": "uint64",
+          "value": 5000000
+        },
+        {
+          "hex": "211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220",
+          "name": "refund_owner_binding",
+          "type": "bytes"
+        },
+        {
+          "name": "initial_deposit",
+          "type": "uint64",
+          "value": 10000000
+        },
+        {
+          "name": "admin_reserve",
+          "type": "uint64",
+          "value": 50000
+        },
+        {
+          "name": "relay_fee",
+          "type": "uint64",
+          "value": 10000
+        },
+        {
+          "hex": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+          "name": "change_commitment",
+          "type": "bytes"
+        },
+        {
+          "hex": "deadbeefcafebabe01020304",
+          "name": "change_encrypted_memo",
+          "type": "bytes"
+        },
+        {
+          "hex": "feedface0011223344556677",
+          "name": "refund_encrypted_memo",
+          "type": "bytes"
+        }
+      ],
+      "fr_253_decimal": "2743417554621504235228072407389972517754623129871309886786706052820316185447",
+      "fr_253_hex": "0610b824acd0af6893107ecfb18f94233d8e5f42c9c33b352c1addc1f763e367",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_create_session_binding_with_session_key",
+      "preimage_hex": "0000000000000029545255454f50454e5f534849454c445f4352454154455f53455353494f4e5f42494e44494e475f56310000000000000004000000010000000000000012747275656f70656e2d746573746e65742d31000000000000000400000001000000000000001411111111111111111111111111111111111111110000000000000021031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f00000000000000142222222222222222222222222222222222222222000000000000000101000000000000001444444444444444444444444444444444444444440000000000000008000000000000c350000000000000000800000000004c4b400000000000000020211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220000000000000000800000000009896800000000000000008000000000000c3500000000000000008000000000000271000000000000000200f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0000000000000000cdeadbeefcafebabe01020304000000000000000cfeedface0011223344556677",
+      "producer": "ShieldCreateSessionBindingV1",
+      "replay": [
+        {
+          "digest_hex": "f61097c8ac57ffbb4025b8d3c8bfbe16c4b90c222175b189e73fb1e469cb5c2e",
+          "field": 1,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        },
+        {
+          "digest_hex": "da69fac52ee62597663ab341c32c4dc4d79f22e1acf00ebf83db1da7d6463469",
+          "field": 2,
+          "name": "cross_circuit_version",
+          "reason": "a proof bound to one circuit_version must not verify under another circuit_version",
+          "value": 2
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 3,
+          "digest_hex": "11dafd9d88b255b38ff141b1db57b2f0e3f8a5e683626273a902f405f7914b2b",
+          "field": 2,
+          "name": "circuit_version_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "58b690e1a41e91440001a5a912e867f1f05ea7f092b5255106eb7367ef67984c",
+          "field": 3,
+          "name": "relayer_address_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 32,
+          "digest_hex": "eb80e56bda46607bac2eb20aea5c453f6cd4c337314c086434f958fba2d54809",
+          "field": 4,
+          "name": "owner_pubkey_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 19,
+          "digest_hex": "ab5ef14a557fd14193409931d8abaa3f151aab4d217d2ad80569d69ccc831d13",
+          "field": 7,
+          "name": "session_key_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "3f62ee43866580aaa354ae0db92abf22248b53f23b28856d7e8d5bb9e9e566e1",
+          "field": 10,
+          "name": "refund_owner_binding_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "462e7e4ed1564fa4595c2ef3ef2fffd297ab7897aef287af63e7ee7c4ce838da",
+          "field": 13,
+          "name": "relay_fee_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 31,
+          "digest_hex": "69816bdbe4a77f145978dc99c3b8b9b63285e39d40199df7c6fbcc0b185da8d6",
+          "field": 14,
+          "name": "change_commitment_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "7e4a5b312daf7a0f1c9214b16f9a36d4f8fd86bc723d13bcb8680f08545a94e2",
+          "field": 15,
+          "name": "change_encrypted_memo_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "6c74f409675e6ed8b1c7cf968f76326b82680fc3aa0dc90b8553943c7f91362e",
+          "field": 16,
+          "name": "refund_encrypted_memo_first_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Shielded pool session creation proof binding",
+      "digest_hex": "8c28ef6773607077d1dd1d6c23ee608324d17d1ac55089fc551e149bf02bb14f",
+      "domain": "TRUEOPEN_SHIELD_CREATE_SESSION_BINDING_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "name": "circuit_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "hex": "1111111111111111111111111111111111111111",
+          "name": "relayer_address",
+          "type": "address"
+        },
+        {
+          "hex": "031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "name": "owner_pubkey",
+          "type": "bytes"
+        },
+        {
+          "hex": "2222222222222222222222222222222222222222",
+          "name": "initial_builder",
+          "type": "address"
+        },
+        {
+          "bool": false,
+          "name": "has_session_key",
+          "type": "bool"
+        },
+        {
+          "hex": "",
+          "name": "session_key_address",
+          "type": "bytes"
+        },
+        {
+          "name": "session_key_expiry_height",
+          "type": "uint64",
+          "value": 0
+        },
+        {
+          "name": "session_key_spend_cap",
+          "type": "uint64",
+          "value": 0
+        },
+        {
+          "hex": "211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220",
+          "name": "refund_owner_binding",
+          "type": "bytes"
+        },
+        {
+          "name": "initial_deposit",
+          "type": "uint64",
+          "value": 10000000
+        },
+        {
+          "name": "admin_reserve",
+          "type": "uint64",
+          "value": 50000
+        },
+        {
+          "name": "relay_fee",
+          "type": "uint64",
+          "value": 10000
+        },
+        {
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000",
+          "name": "change_commitment",
+          "type": "bytes"
+        },
+        {
+          "hex": "",
+          "name": "change_encrypted_memo",
+          "type": "bytes"
+        },
+        {
+          "hex": "feedface0011223344556677",
+          "name": "refund_encrypted_memo",
+          "type": "bytes"
+        }
+      ],
+      "fr_253_decimal": "5500080371992308075366010204412970103885615947317117322273660993120934539599",
+      "fr_253_hex": "0c28ef6773607077d1dd1d6c23ee608324d17d1ac55089fc551e149bf02bb14f",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_create_session_binding_no_session_key",
+      "preimage_hex": "0000000000000029545255454f50454e5f534849454c445f4352454154455f53455353494f4e5f42494e44494e475f56310000000000000004000000010000000000000012747275656f70656e2d746573746e65742d31000000000000000400000001000000000000001411111111111111111111111111111111111111110000000000000021031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f00000000000000142222222222222222222222222222222222222222000000000000000100000000000000000000000000000000080000000000000000000000000000000800000000000000000000000000000020211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220000000000000000800000000009896800000000000000008000000000000c35000000000000000080000000000002710000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000cfeedface0011223344556677",
+      "producer": "ShieldCreateSessionBindingV1",
+      "replay": [
+        {
+          "digest_hex": "fe7e57da8ec436cc0e76f21cc63c0d00966fcf1d4e1b0a82ca4eaadc26c5c8f5",
+          "field": 1,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        },
+        {
+          "digest_hex": "e37dbaf6d7d4f0ccb453f1304247248161406f78714ebcc0fe1f542bab9090e1",
+          "field": 2,
+          "name": "cross_circuit_version",
+          "reason": "a proof bound to one circuit_version must not verify under another circuit_version",
+          "value": 2
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "c9b7074c556e7394a327ee23dd81a28cf50a93c78d3d5df9c75e4d6eb3c2a568",
+          "field": 5,
+          "name": "initial_builder_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "ebfd2447946befd5c103b01a0d8aa1dbba25bcb5d4268217520df5ca8d6c1503",
+          "field": 6,
+          "name": "has_session_key_flip"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "b0d1ab67914cfcfcbcdd14c5134848b87fc39395d9cfcedba316b0c3d802021f",
+          "field": 11,
+          "name": "initial_deposit_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 11,
+          "digest_hex": "5a982234187bb91c1e78b7dfb99e9609d623906baf1ef06b5f679ccd5b54be64",
+          "field": 16,
+          "name": "refund_encrypted_memo_last_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Shielded pool session top-up proof binding",
+      "digest_hex": "f23a34378d0f5b41a7d9082f77de42dd3b289b4c70a4d6fda9fb99c59a4bd4d8",
+      "domain": "TRUEOPEN_SHIELD_DEPOSIT_SESSION_BINDING_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "name": "circuit_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "hex": "1111111111111111111111111111111111111111",
+          "name": "relayer_address",
+          "type": "address"
+        },
+        {
+          "hex": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+          "name": "session_id",
+          "type": "bytes"
+        },
+        {
+          "hex": "211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220",
+          "name": "refund_owner_binding",
+          "type": "bytes"
+        },
+        {
+          "name": "deposit_amount",
+          "type": "uint64",
+          "value": 10000000
+        },
+        {
+          "name": "relay_fee",
+          "type": "uint64",
+          "value": 10000
+        },
+        {
+          "hex": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+          "name": "change_commitment",
+          "type": "bytes"
+        },
+        {
+          "hex": "deadbeefcafebabe01020304",
+          "name": "change_encrypted_memo",
+          "type": "bytes"
+        }
+      ],
+      "fr_253_decimal": "8244468792718391495283575286267878339233713501885437284469108266255052952792",
+      "fr_253_hex": "123a34378d0f5b41a7d9082f77de42dd3b289b4c70a4d6fda9fb99c59a4bd4d8",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_deposit_session_binding_v1",
+      "preimage_hex": "000000000000002a545255454f50454e5f534849454c445f4445504f5349545f53455353494f4e5f42494e44494e475f56310000000000000004000000010000000000000012747275656f70656e2d746573746e65742d31000000000000000400000001000000000000001411111111111111111111111111111111111111110000000000000020aabbccddeeff00112233445566778899aabbccddeeff001122334455667788990000000000000020211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220000000000000000800000000009896800000000000000008000000000000271000000000000000200f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0000000000000000cdeadbeefcafebabe01020304",
+      "producer": "ShieldDepositSessionBindingV1",
+      "replay": [
+        {
+          "digest_hex": "951af43940164f87994706d26a0a408dc22529bb214dcf0add0517b5998317cc",
+          "field": 1,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        },
+        {
+          "digest_hex": "e8599e884daf49199b0558b075b2cd2adcf5cb1802f792d57bb60f9c09062899",
+          "field": 2,
+          "name": "cross_circuit_version",
+          "reason": "a proof bound to one circuit_version must not verify under another circuit_version",
+          "value": 2
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 3,
+          "digest_hex": "70868e4d00ab32e51a7b8a1d3e04dcc5c623ae47e1513db26d4e6a1f6ea117bf",
+          "field": 2,
+          "name": "circuit_version_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "a0c4bab1b8b49a5782a0dee9224be781e3ec3bddd45ac52ffef5bc95d001bb92",
+          "field": 3,
+          "name": "relayer_address_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "58e582a2e8d468591e779b06b3c8f629657200088d2c83ca7c1bb4af9d7c7ff8",
+          "field": 4,
+          "name": "session_id_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 31,
+          "digest_hex": "3b91a0b0d5fca28e1ccded3485e11c89796dc35e8ae8e33e28476981f0370cba",
+          "field": 5,
+          "name": "refund_owner_binding_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "6c0f46ec1a9196e3016885a9dcc2a717af210d939c5932a974a2694a3f5cde6d",
+          "field": 6,
+          "name": "deposit_amount_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "aa6dbcd05e7041842c6029ab1fca022798c203234a82be17402423a03598c6d5",
+          "field": 9,
+          "name": "change_encrypted_memo_first_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Shielded pool merge-split proof binding",
+      "digest_hex": "c3034bce8890795da9f4ce43a1ded8e05af0fb88c17e218af8998cc792728663",
+      "domain": "TRUEOPEN_SHIELD_MERGE_SPLIT_BINDING_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "name": "circuit_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "hex": "1111111111111111111111111111111111111111",
+          "name": "relayer_address",
+          "type": "address"
+        },
+        {
+          "fields": [
+            {
+              "name": "element_count",
+              "type": "uint32",
+              "value": 2
+            },
+            {
+              "hex": "0a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526272829",
+              "name": "item_0",
+              "type": "bytes"
+            },
+            {
+              "hex": "1a1b1c1d1e1f202122232425262728290a0b0c0d0e0f10111213141516171819",
+              "name": "item_1",
+              "type": "bytes"
+            }
+          ],
+          "name": "output_commitments",
+          "type": "frame"
+        },
+        {
+          "name": "relay_fee",
+          "type": "uint64",
+          "value": 10000
+        },
+        {
+          "fields": [
+            {
+              "name": "element_count",
+              "type": "uint32",
+              "value": 2
+            },
+            {
+              "hex": "aa11bb22cc33",
+              "name": "item_0",
+              "type": "bytes"
+            },
+            {
+              "hex": "dd44ee55ff66",
+              "name": "item_1",
+              "type": "bytes"
+            }
+          ],
+          "name": "encrypted_memos",
+          "type": "frame"
+        }
+      ],
+      "fr_253_decimal": "1362762286051061901853050890481292582241005987030322630219734842889999648355",
+      "fr_253_hex": "03034bce8890795da9f4ce43a1ded8e05af0fb88c17e218af8998cc792728663",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_merge_split_binding_two_outputs",
+      "preimage_hex": "0000000000000026545255454f50454e5f534849454c445f4d455247455f53504c49545f42494e44494e475f56310000000000000004000000010000000000000012747275656f70656e2d746573746e65742d3100000000000000040000000100000000000000141111111111111111111111111111111111111111000000000000005c00000000000000040000000200000000000000200a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627282900000000000000201a1b1c1d1e1f202122232425262728290a0b0c0d0e0f101112131415161718190000000000000008000000000000271000000000000000280000000000000004000000020000000000000006aa11bb22cc330000000000000006dd44ee55ff66",
+      "producer": "ShieldMergeSplitBindingV1",
+      "replay": [
+        {
+          "digest_hex": "2b9b3c33b10f439ef231266355ce341b268dfeadfb5c045a93daf9b2234a5b5a",
+          "field": 1,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        },
+        {
+          "digest_hex": "c2ce9283946a55de654ae8248b28f7392d8b2e876fee16c015761d470ecb5c3d",
+          "field": 2,
+          "name": "cross_circuit_version",
+          "reason": "a proof bound to one circuit_version must not verify under another circuit_version",
+          "value": 2
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 3,
+          "digest_hex": "fdd0168c7ebf6b6e1b160809a6b3b39437e5299166600507872583cd05776ca0",
+          "field": 2,
+          "name": "circuit_version_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "03063fd0a8339f9012b68d0be228d9bfba775ed0cb17b0292fcf1fd76ed9eadc",
+          "field": 3,
+          "name": "relayer_address_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 91,
+          "digest_hex": "5930add224fccfad506991bf998f57f98ebb1c10d7ec502ee8c7cd6f219891be",
+          "field": 4,
+          "name": "output_commitments_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "940694b72e10582b0958933541731004ec436195a601d4ecc5f1c919d83404a8",
+          "field": 5,
+          "name": "relay_fee_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 39,
+          "digest_hex": "946c2d54b6befb5d665c9b26025a3c4c1381818a8b3032a1be330a6a508b8914",
+          "field": 6,
+          "name": "encrypted_memos_last_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Shielded pool withdrawal proof binding",
+      "digest_hex": "b8c5707ec3605331b1d1d90e7cb6c82d306c4de6576db91de6a0555a3ef5b7a6",
+      "domain": "TRUEOPEN_SHIELD_WITHDRAW_BINDING_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "name": "circuit_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "hex": "1111111111111111111111111111111111111111",
+          "name": "signer_address",
+          "type": "address"
+        },
+        {
+          "hex": "3333333333333333333333333333333333333333",
+          "name": "recipient_address",
+          "type": "address"
+        },
+        {
+          "name": "withdraw_amount",
+          "type": "uint64",
+          "value": 10000000
+        },
+        {
+          "name": "relay_fee",
+          "type": "uint64",
+          "value": 10000
+        },
+        {
+          "hex": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+          "name": "change_commitment",
+          "type": "bytes"
+        },
+        {
+          "hex": "deadbeefcafebabe01020304",
+          "name": "change_encrypted_memo",
+          "type": "bytes"
+        }
+      ],
+      "fr_253_decimal": "11204353650879378310552641959404013247767915985194116315208340335778181003174",
+      "fr_253_hex": "18c5707ec3605331b1d1d90e7cb6c82d306c4de6576db91de6a0555a3ef5b7a6",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_withdraw_binding_relayed",
+      "preimage_hex": "0000000000000023545255454f50454e5f534849454c445f57495448445241575f42494e44494e475f56310000000000000004000000010000000000000012747275656f70656e2d746573746e65742d310000000000000004000000010000000000000014111111111111111111111111111111111111111100000000000000143333333333333333333333333333333333333333000000000000000800000000009896800000000000000008000000000000271000000000000000200f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0000000000000000cdeadbeefcafebabe01020304",
+      "producer": "ShieldWithdrawBindingV1",
+      "replay": [
+        {
+          "digest_hex": "7c8efe2f9d0d967317f37d221ba0935c4d6b09d05cd4573676222412ab181e65",
+          "field": 1,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        },
+        {
+          "digest_hex": "e3c9be795422c99b4f52b227138464ce0caa9f2df963aec12aad79ad21a20e63",
+          "field": 2,
+          "name": "cross_circuit_version",
+          "reason": "a proof bound to one circuit_version must not verify under another circuit_version",
+          "value": 2
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 3,
+          "digest_hex": "c34a2fd66ecbf09b6a4d2d4f064caacad7b85c5a41ba1a3a0ba6e8fd43e00626",
+          "field": 2,
+          "name": "circuit_version_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "06c6ff89fdd84b19b8249269df1ac0d994a8a933cfbbe216cdbb4f9ce08044a2",
+          "field": 3,
+          "name": "signer_address_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "14966c3c4077e83cd7e5247313233ea5ada04378a0ce0c8dde8f97297f0f5283",
+          "field": 4,
+          "name": "recipient_address_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "6950a449e44d3f3f8d89152f8294174cd3bdaebe74d2931a49a80b02bdf89e55",
+          "field": 5,
+          "name": "withdraw_amount_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 31,
+          "digest_hex": "e101b07bcab756e39af1a798d277349aaa0473262d3ed9eb54dd8c06b692ad6d",
+          "field": 7,
+          "name": "change_commitment_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "956e9dcb018198599d7e70c18b9f9f302b62e3fa7ac2b1ff4b2ae9481b27e841",
+          "field": 8,
+          "name": "change_encrypted_memo_first_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Shielded pool withdrawal proof binding",
+      "digest_hex": "4df8af7d6ac23f0f4c1cbc5df8cdc629861259a99a540a6be7c6dd38eb7dbbac",
+      "domain": "TRUEOPEN_SHIELD_WITHDRAW_BINDING_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "name": "circuit_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "hex": "3333333333333333333333333333333333333333",
+          "name": "signer_address",
+          "type": "address"
+        },
+        {
+          "hex": "3333333333333333333333333333333333333333",
+          "name": "recipient_address",
+          "type": "address"
+        },
+        {
+          "name": "withdraw_amount",
+          "type": "uint64",
+          "value": 10000000
+        },
+        {
+          "name": "relay_fee",
+          "type": "uint64",
+          "value": 0
+        },
+        {
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000",
+          "name": "change_commitment",
+          "type": "bytes"
+        },
+        {
+          "hex": "",
+          "name": "change_encrypted_memo",
+          "type": "bytes"
+        }
+      ],
+      "fr_253_decimal": "6319456290494535326099368829901167027506761866184057763703681618231751981996",
+      "fr_253_hex": "0df8af7d6ac23f0f4c1cbc5df8cdc629861259a99a540a6be7c6dd38eb7dbbac",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_withdraw_binding_direct",
+      "preimage_hex": "0000000000000023545255454f50454e5f534849454c445f57495448445241575f42494e44494e475f56310000000000000004000000010000000000000012747275656f70656e2d746573746e65742d3100000000000000040000000100000000000000143333333333333333333333333333333333333333000000000000001433333333333333333333333333333333333333330000000000000008000000000098968000000000000000080000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "producer": "ShieldWithdrawBindingV1",
+      "replay": [
+        {
+          "digest_hex": "50c44883660535c49b469bf7c8dbaac0350bc8882b3ee7085cf04657159a1454",
+          "field": 1,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        },
+        {
+          "digest_hex": "9d386c8c0bf3b2bbf3c084e4c0eef7efcf99b02a2795e1b358c7fb6f5410df97",
+          "field": 2,
+          "name": "cross_circuit_version",
+          "reason": "a proof bound to one circuit_version must not verify under another circuit_version",
+          "value": 2
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 19,
+          "digest_hex": "2cdf11a313f9ad583a145d422d42b0aabfa5b409f8f6ed727c791ca12dd943e9",
+          "field": 4,
+          "name": "recipient_address_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "eb18f7845c3ea3ca4c32981cdfde049ad908826ca894114fbad36b30f5913f11",
+          "field": 6,
+          "name": "relay_fee_last_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Shielded pool session refund note salt derivation",
+      "digest_hex": "227cabb0bf99dfcc54d244bf70a7fb1f71743406d9ef80a344e0b6bbce943b05",
+      "domain": "TRUEOPEN_SHIELD_REFUND_SALT_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "hex": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+          "name": "session_id",
+          "type": "bytes"
+        },
+        {
+          "name": "payout_seq",
+          "type": "uint64",
+          "value": 1
+        }
+      ],
+      "fr_253_decimal": "1124899696952914926339628711756781271858935289741302625524558083742376409861",
+      "fr_253_hex": "027cabb0bf99dfcc54d244bf70a7fb1f71743406d9ef80a344e0b6bbce943b05",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_refund_salt_seq_1",
+      "preimage_hex": "000000000000001e545255454f50454e5f534849454c445f524546554e445f53414c545f56310000000000000012747275656f70656e2d746573746e65742d310000000000000020aabbccddeeff00112233445566778899aabbccddeeff0011223344556677889900000000000000080000000000000001",
+      "producer": "ShieldRefundSaltV1",
+      "replay": [
+        {
+          "digest_hex": "cc98b14b347d69a8e3b659f73315bd6bcd995749de8a2a55f6551afd9501db89",
+          "field": 0,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "c76609e6c2f3c2bc80f03933a894eb2305495249fd283b5b89a46c25e3e182f1",
+          "field": 1,
+          "name": "session_id_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "c51aee2704bf5c82ad0b38227801919bb0f1c589245e4a18911c6252acf4e922",
+          "field": 2,
+          "name": "payout_seq_last_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Shielded pool session refund note salt derivation",
+      "digest_hex": "5c55685566f093635d6c5798fb8006a6ae3982dd530689b26da4733d8f6c6a29",
+      "domain": "TRUEOPEN_SHIELD_REFUND_SALT_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "hex": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+          "name": "session_id",
+          "type": "bytes"
+        },
+        {
+          "name": "payout_seq",
+          "type": "uint64",
+          "value": 2
+        }
+      ],
+      "fr_253_decimal": "12815661844893975336154346298620999102923500498296449159303404691305058298409",
+      "fr_253_hex": "1c55685566f093635d6c5798fb8006a6ae3982dd530689b26da4733d8f6c6a29",
+      "framing": "H_FIELDS_V1",
+      "name": "shield_refund_salt_seq_2",
+      "preimage_hex": "000000000000001e545255454f50454e5f534849454c445f524546554e445f53414c545f56310000000000000012747275656f70656e2d746573746e65742d310000000000000020aabbccddeeff00112233445566778899aabbccddeeff0011223344556677889900000000000000080000000000000002",
+      "producer": "ShieldRefundSaltV1",
+      "replay": [
+        {
+          "digest_hex": "51c99fce32fc8e8ff51a61c9624b6019050df4edcd421d5e9260d183ac26bbb4",
+          "field": 0,
+          "name": "cross_chain",
+          "reason": "proof binding and refund salts are scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "5afdb552c14311b9e4bb16e4f251725c9f2445692c915949d8aff8f21413a5f4",
+          "field": 1,
+          "name": "session_id_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "f5ea84152d80d6a4f614ab3f35cab7bb3cd4e5124ef0dfb3df15e3995507e20a",
+          "field": 2,
+          "name": "payout_seq_last_byte"
+        }
+      ]
+    },
+    {
+      "contract_section": "Jointly valid shielded-funded isolated session owner proof with canonical BN254 Fr refund_owner_binding",
+      "digest_hex": "d23d1f735790f6ac2c8a9e37cde9c1b7590986c684e689109302d8123c1774d1",
+      "domain": "TRUEOPEN_ISOLATED_SESSION_OWNER_PROOF_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-testnet-1"
+        },
+        {
+          "hex": "031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "name": "owner_pubkey",
+          "type": "bytes"
+        },
+        {
+          "hex": "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+          "name": "owner_address",
+          "type": "bytes"
+        },
+        {
+          "name": "funder_kind",
+          "type": "uint32",
+          "value": 2
+        },
+        {
+          "hex": "",
+          "name": "funder_account",
+          "type": "bytes"
+        },
+        {
+          "name": "refund_kind",
+          "type": "uint32",
+          "value": 2
+        },
+        {
+          "hex": "211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd220",
+          "name": "refund_target",
+          "type": "bytes"
+        },
+        {
+          "hex": "2222222222222222222222222222222222222222",
+          "name": "initial_builder",
+          "type": "address"
+        },
+        {
+          "name": "initial_deposit",
+          "type": "uint64",
+          "value": 10000000
+        },
+        {
+          "name": "admin_reserve",
+          "type": "uint64",
+          "value": 50000
+        },
+        {
+          "bool": true,
+          "name": "has_session_key",
+          "type": "bool"
+        },
+        {
+          "hex": "4444444444444444444444444444444444444444",
+          "name": "session_key_address",
+          "type": "bytes"
+        },
+        {
+          "name": "session_key_expiry_height",
+          "type": "uint64",
+          "value": 50000
+        },
+        {
+          "name": "session_key_spend_cap",
+          "type": "uint64",
+          "value": 5000000
+        }
+      ],
+      "framing": "H_FIELDS_V1",
+      "name": "shield_joint_owner_proof_canonical_fr",
+      "owner_private_key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+      "owner_proof_signature_hex": "5df6c8396b0a03343d8eca4422c510bc7c9b8646140c89dad8cde531bcc4e1a0100b44c556cdda9acaa7f98ee396a21a984f5a7c7d3c5bd7f0ea7f559821d7b3",
+      "preimage_hex": "0000000000000028545255454f50454e5f49534f4c415445445f53455353494f4e5f4f574e45525f50524f4f465f56310000000000000004000000010000000000000012747275656f70656e2d746573746e65742d310000000000000021031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f00000000000000141a642f0e3c3af545e7acbd38b07251b3990914f100000000000000040000000200000000000000000000000000000004000000020000000000000020211e6c6b5b521ce309a83bc204bf858fe46deb72570ae3fbe82628e68d8dd22000000000000000142222222222222222222222222222222222222222000000000000000800000000009896800000000000000008000000000000c350000000000000000101000000000000001444444444444444444444444444444444444444440000000000000008000000000000c350000000000000000800000000004c4b40",
+      "producer": "IsolatedSessionOwnerProofV1",
+      "replay": [
+        {
+          "digest_hex": "b30243a980644a50519f18738e15f4f55b91b6e8ae48224707481e6815813cb0",
+          "field": 1,
+          "name": "cross_chain",
+          "reason": "owner possession proof is scoped to one chain_id",
+          "value": "trueopen-testnet-2"
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "c6c8420fff319e104655e83c7bc5b6235457865070d9906725ab5d6f2bf9058e",
+          "field": 7,
+          "name": "refund_target_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 19,
+          "digest_hex": "0355535278e32b4c6b202c1a5f3b4c62aa449e0210a1bd5caadc8bc691501cc5",
+          "field": 12,
+          "name": "session_key_last_byte"
+        }
+      ]
+    }
+  ]
+}

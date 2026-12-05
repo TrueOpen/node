@@ -26,6 +26,9 @@ const (
 	QueryRPCHubModelsV1                = "/hub.v1.Query/Models"
 	QueryRPCHubServiceUnbondingsV1     = "/hub.v1.Query/ServiceUnbondings"
 
+	QueryRPCShieldCircuitsV1 = "/shield.v1.Query/Circuits"
+	QueryRPCShieldNotesV1    = "/shield.v1.Query/Notes"
+
 	QueryRPCTaskValueEvidenceV1               = "/task.v1.Query/VerifierValueEvidence"
 	QueryRPCTaskDispatchChallengesByBuilderV1 = "/task.v1.Query/DispatchChallengesByBuilder"
 	QueryRPCTaskDispatchClaimsByBuilderV1     = "/task.v1.Query/DispatchCompensationClaimsByBuilder"

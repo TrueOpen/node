@@ -7,6 +7,7 @@ import (
 	gogogrpc "github.com/cosmos/gogoproto/grpc"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -17,6 +18,7 @@ func (app *App) RegisterGRPCServerWithSkipCheckHeader(server gogogrpc.Server, sk
 	if app.taskEventServer != nil {
 		tasktypes.RegisterTaskEventServiceServer(server, app.taskEventServer)
 		hubtypes.RegisterHubEventServiceServer(server, app.taskEventServer)
+		shieldtypes.RegisterShieldEventServiceServer(server, app.taskEventServer)
 	}
 }
 

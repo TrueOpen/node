@@ -1,0 +1,32 @@
+package types
+
+import errorsmod "cosmossdk.io/errors"
+
+var (
+	ErrInvalidAuthority      = errorsmod.Register(ModuleName, 1, "invalid authority")
+	ErrInvalidParams         = errorsmod.Register(ModuleName, 2, "invalid shield params")
+	ErrParamsVersionMismatch = errorsmod.Register(ModuleName, 3, "shield params version mismatch")
+	ErrShieldPaused          = errorsmod.Register(ModuleName, 4, "shielded pool is paused")
+	ErrInvalidAmount         = errorsmod.Register(ModuleName, 5, "invalid shield amount")
+	ErrInvalidDenomination   = errorsmod.Register(ModuleName, 6, "amount is not an allowed shield denomination")
+	ErrInvalidFieldElement   = errorsmod.Register(ModuleName, 7, "invalid canonical BN254 Fr scalar")
+	ErrInvalidCommitment     = errorsmod.Register(ModuleName, 8, "invalid note commitment")
+	ErrInvalidProof          = errorsmod.Register(ModuleName, 9, "invalid Groth16 proof")
+	ErrInvalidVerifyingKey   = errorsmod.Register(ModuleName, 10, "invalid Groth16 verifying key")
+	ErrInvalidCircuit        = errorsmod.Register(ModuleName, 11, "invalid shield circuit")
+	ErrCircuitNotActive      = errorsmod.Register(ModuleName, 12, "shield circuit is not active for this action")
+	ErrInvalidRoot           = errorsmod.Register(ModuleName, 13, "unknown or invalid Merkle root")
+	ErrRootTooYoung          = errorsmod.Register(ModuleName, 14, "Merkle root has not reached minimum note age")
+	ErrRootExpired           = errorsmod.Register(ModuleName, 15, "historical Merkle root has expired")
+	ErrNullifierAlreadySpent = errorsmod.Register(ModuleName, 16, "nullifier has already been spent")
+	ErrDuplicateNullifier    = errorsmod.Register(ModuleName, 17, "duplicate nullifier in message")
+	ErrInvalidMemo           = errorsmod.Register(ModuleName, 18, "invalid encrypted memo")
+	ErrPoolCapExceeded       = errorsmod.Register(ModuleName, 19, "shielded pool balance cap exceeded")
+	ErrDepositorCapExceeded  = errorsmod.Register(ModuleName, 20, "per-address shield deposit cap exceeded")
+	ErrTreeFull              = errorsmod.Register(ModuleName, 21, "shielded pool Merkle tree capacity exceeded")
+	ErrInvalidRelayer        = errorsmod.Register(ModuleName, 22, "relayer is not an active BuilderSet member")
+	ErrRelayFeeExceeded      = errorsmod.Register(ModuleName, 23, "relay_fee exceeds shield_relay_fee_max")
+	ErrInvalidAddress        = errorsmod.Register(ModuleName, 24, "invalid address")
+	ErrInvalidSession        = errorsmod.Register(ModuleName, 25, "invalid shielded session")
+	ErrInvariantBroken       = errorsmod.Register(ModuleName, 26, "shield module invariant broken")
+)

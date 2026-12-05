@@ -18,6 +18,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -170,7 +171,7 @@ func TestParamsFixtureGoldenVectors(t *testing.T) {
 	for _, vector := range fixture.Vectors {
 		names = append(names, vector.Name)
 	}
-	require.Equal(t, []string{"hub_params_v2", "task_params_v1", "task_params_v1_fee_rule_2", "task_params_v1_isolated_session"}, names)
+	require.Equal(t, []string{"hub_params_v2", "task_params_v1", "task_params_v1_fee_rule_2", "task_params_v1_isolated_session", "shield_params_v1"}, names)
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[1]))
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[2]))
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[3]))
@@ -184,6 +185,8 @@ func TestParamsFixtureGoldenVectors(t *testing.T) {
 			case shared.DomainHubParamsV2:
 				require.Equal(t, []string{"chain_id", "new_version", "canonical HubParamsV2"}, spec.Fields)
 			case shared.DomainTaskParamsV1:
+				require.Equal(t, []string{"chain_id", "params_version", "params"}, spec.Fields)
+			case shared.DomainShieldParamsV1:
 				require.Equal(t, []string{"chain_id", "params_version", "params"}, spec.Fields)
 			default:
 				t.Fatalf("unexpected params domain %s", vector.Domain)
@@ -297,6 +300,8 @@ func TestParamsFixtureCatchesAnAdjacentLeafSwap(t *testing.T) {
 				// independent per-block caps so the producer can still validate the
 				// mutated message before proving that field order changes its digest.
 				preferredLeft = "max_session_terminal_summary_prune_items_per_block"
+			} else if vector.Domain == shared.DomainShieldParamsV1 {
+				preferredLeft = "proof_verify_gas_cost"
 			}
 			mutated, swapped := paramsSwapAdjacentScalars(vector.Fields[2], preferredLeft)
 			require.NotEmpty(t, swapped, "%s must contain two adjacent same-type scalar leaves", vector.Name)
@@ -408,6 +413,17 @@ func paramsProducerDigest(t *testing.T, vector paramsVector, chainID string, ver
 		require.NoError(t, err)
 		if params.Validate() == nil {
 			validated, err := tasktypes.TaskParamsHashV1(chainID, version, params)
+			require.NoError(t, err)
+			require.Equal(t, validated, digest)
+		}
+		return hex.EncodeToString(digest)
+	case shared.DomainShieldParamsV1:
+		var params shieldtypes.ShieldParamsV1
+		require.NoError(t, gogoproto.Unmarshal(encoded, &params))
+		digest, err := shieldtypes.ShieldParamsUnvalidatedHashV1(chainID, version, params)
+		require.NoError(t, err)
+		if shieldtypes.ValidateShieldParams(params) == nil {
+			validated, err := shieldtypes.ShieldParamsHashV1(chainID, version, params)
 			require.NoError(t, err)
 			require.Equal(t, validated, digest)
 		}

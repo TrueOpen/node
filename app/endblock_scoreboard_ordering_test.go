@@ -41,6 +41,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -52,11 +53,16 @@ import (
 func TestEndBlockContainsExactlyExpectedModules(t *testing.T) {
 	// Expected set (order-agnostic). Sorted alphabetically so add/remove
 	// diffs are easy to review.
+	//
+	// "shield" runs strictly after "task" to drain bounded close-to-pool refund
+	// Merkle insertions queued by task.EndBlocker; it never reads or mutates
+	// PerformanceScore or MarkGate state.
 	expected := map[string]bool{
 		"gov":     true,
 		"hub":     true,
-		"task":    true,
+		"shield":  true,
 		"staking": true,
+		"task":    true,
 	}
 
 	// Every module in the frozen EndBlockOrder must be in expected.
@@ -109,6 +115,8 @@ func TestTrueOpenModuleNameIsStable(t *testing.T) {
 		"hub ModuleName is frozen; rename requires the breaking-change PR template")
 	require.Equal(t, "task", tasktypes.ModuleName,
 		"task ModuleName is frozen; rename requires the breaking-change PR template")
+	require.Equal(t, "shield", shieldtypes.ModuleName,
+		"shield ModuleName is frozen; rename requires the breaking-change PR template")
 }
 
 // TestTrueOpenPerformanceScoreAndMarkGateAreNotEndBlockHooks acts as

@@ -254,6 +254,14 @@ func (m *msgServer) WithdrawSession(ctx context.Context, req *types.MsgWithdrawS
 		if action == nil || action.Amount == nil {
 			return nil, fmt.Errorf("withdrawal amount is required")
 		}
+		if refund := stream.GetRefundTarget(); refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
+			if m.k.shieldRefundHook == nil {
+				return nil, fmt.Errorf("SHIELD_NOTE session refund hook is not wired")
+			}
+			if err := m.k.shieldRefundHook.CheckShieldPartialWithdrawCapacity(cache); err != nil {
+				return nil, err
+			}
+		}
 		kind, amount = types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT, action.Amount.Amount
 	case *types.MsgWithdrawSession_Close:
 		if action == nil || action.Close == nil {

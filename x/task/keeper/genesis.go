@@ -132,26 +132,35 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 	}
 	for _, state := range genesis.Streams {
 		if funder := state.GetFunder(); funder != nil {
-			if funder.Kind != types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
-				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
-			}
-			funderRaw, err := k.sessionAddressToStore("isolated stream funder", funder.AccountAddress)
-			if err != nil {
-				return err
-			}
-			if k.bankKeeper.BlockedAddr(sdk.AccAddress(funderRaw)) {
-				return fmt.Errorf("isolated stream funder %s is blocked", funder.AccountAddress)
-			}
 			refund := state.GetRefundTarget()
-			if refund == nil || refund.Kind != types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
-				return fmt.Errorf("isolated stream uses unsupported refund_target kind")
-			}
-			refundRaw, err := k.sessionAddressToStore("isolated stream refund_target", refund.GetAccountAddress())
-			if err != nil {
-				return err
-			}
-			if k.bankKeeper.BlockedAddr(sdk.AccAddress(refundRaw)) {
-				return fmt.Errorf("isolated stream refund_target %s is blocked", refund.GetAccountAddress())
+			switch funder.Kind {
+			case types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT:
+				funderRaw, err := k.sessionAddressToStore("isolated stream funder", funder.AccountAddress)
+				if err != nil {
+					return err
+				}
+				if k.bankKeeper.BlockedAddr(sdk.AccAddress(funderRaw)) {
+					return fmt.Errorf("isolated stream funder %s is blocked", funder.AccountAddress)
+				}
+				if refund == nil || refund.Kind != types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
+					return fmt.Errorf("isolated stream uses unsupported refund_target kind")
+				}
+				refundRaw, err := k.sessionAddressToStore("isolated stream refund_target", refund.GetAccountAddress())
+				if err != nil {
+					return err
+				}
+				if k.bankKeeper.BlockedAddr(sdk.AccAddress(refundRaw)) {
+					return fmt.Errorf("isolated stream refund_target %s is blocked", refund.GetAccountAddress())
+				}
+			case types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL:
+				if funder.AccountAddress != "" {
+					return fmt.Errorf("SHIELD_POOL isolated stream funder must not carry account_address")
+				}
+				if refund == nil || refund.Kind != types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE || len(refund.GetNoteCommitment()) != types.Hash32Len {
+					return fmt.Errorf("SHIELD_POOL isolated stream requires 32-byte SHIELD_NOTE refund_target")
+				}
+			default:
+				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
 			}
 		}
 		key, err := genesisHashKey("stream session_id", state.SessionId)
