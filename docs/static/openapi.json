@@ -4365,6 +4365,405 @@
       },
       "type": "object"
     },
+    "shield.v1.QueryShieldCircuitResponse": {
+      "description": "QueryShieldCircuitResponse returns one circuit record.",
+      "properties": {
+        "circuit": {
+          "$ref": "#/definitions/shield.v1.ShieldCircuitRecordV1"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldCircuitsResponse": {
+      "description": "QueryShieldCircuitsResponse returns one page of registered circuit records.",
+      "properties": {
+        "circuits": {
+          "items": {
+            "$ref": "#/definitions/shield.v1.ShieldCircuitRecordV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/definitions/shared.v1.QueryPageResponseV1"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldDepositorTotalResponse": {
+      "description": "QueryShieldDepositorTotalResponse returns the cumulative deposited amount for the address.",
+      "properties": {
+        "total_deposited": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldMerkleProofResponse": {
+      "description": "QueryShieldMerkleProofResponse returns the sibling path from leaf to root.",
+      "properties": {
+        "leaf_count": {
+          "description": "Tree leaf count corresponding to root.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "leaf_index": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "note_commitment": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "path_elements": {
+          "description": "Exactly tree_depth sibling hashes ordered from level 0 (leaf sibling) to depth - 1.",
+          "items": {
+            "format": "trueopen-hash32",
+            "maxLength": 66,
+            "minLength": 66,
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "root": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "root_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldNoteResponse": {
+      "description": "QueryShieldNoteResponse returns the requested note leaf.",
+      "properties": {
+        "note": {
+          "$ref": "#/definitions/shield.v1.ShieldNoteLeafV1"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldNotesResponse": {
+      "description": "QueryShieldNotesResponse returns one page of note leaves in ascending leaf_index order.",
+      "properties": {
+        "notes": {
+          "items": {
+            "$ref": "#/definitions/shield.v1.ShieldNoteLeafV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/definitions/shared.v1.QueryPageResponseV1"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldNullifierResponse": {
+      "description": "QueryShieldNullifierResponse reports nullifier spend status.",
+      "properties": {
+        "spent": {
+          "type": "boolean"
+        },
+        "spent_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldParamsResponse": {
+      "description": "QueryShieldParamsResponse returns current Shield parameters and metadata.",
+      "properties": {
+        "meta": {
+          "$ref": "#/definitions/shield.v1.ShieldParamsMetaState"
+        },
+        "params": {
+          "$ref": "#/definitions/shield.v1.ShieldParamsV1"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldPoolStatusResponse": {
+      "description": "QueryShieldPoolStatusResponse summarizes current shielded pool tree and balance state.",
+      "properties": {
+        "current_root": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "next_leaf_index": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "pending_refund_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "pool_balance_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "shield_paused": {
+          "type": "boolean"
+        },
+        "tree_depth": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.QueryShieldRootHistoryResponse": {
+      "description": "QueryShieldRootHistoryResponse reports root membership and spendability under current params.",
+      "properties": {
+        "height": {
+          "description": "Immutable first_committed_height of this root.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "known": {
+          "type": "boolean"
+        },
+        "leaf_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "spendable": {
+          "description": "True when height \u003c= current_height, current_height \u003e= height + shield_min_note_age_blocks,\nand either root == current_root or current_height - height \u003c= shield_root_history_blocks.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.ShieldCircuitKindV1": {
+      "default": "SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED",
+      "description": "ShieldCircuitKindV1 identifies which shielded pool statement a registered circuit verifies.\n\n - SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED: Never stored or accepted.\n - SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION: Spends pool notes to create a shielded-funded isolated session with a fixed refund binding.\n - SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION: Spends pool notes to top up an existing shielded-funded isolated session belonging to the same deposit address.\n - SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT: Merges or splits pool notes while keeping all inputs and outputs bound to one deposit address.\n - SHIELD_CIRCUIT_KIND_V1_WITHDRAW: Spends pool notes to withdraw a fixed denomination back to the original deposit address.",
+      "enum": [
+        "SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED",
+        "SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION",
+        "SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION",
+        "SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT",
+        "SHIELD_CIRCUIT_KIND_V1_WITHDRAW"
+      ],
+      "type": "string"
+    },
+    "shield.v1.ShieldCircuitRecordV1": {
+      "description": "ShieldCircuitRecordV1 stores one registered verifying key and its statement arity.\nNew circuit versions are installed via consensus upgrades; governance may transition\nan existing circuit's status (to WITHDRAW_ONLY for WITHDRAW circuits, or DISABLED).\nAdmission requires exact circuit_version lookup, matching kind, status allowing execution,\ncurrent_height \u003e= activated_height, and len(IC) == public_input_count + 1.",
+      "properties": {
+        "activated_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "circuit_version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "input_count": {
+          "description": "Fixed number of input note nullifiers verified by this circuit (e.g. 1 or 2).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/definitions/shield.v1.ShieldCircuitKindV1"
+        },
+        "output_count": {
+          "description": "Fixed number of output note commitments verified by this circuit (e.g. 1 for change, 2 for merge-split).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "proof_system": {
+          "$ref": "#/definitions/shield.v1.ShieldProofSystemV1"
+        },
+        "public_input_count": {
+          "description": "Exact number of BN254 Fr public inputs expected by verifying_key (len(IC) must equal public_input_count + 1).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/definitions/shield.v1.ShieldCircuitStatusV1"
+        },
+        "verifying_key": {
+          "description": "Canonical serialized verifying key bytes (uncompressed BN254 alpha | beta | gamma | delta | u32_be(len(IC)) | IC...).\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+          "format": "byte",
+          "type": "string"
+        },
+        "verifying_key_hash": {
+          "description": "SHA-256 digest of verifying_key.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.ShieldCircuitStatusV1": {
+      "default": "SHIELD_CIRCUIT_STATUS_V1_UNSPECIFIED",
+      "description": "ShieldCircuitStatusV1 controls whether a registered circuit version may verify new proofs.\nWITHDRAW_ONLY is valid only for SHIELD_CIRCUIT_KIND_V1_WITHDRAW circuits (indicating\ndeprecated-generation exit-only availability); setting a non-WITHDRAW circuit to\nWITHDRAW_ONLY is rejected (non-WITHDRAW circuits transition directly to DISABLED).\n\n - SHIELD_CIRCUIT_STATUS_V1_UNSPECIFIED: Never stored or accepted.\n - SHIELD_CIRCUIT_STATUS_V1_ACTIVE: Accepts all valid proofs for its registered kind.\n - SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY: Valid only on WITHDRAW circuits: accepts exit/migration withdrawals for a deprecated generation.\n - SHIELD_CIRCUIT_STATUS_V1_DISABLED: Fully disabled; all proofs targeting this circuit_version are rejected.",
+      "enum": [
+        "SHIELD_CIRCUIT_STATUS_V1_UNSPECIFIED",
+        "SHIELD_CIRCUIT_STATUS_V1_ACTIVE",
+        "SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY",
+        "SHIELD_CIRCUIT_STATUS_V1_DISABLED"
+      ],
+      "type": "string"
+    },
+    "shield.v1.ShieldNoteLeafV1": {
+      "description": "ShieldNoteLeafV1 records one nonzero commitment appended to the shielded pool Merkle tree.",
+      "properties": {
+        "encrypted_memo": {
+          "description": "Optional bounded ciphertext carrying note recovery data for the depositor's viewing key.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+          "format": "byte",
+          "type": "string"
+        },
+        "inserted_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "leaf_index": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "note_commitment": {
+          "description": "Nonzero 32-byte canonical BN254 Fr note commitment: Poseidon3(amount, owner_binding, salt).",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "refund_provenance": {
+          "$ref": "#/definitions/shield.v1.ShieldRefundProvenanceV1",
+          "description": "Present only on session withdrawal/close refund leaves; absent on direct deposits, changes, and merge-splits."
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.ShieldParamsMetaState": {
+      "description": "ShieldParamsMetaState is written atomically with ShieldParamsV1.",
+      "properties": {
+        "params_hash": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "params_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.ShieldParamsV1": {
+      "description": "ShieldParamsV1 is the single Shield module parameter root framed by\nTRUEOPEN_SHIELD_PARAMS_V1 in ascending field-number order.\n\nInvariants enforced by genesis and governance updates:\n- schema_version must be 1.\n- shield_denominations must be strictly ascending, positive, canonical uint64\n  amounts (used for deposits, shielded session prefunds, and withdrawals).\n- shield_root_history_blocks must be positive and strictly greater than\n  shield_min_note_age_blocks.\n- Root spendability rules (using checked height arithmetic, rejecting any\n  root with first_committed_height \u003e current_height):\n    * Minimum age: current_height \u003e= first_committed_height + shield_min_note_age_blocks.\n    * Maximum age: applies only to superseded historical roots (roots != current_root),\n      which must satisfy current_height - first_committed_height \u003c= shield_root_history_blocks\n      even when shield_min_note_age_blocks == 0. The current_root itself never expires\n      during idle periods, so notes cannot be stranded when no new deposits arrive.\n- shield_pool_cap and shield_deposit_cap_per_address are optional (0 means unlimited).\n  shield_pool_cap applies only to new external deposits (MsgDepositShield) against\n  pool_balance_total (which includes active notes plus queued pending refunds) and never\n  blocks session close or withdrawal refunds returning from task escrow.\n- max_shield_refund_inserts_per_block must be positive so EndBlock close-to-pool\n  Merkle insertions remain strictly bounded per block.",
+      "properties": {
+        "max_encrypted_memo_bytes": {
+          "description": "Maximum byte length of optional per-note encrypted memos.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_shield_refund_inserts_per_block": {
+          "description": "Maximum number of queued close-to-pool refund notes inserted per EndBlock.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "proof_verify_gas_cost": {
+          "description": "Explicit gas charged per Groth16 proof verification prior to pairing checks.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "schema_version": {
+          "description": "Parameter body schema version; 1 for the initial shielded pool contract.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "shield_denominations": {
+          "description": "Fixed allowed denominations for deposits, shielded session prefunds, and withdrawals.",
+          "items": {
+            "$ref": "#/definitions/shared.v1.Amount",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "shield_deposit_cap_per_address": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Optional cumulative per-address deposit cap in atomic units. 0 means unlimited."
+        },
+        "shield_min_note_age_blocks": {
+          "description": "Minimum note age in blocks before spending, enforced via root first_committed_height. 0 disables.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "shield_paused": {
+          "description": "Emergency pause switch. When true, deposits, shielded session creation and\ntop-ups, merge-splits, and withdrawals are rejected; already-open isolated\nsessions continue ordering and closing back to the pool normally.",
+          "type": "boolean"
+        },
+        "shield_pool_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Optional total pool balance cap in atomic units for external deposits. 0 means unlimited."
+        },
+        "shield_relay_fee_max": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Maximum relay fee paid from a spent note to a BuilderSet relayer per transaction."
+        },
+        "shield_root_history_blocks": {
+          "description": "Maximum age in blocks of a superseded historical Merkle root accepted by a spend proof.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "tree_insert_gas_cost": {
+          "description": "Explicit gas charged per depth-32 Poseidon Merkle tree insertion.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "shield.v1.ShieldProofSystemV1": {
+      "default": "SHIELD_PROOF_SYSTEM_V1_UNSPECIFIED",
+      "description": "ShieldProofSystemV1 identifies the zero-knowledge proof system and curve of a circuit.\n\n - SHIELD_PROOF_SYSTEM_V1_UNSPECIFIED: Never stored or accepted.\n - SHIELD_PROOF_SYSTEM_V1_GROTH16_BN254: Groth16 over BN254 with 128-byte compressed A || B || C proof encoding and canonical big-endian Fr public inputs.",
+      "enum": [
+        "SHIELD_PROOF_SYSTEM_V1_UNSPECIFIED",
+        "SHIELD_PROOF_SYSTEM_V1_GROTH16_BN254"
+      ],
+      "type": "string"
+    },
+    "shield.v1.ShieldRefundProvenanceV1": {
+      "description": "ShieldRefundProvenanceV1 identifies the session payout that produced a refund note leaf,\nallowing full deterministic recovery from Query.Note / Query.Notes even after event\nretention expires or across genesis export/import.",
+      "properties": {
+        "payout_seq": {
+          "description": "Strictly monotonic per-session refund payout sequence starting at 1.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "session_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.ActiveTaskRefV1": {
       "description": "ActiveTaskRefV1 is the compact active-duty Task reference of this contract.",
       "properties": {
@@ -7503,7 +7902,7 @@
     },
     "task.v1.SessionRefundKindV1": {
       "default": "SESSION_REFUND_KIND_V1_UNSPECIFIED",
-      "description": "SessionRefundKindV1 identifies where an isolated session's withdrawals and close refunds go.\n\n - SESSION_REFUND_KIND_V1_UNSPECIFIED: Never stored inside a present SessionRefundTargetV1; represents a public session when absent.\n - SESSION_REFUND_KIND_V1_ACCOUNT: Pays to a fixed Cosmos account address.\n - SESSION_REFUND_KIND_V1_SHIELD_NOTE: Returns funds to a fixed shielded pool note commitment recorded at session creation.",
+      "description": "SessionRefundKindV1 identifies where an isolated session's withdrawals and close refunds go.\n\n - SESSION_REFUND_KIND_V1_UNSPECIFIED: Never stored inside a present SessionRefundTargetV1; represents a public session when absent.\n - SESSION_REFUND_KIND_V1_ACCOUNT: Pays to a fixed Cosmos account address.\n - SESSION_REFUND_KIND_V1_SHIELD_NOTE: Returns funds to a fixed shielded pool owner binding recorded at session creation;\neach withdrawal or close payout derives its leaf commitment Poseidon3(amount, refund_owner_binding, salt_fr).",
       "enum": [
         "SESSION_REFUND_KIND_V1_UNSPECIFIED",
         "SESSION_REFUND_KIND_V1_ACCOUNT",
@@ -7522,7 +7921,7 @@
           "$ref": "#/definitions/task.v1.SessionRefundKindV1"
         },
         "note_commitment": {
-          "description": "32-byte shielded note commitment when kind is SHIELD_NOTE.",
+          "description": "32-byte canonical BN254 Fr refund_owner_binding when kind is SHIELD_NOTE.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -12080,6 +12479,345 @@
           }
         },
         "summary": "WorkerQuota returns the order quota of one Worker for the current settlement period.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/circuit/{circuit_version}": {
+      "get": {
+        "operationId": "Query_Circuit",
+        "parameters": [
+          {
+            "format": "int64",
+            "in": "path",
+            "name": "circuit_version",
+            "required": true,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldCircuitResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Circuit returns one registered circuit record by circuit_version.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/circuits": {
+      "get": {
+        "operationId": "Query_Circuits",
+        "parameters": [
+          {
+            "description": "Empty on the first page. Otherwise the opaque next_page_token returned by the preceding page: it is bound to this RPC, chain, selectors and query height, and must be replayed byte for byte.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+            "format": "byte",
+            "in": "query",
+            "name": "page.page_token",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Optional page size. 0 uses max_query_page_limit; a non-zero value above that cap is rejected with InvalidArgument and is never silently clamped.",
+            "format": "int64",
+            "in": "query",
+            "name": "page.limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldCircuitsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Circuits pages over all registered circuit records in ascending circuit_version order.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/depositor/{depositor_address}": {
+      "get": {
+        "operationId": "Query_DepositorTotal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "depositor_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldDepositorTotalResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "DepositorTotal returns one address's cumulative deposited total.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/merkle_proof/{leaf_index}": {
+      "get": {
+        "operationId": "Query_MerkleProof",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "leaf_index",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "uint64",
+            "in": "query",
+            "name": "at_leaf_count",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldMerkleProofResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "MerkleProof returns the depth-32 Poseidon sibling path for one leaf against the current\ntree or an optional historical leaf_count snapshot (for mature roots under min-note-age).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/note/{leaf_index}": {
+      "get": {
+        "operationId": "Query_Note",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "leaf_index",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldNoteResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Note returns one inserted note leaf by its 0-based leaf_index.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/notes": {
+      "get": {
+        "operationId": "Query_Notes",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "query",
+            "name": "from_leaf_index",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Empty on the first page. Otherwise the opaque next_page_token returned by the preceding page: it is bound to this RPC, chain, selectors and query height, and must be replayed byte for byte.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+            "format": "byte",
+            "in": "query",
+            "name": "page.page_token",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Optional page size. 0 uses max_query_page_limit; a non-zero value above that cap is rejected with InvalidArgument and is never silently clamped.",
+            "format": "int64",
+            "in": "query",
+            "name": "page.limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldNotesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Notes pages over inserted note leaves starting at or above from_leaf_index.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/nullifier/{nullifier}": {
+      "get": {
+        "operationId": "Query_Nullifier",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "nullifier",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldNullifierResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Nullifier reports whether a canonical BN254 Fr nullifier has been spent.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/params": {
+      "get": {
+        "operationId": "Query_Params",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldParamsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Params returns current Shield module parameters and metadata.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/pool_status": {
+      "get": {
+        "operationId": "Query_PoolStatus",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldPoolStatusResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PoolStatus returns the current tree root, leaf count, total pool balance, and pause state.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/shield/v1/root/{root}": {
+      "get": {
+        "operationId": "Query_RootHistory",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "root",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/shield.v1.QueryShieldRootHistoryResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "RootHistory reports whether a Merkle root is known and currently spendable under current params.",
         "tags": [
           "Query"
         ]

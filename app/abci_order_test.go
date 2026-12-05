@@ -38,6 +38,7 @@ func TestEndBlockOrderFrozen(t *testing.T) {
 		"staking",
 		"hub",
 		"task",
+		"shield",
 	}
 	if !reflect.DeepEqual(EndBlockOrder, want) {
 		t.Fatalf("EndBlockOrder = %v, want %v", EndBlockOrder, want)
@@ -54,7 +55,7 @@ func TestTrueOpenIsLastBlocker(t *testing.T) {
 	if got := BeginBlockOrder[len(BeginBlockOrder)-1]; got != "task" {
 		t.Fatalf("BeginBlockOrder last = %q, want %q", got, "task")
 	}
-	if got := EndBlockOrder[len(EndBlockOrder)-1]; got != "task" {
-		t.Fatalf("EndBlockOrder last = %q, want %q", got, "task")
+	if got := EndBlockOrder[len(EndBlockOrder)-1]; got != "shield" {
+		t.Fatalf("EndBlockOrder last = %q, want %q", got, "shield")
 	}
 }

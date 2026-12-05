@@ -4315,6 +4315,198 @@
           "name": "params_frame_first_byte"
         }
       ]
+    },
+    {
+      "chain_id": "trueopen-shield-params-v1-vector-1",
+      "contract_section": "Shielded pool canonical parameter commitment",
+      "digest_hex": "83e827433e3c088a3a9830e0c8fab62af45fc8a7942af8322cb8c89503bfbf39",
+      "domain": "TRUEOPEN_SHIELD_PARAMS_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-shield-params-v1-vector-1"
+        },
+        {
+          "name": "params_version",
+          "type": "uint64",
+          "value": 1
+        },
+        {
+          "fields": [
+            {
+              "name": "schema_version",
+              "type": "uint32",
+              "value": 1
+            },
+            {
+              "bool": false,
+              "name": "shield_paused",
+              "type": "bool"
+            },
+            {
+              "fields": [
+                {
+                  "name": "element_count",
+                  "type": "uint32",
+                  "value": 3
+                },
+                {
+                  "fields": [
+                    {
+                      "name": "atomic_units",
+                      "type": "string",
+                      "utf8": "1000000"
+                    }
+                  ],
+                  "name": "item_0",
+                  "type": "frame"
+                },
+                {
+                  "fields": [
+                    {
+                      "name": "atomic_units",
+                      "type": "string",
+                      "utf8": "10000000"
+                    }
+                  ],
+                  "name": "item_1",
+                  "type": "frame"
+                },
+                {
+                  "fields": [
+                    {
+                      "name": "atomic_units",
+                      "type": "string",
+                      "utf8": "100000000"
+                    }
+                  ],
+                  "name": "item_2",
+                  "type": "frame"
+                }
+              ],
+              "name": "shield_denominations",
+              "type": "frame"
+            },
+            {
+              "name": "shield_root_history_blocks",
+              "type": "uint64",
+              "value": 2000
+            },
+            {
+              "name": "shield_min_note_age_blocks",
+              "type": "uint64",
+              "value": 0
+            },
+            {
+              "fields": [
+                {
+                  "name": "atomic_units",
+                  "type": "string",
+                  "utf8": "0"
+                }
+              ],
+              "name": "shield_pool_cap",
+              "type": "frame"
+            },
+            {
+              "fields": [
+                {
+                  "name": "atomic_units",
+                  "type": "string",
+                  "utf8": "0"
+                }
+              ],
+              "name": "shield_deposit_cap_per_address",
+              "type": "frame"
+            },
+            {
+              "fields": [
+                {
+                  "name": "atomic_units",
+                  "type": "string",
+                  "utf8": "100000"
+                }
+              ],
+              "name": "shield_relay_fee_max",
+              "type": "frame"
+            },
+            {
+              "name": "max_encrypted_memo_bytes",
+              "type": "uint32",
+              "value": 256
+            },
+            {
+              "name": "max_shield_refund_inserts_per_block",
+              "type": "uint32",
+              "value": 64
+            },
+            {
+              "name": "proof_verify_gas_cost",
+              "type": "uint64",
+              "value": 100000
+            },
+            {
+              "name": "tree_insert_gas_cost",
+              "type": "uint64",
+              "value": 50000
+            }
+          ],
+          "name": "params",
+          "type": "frame"
+        }
+      ],
+      "framing": "H_FIELDS_V1",
+      "leaf_accounting": {
+        "repeated": 1,
+        "scalars": 14,
+        "submessages": 6
+      },
+      "name": "shield_params_v1",
+      "params_version": 1,
+      "preimage_hex": "0000000000000019545255454f50454e5f534849454c445f504152414d535f56310000000000000022747275656f70656e2d736869656c642d706172616d732d76312d766563746f722d310000000000000008000000000000000100000000000001010000000000000004000000010000000000000001000000000000000054000000000000000400000003000000000000000f00000000000000073130303030303000000000000000100000000000000008313030303030303000000000000000110000000000000009313030303030303030000000000000000800000000000007d00000000000000008000000000000000000000000000000090000000000000001300000000000000009000000000000000130000000000000000e0000000000000006313030303030000000000000000400000100000000000000000400000040000000000000000800000000000186a00000000000000008000000000000c350",
+      "preimage_size_bytes": 356,
+      "producer": "ShieldParamsHashV1",
+      "proto_message": "shield.v1.ShieldParamsV1",
+      "replay": [
+        {
+          "chain_id": "trueopen-shield-params-v1-vector-2",
+          "digest_hex": "8e14d96b3814713d2ed43dd6997019a7269b44c4ca26cebbfcddf815703d9a40",
+          "name": "cross_chain",
+          "params_version": 1,
+          "reason": "the same Shield parameter body is scoped to one chain"
+        },
+        {
+          "chain_id": "trueopen-shield-params-v1-vector-1",
+          "digest_hex": "ff7b430dc26f937c279896d98917b74fc72df6dafc161c097d75c45799ee91ff",
+          "name": "next_params_version",
+          "params_version": 2,
+          "reason": "the same Shield parameter body at another version is a different commitment"
+        }
+      ],
+      "tamper": [
+        {
+          "bit": 0,
+          "byte": 0,
+          "digest_hex": "094f6f958f09baea170ace94a75593437d8ed74100973bbf50b940f72f3f3fea",
+          "field": 0,
+          "name": "chain_id_first_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 7,
+          "digest_hex": "324bc62567640bf12a6914b4dc097d5fc340af85fa82987b9ca43c44136dd8c3",
+          "field": 1,
+          "name": "params_version_last_byte"
+        },
+        {
+          "bit": 0,
+          "byte": 256,
+          "digest_hex": "fe4f610d10b98c46acfa5fc84d9c741ca4aa4e752ed8613bc961bd8d4439e55a",
+          "field": 2,
+          "name": "params_frame_last_byte"
+        }
+      ]
     }
   ]
 }

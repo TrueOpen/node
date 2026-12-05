@@ -14,6 +14,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -36,6 +37,9 @@ func TestProtocolEventCodeRegistryMatchesFrozenCatalog(t *testing.T) {
 	for code := 120; code <= 150; code++ {
 		want = append(want, code)
 	}
+	for code := 200; code <= 207; code++ {
+		want = append(want, code)
+	}
 
 	got := make([]int, 0, len(shared.ProtocolEventCodeV1_name)-1)
 	for code := range shared.ProtocolEventCodeV1_name {
@@ -55,10 +59,12 @@ func TestProtocolEventCodeRegistryMatchesFrozenCatalog(t *testing.T) {
 func TestProtocolEventCodeRegistryIsFullyCovered(t *testing.T) {
 	taskWrappers := (&tasktypes.TaskProtocolEventPayloadV1{}).XXX_OneofWrappers()
 	hubWrappers := (&hubtypes.ProtocolEventPayloadV1{}).XXX_OneofWrappers()
+	shieldWrappers := (&shieldtypes.ShieldProtocolEventPayloadV1{}).XXX_OneofWrappers()
 	// Only UNSPECIFIED has no public payload.
-	require.Len(t, append(append([]interface{}{}, taskWrappers...), hubWrappers...), len(shared.ProtocolEventCodeV1_name)-1)
+	allWrappers := append(append(append([]interface{}{}, taskWrappers...), hubWrappers...), shieldWrappers...)
+	require.Len(t, allWrappers, len(shared.ProtocolEventCodeV1_name)-1)
 
-	seen := make(map[shared.ProtocolEventCodeV1]struct{}, len(taskWrappers)+len(hubWrappers))
+	seen := make(map[shared.ProtocolEventCodeV1]struct{}, len(allWrappers))
 
 	for _, wrapper := range taskWrappers {
 		payload, fieldName, fieldNumber := payloadForOneofWrapper(t, wrapper)
@@ -91,6 +97,23 @@ func TestProtocolEventCodeRegistryIsFullyCovered(t *testing.T) {
 
 		envelope := &hubtypes.ProtocolEvent{}
 		require.Truef(t, setProtocolEventPayload(envelope, payload), "oneof mapping is missing %T", payload)
+		require.Equal(t, reflect.TypeOf(wrapper), reflect.TypeOf(envelope.Payload.TypedEvent))
+		assertTypedEventRoundTrip(t, payload)
+		assertNarrowPublicEvent(t, payload)
+	}
+	for _, wrapper := range shieldWrappers {
+		payload, fieldName, fieldNumber := payloadForOneofWrapper(t, wrapper)
+		event, ok := classifyTypedEvent(payload)
+		require.Truef(t, ok, "catalog is missing %T", payload)
+		require.Equal(t, eventKindShield, event.Kind)
+		require.Equal(t, eventKindShield, eventCodeOwner(event.Code))
+		assertCodeMatchesOneofField(t, event.Code, fieldName, fieldNumber)
+		_, duplicate := seen[event.Code]
+		require.Falsef(t, duplicate, "duplicate event code %s", event.Code)
+		seen[event.Code] = struct{}{}
+
+		envelope := &shieldtypes.ShieldEvent{}
+		require.Truef(t, setShieldEventPayload(envelope, payload), "oneof mapping is missing %T", payload)
 		require.Equal(t, reflect.TypeOf(wrapper), reflect.TypeOf(envelope.Payload.TypedEvent))
 		assertTypedEventRoundTrip(t, payload)
 		assertNarrowPublicEvent(t, payload)

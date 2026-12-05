@@ -280,6 +280,7 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		return err
 	}
 
+	var openShieldSessions uint64
 	streamIter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
 	if err != nil {
 		return err
@@ -299,35 +300,56 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 			if !ownerIsolated {
 				return fmt.Errorf("isolated stream owner %s is missing from isolated_owner_accounts", stream.OwnerUserAddress)
 			}
-			if funder.Kind != tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
-				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
-			}
 			refund := stream.GetRefundTarget()
-			if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
-				return fmt.Errorf("isolated stream uses unsupported refund_target kind")
-			}
-			// Only active/idle isolated streams can still move funds to or from
-			// funder/refund_target. Closed streams retain zero balance and zero
-			// pending withdrawals, matching SessionByFunderIndex lifecycle.
-			if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
-				if _, hit := isolated[funder.AccountAddress]; hit {
-					return fmt.Errorf("isolated stream funder %s cannot be an isolated owner account", funder.AccountAddress)
+			switch funder.Kind {
+			case tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT:
+				if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
+					return fmt.Errorf("isolated stream uses unsupported refund_target kind")
 				}
-				funderAcc, err := sdk.AccAddressFromBech32(funder.AccountAddress)
-				if err != nil || app.BankKeeper.BlockedAddr(funderAcc) {
-					return fmt.Errorf("isolated stream funder %s is invalid or blocked", funder.AccountAddress)
+				// Only active/idle isolated streams can still move funds to or from
+				// funder/refund_target. Closed streams retain zero balance and zero
+				// pending withdrawals, matching SessionByFunderIndex lifecycle.
+				if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
+					if _, hit := isolated[funder.AccountAddress]; hit {
+						return fmt.Errorf("isolated stream funder %s cannot be an isolated owner account", funder.AccountAddress)
+					}
+					funderAcc, err := sdk.AccAddressFromBech32(funder.AccountAddress)
+					if err != nil || app.BankKeeper.BlockedAddr(funderAcc) {
+						return fmt.Errorf("isolated stream funder %s is invalid or blocked", funder.AccountAddress)
+					}
+					if _, hit := isolated[refund.GetAccountAddress()]; hit {
+						return fmt.Errorf("isolated stream refund_target %s cannot be an isolated owner account", refund.GetAccountAddress())
+					}
+					refundAcc, err := sdk.AccAddressFromBech32(refund.GetAccountAddress())
+					if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
+						return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
+					}
 				}
-				if _, hit := isolated[refund.GetAccountAddress()]; hit {
-					return fmt.Errorf("isolated stream refund_target %s cannot be an isolated owner account", refund.GetAccountAddress())
+			case tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL:
+				if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
+					return fmt.Errorf("SHIELD_POOL isolated stream requires SHIELD_NOTE refund_target")
 				}
-				refundAcc, err := sdk.AccAddressFromBech32(refund.GetAccountAddress())
-				if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
-					return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
+				if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
+					openShieldSessions++
+					if has, err := app.ShieldKeeper.SessionRefundStates.Has(ctx, stream.SessionId); err != nil {
+						return err
+					} else if !has {
+						return fmt.Errorf("open SHIELD_POOL stream %s is missing shield session refund state", hex.EncodeToString(stream.SessionId))
+					}
 				}
+			default:
+				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
 			}
 		} else if ownerIsolated {
 			return fmt.Errorf("public stream owner %s cannot be in isolated_owner_accounts", stream.OwnerUserAddress)
 		}
+	}
+	shieldTree, err := app.ShieldKeeper.Tree.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if shieldTree.ReservedCloseLeafSlots != openShieldSessions {
+		return fmt.Errorf("shield reserved_close_leaf_slots %d disagrees with open SHIELD_POOL session count %d", shieldTree.ReservedCloseLeafSlots, openShieldSessions)
 	}
 	return nil
 }

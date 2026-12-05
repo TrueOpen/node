@@ -12,6 +12,10 @@ const (
 	// Hub is the only component allowed to apply economic intents against it.
 	TaskChallengeEffectModuleName = "task_challenge_effect"
 
+	// ShieldPoolModuleName is the shield-owned custodial pool account holding
+	// active shielded notes and queued session close/withdrawal refunds.
+	ShieldPoolModuleName = "shield_pool"
+
 	ChallengeAccountRewards         = "TRUEOPEN_REWARDS"
 	ChallengeAccountServiceBond     = "TRUEOPEN_SERVICE_BOND"
 	ChallengeAccountChallengeBond   = "TRUEOPEN_CHALLENGE_BOND"

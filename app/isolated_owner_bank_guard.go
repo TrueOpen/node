@@ -8,6 +8,7 @@ import (
 	distrkeeper "github.com/cosmos/cosmos-sdk/x/distribution/keeper"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -91,11 +92,16 @@ func (g isolatedOwnerAnteGuard) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate 
 	msgs := tx.GetMsgs()
 	var createdOwners map[string]struct{}
 	for _, msg := range msgs {
-		create, ok := msg.(*tasktypes.MsgCreateIsolatedSession)
-		if !ok {
+		var ownerPubkey []byte
+		switch create := msg.(type) {
+		case *tasktypes.MsgCreateIsolatedSession:
+			ownerPubkey = create.OwnerPubkey
+		case *shieldtypes.MsgCreateShieldedSession:
+			ownerPubkey = create.OwnerPubkey
+		default:
 			continue
 		}
-		if _, ownerAcc, err := tasktypes.ParseIsolatedOwnerPubKey(create.OwnerPubkey); err == nil {
+		if _, ownerAcc, err := tasktypes.ParseIsolatedOwnerPubKey(ownerPubkey); err == nil {
 			if createdOwners == nil {
 				createdOwners = make(map[string]struct{}, 1)
 			}

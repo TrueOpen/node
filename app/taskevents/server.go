@@ -17,12 +17,14 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 type Server struct {
 	tasktypes.UnimplementedTaskEventServiceServer
 	hubtypes.UnimplementedHubEventServiceServer
+	shieldtypes.UnimplementedShieldEventServiceServer
 
 	config      Config
 	broker      *broker
@@ -169,6 +171,29 @@ func (s *Server) SubscribeProtocolEvents(req *hubtypes.SubscribeProtocolEventsRe
 			return status.Error(codes.Internal, err.Error())
 		}
 		return stream.Send(&hubtypes.SubscribeProtocolEventsResponse{Item: &hubtypes.SubscribeProtocolEventsResponse_Event{Event: value}})
+	})
+}
+
+func (s *Server) SubscribeShieldEvents(req *shieldtypes.SubscribeShieldEventsRequest, stream shieldtypes.ShieldEventService_SubscribeShieldEventsServer) error {
+	if req == nil {
+		return status.Error(codes.InvalidArgument, "request is required")
+	}
+	codesFilter, err := normalizedCodeFilter(req.Codes, eventKindShield)
+	if err != nil {
+		return err
+	}
+	filter := func(event chainEvent) bool {
+		return event.Kind == eventKindShield && codeAllowed(codesFilter, event.Code)
+	}
+	return s.stream(stream.Context(), req.AfterCursor, req.FromHeight, filter, func(event chainEvent) error {
+		if event.Kind == eventKindCheckpoint {
+			return stream.Send(&shieldtypes.SubscribeShieldEventsResponse{Item: &shieldtypes.SubscribeShieldEventsResponse_Checkpoint{Checkpoint: streamCheckpointProto(event)}})
+		}
+		value, err := shieldEventProto(event)
+		if err != nil {
+			return status.Error(codes.Internal, err.Error())
+		}
+		return stream.Send(&shieldtypes.SubscribeShieldEventsResponse{Item: &shieldtypes.SubscribeShieldEventsResponse_Event{Event: value}})
 	})
 }
 
@@ -360,6 +385,15 @@ func eventCodeOwner(code shared.ProtocolEventCodeV1) eventKind {
 		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_TASK_GAS_REIMBURSEMENT_RECORDED,
 		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_WORKER_EVIDENCE_ACCEPTED:
 		return eventKindTask
+	case shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_PARAMS_UPDATED,
+		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_DEPOSITED,
+		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_SESSION_CREATED,
+		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_SESSION_DEPOSITED,
+		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_MERGED_SPLIT,
+		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_WITHDRAWN,
+		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_REFUND_NOTE_INSERTED,
+		shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_CIRCUIT_STATUS_UPDATED:
+		return eventKindShield
 	default:
 		if _, ok := shared.ProtocolEventCodeV1_name[int32(code)]; ok &&
 			code != shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_UNSPECIFIED {
@@ -433,6 +467,26 @@ func protocolEventProto(event chainEvent) (*hubtypes.ProtocolEvent, error) {
 	}
 	if !setProtocolEventPayload(value, event.Payload) {
 		return nil, fmt.Errorf("unsupported protocol event payload %T", event.Payload)
+	}
+	return value, nil
+}
+
+func shieldEventProto(event chainEvent) (*shieldtypes.ShieldEvent, error) {
+	value := &shieldtypes.ShieldEvent{
+		Cursor:      event.position().cursor(),
+		ChainHeight: event.Height,
+		BlockHash:   event.BlockHash,
+		TxIndex:     event.TxIndex,
+		EventIndex:  event.EventIndex,
+		Source:      eventSourceProto(event.Source),
+		Code:        event.Code,
+		Targets:     cloneTargets(event.Targets),
+	}
+	if len(event.TxHash) != 0 {
+		value.XTxHash = &shieldtypes.ShieldEvent_TxHash{TxHash: append([]byte(nil), event.TxHash...)}
+	}
+	if !setShieldEventPayload(value, event.Payload) {
+		return nil, fmt.Errorf("unsupported shield event payload %T", event.Payload)
 	}
 	return value, nil
 }
