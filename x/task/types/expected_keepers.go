@@ -9,6 +9,7 @@ import (
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 // StakingKeeper is the consensus validator set that anchor audit votes are
@@ -68,4 +69,32 @@ type HubParticipantAddressChecker interface {
 // message execution under full gas metering.
 type DistributionWithdrawAddrChecker interface {
 	IsDistributionWithdrawAddress(ctx context.Context, addr sdk.AccAddress) (bool, error)
+}
+
+// ShieldRefundHook connects x/task session withdrawals and closes for
+// SHIELD_POOL-funded isolated sessions back to x/shield without x/task
+// importing x/shield.
+type ShieldRefundHook interface {
+	ReserveShieldPartialWithdrawSlot(ctx context.Context) error
+	ReleaseShieldPartialWithdrawSlot(ctx context.Context) error
+	OnShieldSessionRefund(ctx context.Context, sessionID []byte, refundOwnerBinding []byte, amount uint64, isFinalClose bool) error
+}
+
+// ShieldedSessionCreateRequest carries validated shielded session creation
+// inputs from x/shield into x/task.
+type ShieldedSessionCreateRequest struct {
+	OwnerPubkey         []byte
+	OwnerProofSignature []byte
+	InitialBuilder      string
+	SessionKey          *SessionKeyGrantV1
+	InitialDeposit      shared.Amount
+	AdminReserve        shared.Amount
+	RefundOwnerBinding  []byte
+}
+
+// ShieldedSessionCreateResult returns the created shielded isolated session identity.
+type ShieldedSessionCreateResult struct {
+	SessionID    []byte
+	OwnerAddress string
+	SessionNonce uint64
 }

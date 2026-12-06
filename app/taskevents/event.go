@@ -23,6 +23,9 @@ const (
 	// eventKindProtocol carries an event code whose typed payload lives in the
 	// Hub-owned hub.v1.ProtocolEventPayloadV1 oneof.
 	eventKindProtocol
+	// eventKindShield carries an event code whose typed payload lives in the
+	// Shield-owned shield.v1.ShieldProtocolEventPayloadV1 oneof.
+	eventKindShield
 	eventKindCheckpoint
 )
 
@@ -110,7 +113,9 @@ func eventsFromBlockObserved(block blockData, observeSkipped skippedEventObserve
 }
 
 func isTypedEvent(eventType string) bool {
-	return strings.HasPrefix(eventType, "task.v1.Event") || strings.HasPrefix(eventType, "hub.v1.Event")
+	return strings.HasPrefix(eventType, "task.v1.Event") ||
+		strings.HasPrefix(eventType, "hub.v1.Event") ||
+		strings.HasPrefix(eventType, "shield.v1.Event")
 }
 
 func normalizeEvent(event abci.Event) (chainEvent, bool) {

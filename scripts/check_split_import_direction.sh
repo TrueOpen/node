@@ -29,6 +29,7 @@ cd "$REPO_ROOT"
 MOD="github.com/TrueOpen/node"
 HUB=x/hub
 TASK=x/task
+SHIELD=x/shield
 SHARED=x/shared
 
 pass() { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
@@ -36,9 +37,9 @@ fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*"; }
 
 violations=0
 
-for dir in "$HUB" "$TASK" "$SHARED"; do
+for dir in "$HUB" "$TASK" "$SHIELD" "$SHARED"; do
     if [ ! -d "$dir" ]; then
-        fail "$dir is missing; the three business modules must all be present."
+        fail "$dir is missing; all business modules must be present."
         exit 1
     fi
 done
@@ -79,6 +80,33 @@ if hits=$(grep -rn --include='*.go' '"task"' "$HUB" 2>/dev/null); then
     violations=$((violations + 1))
 else
     pass "rule 4: $HUB does not touch the task store key"
+fi
+
+# Rule 5: hub and task must not import shield.
+if hits=$(grep -rn --include='*.go' "$MOD/$SHIELD" "$HUB" "$TASK" 2>/dev/null); then
+    fail "rule 5: $HUB or $TASK imports $SHIELD (shield must depend on hub/task, never the reverse):"
+    echo "$hits"
+    violations=$((violations + 1))
+else
+    pass "rule 5: $HUB and $TASK do not import $SHIELD"
+fi
+
+# Rule 6: shield may import hub/types and task/types, but never hub/keeper or task/keeper.
+if hits=$(grep -rn --include='*.go' -E "$MOD/($HUB|$TASK)/keeper" "$SHIELD" 2>/dev/null); then
+    fail "rule 6: $SHIELD imports hub/keeper or task/keeper (must cross only via types interfaces):"
+    echo "$hits"
+    violations=$((violations + 1))
+else
+    pass "rule 6: $SHIELD does not import hub/keeper or task/keeper"
+fi
+
+# Rule 7: shield must not touch hub or task store keys directly.
+if hits=$(grep -rn --include='*.go' -E '"(hub|task)"' "$SHIELD" 2>/dev/null); then
+    fail "rule 7: $SHIELD references the hub or task store-key literal:"
+    echo "$hits"
+    violations=$((violations + 1))
+else
+    pass "rule 7: $SHIELD does not touch the hub or task store keys"
 fi
 
 echo

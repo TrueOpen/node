@@ -116,7 +116,7 @@ proto-go:
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.gogo.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate internal/proto --template internal/proto/buf.gen.gogo.yaml
 	@if [ -d github.com/TrueOpen/node ]; then \
-		for pkg in hub task shared; do \
+		for pkg in hub task shared shield; do \
 			dir=github.com/TrueOpen/node/x/$$pkg/types; \
 			if [ -d $$dir ] && ls $$dir/*.go >/dev/null 2>&1; then \
 				mkdir -p x/$$pkg/types; \
@@ -139,9 +139,9 @@ proto-go:
 proto-gen: proto-go
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.sta.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.swagger.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
-	@$(GOENV) $(GO) run ./scripts/merge_openapi -hub hub/v1/query.swagger.json -task task/v1/query.swagger.json -out docs/static/openapi.json
+	@$(GOENV) $(GO) run ./scripts/merge_openapi -hub hub/v1/query.swagger.json -task task/v1/query.swagger.json -shield shield/v1/query.swagger.json -out docs/static/openapi.json
 	@$(GOENV) $(GO) run ./scripts/generate_node_api_doc.go -descriptor $(WIRE_IMAGE) -out docs/static/node-api.md
-	@rm -rf node bus hub nexus shared task
+	@rm -rf node bus hub nexus shared task shield
 
 # Verify that every committed protobuf Go source matches generation.
 #

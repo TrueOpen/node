@@ -45,6 +45,7 @@ import (
 	"github.com/TrueOpen/node/app/taskevents"
 	"github.com/TrueOpen/node/docs"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
+	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -90,6 +91,7 @@ type App struct {
 	sm                 *module.SimulationManager
 	HubKeeper          hubkeeper.Keeper
 	TaskKeeper         taskkeeper.Keeper
+	ShieldKeeper       shieldkeeper.Keeper
 	trueopenInvariants *runtimeInvariantRegistry
 	taskEventServer    *taskevents.Server
 	bridgeUpstream     appbridge.UpstreamAdapter
@@ -194,11 +196,13 @@ func New(
 		&app.UpgradeKeeper,
 		&app.HubKeeper,
 		&app.TaskKeeper,
+		&app.ShieldKeeper,
 		&bridgeCore,
 		&bridgeWarp,
 	); err != nil {
 		panic(err)
 	}
+	app.TaskKeeper.SetShieldRefundHook(app.ShieldKeeper)
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
 	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)
@@ -254,6 +258,9 @@ func New(
 		// imported Task state before anything checks or uses it.
 		if err := app.reconcilePendingStageDuties(ctx, "genesis"); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis stage duties: %w", err)
+		}
+		if err := app.reconcileShieldReservedPartialWithdrawSlots(ctx); err != nil {
+			return nil, fmt.Errorf("invalid TrueOpen shield partial withdraw slots: %w", err)
 		}
 		if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen cross-module genesis: %w", err)
@@ -390,7 +397,11 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err != nil {
 		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
 	}
-	if err := app.trueopenInvariants.runChecksWithTaskParams(sdkCtx, invariantDiagnosticChecks, taskParamsCheck); err != nil {
+	pendingShieldUpgrade, err := app.pendingShieldStoreUpgrade(sdkCtx)
+	if err != nil {
+		return fmt.Errorf("read the pending shield store upgrade for startup checks: %w", err)
+	}
+	if err := app.trueopenInvariants.runChecksWithOptions(sdkCtx, invariantDiagnosticChecks, taskParamsCheck, pendingShieldUpgrade); err != nil {
 		return fmt.Errorf("refusing to load inconsistent TrueOpen state: %w", err)
 	}
 	return nil

@@ -267,6 +267,24 @@ func (m *msgServer) WithdrawSession(ctx context.Context, req *types.MsgWithdrawS
 	if err := m.k.requestSessionWithdrawal(cache, &stream, kind, amount, height, params.Session.SessionWithdrawDelayBlocks); err != nil {
 		return nil, err
 	}
+	if refund := stream.GetRefundTarget(); refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
+		hook := m.k.getShieldRefundHook()
+		if hook == nil {
+			return nil, fmt.Errorf("SHIELD_NOTE session refund hook is not wired")
+		}
+		switch kind {
+		case types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT:
+			if err := hook.ReserveShieldPartialWithdrawSlot(cache); err != nil {
+				return nil, err
+			}
+		case types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_CLOSE:
+			if previous.PendingWithdrawKind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT {
+				if err := hook.ReleaseShieldPartialWithdrawSlot(cache); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	if err := m.k.replaceStreamState(cache, previous, stream); err != nil {
 		return nil, err
 	}

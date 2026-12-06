@@ -15,6 +15,7 @@ import (
 	// of the two modules that define them. Without these imports the walk below
 	// finds no paginated RPC at all and every set comparison passes vacuously.
 	_ "github.com/TrueOpen/node/x/hub/types"
+	_ "github.com/TrueOpen/node/x/shield/types"
 	_ "github.com/TrueOpen/node/x/task/types"
 )
 

@@ -9,6 +9,7 @@ import (
 
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -64,11 +65,14 @@ func (r *runtimeInvariantRegistry) countModule(moduleName string) int {
 }
 
 func (r *runtimeInvariantRegistry) runChecks(ctx sdk.Context, scope invariantScope) error {
-	return r.runChecksWithTaskParams(ctx, scope, nil)
+	return r.runChecksWithOptions(ctx, scope, nil, false)
 }
 
-func (r *runtimeInvariantRegistry) runChecksWithTaskParams(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error) error {
+func (r *runtimeInvariantRegistry) runChecksWithOptions(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error, skipShield bool) error {
 	for _, route := range r.routes {
+		if skipShield && route.moduleName == shieldtypes.ModuleName {
+			continue
+		}
 		// These structural diagnostics rebuild retained history. Run them at
 		// import, startup and export, rather than adding full scans to every
 		// block. Custody checks, including compensation, remain mandatory.
@@ -95,10 +99,11 @@ func (r *runtimeInvariantRegistry) runChecksWithTaskParams(ctx sdk.Context, scop
 func (app *App) installRuntimeInvariants() {
 	registry := newRuntimeInvariantRegistry()
 	expectedRoutes := map[string]int{
-		hubtypes.ModuleName:  len(app.HubKeeper.InvariantChecks()),
-		tasktypes.ModuleName: len(app.TaskKeeper.InvariantChecks()),
+		hubtypes.ModuleName:    len(app.HubKeeper.InvariantChecks()),
+		tasktypes.ModuleName:   len(app.TaskKeeper.InvariantChecks()),
+		shieldtypes.ModuleName: len(app.ShieldKeeper.InvariantChecks()),
 	}
-	for _, moduleName := range []string{hubtypes.ModuleName, tasktypes.ModuleName} {
+	for _, moduleName := range []string{hubtypes.ModuleName, tasktypes.ModuleName, shieldtypes.ModuleName} {
 		appModule, exists := app.ModuleManager.Modules[moduleName]
 		if !exists {
 			panic(fmt.Sprintf("runtime invariant module %s is not wired", moduleName))

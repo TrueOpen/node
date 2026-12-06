@@ -18,6 +18,8 @@ import (
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	_ "github.com/TrueOpen/node/x/hub/module"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	_ "github.com/TrueOpen/node/x/shield/module"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	_ "github.com/TrueOpen/node/x/task/module"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	_ "github.com/cosmos/cosmos-sdk/x/bank" // import for side-effects
@@ -69,7 +71,7 @@ var BeginBlockOrder = []string{
 // EndBlockOrder is the ordered list of EndBlocker module names.
 // Frozen:
 //
-//	gov -> staking -> hub -> task
+//	gov -> staking -> hub -> task -> shield
 //
 // gov runs first (SDK convention): a passed proposal that mutates hub or task
 // params is applied before those modules' EndBlockers read them in the same
@@ -79,6 +81,7 @@ var EndBlockOrder = []string{
 	stakingtypes.ModuleName,
 	hubtypes.ModuleName,
 	tasktypes.ModuleName,
+	shieldtypes.ModuleName,
 }
 
 var (
@@ -106,6 +109,9 @@ var (
 		{Account: tasktypes.ModuleName},
 		{Account: tasktypes.EscrowModuleName},
 		{Account: tasktypes.ChallengeEffectModuleName},
+		// shield-owned accounts
+		{Account: shieldtypes.ModuleName},
+		{Account: shieldtypes.PoolModuleName},
 	}
 
 	// blocked account addresses
@@ -126,6 +132,8 @@ var (
 		tasktypes.ModuleName,
 		tasktypes.EscrowModuleName,
 		tasktypes.ChallengeEffectModuleName,
+		shieldtypes.ModuleName,
+		shieldtypes.PoolModuleName,
 		// The warp account must be blocked: an ordinary MsgSend into
 		// it would add business_denom the conservation identity cannot account
 		// for.
@@ -187,7 +195,8 @@ var (
 						hlwarptypes.ModuleName,
 						// chain modules
 						hubtypes.ModuleName,
-						tasktypes.ModuleName},
+						tasktypes.ModuleName,
+						shieldtypes.ModuleName},
 				}),
 			},
 			{
@@ -253,6 +262,10 @@ var (
 			{
 				Name:   tasktypes.ModuleName,
 				Config: appconfig.WrapAny(&tasktypes.Module{}),
+			},
+			{
+				Name:   shieldtypes.ModuleName,
+				Config: appconfig.WrapAny(&shieldtypes.Module{}),
 			},
 			// The pinned upstream Hyperlane modules are mounted as-is: Node does
 			// not fork their proto, state or handlers. Their public Msg

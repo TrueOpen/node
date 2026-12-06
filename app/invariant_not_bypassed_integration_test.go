@@ -17,11 +17,13 @@ func TestInvariantRegistryIsCompleteAndUnbypassable(t *testing.T) {
 	app := bootAppMinimal(t)
 	require.NotNil(t, app.trueopenInvariants)
 	require.Len(t, app.trueopenInvariants.routes,
-		len(app.HubKeeper.InvariantChecks())+len(app.TaskKeeper.InvariantChecks()))
+		len(app.HubKeeper.InvariantChecks())+len(app.TaskKeeper.InvariantChecks())+len(app.ShieldKeeper.InvariantChecks()))
 	require.Equal(t, len(app.HubKeeper.InvariantChecks()),
 		app.trueopenInvariants.countModule("hub"))
 	require.Equal(t, len(app.TaskKeeper.InvariantChecks()),
 		app.trueopenInvariants.countModule("task"))
+	require.Equal(t, len(app.ShieldKeeper.InvariantChecks()),
+		app.trueopenInvariants.countModule("shield"))
 
 	hubNames := map[string]bool{}
 	for _, check := range app.HubKeeper.InvariantChecks() {

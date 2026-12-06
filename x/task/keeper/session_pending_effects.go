@@ -163,21 +163,38 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 		}
 		payout = balance
 	}
-	if payout != 0 {
+	isClose := kind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_CLOSE
+	refund := stream.GetRefundTarget()
+	if refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
+		hook := k.getShieldRefundHook()
+		if hook == nil {
+			return false, fmt.Errorf("SHIELD_NOTE session refund hook is not wired")
+		}
+		if payout != 0 {
+			coins, err := k.sessionCoins(ctx, payout)
+			if err != nil {
+				return false, err
+			}
+			if err := k.bankKeeper.SendCoinsFromModuleToModule(ctx, shared.TaskEscrowModuleName, shared.ShieldPoolModuleName, coins); err != nil {
+				return false, err
+			}
+		}
+		if err := hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), payout, isClose); err != nil {
+			return false, err
+		}
+	} else if payout != 0 {
 		coins, err := k.sessionCoins(ctx, payout)
 		if err != nil {
 			return false, err
 		}
 		var recipient []byte
-		if refund := stream.GetRefundTarget(); refund != nil {
+		if refund != nil {
 			switch refund.Kind {
 			case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
 				recipient, err = k.sessionAddressToStore("session withdrawal refund target", refund.GetAccountAddress())
 				if err != nil {
 					return false, err
 				}
-			case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE:
-				return false, fmt.Errorf("SHIELD_NOTE session refund target is not enabled")
 			default:
 				return false, fmt.Errorf("unsupported session refund kind %d", refund.Kind)
 			}

@@ -15,6 +15,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -259,6 +260,12 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		}
 	}
 
+	pendingShieldUpgrade, err := app.pendingShieldStoreUpgrade(sdkCtx)
+	if err != nil {
+		return err
+	}
+	var openShieldSessions uint64
+	var pendingShieldPartialWithdraws uint64
 	expectedFunderSessions := make(map[string]struct{})
 	streamIter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
 	if err != nil {
@@ -279,38 +286,60 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 			if !ownerIsolated {
 				return fmt.Errorf("isolated stream owner %s is missing from isolated_owner_accounts", stream.OwnerUserAddress)
 			}
-			if funder.Kind != tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT {
-				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
-			}
 			refund := stream.GetRefundTarget()
-			if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
-				return fmt.Errorf("isolated stream uses unsupported refund_target kind")
-			}
-			// Only active/idle isolated streams can still move funds to or from
-			// funder/refund_target. Closed streams retain zero balance and zero
-			// pending withdrawals, matching SessionByFunderIndex lifecycle.
-			if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
-				if _, hit := isolated[funder.AccountAddress]; hit {
-					return fmt.Errorf("isolated stream funder %s cannot be an isolated owner account", funder.AccountAddress)
+			switch funder.Kind {
+			case tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT:
+				if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
+					return fmt.Errorf("isolated stream uses unsupported refund_target kind")
 				}
-				funderAcc, err := sdk.AccAddressFromBech32(funder.AccountAddress)
-				if err != nil || app.BankKeeper.BlockedAddr(funderAcc) {
-					return fmt.Errorf("isolated stream funder %s is invalid or blocked", funder.AccountAddress)
+				// Only active/idle isolated streams can still move funds to or from
+				// funder/refund_target. Closed streams retain zero balance and zero
+				// pending withdrawals, matching SessionByFunderIndex lifecycle.
+				if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
+					if _, hit := isolated[funder.AccountAddress]; hit {
+						return fmt.Errorf("isolated stream funder %s cannot be an isolated owner account", funder.AccountAddress)
+					}
+					funderAcc, err := sdk.AccAddressFromBech32(funder.AccountAddress)
+					if err != nil || app.BankKeeper.BlockedAddr(funderAcc) {
+						return fmt.Errorf("isolated stream funder %s is invalid or blocked", funder.AccountAddress)
+					}
+					if _, hit := isolated[refund.GetAccountAddress()]; hit {
+						return fmt.Errorf("isolated stream refund_target %s cannot be an isolated owner account", refund.GetAccountAddress())
+					}
+					refundAcc, err := sdk.AccAddressFromBech32(refund.GetAccountAddress())
+					if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
+						return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
+					}
+					idxKey := tasktypes.NewSessionByFunderKey(tasktypes.AddrKey(funderAcc), tasktypes.Hash32Key(stream.SessionId))
+					if has, err := app.TaskKeeper.SessionByFunderIndex.Has(ctx, idxKey); err != nil {
+						return err
+					} else if !has {
+						return fmt.Errorf("active isolated stream is missing its SessionByFunderIndex entry")
+					}
+					expectedFunderSessions[string(funderAcc)+"|"+string(stream.SessionId)] = struct{}{}
 				}
-				if _, hit := isolated[refund.GetAccountAddress()]; hit {
-					return fmt.Errorf("isolated stream refund_target %s cannot be an isolated owner account", refund.GetAccountAddress())
+			case tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL:
+				if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
+					return fmt.Errorf("SHIELD_POOL isolated stream requires SHIELD_NOTE refund_target")
 				}
-				refundAcc, err := sdk.AccAddressFromBech32(refund.GetAccountAddress())
-				if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
-					return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
+				if _, err := shieldtypes.ValidateCanonicalFrBytes(refund.GetNoteCommitment()); err != nil || shieldtypes.IsZero32(refund.GetNoteCommitment()) {
+					return fmt.Errorf("SHIELD_POOL isolated stream %s has invalid SHIELD_NOTE refund_owner_binding", hex.EncodeToString(stream.SessionId))
 				}
-				idxKey := tasktypes.NewSessionByFunderKey(tasktypes.AddrKey(funderAcc), tasktypes.Hash32Key(stream.SessionId))
-				if has, err := app.TaskKeeper.SessionByFunderIndex.Has(ctx, idxKey); err != nil {
-					return err
-				} else if !has {
-					return fmt.Errorf("active isolated stream is missing its SessionByFunderIndex entry")
+				if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
+					openShieldSessions++
+					if stream.PendingWithdrawKind == tasktypes.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT {
+						pendingShieldPartialWithdraws++
+					}
+					if !pendingShieldUpgrade {
+						if has, err := app.ShieldKeeper.SessionRefundStates.Has(ctx, stream.SessionId); err != nil {
+							return err
+						} else if !has {
+							return fmt.Errorf("open SHIELD_POOL stream %s is missing shield session refund state", hex.EncodeToString(stream.SessionId))
+						}
+					}
 				}
-				expectedFunderSessions[string(funderAcc)+"|"+string(stream.SessionId)] = struct{}{}
+			default:
+				return fmt.Errorf("isolated stream uses unsupported funder kind %s", funder.Kind)
 			}
 		} else if ownerIsolated {
 			return fmt.Errorf("public stream owner %s cannot be in isolated_owner_accounts", stream.OwnerUserAddress)
@@ -335,7 +364,76 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 	if funderIdxCount != len(expectedFunderSessions) {
 		return fmt.Errorf("SessionByFunderIndex count %d disagrees with active ACCOUNT-funded isolated stream count %d", funderIdxCount, len(expectedFunderSessions))
 	}
+	if pendingShieldUpgrade {
+		if openShieldSessions != 0 || pendingShieldPartialWithdraws != 0 {
+			return fmt.Errorf("unexpected SHIELD_POOL sessions present before shield store upgrade")
+		}
+		return nil
+	}
+	shieldTree, err := app.ShieldKeeper.Tree.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if shieldTree.ReservedCloseLeafSlots != openShieldSessions {
+		return fmt.Errorf("shield reserved_close_leaf_slots %d disagrees with open SHIELD_POOL session count %d", shieldTree.ReservedCloseLeafSlots, openShieldSessions)
+	}
+	reservedPartial, err := app.ShieldKeeper.ReservedPartialWithdrawSlots.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		reservedPartial = 0
+	} else if err != nil {
+		return err
+	}
+	if reservedPartial != pendingShieldPartialWithdraws {
+		return fmt.Errorf("shield reserved_partial_withdraw_slots %d disagrees with pending SHIELD_NOTE partial withdrawal count %d", reservedPartial, pendingShieldPartialWithdraws)
+	}
+	pendingCount, err := app.ShieldKeeper.PendingRefundCount.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		pendingCount = 0
+	} else if err != nil {
+		return err
+	}
+	occ, overflow := shared.CheckedAddUint64(shieldTree.NextLeafIndex, pendingCount)
+	if !overflow {
+		occ, overflow = shared.CheckedAddUint64(occ, shieldTree.ReservedCloseLeafSlots)
+	}
+	if !overflow {
+		occ, overflow = shared.CheckedAddUint64(occ, reservedPartial)
+	}
+	if overflow || occ > shieldtypes.MaxTreeLeaves {
+		return fmt.Errorf("shield tree occupancy %d exceeds 2^32 capacity", occ)
+	}
 	return nil
+}
+
+// reconcileShieldReservedPartialWithdrawSlots rebuilds the derived x/shield
+// partial-withdrawal leaf reservation count from imported x/task streams during
+// InitChain so genesis export/import preserves exact EndBlock leaf reservations.
+func (app *App) reconcileShieldReservedPartialWithdrawSlots(ctx context.Context) error {
+	var count uint64
+	iter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		stored, err := iter.Value()
+		if err != nil {
+			return err
+		}
+		stream, err := app.TaskKeeper.ProjectStreamStore(stored)
+		if err != nil {
+			return err
+		}
+		if stream.Status == tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
+			continue
+		}
+		if refund := stream.GetRefundTarget(); refund != nil &&
+			refund.Kind == tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE &&
+			stream.PendingWithdrawKind == tasktypes.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT {
+			count++
+		}
+	}
+	return app.ShieldKeeper.ReservedPartialWithdrawSlots.Set(ctx, count)
 }
 
 // EnsureGenesisValidatorVrfKeyCoverage enforces the production-genesis VRF
