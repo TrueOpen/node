@@ -41,21 +41,23 @@ type Keeper struct {
 
 	vkCache *sync.Map
 
-	Schema              collections.Schema
-	Params              collections.Item[types.ShieldParamsV1]
-	ParamsMeta          collections.Item[types.ShieldParamsMetaState]
-	ParamsHistory       collections.Map[uint64, types.ShieldParamsHistoryState]
-	Tree                collections.Item[types.ShieldTreeState]
-	Notes               collections.Map[uint64, types.ShieldNoteLeafV1]
-	RootHistory         collections.Map[types.Hash32Key, types.ShieldRootHistoryEntryV1]
-	Nullifiers          collections.Map[types.Hash32Key, types.ShieldNullifierEntryV1]
-	Circuits            collections.Map[uint32, types.ShieldCircuitRecordV1]
-	DepositorTotals     collections.Map[types.AddrKey, types.ShieldDepositorTotalV1]
-	PendingRefunds      collections.Map[uint64, types.ShieldPendingRefundV1]
-	NextPendingRefundID collections.Item[uint64]
-	PoolBalanceTotal    collections.Item[shared.Amount]
-	SessionRefundStates collections.Map[types.Hash32Key, types.ShieldSessionRefundStateV1]
-	PendingRefundCount  collections.Item[uint64]
+	Schema                       collections.Schema
+	Params                       collections.Item[types.ShieldParamsV1]
+	ParamsMeta                   collections.Item[types.ShieldParamsMetaState]
+	ParamsHistory                collections.Map[uint64, types.ShieldParamsHistoryState]
+	Tree                         collections.Item[types.ShieldTreeState]
+	Notes                        collections.Map[uint64, types.ShieldNoteLeafV1]
+	RootHistory                  collections.Map[types.Hash32Key, types.ShieldRootHistoryEntryV1]
+	Nullifiers                   collections.Map[types.Hash32Key, types.ShieldNullifierEntryV1]
+	Circuits                     collections.Map[uint32, types.ShieldCircuitRecordV1]
+	DepositorTotals              collections.Map[types.AddrKey, types.ShieldDepositorTotalV1]
+	PendingRefunds               collections.Map[uint64, types.ShieldPendingRefundV1]
+	NextPendingRefundID          collections.Item[uint64]
+	PoolBalanceTotal             collections.Item[shared.Amount]
+	SessionRefundStates          collections.Map[types.Hash32Key, types.ShieldSessionRefundStateV1]
+	PendingRefundCount           collections.Item[uint64]
+	MerkleNodes                  collections.Map[collections.Pair[uint32, uint64], []byte]
+	ReservedPartialWithdrawSlots collections.Item[uint64]
 }
 
 // NewKeeper creates a new x/shield Keeper.
@@ -85,20 +87,22 @@ func NewKeeper(
 		taskKeeper:   taskKeeper,
 		vkCache:      &sync.Map{},
 
-		Params:              collections.NewItem(sb, types.ParamsKey, "params", codec.CollValue[types.ShieldParamsV1](cdc)),
-		ParamsMeta:          collections.NewItem(sb, types.ParamsMetaKey, "params_meta", codec.CollValue[types.ShieldParamsMetaState](cdc)),
-		ParamsHistory:       collections.NewMap(sb, types.ParamsHistoryPrefix, "params_history", collections.Uint64Key, codec.CollValue[types.ShieldParamsHistoryState](cdc)),
-		Tree:                collections.NewItem(sb, types.TreeStateKey, "tree", codec.CollValue[types.ShieldTreeState](cdc)),
-		Notes:               collections.NewMap(sb, types.NotesPrefix, "notes", collections.Uint64Key, codec.CollValue[types.ShieldNoteLeafV1](cdc)),
-		RootHistory:         collections.NewMap(sb, types.RootHistoryPrefix, "root_history", types.Hash32KeyCodec, codec.CollValue[types.ShieldRootHistoryEntryV1](cdc)),
-		Nullifiers:          collections.NewMap(sb, types.NullifiersPrefix, "nullifiers", types.Hash32KeyCodec, codec.CollValue[types.ShieldNullifierEntryV1](cdc)),
-		Circuits:            collections.NewMap(sb, types.CircuitsPrefix, "circuits", collections.Uint32Key, codec.CollValue[types.ShieldCircuitRecordV1](cdc)),
-		DepositorTotals:     collections.NewMap(sb, types.DepositorTotalsPrefix, "depositor_totals", types.AddrKeyCodec, codec.CollValue[types.ShieldDepositorTotalV1](cdc)),
-		PendingRefunds:      collections.NewMap(sb, types.PendingRefundsPrefix, "pending_refunds", collections.Uint64Key, codec.CollValue[types.ShieldPendingRefundV1](cdc)),
-		NextPendingRefundID: collections.NewItem(sb, types.NextPendingRefundIDKey, "next_pending_refund_id", collections.Uint64Value),
-		PoolBalanceTotal:    collections.NewItem(sb, types.PoolBalanceTotalKey, "pool_balance_total", codec.CollValue[shared.Amount](cdc)),
-		SessionRefundStates: collections.NewMap(sb, types.SessionRefundStatesPrefix, "session_refund_states", types.Hash32KeyCodec, codec.CollValue[types.ShieldSessionRefundStateV1](cdc)),
-		PendingRefundCount:  collections.NewItem(sb, types.PendingRefundCountKey, "pending_refund_count", collections.Uint64Value),
+		Params:                       collections.NewItem(sb, types.ParamsKey, "params", codec.CollValue[types.ShieldParamsV1](cdc)),
+		ParamsMeta:                   collections.NewItem(sb, types.ParamsMetaKey, "params_meta", codec.CollValue[types.ShieldParamsMetaState](cdc)),
+		ParamsHistory:                collections.NewMap(sb, types.ParamsHistoryPrefix, "params_history", collections.Uint64Key, codec.CollValue[types.ShieldParamsHistoryState](cdc)),
+		Tree:                         collections.NewItem(sb, types.TreeStateKey, "tree", codec.CollValue[types.ShieldTreeState](cdc)),
+		Notes:                        collections.NewMap(sb, types.NotesPrefix, "notes", collections.Uint64Key, codec.CollValue[types.ShieldNoteLeafV1](cdc)),
+		RootHistory:                  collections.NewMap(sb, types.RootHistoryPrefix, "root_history", types.Hash32KeyCodec, codec.CollValue[types.ShieldRootHistoryEntryV1](cdc)),
+		Nullifiers:                   collections.NewMap(sb, types.NullifiersPrefix, "nullifiers", types.Hash32KeyCodec, codec.CollValue[types.ShieldNullifierEntryV1](cdc)),
+		Circuits:                     collections.NewMap(sb, types.CircuitsPrefix, "circuits", collections.Uint32Key, codec.CollValue[types.ShieldCircuitRecordV1](cdc)),
+		DepositorTotals:              collections.NewMap(sb, types.DepositorTotalsPrefix, "depositor_totals", types.AddrKeyCodec, codec.CollValue[types.ShieldDepositorTotalV1](cdc)),
+		PendingRefunds:               collections.NewMap(sb, types.PendingRefundsPrefix, "pending_refunds", collections.Uint64Key, codec.CollValue[types.ShieldPendingRefundV1](cdc)),
+		NextPendingRefundID:          collections.NewItem(sb, types.NextPendingRefundIDKey, "next_pending_refund_id", collections.Uint64Value),
+		PoolBalanceTotal:             collections.NewItem(sb, types.PoolBalanceTotalKey, "pool_balance_total", codec.CollValue[shared.Amount](cdc)),
+		SessionRefundStates:          collections.NewMap(sb, types.SessionRefundStatesPrefix, "session_refund_states", types.Hash32KeyCodec, codec.CollValue[types.ShieldSessionRefundStateV1](cdc)),
+		PendingRefundCount:           collections.NewItem(sb, types.PendingRefundCountKey, "pending_refund_count", collections.Uint64Value),
+		MerkleNodes:                  collections.NewMap(sb, types.MerkleNodesPrefix, "merkle_nodes", collections.PairKeyCodec(collections.Uint32Key, collections.Uint64Key), collections.BytesValue),
+		ReservedPartialWithdrawSlots: collections.NewItem(sb, types.ReservedPartialWithdrawSlotsKey, "reserved_partial_withdraw_slots", collections.Uint64Value),
 	}
 
 	schema, err := sb.Build()
@@ -241,6 +245,14 @@ func (k Keeper) getPendingRefundCount(ctx context.Context) (uint64, error) {
 	return count, err
 }
 
+func (k Keeper) getReservedPartialWithdrawSlots(ctx context.Context) (uint64, error) {
+	count, err := k.ReservedPartialWithdrawSlots.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		return 0, nil
+	}
+	return count, err
+}
+
 func (k Keeper) getVerifyingKey(rec types.ShieldCircuitRecordV1) (*types.VerifyingKey, error) {
 	cacheKey := string(rec.VerifyingKeyHash)
 	if cached, ok := k.vkCache.Load(cacheKey); ok {
@@ -319,6 +331,35 @@ func (k Keeper) checkPoolBalanceInvariant(ctx context.Context) error {
 	if !actual.Amount.IsUint64() || actual.Amount.Uint64() != expected {
 		return fmt.Errorf("shield_pool bank balance %s disagrees with pool_balance_total %d", actual.Amount.String(), expected)
 	}
+	var pendingSum uint64
+	iter, err := k.PendingRefunds.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for ; iter.Valid(); iter.Next() {
+		item, err := iter.Value()
+		if err != nil {
+			_ = iter.Close()
+			return err
+		}
+		amt, err := shared.ParseAmount(item.Amount)
+		if err != nil || amt == 0 {
+			_ = iter.Close()
+			return fmt.Errorf("pending refund queue_id %d has invalid amount", item.QueueId)
+		}
+		var overflow bool
+		pendingSum, overflow = shared.CheckedAddUint64(pendingSum, amt)
+		if overflow {
+			_ = iter.Close()
+			return fmt.Errorf("pending refunds amount sum overflow")
+		}
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	if expected < pendingSum {
+		return fmt.Errorf("pool_balance_total %d < sum(pending_refunds) %d", expected, pendingSum)
+	}
 	return nil
 }
 
@@ -359,6 +400,14 @@ func (k Keeper) checkMerkleTreeInvariant(ctx context.Context) error {
 		return fmt.Errorf("tree occupancy overflow")
 	}
 	used, overflow = shared.CheckedAddUint64(used, tree.ReservedCloseLeafSlots)
+	if overflow {
+		return fmt.Errorf("tree occupancy overflow")
+	}
+	reservedPartial, err := k.getReservedPartialWithdrawSlots(ctx)
+	if err != nil {
+		return err
+	}
+	used, overflow = shared.CheckedAddUint64(used, reservedPartial)
 	if overflow || used > types.MaxTreeLeaves {
 		return fmt.Errorf("tree occupancy %d exceeds capacity %d", used, types.MaxTreeLeaves)
 	}

@@ -114,16 +114,31 @@ func (k Keeper) advanceSessionLifecycleForIndex(ctx context.Context, sessionKey 
 			if err := k.requestSessionWithdrawal(ctx, &stream, types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_CLOSE, shared.NewAmount(0), currentHeight, current.Session.SessionWithdrawDelayBlocks); err != nil {
 				return sessionLifecycleResult{}, err
 			}
+			if refund := stream.GetRefundTarget(); refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE && previous.PendingWithdrawKind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT {
+				hook := k.getShieldRefundHook()
+				if hook == nil {
+					return sessionLifecycleResult{}, errorsmod.Wrap(types.ErrInvariantBroken, "SHIELD_NOTE session refund hook is not wired")
+				}
+				if err := hook.ReleaseShieldPartialWithdrawSlot(ctx); err != nil {
+					return sessionLifecycleResult{}, err
+				}
+			}
 			if err := k.replaceStreamState(ctx, previous, stream); err != nil {
 				return sessionLifecycleResult{}, err
 			}
 			return sessionLifecycleResult{withdrawRequested: 1}, nil
 		}
 		if refund := stream.GetRefundTarget(); refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
-			if k.shieldRefundHook == nil {
+			hook := k.getShieldRefundHook()
+			if hook == nil {
 				return sessionLifecycleResult{}, errorsmod.Wrap(types.ErrInvariantBroken, "SHIELD_NOTE session refund hook is not wired")
 			}
-			if err := k.shieldRefundHook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), 0, true); err != nil {
+			if previous.PendingWithdrawKind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT {
+				if err := hook.ReleaseShieldPartialWithdrawSlot(ctx); err != nil {
+					return sessionLifecycleResult{}, err
+				}
+			}
+			if err := hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), 0, true); err != nil {
 				return sessionLifecycleResult{}, err
 			}
 		}

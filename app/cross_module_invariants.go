@@ -15,6 +15,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -259,7 +260,12 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		}
 	}
 
+	pendingShieldUpgrade, err := app.pendingShieldStoreUpgrade(sdkCtx)
+	if err != nil {
+		return err
+	}
 	var openShieldSessions uint64
+	var pendingShieldPartialWithdraws uint64
 	expectedFunderSessions := make(map[string]struct{})
 	streamIter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
 	if err != nil {
@@ -316,12 +322,20 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 				if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
 					return fmt.Errorf("SHIELD_POOL isolated stream requires SHIELD_NOTE refund_target")
 				}
+				if _, err := shieldtypes.ValidateCanonicalFrBytes(refund.GetNoteCommitment()); err != nil || shieldtypes.IsZero32(refund.GetNoteCommitment()) {
+					return fmt.Errorf("SHIELD_POOL isolated stream %s has invalid SHIELD_NOTE refund_owner_binding", hex.EncodeToString(stream.SessionId))
+				}
 				if stream.Status != tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
 					openShieldSessions++
-					if has, err := app.ShieldKeeper.SessionRefundStates.Has(ctx, stream.SessionId); err != nil {
-						return err
-					} else if !has {
-						return fmt.Errorf("open SHIELD_POOL stream %s is missing shield session refund state", hex.EncodeToString(stream.SessionId))
+					if stream.PendingWithdrawKind == tasktypes.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT {
+						pendingShieldPartialWithdraws++
+					}
+					if !pendingShieldUpgrade {
+						if has, err := app.ShieldKeeper.SessionRefundStates.Has(ctx, stream.SessionId); err != nil {
+							return err
+						} else if !has {
+							return fmt.Errorf("open SHIELD_POOL stream %s is missing shield session refund state", hex.EncodeToString(stream.SessionId))
+						}
 					}
 				}
 			default:
@@ -350,6 +364,12 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 	if funderIdxCount != len(expectedFunderSessions) {
 		return fmt.Errorf("SessionByFunderIndex count %d disagrees with active ACCOUNT-funded isolated stream count %d", funderIdxCount, len(expectedFunderSessions))
 	}
+	if pendingShieldUpgrade {
+		if openShieldSessions != 0 || pendingShieldPartialWithdraws != 0 {
+			return fmt.Errorf("unexpected SHIELD_POOL sessions present before shield store upgrade")
+		}
+		return nil
+	}
 	shieldTree, err := app.ShieldKeeper.Tree.Get(ctx)
 	if err != nil {
 		return err
@@ -357,7 +377,47 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 	if shieldTree.ReservedCloseLeafSlots != openShieldSessions {
 		return fmt.Errorf("shield reserved_close_leaf_slots %d disagrees with open SHIELD_POOL session count %d", shieldTree.ReservedCloseLeafSlots, openShieldSessions)
 	}
+	reservedPartial, err := app.ShieldKeeper.ReservedPartialWithdrawSlots.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		reservedPartial = 0
+	} else if err != nil {
+		return err
+	}
+	if reservedPartial != pendingShieldPartialWithdraws {
+		return fmt.Errorf("shield reserved_partial_withdraw_slots %d disagrees with pending SHIELD_NOTE partial withdrawal count %d", reservedPartial, pendingShieldPartialWithdraws)
+	}
 	return nil
+}
+
+// reconcileShieldReservedPartialWithdrawSlots rebuilds the derived x/shield
+// partial-withdrawal leaf reservation count from imported x/task streams during
+// InitChain so genesis export/import preserves exact EndBlock leaf reservations.
+func (app *App) reconcileShieldReservedPartialWithdrawSlots(ctx context.Context) error {
+	var count uint64
+	iter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		stored, err := iter.Value()
+		if err != nil {
+			return err
+		}
+		stream, err := app.TaskKeeper.ProjectStreamStore(stored)
+		if err != nil {
+			return err
+		}
+		if stream.Status == tasktypes.SessionStatus_SESSION_STATUS_CLOSED {
+			continue
+		}
+		if refund := stream.GetRefundTarget(); refund != nil &&
+			refund.Kind == tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE &&
+			stream.PendingWithdrawKind == tasktypes.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_AMOUNT {
+			count++
+		}
+	}
+	return app.ShieldKeeper.ReservedPartialWithdrawSlots.Set(ctx, count)
 }
 
 // EnsureGenesisValidatorVrfKeyCoverage enforces the production-genesis VRF

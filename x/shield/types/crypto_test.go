@@ -440,4 +440,18 @@ func TestGroth16VerifyAndMalformedRejections(t *testing.T) {
 	badRec.PublicInputCount = 8
 	_, err = ValidateCircuitRecord(badRec)
 	require.ErrorIs(t, err, ErrInvalidCircuit)
+
+	// UnmarshalVK rejects compressed point header flags on Alpha, G2, and IC.
+	for _, off := range []int{0, g1Raw, g1Raw + g2Raw, vkFixedPrefixLength} {
+		compVK := append([]byte(nil), wVKBytes...)
+		compVK[off] |= 0x80
+		_, err = UnmarshalVK(compVK)
+		require.ErrorIs(t, err, ErrInvalidVerifyingKey)
+	}
+
+	// ExpectedPublicInputCount rejects uint32 overflow inputs.
+	_, err = ExpectedPublicInputCount(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION, 0xfffffff9, 1)
+	require.ErrorIs(t, err, ErrInvalidCircuit)
+	_, err = ExpectedPublicInputCount(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT, 0x80000000, 0x80000000)
+	require.ErrorIs(t, err, ErrInvalidCircuit)
 }

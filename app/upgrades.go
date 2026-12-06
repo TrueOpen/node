@@ -11,6 +11,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/module"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -66,7 +67,50 @@ func (app *App) plannedUpgrades() []upgrade {
 			}
 			return app.EnsureCrossModuleReferences(ctx)
 		}},
+		// Shielded pool: mounts the new x/shield store key and initializes default
+		// x/shield genesis state (starting with shield_paused=false, empty tree,
+		// and zero circuits until governance registers audited verifying keys).
+		{
+			name: ShieldedPoolUpgradeName,
+			storeUpgrades: &storetypes.StoreUpgrades{
+				Added: []string{shieldtypes.StoreKey},
+			},
+			afterMigrations: func(ctx sdk.Context) error {
+				if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
+					return err
+				}
+				if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
+					return err
+				} else if !has {
+					if err := app.ShieldKeeper.InitGenesis(ctx, *shieldtypes.DefaultGenesis()); err != nil {
+						return err
+					}
+				}
+				return app.EnsureCrossModuleReferences(ctx)
+			},
+		},
 	}
+}
+
+// ShieldedPoolUpgradeName is the governance plan name for the in-place upgrade
+// that mounts the x/shield store key and initializes x/shield state.
+const ShieldedPoolUpgradeName = "v0.6.7-shielded-pool"
+
+// pendingShieldStoreUpgrade reports whether startup is loading the exact
+// pre-upgrade block (plan.Height - 1) before a scheduled upgrade mounts and
+// initializes the x/shield store.
+func (app *App) pendingShieldStoreUpgrade(ctx sdk.Context) (bool, error) {
+	if ctx.BlockHeight() <= 0 {
+		return false, nil
+	}
+	if _, due, err := app.upgradeDueAtNextBlock(ctx); err != nil || !due {
+		return false, err
+	}
+	versions, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
+	if err != nil {
+		return false, err
+	}
+	return versions[shieldtypes.ModuleName] == 0, nil
 }
 
 // IsolatedSessionBaseUpgradeName is the governance plan name for the in-place

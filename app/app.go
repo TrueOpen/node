@@ -202,7 +202,7 @@ func New(
 	); err != nil {
 		panic(err)
 	}
-	app.TaskKeeper = app.TaskKeeper.WithShieldRefundHook(app.ShieldKeeper)
+	app.TaskKeeper.SetShieldRefundHook(app.ShieldKeeper)
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
 	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)
@@ -258,6 +258,9 @@ func New(
 		// imported Task state before anything checks or uses it.
 		if err := app.reconcilePendingStageDuties(ctx, "genesis"); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis stage duties: %w", err)
+		}
+		if err := app.reconcileShieldReservedPartialWithdrawSlots(ctx); err != nil {
+			return nil, fmt.Errorf("invalid TrueOpen shield partial withdraw slots: %w", err)
 		}
 		if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen cross-module genesis: %w", err)
@@ -394,7 +397,11 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err != nil {
 		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
 	}
-	if err := app.trueopenInvariants.runChecksWithTaskParams(sdkCtx, invariantDiagnosticChecks, taskParamsCheck); err != nil {
+	pendingShieldUpgrade, err := app.pendingShieldStoreUpgrade(sdkCtx)
+	if err != nil {
+		return fmt.Errorf("read the pending shield store upgrade for startup checks: %w", err)
+	}
+	if err := app.trueopenInvariants.runChecksWithOptions(sdkCtx, invariantDiagnosticChecks, taskParamsCheck, pendingShieldUpgrade); err != nil {
 		return fmt.Errorf("refusing to load inconsistent TrueOpen state: %w", err)
 	}
 	return nil

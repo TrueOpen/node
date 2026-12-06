@@ -71,7 +71,7 @@ var BeginBlockOrder = []string{
 // EndBlockOrder is the ordered list of EndBlocker module names.
 // Frozen:
 //
-//	gov -> staking -> hub -> task
+//	gov -> staking -> hub -> task -> shield
 //
 // gov runs first (SDK convention): a passed proposal that mutates hub or task
 // params is applied before those modules' EndBlockers read them in the same

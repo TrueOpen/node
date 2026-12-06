@@ -74,9 +74,8 @@ func ProvideKeeper(in KeeperInputs) KeeperOutputs {
 type ModuleInputs struct {
 	depinject.In
 
-	Cdc              codec.Codec
-	TaskKeeper       keeper.Keeper
-	ShieldRefundHook types.ShieldRefundHook `optional:"true"`
+	Cdc        codec.Codec
+	TaskKeeper keeper.Keeper
 }
 
 // ModuleOutputs exposes the task app module.
@@ -87,9 +86,5 @@ type ModuleOutputs struct {
 }
 
 func ProvideModule(in ModuleInputs) ModuleOutputs {
-	k := in.TaskKeeper
-	if in.ShieldRefundHook != nil {
-		k = k.WithShieldRefundHook(in.ShieldRefundHook)
-	}
-	return ModuleOutputs{Module: NewAppModule(in.Cdc, k)}
+	return ModuleOutputs{Module: NewAppModule(in.Cdc, in.TaskKeeper)}
 }

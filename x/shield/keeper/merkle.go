@@ -17,11 +17,19 @@ func (k Keeper) checkTreeCapacity(ctx context.Context, tree types.ShieldTreeStat
 	if err != nil {
 		return err
 	}
+	reservedPartial, err := k.getReservedPartialWithdrawSlots(ctx)
+	if err != nil {
+		return err
+	}
 	total, overflow := shared.CheckedAddUint64(tree.NextLeafIndex, pendingCount)
 	if overflow {
 		return types.ErrTreeFull.Wrap("tree leaf capacity overflow")
 	}
 	total, overflow = shared.CheckedAddUint64(total, tree.ReservedCloseLeafSlots)
+	if overflow {
+		return types.ErrTreeFull.Wrap("tree leaf capacity overflow")
+	}
+	total, overflow = shared.CheckedAddUint64(total, reservedPartial)
 	if overflow {
 		return types.ErrTreeFull.Wrap("tree leaf capacity overflow")
 	}
@@ -74,6 +82,9 @@ func (k Keeper) insertLeaf(
 	zeros := types.ZeroHashes()
 	leafIndex := tree.NextLeafIndex
 	cur := append([]byte(nil), commitment...)
+	if err := k.MerkleNodes.Set(ctx, collections.Join(uint32(0), leafIndex), cur); err != nil {
+		return 0, nil, err
+	}
 	curIdx := leafIndex
 	for d := uint32(0); d < types.MerkleTreeDepth; d++ {
 		if curIdx&1 == 0 {
@@ -86,6 +97,9 @@ func (k Keeper) insertLeaf(
 			return 0, nil, err
 		}
 		curIdx >>= 1
+		if err := k.MerkleNodes.Set(ctx, collections.Join(d+1, curIdx), cur); err != nil {
+			return 0, nil, err
+		}
 	}
 
 	tree.CurrentRoot = cur
@@ -170,7 +184,8 @@ func (k Keeper) checkRootSpendable(ctx context.Context, params types.ShieldParam
 }
 
 // ComputeMerkleProof computes the depth-32 Poseidon sibling path for leafIndex
-// against either the current tree or a historical prefix tree of at_leaf_count leaves.
+// against either the current tree or a historical prefix tree of at_leaf_count
+// leaves in O(depth) store reads and O(depth) Poseidon hashes.
 func (k Keeper) ComputeMerkleProof(ctx context.Context, leafIndex uint64, atLeafCount *uint64) (*types.QueryShieldMerkleProofResponse, error) {
 	tree, err := k.Tree.Get(ctx)
 	if err != nil {
@@ -187,51 +202,71 @@ func (k Keeper) ComputeMerkleProof(ctx context.Context, leafIndex uint64, atLeaf
 		return nil, types.ErrInvalidRoot.Wrapf("leaf_index %d out of range for leaf_count %d", leafIndex, targetCount)
 	}
 
-	level := make([][]byte, targetCount)
-	var targetCommitment []byte
-	for idx := uint64(0); idx < targetCount; idx++ {
-		leaf, err := k.Notes.Get(ctx, idx)
-		if err != nil {
-			return nil, err
-		}
-		level[idx] = leaf.NoteCommitment
-		if idx == leafIndex {
-			targetCommitment = bytes.Clone(leaf.NoteCommitment)
-		}
+	targetLeaf, err := k.Notes.Get(ctx, leafIndex)
+	if err != nil {
+		return nil, err
 	}
 
 	zeros := types.ZeroHashes()
-	pathElements := make([][]byte, types.MerkleTreeDepth)
-	curIdx := leafIndex
-	for d := uint32(0); d < types.MerkleTreeDepth; d++ {
-		sibIdx := curIdx ^ 1
-		if sibIdx < uint64(len(level)) {
-			pathElements[d] = bytes.Clone(level[sibIdx])
-		} else {
-			pathElements[d] = bytes.Clone(zeros[d][:])
-		}
-
-		nextLen := (len(level) + 1) / 2
-		nextLevel := make([][]byte, nextLen)
-		for i := 0; i < nextLen; i++ {
-			left := level[2*i]
-			var right []byte
-			if 2*i+1 < len(level) {
-				right = level[2*i+1]
-			} else {
-				right = zeros[d][:]
+	edge := make([][]byte, types.MerkleTreeDepth+1)
+	nodeAt := func(d uint32, idx uint64) ([]byte, error) {
+		if (idx+1)<<d <= targetCount {
+			node, err := k.MerkleNodes.Get(ctx, collections.Join(d, idx))
+			if err == nil {
+				return node, nil
 			}
-			parent, err := types.Poseidon2Bytes(left, right)
+			if d == 0 && errors.Is(err, collections.ErrNotFound) {
+				leaf, leafErr := k.Notes.Get(ctx, idx)
+				if leafErr != nil {
+					return nil, leafErr
+				}
+				return leaf.NoteCommitment, nil
+			}
+			return nil, err
+		}
+		if idx<<d >= targetCount {
+			return zeros[d][:], nil
+		}
+		return edge[d], nil
+	}
+
+	for d := uint32(1); d <= types.MerkleTreeDepth; d++ {
+		i := (targetCount - 1) >> d
+		if (i+1)<<d <= targetCount {
+			node, err := k.MerkleNodes.Get(ctx, collections.Join(d, i))
 			if err != nil {
 				return nil, err
 			}
-			nextLevel[i] = parent
+			edge[d] = node
+			continue
 		}
-		level = nextLevel
+		left, err := nodeAt(d-1, 2*i)
+		if err != nil {
+			return nil, err
+		}
+		right, err := nodeAt(d-1, 2*i+1)
+		if err != nil {
+			return nil, err
+		}
+		parent, err := types.Poseidon2Bytes(left, right)
+		if err != nil {
+			return nil, err
+		}
+		edge[d] = parent
+	}
+
+	pathElements := make([][]byte, types.MerkleTreeDepth)
+	curIdx := leafIndex
+	for d := uint32(0); d < types.MerkleTreeDepth; d++ {
+		sib, err := nodeAt(d, curIdx^1)
+		if err != nil {
+			return nil, err
+		}
+		pathElements[d] = bytes.Clone(sib)
 		curIdx >>= 1
 	}
 
-	root := level[0]
+	root := bytes.Clone(edge[types.MerkleTreeDepth])
 	var rootHeight uint64
 	if entry, err := k.RootHistory.Get(ctx, root); err == nil {
 		rootHeight = entry.Height
@@ -241,7 +276,7 @@ func (k Keeper) ComputeMerkleProof(ctx context.Context, leafIndex uint64, atLeaf
 
 	return &types.QueryShieldMerkleProofResponse{
 		LeafIndex:      leafIndex,
-		NoteCommitment: targetCommitment,
+		NoteCommitment: bytes.Clone(targetLeaf.NoteCommitment),
 		Root:           root,
 		RootHeight:     rootHeight,
 		PathElements:   pathElements,

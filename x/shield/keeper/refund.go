@@ -15,15 +15,40 @@ import (
 
 var _ tasktypes.ShieldRefundHook = Keeper{}
 
-// CheckShieldPartialWithdrawCapacity verifies that a partial withdrawal from a
-// shielded session has an unreserved Merkle leaf slot available while keeping
-// reserved_close_leaf_slots intact for the eventual final close.
-func (k Keeper) CheckShieldPartialWithdrawCapacity(ctx context.Context) error {
+// ReserveShieldPartialWithdrawSlot checks remaining Merkle tree capacity and
+// reserves one leaf slot for a scheduled SHIELD_NOTE partial withdrawal so
+// EndBlock execution cannot fail with ErrTreeFull.
+func (k Keeper) ReserveShieldPartialWithdrawSlot(ctx context.Context) error {
 	tree, err := k.Tree.Get(ctx)
 	if err != nil {
 		return err
 	}
-	return k.checkTreeCapacity(ctx, tree, 1, 0)
+	if err := k.checkTreeCapacity(ctx, tree, 1, 0); err != nil {
+		return err
+	}
+	cur, err := k.getReservedPartialWithdrawSlots(ctx)
+	if err != nil {
+		return err
+	}
+	next, overflow := shared.CheckedAddUint64(cur, 1)
+	if overflow {
+		return types.ErrTreeFull.Wrap("reserved_partial_withdraw_slots overflow")
+	}
+	return k.ReservedPartialWithdrawSlots.Set(ctx, next)
+}
+
+// ReleaseShieldPartialWithdrawSlot releases one reserved partial-withdrawal
+// leaf slot when a pending SHIELD_NOTE partial withdrawal is superseded by a
+// session CLOSE (which already holds a reserved close leaf slot).
+func (k Keeper) ReleaseShieldPartialWithdrawSlot(ctx context.Context) error {
+	cur, err := k.getReservedPartialWithdrawSlots(ctx)
+	if err != nil {
+		return err
+	}
+	if cur == 0 {
+		return types.ErrInvariantBroken.Wrap("reserved_partial_withdraw_slots underflow")
+	}
+	return k.ReservedPartialWithdrawSlots.Set(ctx, cur-1)
 }
 
 // OnShieldSessionRefund handles returning funds (and close-slot release) from a
@@ -55,9 +80,14 @@ func (k Keeper) OnShieldSessionRefund(
 			return types.ErrInvariantBroken.Wrap("reserved_close_leaf_slots underflow on shielded session close")
 		}
 		tree.ReservedCloseLeafSlots--
-	} else if amount > 0 {
-		if err := k.checkTreeCapacity(ctx, tree, 1, 0); err != nil {
+	} else {
+		if err := k.ReleaseShieldPartialWithdrawSlot(ctx); err != nil {
 			return err
+		}
+		if amount > 0 {
+			if err := k.checkTreeCapacity(ctx, tree, 1, 0); err != nil {
+				return err
+			}
 		}
 	}
 

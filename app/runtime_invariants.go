@@ -65,11 +65,18 @@ func (r *runtimeInvariantRegistry) countModule(moduleName string) int {
 }
 
 func (r *runtimeInvariantRegistry) runChecks(ctx sdk.Context, scope invariantScope) error {
-	return r.runChecksWithTaskParams(ctx, scope, nil)
+	return r.runChecksWithOptions(ctx, scope, nil, false)
 }
 
 func (r *runtimeInvariantRegistry) runChecksWithTaskParams(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error) error {
+	return r.runChecksWithOptions(ctx, scope, taskParamsCheck, false)
+}
+
+func (r *runtimeInvariantRegistry) runChecksWithOptions(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error, skipShield bool) error {
 	for _, route := range r.routes {
+		if skipShield && route.moduleName == shieldtypes.ModuleName {
+			continue
+		}
 		// These structural diagnostics rebuild retained history. Run them at
 		// import, startup and export, rather than adding full scans to every
 		// block. Custody checks, including compensation, remain mandatory.

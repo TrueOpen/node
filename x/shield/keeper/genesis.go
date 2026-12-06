@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -43,9 +44,6 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		if _, err := types.ValidateCanonicalFrBytes(leaf.NoteCommitment); err != nil || types.IsZero32(leaf.NoteCommitment) {
 			return fmt.Errorf("shield genesis notes[%d] invalid commitment", i)
 		}
-		if uint32(len(leaf.EncryptedMemo)) > gs.Params.MaxEncryptedMemoBytes {
-			return fmt.Errorf("shield genesis notes[%d] encrypted_memo exceeds cap", i)
-		}
 		if prov := leaf.GetRefundProvenance(); prov != nil {
 			if len(prov.SessionId) != types.Hash32Len || prov.PayoutSeq == 0 {
 				return fmt.Errorf("shield genesis notes[%d] invalid refund_provenance", i)
@@ -79,8 +77,11 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 
 	seenRoots := make(map[string]struct{}, len(gs.RootHistory))
 	for i, entry := range gs.RootHistory {
-		if _, err := types.ValidateCanonicalFrBytes(entry.Root); err != nil {
-			return fmt.Errorf("shield genesis root_history[%d]: %w", i, err)
+		if _, err := types.ValidateCanonicalFrBytes(entry.Root); err != nil || types.IsZero32(entry.Root) {
+			return fmt.Errorf("shield genesis root_history[%d]: invalid root", i)
+		}
+		if entry.LeafCount == 0 || entry.LeafCount > gs.Tree.NextLeafIndex {
+			return fmt.Errorf("shield genesis root_history[%d] leaf_count %d out of range [1,%d]", i, entry.LeafCount, gs.Tree.NextLeafIndex)
 		}
 		key := string(entry.Root)
 		if _, dup := seenRoots[key]; dup {
@@ -91,6 +92,23 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 	if gs.Tree.NextLeafIndex > 0 {
 		if _, ok := seenRoots[string(gs.Tree.CurrentRoot)]; !ok {
 			return fmt.Errorf("shield genesis current_root missing from root_history")
+		}
+	}
+
+	seenParamVersions := make(map[uint64]struct{}, len(gs.ParamsHistory))
+	for i, h := range gs.ParamsHistory {
+		if h.ParamsVersion == 0 {
+			return fmt.Errorf("shield genesis params_history[%d] params_version must be positive", i)
+		}
+		if _, dup := seenParamVersions[h.ParamsVersion]; dup {
+			return fmt.Errorf("shield genesis duplicate params_history version %d", h.ParamsVersion)
+		}
+		seenParamVersions[h.ParamsVersion] = struct{}{}
+		if err := types.ValidateShieldParams(h.Params); err != nil {
+			return fmt.Errorf("shield genesis params_history[%d] invalid params: %w", i, err)
+		}
+		if len(h.ParamsHash) != types.Hash32Len {
+			return fmt.Errorf("shield genesis params_history[%d] invalid params_hash length", i)
 		}
 	}
 
@@ -133,13 +151,16 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		seenDeps[key] = struct{}{}
 	}
 
+	if len(gs.PendingRefunds) > 0 && gs.NextPendingRefundId == 0 {
+		return fmt.Errorf("shield genesis next_pending_refund_id must be positive when pending_refunds is non-empty")
+	}
 	seenPending := make(map[uint64]struct{}, len(gs.PendingRefunds))
 	var pendingSum uint64
 	for i, pr := range gs.PendingRefunds {
 		if pr.QueueId == 0 {
 			return fmt.Errorf("shield genesis pending_refunds[%d] queue_id must be positive", i)
 		}
-		if gs.NextPendingRefundId > 0 && pr.QueueId >= gs.NextPendingRefundId {
+		if pr.QueueId >= gs.NextPendingRefundId {
 			return fmt.Errorf("shield genesis pending_refunds[%d] queue_id %d >= next_pending_refund_id %d", i, pr.QueueId, gs.NextPendingRefundId)
 		}
 		if len(pr.SessionId) != types.Hash32Len || pr.PayoutSeq == 0 {
@@ -151,9 +172,6 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		amt, err := shared.ParseAmount(pr.Amount)
 		if err != nil || amt == 0 {
 			return fmt.Errorf("shield genesis pending_refunds[%d] amount must be positive", i)
-		}
-		if uint32(len(pr.EncryptedMemo)) > gs.Params.MaxEncryptedMemoBytes {
-			return fmt.Errorf("shield genesis pending_refunds[%d] encrypted_memo exceeds cap", i)
 		}
 		if _, dup := seenPending[pr.QueueId]; dup {
 			return fmt.Errorf("shield genesis duplicate pending refund queue_id %d", pr.QueueId)
@@ -190,9 +208,6 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		}
 		if st.NextPayoutSeq == 0 {
 			return fmt.Errorf("shield genesis session_refund_states[%d] next_payout_seq must be >= 1", i)
-		}
-		if uint32(len(st.RefundEncryptedMemo)) > gs.Params.MaxEncryptedMemoBytes {
-			return fmt.Errorf("shield genesis session_refund_states[%d] refund_encrypted_memo exceeds cap", i)
 		}
 		key := string(st.SessionId)
 		if _, dup := seenSessions[key]; dup {
@@ -266,10 +281,39 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	if err := k.Tree.Set(ctx, gs.Tree); err != nil {
 		return err
 	}
+	zeros := types.ZeroHashes()
+	filled := make([][]byte, types.MerkleTreeDepth)
+	for d := uint32(0); d < types.MerkleTreeDepth; d++ {
+		filled[d] = append([]byte(nil), zeros[d][:]...)
+	}
 	for _, leaf := range gs.Notes {
 		if err := k.Notes.Set(ctx, leaf.LeafIndex, leaf); err != nil {
 			return err
 		}
+		cur := append([]byte(nil), leaf.NoteCommitment...)
+		if err := k.MerkleNodes.Set(ctx, collections.Join(uint32(0), leaf.LeafIndex), cur); err != nil {
+			return err
+		}
+		curIdx := leaf.LeafIndex
+		for d := uint32(0); d < types.MerkleTreeDepth; d++ {
+			var hashErr error
+			if curIdx&1 == 0 {
+				filled[d] = append([]byte(nil), cur...)
+				cur, hashErr = types.Poseidon2Bytes(cur, zeros[d][:])
+			} else {
+				cur, hashErr = types.Poseidon2Bytes(filled[d], cur)
+			}
+			if hashErr != nil {
+				return hashErr
+			}
+			curIdx >>= 1
+			if err := k.MerkleNodes.Set(ctx, collections.Join(d+1, curIdx), cur); err != nil {
+				return err
+			}
+		}
+	}
+	if err := k.ReservedPartialWithdrawSlots.Set(ctx, 0); err != nil {
+		return err
 	}
 	for _, entry := range gs.RootHistory {
 		if err := k.RootHistory.Set(ctx, entry.Root, entry); err != nil {

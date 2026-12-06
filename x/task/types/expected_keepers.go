@@ -75,7 +75,8 @@ type DistributionWithdrawAddrChecker interface {
 // SHIELD_POOL-funded isolated sessions back to x/shield without x/task
 // importing x/shield.
 type ShieldRefundHook interface {
-	CheckShieldPartialWithdrawCapacity(ctx context.Context) error
+	ReserveShieldPartialWithdrawSlot(ctx context.Context) error
+	ReleaseShieldPartialWithdrawSlot(ctx context.Context) error
 	OnShieldSessionRefund(ctx context.Context, sessionID []byte, refundOwnerBinding []byte, amount uint64, isFinalClose bool) error
 }
 

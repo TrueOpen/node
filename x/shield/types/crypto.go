@@ -539,15 +539,19 @@ func MarshalVK(vk *VerifyingKey) []byte {
 }
 
 // UnmarshalVK decodes and strictly validates a BN254 Groth16 verifying key.
-// Every point (Alpha, Beta, Gamma, Delta, and every IC[i]) must be canonical,
-// on curve, in the prime-order subgroup, and non-infinity, with no trailing bytes.
+// Every point (Alpha, Beta, Gamma, Delta, and every IC[i]) must be canonical
+// uncompressed, on curve, in the prime-order subgroup, and non-infinity, with no
+// trailing bytes.
 func UnmarshalVK(buf []byte) (*VerifyingKey, error) {
 	if len(buf) < vkFixedPrefixLength {
 		return nil, ErrInvalidVerifyingKey.Wrap("verifying key truncated")
 	}
 	vk := new(VerifyingKey)
 	offset := 0
-	if _, err := vk.Alpha.SetBytes(buf[offset : offset+g1Raw]); err != nil {
+	if buf[offset]&compressionMask != 0 {
+		return nil, ErrInvalidVerifyingKey.Wrap("alpha must be uncompressed")
+	}
+	if n, err := vk.Alpha.SetBytes(buf[offset : offset+g1Raw]); err != nil || n != g1Raw {
 		return nil, ErrInvalidVerifyingKey.Wrapf("alpha: %v", err)
 	}
 	if !vk.Alpha.IsOnCurve() || vk.Alpha.IsInfinity() {
@@ -555,7 +559,10 @@ func UnmarshalVK(buf []byte) (*VerifyingKey, error) {
 	}
 	offset += g1Raw
 	for idx, dst := range []*bn254.G2Affine{&vk.Beta, &vk.Gamma, &vk.Delta} {
-		if _, err := dst.SetBytes(buf[offset : offset+g2Raw]); err != nil {
+		if buf[offset]&compressionMask != 0 {
+			return nil, ErrInvalidVerifyingKey.Wrapf("G2[%d] must be uncompressed", idx)
+		}
+		if n, err := dst.SetBytes(buf[offset : offset+g2Raw]); err != nil || n != g2Raw {
 			return nil, ErrInvalidVerifyingKey.Wrapf("G2[%d]: %v", idx, err)
 		}
 		if !dst.IsOnCurve() || !dst.IsInSubGroup() || dst.IsInfinity() {
@@ -570,7 +577,10 @@ func UnmarshalVK(buf []byte) (*VerifyingKey, error) {
 	}
 	vk.IC = make([]bn254.G1Affine, count)
 	for i := range vk.IC {
-		if _, err := vk.IC[i].SetBytes(buf[offset : offset+g1Raw]); err != nil {
+		if buf[offset]&compressionMask != 0 {
+			return nil, ErrInvalidVerifyingKey.Wrapf("IC[%d] must be uncompressed", i)
+		}
+		if n, err := vk.IC[i].SetBytes(buf[offset : offset+g1Raw]); err != nil || n != g1Raw {
 			return nil, ErrInvalidVerifyingKey.Wrapf("IC[%d]: %v", i, err)
 		}
 		if !vk.IC[i].IsOnCurve() || vk.IC[i].IsInfinity() {
@@ -640,35 +650,40 @@ func VerifyGroth16(vk *VerifyingKey, proof Proof, inputs []fr.Element) error {
 	return nil
 }
 
-// ExpectedPublicInputCount returns the contract public input arity for a circuit kind.
+// ExpectedPublicInputCount returns the expected public input arity for a circuit kind.
 func ExpectedPublicInputCount(kind ShieldCircuitKindV1, inputCount, outputCount uint32) (uint32, error) {
-	if inputCount == 0 {
-		return 0, ErrInvalidCircuit.Wrap("input_count must be positive")
+	if inputCount == 0 || inputCount > maxVKICCount {
+		return 0, ErrInvalidCircuit.Wrapf("input_count %d out of range [1,%d]", inputCount, maxVKICCount)
 	}
+	var expected uint64
 	switch kind {
 	case ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION:
 		if outputCount != 1 {
 			return 0, ErrInvalidCircuit.Wrap("CREATE_SESSION circuit output_count must be 1")
 		}
-		return inputCount + 7, nil
+		expected = uint64(inputCount) + 7
 	case ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION:
 		if outputCount != 1 {
 			return 0, ErrInvalidCircuit.Wrap("DEPOSIT_SESSION circuit output_count must be 1")
 		}
-		return inputCount + 6, nil
+		expected = uint64(inputCount) + 6
 	case ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT:
-		if outputCount == 0 {
-			return 0, ErrInvalidCircuit.Wrap("MERGE_SPLIT circuit output_count must be positive")
+		if outputCount == 0 || outputCount > maxVKICCount {
+			return 0, ErrInvalidCircuit.Wrapf("MERGE_SPLIT circuit output_count %d out of range [1,%d]", outputCount, maxVKICCount)
 		}
-		return inputCount + outputCount + 3, nil
+		expected = uint64(inputCount) + uint64(outputCount) + 3
 	case ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW:
 		if outputCount != 1 {
 			return 0, ErrInvalidCircuit.Wrap("WITHDRAW circuit output_count must be 1")
 		}
-		return inputCount + 6, nil
+		expected = uint64(inputCount) + 6
 	default:
 		return 0, ErrInvalidCircuit.Wrapf("unsupported circuit kind %d", kind)
 	}
+	if expected >= maxVKICCount {
+		return 0, ErrInvalidCircuit.Wrapf("expected public_input_count %d exceeds maximum %d", expected, maxVKICCount-1)
+	}
+	return uint32(expected), nil
 }
 
 // ValidateCircuitStatusForKind checks whether status is legal for kind.

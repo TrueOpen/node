@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"math/big"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"cosmossdk.io/log"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
+	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/client/flags"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
@@ -438,8 +443,12 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	require.Equal(t, "2000000", depSessResp.Balance.AtomicUnits)
 	require.Equal(t, uint64(3), depSessResp.GetChangeLeafIndex())
 
-	// 5. Partial withdrawal (AMOUNT = 500_000) from SHIELD_POOL session -> returns to shield pool even while shield_paused == true!
-	_, err = taskMS.WithdrawSession(ctx, &tasktypes.MsgWithdrawSession{
+	// 5. Partial withdrawal (AMOUNT = 500_000) through REAL MsgServiceRouter (verifying
+	//    AppModule's TaskKeeper sees the wired ShieldRefundHook) -> reserves 1 partial
+	//    withdraw leaf slot and returns to shield pool even while shield_paused == true!
+	withdrawHandler := application.MsgServiceRouter().Handler(&tasktypes.MsgWithdrawSession{})
+	require.NotNil(t, withdrawHandler)
+	_, err = withdrawHandler(ctx, &tasktypes.MsgWithdrawSession{
 		SignerAddress: ownerAcc.String(),
 		SessionId:     createResp.SessionId,
 		Action: &tasktypes.MsgWithdrawSession_Amount{
@@ -447,6 +456,10 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+	reservedPartial, err := application.ShieldKeeper.ReservedPartialWithdrawSlots.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), reservedPartial, "partial SHIELD_NOTE withdraw must reserve a leaf slot")
+	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
 
 	// Pause shielded pool and verify new deposits are rejected while returning refunds still succeed!
 	sParams.ShieldPaused = true
@@ -481,10 +494,13 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	require.NotNil(t, leaf4Resp.Note.GetRefundProvenance())
 	require.Equal(t, uint64(1), leaf4Resp.Note.GetRefundProvenance().PayoutSeq)
 
-	// reserved_close_leaf_slots MUST remain 1 after partial withdrawal!
+	// reserved_close_leaf_slots MUST remain 1 and reserved_partial_withdraw_slots MUST return to 0!
 	treeAfterPartial, err := application.ShieldKeeper.Tree.Get(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), treeAfterPartial.ReservedCloseLeafSlots)
+	reservedPartialAfter, err := application.ShieldKeeper.ReservedPartialWithdrawSlots.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), reservedPartialAfter)
 
 	// 6. Final close (CLOSE) on SHIELD_POOL session -> refunds remaining 1_500_000 (payout_seq=2) and releases reserved_close_leaf_slots to 0!
 	_, err = taskMS.WithdrawSession(ctx, &tasktypes.MsgWithdrawSession{
@@ -661,4 +677,134 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	require.Len(t, exported.Nullifiers, 5)
 	require.Len(t, exported.Circuits, 4)
 	require.Equal(t, uint64(0), exported.Tree.ReservedCloseLeafSlots)
+
+	// 11. O(depth) ComputeMerkleProof matches both current root (8 leaves) and historical
+	//     prefixes (at_leaf_count = 1, 2, 5, 7) AND survives ValidateGenesis edge cases.
+	for _, atCount := range []uint64{1, 2, 5, 7, 8} {
+		for leafIdx := uint64(0); leafIdx < atCount; leafIdx++ {
+			c := atCount
+			proofResp, err := shieldQS.MerkleProof(ctx, &shieldtypes.QueryShieldMerkleProofRequest{
+				LeafIndex:    leafIdx,
+				XAtLeafCount: &shieldtypes.QueryShieldMerkleProofRequest_AtLeafCount{AtLeafCount: c},
+			})
+			require.NoError(t, err)
+			require.Equal(t, atCount, proofResp.LeafCount)
+			require.Len(t, proofResp.PathElements, int(shieldtypes.MerkleTreeDepth))
+			// Verify recomputed path equals returned root.
+			cur := append([]byte(nil), proofResp.NoteCommitment...)
+			idx := leafIdx
+			for d := 0; d < int(shieldtypes.MerkleTreeDepth); d++ {
+				if idx&1 == 0 {
+					cur, err = shieldtypes.Poseidon2Bytes(cur, proofResp.PathElements[d])
+				} else {
+					cur, err = shieldtypes.Poseidon2Bytes(proofResp.PathElements[d], cur)
+				}
+				require.NoError(t, err)
+				idx >>= 1
+			}
+			require.Equal(t, proofResp.Root, cur, "O(depth) Merkle proof failed for leaf=%d at_leaf_count=%d", leafIdx, atCount)
+		}
+	}
+
+	// Lowering max_encrypted_memo_bytes below existing historical memos must NOT break ValidateGenesis.
+	lowered := *exported
+	lowered.Params.MaxEncryptedMemoBytes = 1
+	require.NoError(t, application.ShieldKeeper.ValidateGenesis(lowered))
+
+	// NextPendingRefundId == 0 with non-empty PendingRefunds must fail ValidateGenesis.
+	badPending := *exported
+	badPending.NextPendingRefundId = 0
+	badPending.PendingRefunds = []shieldtypes.ShieldPendingRefundV1{{
+		QueueId:            1,
+		SessionId:          createResp.SessionId,
+		PayoutSeq:          3,
+		RefundOwnerBinding: refundOwnerBinding,
+		Amount:             shared.NewAmount(1),
+	}}
+	require.ErrorContains(t, application.ShieldKeeper.ValidateGenesis(badPending), "next_pending_refund_id")
+
+	// RootHistory with out-of-range LeafCount must fail ValidateGenesis.
+	badRoot := *exported
+	badRoot.RootHistory = append([]shieldtypes.ShieldRootHistoryEntryV1(nil), exported.RootHistory...)
+	badRoot.RootHistory[0].LeafCount = 999
+	require.ErrorContains(t, application.ShieldKeeper.ValidateGenesis(badRoot), "leaf_count")
+}
+
+func TestShieldedPoolPartialWithdrawSlotReservationAndUpgradeGuard(t *testing.T) {
+	// 1. Partial withdrawal slot reservation prevents EndBlock ErrTreeFull halt.
+	db := dbm.NewMemDB()
+	defer db.Close()
+	application := New(log.NewNopLogger(), db, nil, true, smokeAppOptions(),
+		baseapp.SetChainID(SimAppChainID))
+	stateBytes, valHash := buildMinimalGenesis(t, application)
+	initChainAndCommit(t, application, stateBytes, valHash)
+
+	ctx := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
+	tree, err := application.ShieldKeeper.Tree.Get(ctx)
+	require.NoError(t, err)
+	// Leave exactly 2 free leaf slots: 1 reserved for an open session close + 1 for a partial withdrawal.
+	tree.NextLeafIndex = shieldtypes.MaxTreeLeaves - 2
+	tree.ReservedCloseLeafSlots = 1
+	require.NoError(t, application.ShieldKeeper.Tree.Set(ctx, tree))
+
+	require.NoError(t, application.ShieldKeeper.ReserveShieldPartialWithdrawSlot(ctx))
+	// Now tree is completely full (NextLeafIndex + ReservedCloseLeafSlots + ReservedPartialWithdrawSlots == 2^32):
+	// a second reservation MUST fail with ErrTreeFull.
+	require.ErrorIs(t, application.ShieldKeeper.ReserveShieldPartialWithdrawSlot(ctx), shieldtypes.ErrTreeFull)
+	// Releasing the partial withdrawal slot restores the 1 available slot.
+	require.NoError(t, application.ShieldKeeper.ReleaseShieldPartialWithdrawSlot(ctx))
+	require.NoError(t, application.ShieldKeeper.ReserveShieldPartialWithdrawSlot(ctx))
+
+	// 2. Pre-upgrade startup guard for v0.6.7-shielded-pool: when x/shield is absent
+	//    from ModuleVersionMap and the upgrade is scheduled for plan.Height, startup
+	//    EnsureLoadedStoreSchemas at plan.Height-1 succeeds and advancing to plan.Height
+	//    initializes x/shield cleanly.
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	diskDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+	opts := smokeAppOptions()
+	opts[flags.FlagHome] = homeDir
+	upApp := New(log.NewNopLogger(), diskDB, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	upGenesis, upValHash := buildMinimalGenesis(t, upApp)
+	initChainAndCommit(t, upApp, upGenesis, upValHash)
+
+	prior := upApp.LastBlockHeight() + 1
+	upgradeHeight := prior + 1
+	_, err = upApp.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height:             prior,
+		Hash:               bytes.Repeat([]byte{0x22}, 32),
+		Time:               time.Unix(1_700_000_000+prior*5, 0).UTC(),
+		NextValidatorsHash: upValHash,
+	})
+	require.NoError(t, err)
+	finalizedCtx := upApp.NewUncachedContext(false, cmtproto.Header{Height: prior, ChainID: SimAppChainID})
+	// Simulate pre-shield chain state: remove x/shield from ModuleVersionMap & Params,
+	// and schedule v0.6.7-shielded-pool for upgradeHeight.
+	require.NoError(t, upApp.ShieldKeeper.Params.Remove(finalizedCtx))
+	require.NoError(t, upApp.ShieldKeeper.Tree.Remove(finalizedCtx))
+	versions, err := upApp.UpgradeKeeper.GetModuleVersionMap(finalizedCtx)
+	require.NoError(t, err)
+	versions[shieldtypes.ModuleName] = 0
+	require.NoError(t, upApp.UpgradeKeeper.SetModuleVersionMap(finalizedCtx, versions))
+	require.NoError(t, upApp.UpgradeKeeper.ScheduleUpgrade(finalizedCtx, upgradetypes.Plan{
+		Name:   ShieldedPoolUpgradeName,
+		Height: upgradeHeight,
+	}))
+	_, err = upApp.Commit()
+	require.NoError(t, err)
+	require.NoError(t, diskDB.Close())
+
+	reopenedDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+	defer reopenedDB.Close()
+	reopened := New(log.NewNopLogger(), reopenedDB, nil, true, opts, baseapp.SetChainID(SimAppChainID))
+	require.NoError(t, reopened.EnsureLoadedStoreSchemas(), "reopened binary at plan.Height-1 must pass pre-upgrade startup guard")
+
+	require.Equal(t, upgradeHeight, advanceBlock(t, reopened, upValHash))
+	ctxAfter := upgradeCtx(reopened)
+	hasParams, err := reopened.ShieldKeeper.Params.Has(ctxAfter)
+	require.NoError(t, err)
+	require.True(t, hasParams, "v0.6.7-shielded-pool upgrade must initialize x/shield default genesis")
+	require.NoError(t, reopened.EnsureLoadedStoreSchemas())
 }

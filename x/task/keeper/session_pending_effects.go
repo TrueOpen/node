@@ -166,7 +166,8 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 	isClose := kind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_CLOSE
 	refund := stream.GetRefundTarget()
 	if refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
-		if k.shieldRefundHook == nil {
+		hook := k.getShieldRefundHook()
+		if hook == nil {
 			return false, fmt.Errorf("SHIELD_NOTE session refund hook is not wired")
 		}
 		if payout != 0 {
@@ -178,10 +179,8 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 				return false, err
 			}
 		}
-		if payout != 0 || isClose {
-			if err := k.shieldRefundHook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), payout, isClose); err != nil {
-				return false, err
-			}
+		if err := hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), payout, isClose); err != nil {
+			return false, err
 		}
 	} else if payout != 0 {
 		coins, err := k.sessionCoins(ctx, payout)

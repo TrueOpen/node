@@ -42,9 +42,9 @@ type Keeper struct {
 	authKeeper            types.AuthKeeper
 	bankKeeper            types.BankKeeper
 	hubKeeper             types.HubKeeper
-	stakingKeeper        types.StakingKeeper // nil until the app binds it; validator votes then refuse
-	distrWithdrawChecker types.DistributionWithdrawAddrChecker
-	shieldRefundHook     types.ShieldRefundHook
+	stakingKeeper         types.StakingKeeper // nil until the app binds it; validator votes then refuse
+	distrWithdrawChecker  types.DistributionWithdrawAddrChecker
+	shieldRefundHookSlot  *shieldRefundHookSlot
 
 	Schema     collections.Schema
 	Params     collections.Item[types.TaskParamsV1]
@@ -276,12 +276,13 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 
 	k := Keeper{
 		storeService: storeService, transientStoreService: transientStoreService,
-		cdc:          cdc,
-		addressCodec: addressCodec,
-		authority:    authority,
-		authKeeper:   authKeeper,
-		bankKeeper:   bankKeeper,
-		hubKeeper:    hubKeeper,
+		cdc:                  cdc,
+		addressCodec:         addressCodec,
+		authority:            authority,
+		authKeeper:           authKeeper,
+		bankKeeper:           bankKeeper,
+		hubKeeper:            hubKeeper,
+		shieldRefundHookSlot: &shieldRefundHookSlot{},
 
 		Params:     collections.NewItem(sb, types.ParamsKey, "params", codec.CollValue[types.TaskParamsV1](cdc)),
 		ParamsMeta: collections.NewItem(sb, types.ParamsMetaKey, "params_meta", codec.CollValue[types.TaskParamsMetaState](cdc)),
@@ -452,9 +453,29 @@ func (k Keeper) WithDistributionWithdrawAddrChecker(checker types.DistributionWi
 	return k
 }
 
-// WithShieldRefundHook binds the optional x/shield refund hook used when
-// SHIELD_POOL-funded isolated sessions execute partial withdrawals or close.
+type shieldRefundHookSlot struct {
+	hook types.ShieldRefundHook
+}
+
+func (k Keeper) getShieldRefundHook() types.ShieldRefundHook {
+	if k.shieldRefundHookSlot == nil {
+		return nil
+	}
+	return k.shieldRefundHookSlot.hook
+}
+
+// SetShieldRefundHook populates the shared hook slot on all Keeper copies
+// created by depinject (including AppModule MsgServer and EndBlocker).
+func (k Keeper) SetShieldRefundHook(hook types.ShieldRefundHook) {
+	if k.shieldRefundHookSlot == nil {
+		panic("task keeper shieldRefundHookSlot is nil")
+	}
+	k.shieldRefundHookSlot.hook = hook
+}
+
+// WithShieldRefundHook returns a copy of Keeper bound to hook without mutating
+// other copies' shared slot (intended for unit test setup).
 func (k Keeper) WithShieldRefundHook(hook types.ShieldRefundHook) Keeper {
-	k.shieldRefundHook = hook
+	k.shieldRefundHookSlot = &shieldRefundHookSlot{hook: hook}
 	return k
 }
