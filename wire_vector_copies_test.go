@@ -17,6 +17,7 @@ import (
 // copies of a wire vector. Every other testdata JSON file must be a wire vector.
 var nodeOwnedFixtures = map[string]string{
 	"x/task/keeper/testdata/settlement_build_facts_v1.json": "REST response fixture for the SettlementBuildFacts query; node owns the endpoint",
+	"x/shield/types/testdata/real_groth16_vectors.json":     "Circom/snarkjs BN254 Groth16 cross-language proof fixture for x/shield; node owns the test",
 }
 
 // pinnedWireModuleDir returns the module-cache directory of the wire release
