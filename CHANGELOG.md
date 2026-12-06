@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Consensus-breaking: a hand-raise whose stage ends without an assignment
+  gives back its pending stage duty.** Each accepted Verifier hand-raise adds
+  one to the operator's `pending_stage_duty_count`, and only the round's
+  assignment took it off again. A round that failed or closed unassigned kept
+  the count for good, and the operator could never withdraw its service
+  unbonding. Task cleanup now releases the duty of each candidate fact whose
+  stage did not reach FINALIZED when it deletes the fact.
+  - Every upgrade into this binary recounts each Cortex operator's
+    `pending_stage_duty_count` from the hand-raises Task holds, which clears
+    the counts earlier binaries leaked. InitChain recounts it as well: an
+    export does not carry the working row of an open panel round, so the
+    imported round closes and its hand-raises end.
+  - A node refuses to start when a count differs from the hand-raises Task
+    holds, except at the height before an upgrade, which recounts first.
+
 - Close an overdue panel challenge and settle its lock before finalizing the
   task when the regular sweep did not close the round.
 - Keep the last block of the late submission window open to valid Worker
