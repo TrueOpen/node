@@ -706,9 +706,12 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 		}
 	}
 
-	// Lowering max_encrypted_memo_bytes below existing historical memos must NOT break ValidateGenesis.
+	// Lowering max_encrypted_memo_bytes below existing historical memos must NOT break ValidateGenesis,
+	// while a ParamsHistory entry disagreeing with active Params must be rejected.
 	lowered := *exported
 	lowered.Params.MaxEncryptedMemoBytes = 1
+	require.ErrorContains(t, application.ShieldKeeper.ValidateGenesis(lowered), "disagrees with active params")
+	lowered.ParamsHistory = nil
 	require.NoError(t, application.ShieldKeeper.ValidateGenesis(lowered))
 
 	// NextPendingRefundId == 0 with non-empty PendingRefunds must fail ValidateGenesis.
@@ -723,11 +726,16 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	}}
 	require.ErrorContains(t, application.ShieldKeeper.ValidateGenesis(badPending), "next_pending_refund_id")
 
-	// RootHistory with out-of-range LeafCount must fail ValidateGenesis.
+	// RootHistory with out-of-range LeafCount or forged root hash must fail ValidateGenesis.
 	badRoot := *exported
 	badRoot.RootHistory = append([]shieldtypes.ShieldRootHistoryEntryV1(nil), exported.RootHistory...)
 	badRoot.RootHistory[0].LeafCount = 999
 	require.ErrorContains(t, application.ShieldKeeper.ValidateGenesis(badRoot), "leaf_count")
+
+	forgedRoot := *exported
+	forgedRoot.RootHistory = append([]shieldtypes.ShieldRootHistoryEntryV1(nil), exported.RootHistory...)
+	forgedRoot.RootHistory[0].Root = makeTestFr(0x99)
+	require.ErrorContains(t, application.ShieldKeeper.ValidateGenesis(forgedRoot), "disagrees with recomputed prefix root")
 }
 
 func TestShieldedPoolPartialWithdrawSlotReservationAndUpgradeGuard(t *testing.T) {
@@ -803,8 +811,8 @@ func TestShieldedPoolPartialWithdrawSlotReservationAndUpgradeGuard(t *testing.T)
 
 	require.Equal(t, upgradeHeight, advanceBlock(t, reopened, upValHash))
 	ctxAfter := upgradeCtx(reopened)
-	hasParams, err := reopened.ShieldKeeper.Params.Has(ctxAfter)
+	paramsAfter, err := reopened.ShieldKeeper.Params.Get(ctxAfter)
 	require.NoError(t, err)
-	require.True(t, hasParams, "v0.6.7-shielded-pool upgrade must initialize x/shield default genesis")
+	require.True(t, paramsAfter.ShieldPaused, "v0.6.7-shielded-pool upgrade must start with shield_paused=true until circuits are registered")
 	require.NoError(t, reopened.EnsureLoadedStoreSchemas())
 }

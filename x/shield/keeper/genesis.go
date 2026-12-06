@@ -37,6 +37,7 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		filled[d] = append([]byte(nil), zeros[d][:]...)
 	}
 	currentRoot := append([]byte(nil), zeros[types.MerkleTreeDepth][:]...)
+	prefixRoots := make([][]byte, len(gs.Notes))
 	for i, leaf := range gs.Notes {
 		if leaf.LeafIndex != uint64(i) {
 			return fmt.Errorf("shield genesis notes[%d] leaf_index %d out of order", i, leaf.LeafIndex)
@@ -65,6 +66,7 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 			curIdx >>= 1
 		}
 		currentRoot = cur
+		prefixRoots[i] = cur
 	}
 	if !bytes.Equal(currentRoot, gs.Tree.CurrentRoot) {
 		return fmt.Errorf("shield genesis current_root disagrees with recomputed tree root")
@@ -83,6 +85,9 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		if entry.LeafCount == 0 || entry.LeafCount > gs.Tree.NextLeafIndex {
 			return fmt.Errorf("shield genesis root_history[%d] leaf_count %d out of range [1,%d]", i, entry.LeafCount, gs.Tree.NextLeafIndex)
 		}
+		if !bytes.Equal(entry.Root, prefixRoots[entry.LeafCount-1]) {
+			return fmt.Errorf("shield genesis root_history[%d] root disagrees with recomputed prefix root at leaf_count %d", i, entry.LeafCount)
+		}
 		key := string(entry.Root)
 		if _, dup := seenRoots[key]; dup {
 			return fmt.Errorf("shield genesis duplicate root_history entry at %d", i)
@@ -95,7 +100,7 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		}
 	}
 
-	seenParamVersions := make(map[uint64]struct{}, len(gs.ParamsHistory))
+	seenParamVersions := make(map[uint64]types.ShieldParamsHistoryState, len(gs.ParamsHistory))
 	for i, h := range gs.ParamsHistory {
 		if h.ParamsVersion == 0 {
 			return fmt.Errorf("shield genesis params_history[%d] params_version must be positive", i)
@@ -103,12 +108,21 @@ func (k Keeper) ValidateGenesis(gs types.GenesisState) error {
 		if _, dup := seenParamVersions[h.ParamsVersion]; dup {
 			return fmt.Errorf("shield genesis duplicate params_history version %d", h.ParamsVersion)
 		}
-		seenParamVersions[h.ParamsVersion] = struct{}{}
 		if err := types.ValidateShieldParams(h.Params); err != nil {
 			return fmt.Errorf("shield genesis params_history[%d] invalid params: %w", i, err)
 		}
 		if len(h.ParamsHash) != types.Hash32Len {
 			return fmt.Errorf("shield genesis params_history[%d] invalid params_hash length", i)
+		}
+		seenParamVersions[h.ParamsVersion] = h
+	}
+	if gs.ParamsMeta.ParamsVersion > 0 && len(gs.ParamsHistory) > 0 {
+		curHist, ok := seenParamVersions[gs.ParamsMeta.ParamsVersion]
+		if !ok {
+			return fmt.Errorf("shield genesis params_history missing active version %d", gs.ParamsMeta.ParamsVersion)
+		}
+		if !curHist.Params.Equal(gs.Params) || !bytes.Equal(curHist.ParamsHash, gs.ParamsMeta.ParamsHash) {
+			return fmt.Errorf("shield genesis params_history[%d] disagrees with active params or params_meta", gs.ParamsMeta.ParamsVersion)
 		}
 	}
 

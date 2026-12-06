@@ -570,11 +570,12 @@ func UnmarshalVK(buf []byte) (*VerifyingKey, error) {
 		}
 		offset += g2Raw
 	}
-	count := int(binary.BigEndian.Uint32(buf[offset : offset+4]))
+	countU32 := binary.BigEndian.Uint32(buf[offset : offset+4])
 	offset += 4
-	if count == 0 || count > maxVKICCount || len(buf) != offset+count*g1Raw {
-		return nil, ErrInvalidVerifyingKey.Wrapf("invalid IC count %d for total length %d", count, len(buf))
+	if countU32 == 0 || countU32 > maxVKICCount || len(buf) != offset+int(countU32)*g1Raw {
+		return nil, ErrInvalidVerifyingKey.Wrapf("invalid IC count %d for total length %d", countU32, len(buf))
 	}
+	count := int(countU32)
 	vk.IC = make([]bn254.G1Affine, count)
 	for i := range vk.IC {
 		if buf[offset]&compressionMask != 0 {

@@ -68,8 +68,8 @@ func (app *App) plannedUpgrades() []upgrade {
 			return app.EnsureCrossModuleReferences(ctx)
 		}},
 		// Shielded pool: mounts the new x/shield store key and initializes default
-		// x/shield genesis state (starting with shield_paused=false, empty tree,
-		// and zero circuits until governance registers audited verifying keys).
+		// x/shield genesis state paused (shield_paused=true) until audited circuits
+		// are registered and governance explicitly unpauses deposits.
 		{
 			name: ShieldedPoolUpgradeName,
 			storeUpgrades: &storetypes.StoreUpgrades{
@@ -82,7 +82,9 @@ func (app *App) plannedUpgrades() []upgrade {
 				if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
 					return err
 				} else if !has {
-					if err := app.ShieldKeeper.InitGenesis(ctx, *shieldtypes.DefaultGenesis()); err != nil {
+					gs := shieldtypes.DefaultGenesis()
+					gs.Params.ShieldPaused = true
+					if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
 						return err
 					}
 				}

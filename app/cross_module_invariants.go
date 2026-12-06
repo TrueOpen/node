@@ -386,6 +386,22 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 	if reservedPartial != pendingShieldPartialWithdraws {
 		return fmt.Errorf("shield reserved_partial_withdraw_slots %d disagrees with pending SHIELD_NOTE partial withdrawal count %d", reservedPartial, pendingShieldPartialWithdraws)
 	}
+	pendingCount, err := app.ShieldKeeper.PendingRefundCount.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		pendingCount = 0
+	} else if err != nil {
+		return err
+	}
+	occ, overflow := shared.CheckedAddUint64(shieldTree.NextLeafIndex, pendingCount)
+	if !overflow {
+		occ, overflow = shared.CheckedAddUint64(occ, shieldTree.ReservedCloseLeafSlots)
+	}
+	if !overflow {
+		occ, overflow = shared.CheckedAddUint64(occ, reservedPartial)
+	}
+	if overflow || occ > shieldtypes.MaxTreeLeaves {
+		return fmt.Errorf("shield tree occupancy %d exceeds 2^32 capacity", occ)
+	}
 	return nil
 }
 
