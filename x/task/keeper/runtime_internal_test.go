@@ -26,6 +26,38 @@ type internalFixture struct {
 
 type internalStubHubKeeper struct{ types.HubKeeper }
 
+func (internalStubHubKeeper) RecordDispatchAttempts(context.Context, hubtypes.DispatchAttemptsFact) error {
+	return nil
+}
+
+func (internalStubHubKeeper) RecordDispatchIneligible(context.Context, string, []byte, uint64) error {
+	return nil
+}
+
+func (internalStubHubKeeper) RecordInferTimeoutReject(context.Context, string, []byte, uint64) error {
+	return nil
+}
+
+func (internalStubHubKeeper) RecordVerifierWindow(context.Context, hubtypes.VerifierWindowFact) error {
+	return nil
+}
+
+func (internalStubHubKeeper) RecordSettlementPerformance(context.Context, hubtypes.SettlementPerformanceFact) error {
+	return nil
+}
+
+func (internalStubHubKeeper) NoteAnchorPrep(context.Context, string, uint64, uint64) error {
+	return nil
+}
+
+func (internalStubHubKeeper) RecordWorkerQuotaUsage(context.Context, string, uint64, uint64, uint64) error {
+	return nil
+}
+
+func (internalStubHubKeeper) WorkerQuotaUsedUp(context.Context, string, uint64, uint64, uint64) (bool, error) {
+	return false, nil
+}
+
 func (internalStubHubKeeper) RestoreDispatchFaultPruneIndex(context.Context, uint64) error {
 	return nil
 }
@@ -88,7 +120,7 @@ func (internalStubHubKeeper) GetCortexNode(_ sdk.Context, address sdk.AccAddress
 	}, true
 }
 
-func (internalStubHubKeeper) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (internalStubHubKeeper) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	return hubtypes.ServiceBondSnapshot{
 		OperatorAddress:       address.String(),
 		Status:                hubtypes.ServiceBondStatusActive,

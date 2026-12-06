@@ -48,7 +48,12 @@ func (k Keeper) prepareRegisterService(
 	if err != nil {
 		return StakeServiceResult{}, err
 	}
-	if chainID == "" || amount == 0 {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return StakeServiceResult{}, err
+	}
+	stakeless := params.DispatchWeight.StakelessAdmission
+	if chainID == "" || (amount == 0 && !stakeless) {
 		return StakeServiceResult{}, fmt.Errorf("chain_id and positive amount are required")
 	}
 	pub, err := parseServicePubKey("service_pubkey", servicePubkey)
@@ -73,15 +78,11 @@ func (k Keeper) prepareRegisterService(
 			return StakeServiceResult{}, fmt.Errorf("service bond already exists without a cortex identity")
 		}
 	}
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return StakeServiceResult{}, err
-	}
 	minInitial, err := shared.ParseAmount(params.Service.ServiceBondMinInitial)
 	if err != nil {
 		return StakeServiceResult{}, fmt.Errorf("invalid service_bond_min_initial: %w", err)
 	}
-	if amount < minInitial {
+	if amount < minInitial && !stakeless {
 		return StakeServiceResult{}, fmt.Errorf("initial service bond must be at least %d", minInitial)
 	}
 	// Address codec bytes, not Bech32 text. Cortex

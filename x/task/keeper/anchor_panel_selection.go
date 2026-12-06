@@ -211,6 +211,7 @@ type anchorPanelEligibilityFacts struct {
 	PerformanceScore   uint32
 	PerformanceVersion uint32
 	JailFactor         uint32
+	Snapshot           hubtypes.CandidatePoolSnapshotState
 }
 
 // loadAnchorPanelEligibilityFacts is the panel counterpart of
@@ -247,6 +248,10 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 	if err != nil || minStake == 0 {
 		return zero, fmt.Errorf("task minimum stake snapshot is unavailable")
 	}
+	snapshot, err := k.candidateSnapshotHeader(ctx, assignment.CandidatePoolSnapshotId)
+	if err != nil {
+		return zero, err
+	}
 	address := sdk.AccAddress(operatorBytes)
 	node, ok := k.hubKeeper.GetCortexNode(sdkCtx, address)
 	if !ok || node.OperatorAddress != operator || node.ServiceKeyStatus != hubtypes.ServiceKeyStatusActive {
@@ -278,10 +283,9 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 	if err != nil || orderValue == 0 {
 		return zero, fmt.Errorf("task order value is invalid")
 	}
-	bond, ok := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue)
-	if !ok || !hubtypes.IsCandidateEligibleBondStatus(bond.Status) || bond.BondVersion == 0 ||
-		bond.PendingUnbonding >= bond.EffectiveActiveBond || bond.RequiredTaskLiability == 0 ||
-		bond.EffectiveActiveBond < minStake || bond.AvailableBond < bond.RequiredTaskLiability {
+	stakeless := snapshot.StakelessAdmission
+	bond, ok := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue, stakeless)
+	if !ok || bond.BondVersion == 0 || !bondCoversDuty(bond, minStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap) {
 		return zero, fmt.Errorf("panel member bond does not cover the task minimum stake and the task liability")
 	}
 	if k.hubKeeper.GetNodeJailStatus(sdkCtx, address, hubtypes.ServiceBondRoleVerifier) == hubtypes.JailStatusTombstoned ||
@@ -300,8 +304,12 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 	if jailFactor == 0 {
 		return zero, fmt.Errorf("panel member is hard-invalidated")
 	}
+	// The audit allowance scales with bond. A member without a bond under
+	// stakeless admission is bounded by the in-flight cap instead, and its
+	// REJECT counts only with two members that met the minimum stake.
+	unbonded := stakeless && bond.EffectiveActiveBond == 0
 	if params, err := k.ParamsForTask(ctx, types.NewTaskKey(core.TaskId)); err != nil ||
-		!k.anchorVerifierStandingAllows(ctx, operator, orderValue, bond.EffectiveActiveBond, uint64(sdkCtx.BlockHeight()), params) {
+		(!unbonded && !k.anchorVerifierStandingAllows(ctx, operator, orderValue, bond.EffectiveActiveBond, uint64(sdkCtx.BlockHeight()), params)) {
 		return zero, fmt.Errorf("panel member's audit standing does not admit it")
 	}
 	if hubParams.MinValidatorSeparation {
@@ -327,7 +335,7 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 	return anchorPanelEligibilityFacts{
 		Capability: capability, Support: support, Bond: bond, MinStake: minStake,
 		PerformanceScore: uint32(scoring.PerformanceScorePpm), PerformanceVersion: uint32(scoring.PerformanceVersion),
-		JailFactor: jailFactor,
+		JailFactor: jailFactor, Snapshot: snapshot,
 	}, nil
 }
 
@@ -484,6 +492,10 @@ func (k Keeper) materializeAnchorPanelWindow(ctx context.Context, selection *anc
 	if !ok || segmentCount != header.EligibilitySegmentCount {
 		return false, fmt.Errorf("panel window candidate pool layout is unavailable")
 	}
+	snapshot, err := k.candidateSnapshotHeader(ctx, header.CandidatePoolSnapshotId)
+	if err != nil {
+		return false, err
+	}
 	segments := anchorPanelFullSegments(*selection, segmentBytes)
 	candidates := make([]verifierWindowCandidate, 0, header.EligibleCount)
 	for slot := uint32(0); slot < slotCapacity; slot++ {
@@ -500,7 +512,11 @@ func (k Keeper) materializeAnchorPanelWindow(ctx context.Context, selection *anc
 			!bytes.Equal(member.BindingHash, binding.BindingHash) {
 			return false, fmt.Errorf("frozen panel slot %d no longer resolves to its immutable binding", slot)
 		}
-		candidates = append(candidates, verifierWindowCandidate{Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: member.OperatorAddress})
+		unbonded, err := memberUnbonded(snapshot.StakelessAdmission, member)
+		if err != nil {
+			return false, err
+		}
+		candidates = append(candidates, verifierWindowCandidate{Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: member.OperatorAddress, Unbonded: unbonded})
 	}
 	ready, members, err := materializeVerifierCandidateWindow(
 		sdkCtx.ChainID(), header, slotCapacity, segmentBytes, segments, candidates, beacon.Randomness, height,
@@ -588,15 +604,13 @@ func (k Keeper) freezeAnchorPanelCandidateFact(
 	if err != nil {
 		return none, fmt.Errorf("%w: %w", errCandidateNotApplicable, err)
 	}
-	weight, err := shared.CandidateWeightPPM(
-		eligibility.Bond.EffectiveActiveBond, eligibility.MinStake,
-		eligibility.PerformanceScore, eligibility.JailFactor,
-		params.Weights.VerifierStakeWeightPpm, params.Weights.VerifierPerformanceWeightPpm,
-		params.Weights.CandidateWeightPpmMax,
-	)
+	frozen, err := frozenVerifierWeight(eligibility.Snapshot, poolMember, core, params, eligibility.Bond.EffectiveActiveBond, eligibility.MinStake,
+		eligibility.PerformanceScore, eligibility.PerformanceVersion, eligibility.JailFactor)
 	if err != nil {
 		return none, fmt.Errorf("%w: %w", errCandidateNotApplicable, err)
 	}
+	weight := frozen.Weight
+	eligibility.PerformanceScore, eligibility.PerformanceVersion, eligibility.JailFactor = frozen.Score, frozen.Version, frozen.Factor
 	digest, err := types.VerifierHandraiseSigningDigest(handraise)
 	if err != nil {
 		return none, fmt.Errorf("%w: %w", errCandidateNotApplicable, err)
@@ -652,8 +666,12 @@ func (k Keeper) drawAnchorPanel(
 	if o1 || o2 {
 		return nil, nil, true, false
 	}
+	unbonded, err := k.snapshotUnbondedSlots(ctx, window.CandidatePoolSnapshotId, factSlots(selection.Facts))
+	if err != nil {
+		return nil, nil, true, false
+	}
 	assignment, err := buildVerifierAssignment(
-		sdkCtx.ChainID(), window, union, selection.Members, selection.Facts, beacon.Randomness,
+		sdkCtx.ChainID(), window, union, selection.Members, selection.Facts, unbonded, beacon.Randomness,
 		panelSize, uint64(params.Weights.MaxWeightedDrawAttemptsPerSelection), height, commit, final,
 	)
 	if err != nil || uint32(len(assignment.SelectedVerifiers)) != panelSize {

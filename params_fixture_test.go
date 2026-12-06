@@ -164,7 +164,15 @@ func (v paramsVector) digestOf(fields [][]byte) string {
 // whole of DomainRegistryV1[...].Fields: params is one of them, not 116.
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	require.Len(t, fixture.Vectors, 2, "one vector per params domain")
+	// One vector per params domain, plus the fee rule 2 body of the Task
+	// domain, which a historical parameter row still carries.
+	names := make([]string, 0, len(fixture.Vectors))
+	for _, vector := range fixture.Vectors {
+		names = append(names, vector.Name)
+	}
+	require.Equal(t, []string{"hub_params_v2", "task_params_v1", "task_params_v1_fee_rule_2"}, names)
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[1]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[2]))
 
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {
@@ -199,8 +207,30 @@ func TestParamsFixtureGoldenVectors(t *testing.T) {
 			require.Len(t, vector.DigestHex, 64)
 		})
 	}
-	require.NotEqual(t, fixture.Vectors[0].DigestHex, fixture.Vectors[1].DigestHex,
-		"the two params domains must not collide")
+	digests := map[string]string{}
+	for _, vector := range fixture.Vectors {
+		previous, collided := digests[vector.DigestHex]
+		require.False(t, collided, "%s collides with %s", vector.Name, previous)
+		digests[vector.DigestHex] = vector.Name
+	}
+}
+
+// paramsFixtureFeeRule reads fee.fee_rule_version from a Task params vector.
+func paramsFixtureFeeRule(t *testing.T, vector paramsVector) uint64 {
+	t.Helper()
+	for _, section := range vector.Fields[2].Fields {
+		if section.Name != "fee" {
+			continue
+		}
+		for _, field := range section.Fields {
+			if field.Name == "fee_rule_version" {
+				require.NotNil(t, field.Value)
+				return *field.Value
+			}
+		}
+	}
+	t.Fatalf("%s has no fee.fee_rule_version", vector.Name)
+	return 0
 }
 
 // TestParamsFixtureNestedOrderMatchesProtoFieldNumbers is the independent half of
@@ -408,8 +438,9 @@ func paramsMessageDescriptor(t *testing.T, fullName string) protoreflect.Message
 func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescriptor, message protoreflect.Message) []paramsField {
 	t.Helper()
 	fields := descriptor.Fields()
-	rendered := make([]paramsField, 0, fields.Len())
-	for i := 0; i < fields.Len(); i++ {
+	framed := paramsFramedFieldCount(descriptor, message)
+	rendered := make([]paramsField, 0, framed)
+	for i := 0; i < framed; i++ {
 		field := fields.Get(i)
 		name := string(field.Name())
 		if field.IsList() {
@@ -497,10 +528,29 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 		}
 		message.Set(field, paramsValueFromField(t, field, published, nil, child))
 	}
-	require.Len(t, seen, descriptor.Fields().Len(),
-		"%s must publish every declared field of %s; the canonical encoding frames all of them, including the ones holding proto3 defaults",
+	framed := paramsFramedFieldCount(descriptor, message)
+	require.Len(t, seen, framed,
+		"%s must publish every field %s frames; the canonical encoding frames all of them, including the ones holding proto3 defaults",
 		where, descriptor.FullName())
+	for i := 0; i < framed; i++ {
+		_, published := seen[string(descriptor.Fields().Get(i).Name())]
+		require.True(t, published, "%s must publish %s", where, descriptor.Fields().Get(i).Name())
+	}
 	return message
+}
+
+// paramsFramedFieldCount is how many leading fields, in field-number order,
+// the canonical encoding frames for this message body. Every message frames
+// all of its fields except a fee rule 2 TaskFeeParamsV1, which frames fields
+// 1-7 so that a historical body keeps the commitment it was published with.
+func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message protoreflect.Message) int {
+	if descriptor.FullName() == "task.v1.TaskFeeParamsV1" {
+		version := descriptor.Fields().ByName("fee_rule_version")
+		if message.Get(version).Uint() == tasktypes.TaskFeeRuleVersionV2 {
+			return 7
+		}
+	}
+	return descriptor.Fields().Len()
 }
 
 func paramsValueFromField(t *testing.T, field protoreflect.FieldDescriptor, published paramsField, list protoreflect.List, where string) protoreflect.Value {

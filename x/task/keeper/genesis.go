@@ -60,6 +60,13 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 			return err
 		}
 	}
+	// A fee rule 2 genesis moves to fee rule 3 the same way, before any task
+	// can be admitted under the old rule.
+	if genesis.Params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV2 {
+		if err := k.MigrateFeeRuleV3(cache); err != nil {
+			return err
+		}
+	}
 	if err := k.validateGenesisHubRefs(cache, genesis); err != nil {
 		return err
 	}
@@ -135,6 +142,19 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 		key, err := genesisHashKey("task budget task_id", state.TaskId)
 		if err != nil {
 			return err
+		}
+		if state.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+			// Both fees are credited through the Hub, which accepts only this
+			// chain's canonical addresses: any other form would leave the task
+			// unable to settle.
+			for _, payee := range []struct{ name, value string }{
+				{"task budget routing_fee_payee", state.RoutingFeePayee},
+				{"task budget model_revenue_payee", state.ModelRevenuePayee},
+			} {
+				if _, canonical, err := k.canonicalAddress(payee.name, payee.value); err != nil || canonical != payee.value {
+					return fmt.Errorf("%s must be a canonical address of this chain", payee.name)
+				}
+			}
 		}
 		if err := setUnique(ctx, k.TaskBudget, key, state, "task budget"); err != nil {
 			return err

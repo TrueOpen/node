@@ -402,7 +402,10 @@ func (k Keeper) resolveAnchorChallengeFunding(ctx context.Context, taskKey types
 	if n := uint64(len(round.Members)); n != 0 {
 		slot := budget / n
 		for _, member := range round.Members {
-			if _, revealed := anchorPanelVoteOf(round, member); !revealed || slot == 0 {
+			// An abstention (version 3) is revealed but earns no seat, here as
+			// in a paid round: its slot stays with the opener.
+			if vote, revealed := anchorPanelVoteOf(round, member); !revealed || slot == 0 ||
+				vote.Verdict == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
 				continue
 			}
 			if err := k.sendChallengeFundsToAccount(ctx, member, slot); err != nil {

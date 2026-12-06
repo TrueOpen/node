@@ -323,6 +323,33 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	// Dispatch weight upkeep runs before the pool build so a slot it frees or
+	// fills is seen by this block's build step.
+	if err := run(params.DispatchWeight.MaxJailMigrationItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
+		return k.ProcessJailMigration(ctx, height, limit)
+	})); err != nil {
+		return err
+	}
+	if err := run(params.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
+		return k.ProcessCandidateSlotWaitlist(ctx, height, limit)
+	})); err != nil {
+		return err
+	}
+	if err := run(params.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
+		return k.ProcessIdleSlotReplacement(ctx, height, limit)
+	})); err != nil {
+		return err
+	}
+	if err := run(params.DispatchWeight.MaxIdleExitItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
+		return k.ProcessUnstakedIdleExits(ctx, height, limit)
+	})); err != nil {
+		return err
+	}
+	if err := run(params.CandidatePool.MaxCandidatePoolPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
+		return k.PrunePerformanceBuildBuckets(ctx, epoch, limit)
+	})); err != nil {
+		return err
+	}
 	if err := run(params.CandidatePool.MaxCandidatePoolBuildMembersPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
 		return k.ProcessDirtyCandidatePools(ctx, height, limit)
 	})); err != nil {

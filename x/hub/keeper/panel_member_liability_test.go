@@ -139,3 +139,52 @@ func TestReleaseOneTaskLiability(t *testing.T) {
 	require.NoError(t, f.keeper.ReleaseTaskLiabilities(f.ctx, "panel-member-session", hex.EncodeToString(request.TaskID), 5))
 	requirePanelLiabilityInvariants(t, f)
 }
+
+// A release without credit closes the reservation like any release but is not
+// a discharged duty: a jailed member's clearing count and its penalty recovery
+// stay where they were. A credited release of the same state moves both.
+func TestReleaseTaskLiabilityWithoutCredit(t *testing.T) {
+	for _, credit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "without credit", true: "with credit"}[credit], func(t *testing.T) {
+			f, identity, request := seedJailAdmissionLiabilityFixture(t, 6)
+			bond, err := f.keeper.GetServiceBondState(f.ctx, identity.Address)
+			require.NoError(t, err)
+			bond.Status, bond.JailCount = types.ServiceBondStatusJailed, 1
+			require.NoError(t, f.keeper.WriteServiceBondValue(f.ctx, types.NewServiceBondKey(identity.Address), bond))
+			_, err = f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, request)
+			require.NoError(t, err)
+			penaltyKey := types.NewPenaltyStateKey(identity.Address, shared.DutyVerifier)
+			penalty := types.PenaltyState{SchemaVersion: 1, OperatorAddress: identity.Address, Duty: shared.DutyVerifier, JailTier: 1, UpdatedHeight: 2}
+			require.NoError(t, f.keeper.PenaltyState.Set(f.ctx, penaltyKey, penalty))
+
+			release := f.keeper.ReleaseTaskLiabilityWithoutCredit
+			if credit {
+				release = f.keeper.ReleaseTaskLiability
+			}
+			require.NoError(t, release(f.ctx, request.TaskID, shared.DutyVerifier, identity.Address, 3))
+
+			row, err := f.keeper.ReadTaskLiabilityValue(f.ctx, types.NewTaskLiabilityReservationKey(request.TaskID, shared.DutyVerifier, identity.Address))
+			require.NoError(t, err)
+			require.Equal(t, types.TaskLiabilityStatusReleased, row.Status)
+			after, err := f.keeper.GetServiceBondState(f.ctx, identity.Address)
+			require.NoError(t, err)
+			require.Zero(t, after.ReservedLiability)
+			require.Equal(t, uint32(1), after.JailCount)
+			current, err := f.keeper.PenaltyState.Get(f.ctx, penaltyKey)
+			if credit {
+				require.Equal(t, uint32(1), after.NormalActionCountSinceJail, "a discharged duty counts toward clearing the jail")
+				require.True(t, err != nil || current != penalty, "a discharged duty advances penalty recovery")
+			} else {
+				require.Zero(t, after.NormalActionCountSinceJail, "a release without credit is not a discharged duty")
+				require.NoError(t, err)
+				require.Equal(t, penalty, current, "a release without credit does not advance penalty recovery")
+			}
+			// The task's own release afterwards finds nothing left to close.
+			require.NoError(t, f.keeper.ReleaseTaskLiabilities(f.ctx, "panel-member-session", hex.EncodeToString(request.TaskID), 4))
+			final, err := f.keeper.GetServiceBondState(f.ctx, identity.Address)
+			require.NoError(t, err)
+			require.Equal(t, after.NormalActionCountSinceJail, final.NormalActionCountSinceJail)
+			requirePanelLiabilityInvariants(t, f)
+		})
+	}
+}

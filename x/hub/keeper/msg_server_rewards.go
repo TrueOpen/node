@@ -59,6 +59,9 @@ func (m msgServer) UpdateHubParams(ctx context.Context, req *types.MsgUpdateHubP
 	if err := validateVrfActivationHeight(current, req.Params, sdkContextHeight(sdk.UnwrapSDKContext(ctx))); err != nil {
 		return nil, err
 	}
+	if err := types.ValidateDispatchWeightTransition(current.DispatchWeight, req.Params.DispatchWeight); err != nil {
+		return nil, err
+	}
 	if err := m.k.validateVrfRequirementKeptForTwoStep(ctx, current, req.Params, sdkContextHeight(sdk.UnwrapSDKContext(ctx))); err != nil {
 		return nil, err
 	}
@@ -90,6 +93,9 @@ func (m msgServer) UpdateHubParams(ctx context.Context, req *types.MsgUpdateHubP
 		return nil, err
 	}
 	if err := m.k.ParamsMeta.Set(cache, nextMeta); err != nil {
+		return nil, err
+	}
+	if err := m.k.applyDispatchWeightTransition(cache, current.DispatchWeight, req.Params.DispatchWeight, sdkContextHeight(sdkCtx)); err != nil {
 		return nil, err
 	}
 	commit()

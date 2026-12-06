@@ -85,6 +85,9 @@ type verifierWindowCandidate struct {
 	Slot            uint32
 	SlotVersion     uint64
 	OperatorAddress string
+	// Unbonded places the candidate after every bonded one in the window
+	// under stakeless admission; it is false otherwise.
+	Unbonded bool
 }
 
 type verifierEligibilityFacts struct {
@@ -96,6 +99,9 @@ type verifierEligibilityFacts struct {
 	PerformanceScore   uint32
 	PerformanceVersion uint32
 	JailFactor         uint32
+	// Snapshot is the task-locked header whose rule and admission mode govern
+	// the Verifier duty.
+	Snapshot hubtypes.CandidatePoolSnapshotState
 }
 
 // loadVerifierEligibilityFacts revalidates live Hub-owned operator, capability,
@@ -117,6 +123,10 @@ func (k Keeper) loadVerifierEligibilityFacts(
 	minStake, err := shared.ParseAmount(assignment.MinStakeSnapshot)
 	if err != nil || minStake == 0 {
 		return zero, fmt.Errorf("task minimum stake snapshot is unavailable")
+	}
+	snapshot, err := k.candidateSnapshotHeader(ctx, assignment.CandidatePoolSnapshotId)
+	if err != nil {
+		return zero, err
 	}
 	address := sdk.AccAddress(operatorBytes)
 	node, ok := k.hubKeeper.GetCortexNode(sdkCtx, address)
@@ -148,13 +158,12 @@ func (k Keeper) loadVerifierEligibilityFacts(
 	if err != nil || orderValue == 0 {
 		return zero, fmt.Errorf("task order value is invalid")
 	}
-	bond, ok := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue)
-	if !ok || !hubtypes.IsCandidateEligibleBondStatus(bond.Status) ||
-		bond.PendingUnbonding >= bond.EffectiveActiveBond || bond.RequiredTaskLiability == 0 ||
-		bond.EffectiveActiveBond < minStake || bond.AvailableBond < bond.RequiredTaskLiability {
+	stakeless := snapshot.StakelessAdmission
+	bond, ok := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue, stakeless)
+	if !ok || !bondCoversDuty(bond, minStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap) {
 		return zero, fmt.Errorf("verifier bond cannot cover stake and liability")
 	}
-	if !candidateModelSupportAllowed(modelStatus, support, bond) {
+	if !candidateModelSupportAllowed(modelStatus, support, bond, stakeless) {
 		return zero, fmt.Errorf("verifier model support is not eligible for the current model status")
 	}
 	// Only tombstone hard-invalidates. GetNodeJailStatus already reports
@@ -179,7 +188,7 @@ func (k Keeper) loadVerifierEligibilityFacts(
 	return verifierEligibilityFacts{
 		Profile: profile, Capability: capability, Support: support, Bond: bond, MinStake: minStake,
 		PerformanceScore: uint32(scoring.PerformanceScorePpm), PerformanceVersion: uint32(scoring.PerformanceVersion),
-		JailFactor: jailFactor,
+		JailFactor: jailFactor, Snapshot: snapshot,
 	}, nil
 }
 
@@ -281,8 +290,12 @@ func (k Keeper) deriveEligibilityCandidates(
 		if !eligibleOperator(operatorBytes, operator) {
 			continue
 		}
+		unbonded, err := memberUnbonded(snapshot.StakelessAdmission, member)
+		if err != nil {
+			return 0, 0, nil, err
+		}
 		eligible = append(eligible, verifierWindowCandidate{
-			Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: operator,
+			Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: operator, Unbonded: unbonded,
 		})
 	}
 	if activeSlots != snapshot.ActiveCount {
@@ -327,6 +340,10 @@ func (k Keeper) loadVerifierEligibilitySource(
 	} else if !bytes.Equal(sourceHash[:], header.VerifierWindowSourceHash) {
 		return nil, nil, rowBytes, fmt.Errorf("verifier eligibility source commitment mismatch")
 	}
+	snapshot, err := k.candidateSnapshotHeader(ctx, header.CandidatePoolSnapshotId)
+	if err != nil {
+		return nil, nil, rowBytes, err
+	}
 	for slot := uint32(0); slot < slotCapacity; slot++ {
 		segmentIndex, byteIndex, mask, err := bitmapLocation(slot, slotCapacity, segmentBytes)
 		if err != nil {
@@ -341,8 +358,12 @@ func (k Keeper) loadVerifierEligibilitySource(
 			!bytes.Equal(member.BindingHash, binding.BindingHash) {
 			return nil, nil, rowBytes, fmt.Errorf("frozen verifier slot %d no longer resolves to its immutable binding", slot)
 		}
+		unbonded, err := memberUnbonded(snapshot.StakelessAdmission, member)
+		if err != nil {
+			return nil, nil, rowBytes, err
+		}
 		candidates = append(candidates, verifierWindowCandidate{
-			Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: member.OperatorAddress,
+			Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: member.OperatorAddress, Unbonded: unbonded,
 		})
 	}
 	if uint32(len(candidates)) != header.EligibleCount {
@@ -640,7 +661,12 @@ func materializeVerifierCandidateWindow(
 		}
 		ranked = append(ranked, rankedCandidate{candidate: candidate, rank: rank})
 	}
+	// Bonded candidates come first; without stakeless admission every
+	// candidate is bonded here and the order is by rank alone.
 	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].candidate.Unbonded != ranked[j].candidate.Unbonded {
+			return !ranked[i].candidate.Unbonded
+		}
 		if comparison := bytes.Compare(ranked[i].rank[:], ranked[j].rank[:]); comparison != 0 {
 			return comparison < 0
 		}
@@ -794,15 +820,13 @@ func (k Keeper) freezeVerifierCandidateFact(
 	if err != nil {
 		return types.TaskCandidateFactState{}, err
 	}
-	weight, err := shared.CandidateWeightPPM(
-		eligibility.Bond.EffectiveActiveBond, eligibility.MinStake,
-		eligibility.PerformanceScore, eligibility.JailFactor,
-		params.Weights.VerifierStakeWeightPpm, params.Weights.VerifierPerformanceWeightPpm,
-		params.Weights.CandidateWeightPpmMax,
-	)
+	frozen, err := frozenVerifierWeight(eligibility.Snapshot, poolMember, core, params, eligibility.Bond.EffectiveActiveBond, eligibility.MinStake,
+		eligibility.PerformanceScore, eligibility.PerformanceVersion, eligibility.JailFactor)
 	if err != nil {
 		return types.TaskCandidateFactState{}, fmt.Errorf("%w: %w", errCandidateNotApplicable, err)
 	}
+	weight := frozen.Weight
+	eligibility.PerformanceScore, eligibility.PerformanceVersion, eligibility.JailFactor = frozen.Score, frozen.Version, frozen.Factor
 	digest, err := types.VerifierHandraiseSigningDigest(handraise)
 	if err != nil {
 		return types.TaskCandidateFactState{}, fmt.Errorf("%w: %w", errCandidateNotApplicable, err)
@@ -996,6 +1020,7 @@ func buildVerifierAssignment(
 	union types.TaskStageHandraiseUnionState,
 	members []types.VerifierCandidateWindowMemberState,
 	facts []types.TaskCandidateFactState,
+	unbonded map[uint32]bool,
 	randomness []byte,
 	selectedCount uint32,
 	maxAttempts uint64,
@@ -1011,7 +1036,7 @@ func buildVerifierAssignment(
 	}
 	selected, err := drawWeightedCandidatesWithoutReplacement(
 		chainID, header.TaskId, legalSetHash[:], header.SelectionRandomnessHeight,
-		randomness, selectedCount, maxAttempts, facts,
+		randomness, selectedCount, maxAttempts, facts, unbonded,
 	)
 	if err != nil {
 		return types.VerifierAssignmentState{}, err

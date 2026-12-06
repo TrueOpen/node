@@ -46,39 +46,68 @@ func (k Keeper) committedDispatchRoster(ctx context.Context, record types.Dispat
 	return members, nil
 }
 
-func (k Keeper) frozenDispatchPool(ctx context.Context, record types.DispatchRecordState, core types.TaskCoreState) ([]dispatch.RosterMember, error) {
+// dispatchClasses tells bonded from unbonded pool members under stakeless
+// admission. Without it every member is in one class.
+type dispatchClasses struct {
+	stakeless bool
+	unbonded  map[uint32]bool
+}
+
+// class is the dispatch class of a pool slot: 0 bonded, 1 without a bond.
+func (c dispatchClasses) class(slot uint32) uint8 {
+	if c.unbonded[slot] {
+		return 1
+	}
+	return 0
+}
+
+// passClass is the member class a pass may ask: passes 1 and 2 ask bonded
+// members, pass 3 members without a bond.
+func passClass(pass uint32) uint8 {
+	if pass == dispatchPassUnbonded {
+		return 1
+	}
+	return 0
+}
+
+func (k Keeper) frozenDispatchPool(ctx context.Context, record types.DispatchRecordState, core types.TaskCoreState) ([]dispatch.RosterMember, dispatchClasses, error) {
+	classes := dispatchClasses{}
 	snapshot, found := k.hubKeeper.GetCandidatePoolSnapshot(sdkContextFrom(ctx), record.CandidatePoolSnapshotId)
 	if !found || snapshot.PublishedHeight == 0 || snapshot.Status == hubtypes.CandidatePoolSnapshotStatus_CANDIDATE_POOL_SNAPSHOT_STATUS_PRUNED || snapshot.Epoch != record.VrfEpoch {
-		return nil, fmt.Errorf("activated dispatch snapshot is unavailable")
+		return nil, classes, fmt.Errorf("activated dispatch snapshot is unavailable")
+	}
+	classes.stakeless = snapshot.StakelessAdmission
+	if classes.stakeless {
+		classes.unbonded = make(map[uint32]bool)
 	}
 	capacity, segmentBytes, segmentCount, found := k.hubKeeper.GetCandidatePoolLayout(ctx, record.CandidatePoolSnapshotId)
 	if !found || capacity == 0 || capacity != snapshot.SlotCapacity || capacity > k.hubKeeper.GetHubParams(sdkContextFrom(ctx)).CandidateSlotHardCapacity {
-		return nil, fmt.Errorf("dispatch pool layout is invalid")
+		return nil, classes, fmt.Errorf("dispatch pool layout is invalid")
 	}
 	expected, err := bitmapSegmentCount(capacity, segmentBytes)
 	if err != nil || expected != segmentCount {
-		return nil, fmt.Errorf("dispatch pool segment layout is invalid")
+		return nil, classes, fmt.Errorf("dispatch pool segment layout is invalid")
 	}
 	segments := make([]taskBitmapSegment, segmentCount)
 	for i := uint32(0); i < segmentCount; i++ {
 		bitmap, err := k.hubKeeper.CandidatePoolSegmentBitmap(ctx, record.CandidatePoolSnapshotId, i)
 		if err != nil {
-			return nil, err
+			return nil, classes, err
 		}
 		if uint32(len(bitmap)) != segmentBytes {
-			return nil, fmt.Errorf("dispatch pool bitmap width is invalid")
+			return nil, classes, fmt.Errorf("dispatch pool bitmap width is invalid")
 		}
 		segments[i] = taskBitmapSegment{Index: i, Bitmap: bitmap}
 	}
 	if err := validateBitmapTrailingBits(capacity, segmentBytes, segments); err != nil {
-		return nil, err
+		return nil, classes, err
 	}
 	var pool []dispatch.RosterMember
 	var active uint32
 	for slot := uint32(0); slot < capacity; slot++ {
 		segment, index, mask, err := bitmapLocation(slot, capacity, segmentBytes)
 		if err != nil {
-			return nil, err
+			return nil, classes, err
 		}
 		if segments[segment].Bitmap[index]&mask == 0 {
 			continue
@@ -86,10 +115,10 @@ func (k Keeper) frozenDispatchPool(ctx context.Context, record types.DispatchRec
 		active++
 		member, binding, err := k.hubKeeper.ResolveCandidatePoolMember(ctx, record.CandidatePoolSnapshotId, slot)
 		if err != nil {
-			return nil, err
+			return nil, classes, err
 		}
 		if member.Slot != slot || binding.Slot != slot || member.SlotVersion != binding.SlotVersion || member.OperatorAddress != binding.OperatorAddress || !bytes.Equal(member.BindingHash, binding.BindingHash) || member.WeightInputs == nil {
-			return nil, fmt.Errorf("dispatch snapshot member/binding is invalid")
+			return nil, classes, fmt.Errorf("dispatch snapshot member/binding is invalid")
 		}
 		var profile *hubtypes.CandidateProfileWeightInputV1
 		for _, input := range member.WeightInputs.Profiles {
@@ -100,16 +129,19 @@ func (k Keeper) frozenDispatchPool(ctx context.Context, record types.DispatchRec
 		}
 		weight, err := hubtypes.FrozenWorkerCandidateWeight(snapshot, member.WeightInputs, profile)
 		if err != nil {
-			return nil, err
+			return nil, classes, err
 		}
 		if weight != 0 {
 			pool = append(pool, dispatch.RosterMember{Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: member.OperatorAddress, CandidateWeight: uint64(weight)})
+			if classes.stakeless && !member.WeightInputs.Staked {
+				classes.unbonded[slot] = true
+			}
 		}
 	}
 	if active != snapshot.ActiveCount {
-		return nil, fmt.Errorf("dispatch pool member count does not match its bitmap")
+		return nil, classes, fmt.Errorf("dispatch pool member count does not match its bitmap")
 	}
-	return pool, nil
+	return pool, classes, nil
 }
 
 func dispatchRosterMemberEqual(a, b dispatch.RosterMember) bool {
@@ -133,9 +165,14 @@ func dispatchRosterMember(roster []dispatch.RosterMember, operator string) (disp
 	return dispatch.RosterMember{}, false
 }
 
-// dispatchExpectedOrder draws once over the complete profile pool. Rosters only
-// filter it; sticky eligibility is evaluated against the first round exclusively.
-func dispatchExpectedOrder(chain string, record types.DispatchRecordState, first, pool []dispatch.RosterMember, params types.TaskParamsV1, sequence uint64) ([]uint32, bool, error) {
+// dispatchExpectedOrder draws once over the complete profile pool; under
+// stakeless admission the draw is then grouped bonded first. Rosters only
+// filter it. Without stakeless admission sticky eligibility is evaluated
+// against the first round exclusively. With it a round's roster holds only its
+// pass, so no committed roster shows whether the last winner was waiting when
+// the order was set: the record's sticky flag is taken when the chain-side
+// conditions allow it, and a flag they do not allow is the only mismatch.
+func dispatchExpectedOrder(chain string, record types.DispatchRecordState, first, pool []dispatch.RosterMember, classes dispatchClasses, params types.TaskParamsV1, sequence uint64) ([]uint32, bool, error) {
 	weighted := make([]dispatch.WeightedMember, len(pool))
 	for i, member := range pool {
 		weighted[i] = dispatch.WeightedMember{Slot: member.Slot, Weight: member.CandidateWeight}
@@ -146,17 +183,35 @@ func dispatchExpectedOrder(chain string, record types.DispatchRecordState, first
 	if err != nil {
 		return nil, false, err
 	}
+	if classes.stakeless {
+		order, err = dispatch.PartitionOrder(order, func(slot uint32) (uint8, error) { return classes.class(slot), nil })
+		if err != nil {
+			return nil, false, err
+		}
+	}
 	sticky := record.StickySnapshot
 	if sticky == nil {
 		return nil, false, fmt.Errorf("retained dispatch has no sticky snapshot")
 	}
 	winner := sticky.GetLastRecordWinner()
-	member, inRoster := dispatchRosterMember(first, winner)
-	_, inPool := dispatchPoolMember(pool, member.Slot)
-	apply := winner != "" && inRoster && inPool && dispatchStickyWithinWindow(record.EarliestSubmitHeight, sticky.AnchorHeight, params.Dispatch.StickyWindowBlocks) && sticky.RunCount < params.Dispatch.StickyMaxOrders && sequence > sticky.AnchorSequence
+	var member dispatch.RosterMember
+	var found bool
+	if classes.stakeless {
+		member, found = dispatchRosterMember(pool, winner)
+	} else if member, found = dispatchRosterMember(first, winner); found {
+		_, found = dispatchPoolMember(pool, member.Slot)
+	}
+	apply := winner != "" && found && dispatchStickyWithinWindow(record.EarliestSubmitHeight, sticky.AnchorHeight, params.Dispatch.StickyWindowBlocks) && sticky.RunCount < params.Dispatch.StickyMaxOrders && sequence > sticky.AnchorSequence
+	if classes.stakeless {
+		apply = apply && record.StickyApplied
+	}
 	if apply {
-		index := -1
+		// The last winner moves to the first position of its own class.
+		index, start := -1, -1
 		for i, slot := range order {
+			if start < 0 && classes.class(slot) == classes.class(member.Slot) {
+				start = i
+			}
 			if slot == member.Slot {
 				index = i
 				break
@@ -165,8 +220,8 @@ func dispatchExpectedOrder(chain string, record types.DispatchRecordState, first
 		if index < 0 {
 			return nil, false, fmt.Errorf("sticky operator is absent from the eligible pool")
 		}
-		copy(order[1:index+1], order[:index])
-		order[0] = member.Slot
+		copy(order[start+1:index+1], order[start:index])
+		order[start] = member.Slot
 	}
 	return order, apply, nil
 }

@@ -96,6 +96,9 @@ func drawWeightedCandidate(
 // The Verifier *semantics* (legal set construction, selected_verifiers_hash)
 // belong to the verifier assignment lifecycle; only the sampler is shared here so that lifecycle
 // cannot introduce a second one.
+//
+// Slots marked in unbonded are drawn only once every other candidate has been
+// drawn, with the counter running on; a nil map keeps a single class.
 func drawWeightedCandidatesWithoutReplacement(
 	chainID string,
 	taskID, legalSetHash []byte,
@@ -104,6 +107,7 @@ func drawWeightedCandidatesWithoutReplacement(
 	count uint32,
 	maxAttempts uint64,
 	candidates []types.TaskCandidateFactState,
+	unbonded map[uint32]bool,
 ) ([]weightedDrawResult, error) {
 	if count == 0 {
 		return nil, fmt.Errorf("weighted draw requires a positive selection count")
@@ -111,31 +115,41 @@ func drawWeightedCandidatesWithoutReplacement(
 	if uint64(count) > uint64(len(candidates)) {
 		return nil, fmt.Errorf("weighted draw needs %d candidates but only %d are legal", count, len(candidates))
 	}
-	remaining := append([]types.TaskCandidateFactState(nil), candidates...)
-	sort.Slice(remaining, func(i, j int) bool { return remaining[i].Slot < remaining[j].Slot })
+	ordered := append([]types.TaskCandidateFactState(nil), candidates...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Slot < ordered[j].Slot })
+	var classes [2][]types.TaskCandidateFactState
+	for _, candidate := range ordered {
+		class := 0
+		if unbonded[candidate.Slot] {
+			class = 1
+		}
+		classes[class] = append(classes[class], candidate)
+	}
 
 	selected := make([]weightedDrawResult, 0, count)
 	counter := uint64(0)
-	for len(selected) < int(count) {
-		result, err := drawWeightedCandidate(
-			chainID, verifierSelectionPurposeV1, taskID, legalSetHash,
-			randomnessHeight, randomness, counter, maxAttempts, remaining,
-		)
-		if err != nil {
-			return nil, err
-		}
-		selected = append(selected, result)
-		if result.AcceptedCounter == math.MaxUint64 {
-			return nil, fmt.Errorf("weighted draw counter overflow")
-		}
-		counter = result.AcceptedCounter + 1
-		filtered := remaining[:0]
-		for _, candidate := range remaining {
-			if candidate.Slot != result.Fact.Slot {
-				filtered = append(filtered, candidate)
+	for _, remaining := range classes {
+		for len(selected) < int(count) && len(remaining) > 0 {
+			result, err := drawWeightedCandidate(
+				chainID, verifierSelectionPurposeV1, taskID, legalSetHash,
+				randomnessHeight, randomness, counter, maxAttempts, remaining,
+			)
+			if err != nil {
+				return nil, err
 			}
+			selected = append(selected, result)
+			if result.AcceptedCounter == math.MaxUint64 {
+				return nil, fmt.Errorf("weighted draw counter overflow")
+			}
+			counter = result.AcceptedCounter + 1
+			filtered := remaining[:0]
+			for _, candidate := range remaining {
+				if candidate.Slot != result.Fact.Slot {
+					filtered = append(filtered, candidate)
+				}
+			}
+			remaining = filtered
 		}
-		remaining = filtered
 	}
 	return selected, nil
 }

@@ -418,3 +418,34 @@ func TestDailyConfirmationRuleForOtherSupportIsUnchanged(t *testing.T) {
 		})
 	}
 }
+
+// Under weight rule 2 no new JAIL is produced: with stakeless admission a node
+// whose bond is below the model's support minimum declares support, and the
+// row is marked BOND_BELOW_MIN, inactive, outside the ACTIVE count. Under rule
+// 1 the same declaration is refused, as before.
+func TestRuleTwoDeclarationBelowTheSupportMinimumIsBondBelowMin(t *testing.T) {
+	for _, stakeless := range []bool{false, true} {
+		f := initBatchFixture(t)
+		params := types.DefaultHubParams()
+		if stakeless {
+			params.DispatchWeight.WeightRuleVersion = types.WeightRuleVersionV2
+			params.DispatchWeight.StakelessAdmission = true
+		}
+		require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+		operator := hubAddress(t, 0x12)
+		registerSupportOperatorForTest(t, f, operator, hubIdentity(t, 0x32))
+		registerTestModelProfile(t, f, "below-min-model", 1, 10*testServiceBondMinInitial, batchTestHeight)
+		modelID := testModelID(testHubChainID, hubAddress(t, 250), "below-min-model")
+		_, err := f.keeper.DeclareModelSupport(f.ctx, operator, modelID, true, false, false, batchTestHeight)
+		if !stakeless {
+			require.Error(t, err, "rule 1 asks the support minimum to declare")
+			continue
+		}
+		require.NoError(t, err)
+		support, err := f.keeper.GetModelSupportState(f.ctx, operator, modelID)
+		require.NoError(t, err)
+		require.True(t, support.DeclaredSupport)
+		require.False(t, support.SupportActive)
+		require.Equal(t, types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN, support.SuspendReason)
+	}
+}

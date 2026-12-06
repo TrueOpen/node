@@ -17,12 +17,14 @@ import (
 // bytes, so a changed capital letter or a dropped leading slash is a different
 // page-token scope, not a cosmetic edit.
 const (
-	QueryRPCHubBuildersV1             = "/hub.v1.Query/Builders"
-	QueryRPCHubCandidatePoolMembersV1 = "/hub.v1.Query/CandidatePoolMembers"
-	QueryRPCHubEmergencyFreezeVotesV1 = "/hub.v1.Query/EmergencyFreezeVotes"
-	QueryRPCHubFreezeSignalsV1        = "/hub.v1.Query/FreezeSignals"
-	QueryRPCHubModelsV1               = "/hub.v1.Query/Models"
-	QueryRPCHubServiceUnbondingsV1    = "/hub.v1.Query/ServiceUnbondings"
+	QueryRPCHubBuildersV1              = "/hub.v1.Query/Builders"
+	QueryRPCHubCandidateSlotWaitlistV1 = "/hub.v1.Query/CandidateSlotWaitlist"
+	QueryRPCHubPerformanceScoresV1     = "/hub.v1.Query/PerformanceScores"
+	QueryRPCHubCandidatePoolMembersV1  = "/hub.v1.Query/CandidatePoolMembers"
+	QueryRPCHubEmergencyFreezeVotesV1  = "/hub.v1.Query/EmergencyFreezeVotes"
+	QueryRPCHubFreezeSignalsV1         = "/hub.v1.Query/FreezeSignals"
+	QueryRPCHubModelsV1                = "/hub.v1.Query/Models"
+	QueryRPCHubServiceUnbondingsV1     = "/hub.v1.Query/ServiceUnbondings"
 
 	QueryRPCTaskValueEvidenceV1               = "/task.v1.Query/VerifierValueEvidence"
 	QueryRPCTaskDispatchChallengesByBuilderV1 = "/task.v1.Query/DispatchChallengesByBuilder"

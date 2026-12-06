@@ -75,7 +75,7 @@ func (k Keeper) dispatchRecordToStore(state types.DispatchRecordState) (internal
 		if round == nil {
 			return empty, fmt.Errorf("dispatch round is nil")
 		}
-		row := &internaltypes.DispatchRoundStoreV1{DispatchRound: round.DispatchRound, HandraiseRootDigest: bytes.Clone(round.HandraiseRootDigest), RosterHash: bytes.Clone(round.RosterHash)}
+		row := &internaltypes.DispatchRoundStoreV1{DispatchRound: round.DispatchRound, HandraiseRootDigest: bytes.Clone(round.HandraiseRootDigest), RosterHash: bytes.Clone(round.RosterHash), Pass: round.Pass}
 		for _, attempt := range round.Attempts {
 			if attempt == nil {
 				return empty, fmt.Errorf("dispatch attempt is nil")
@@ -84,7 +84,7 @@ func (k Keeper) dispatchRecordToStore(state types.DispatchRecordState) (internal
 			if err != nil {
 				return empty, err
 			}
-			row.Attempts = append(row.Attempts, &internaltypes.DispatchAttemptStoreV1{DispatchTicketHash: bytes.Clone(attempt.DispatchTicketHash), Rank: attempt.Rank, Member: member, Outcome: int32(attempt.Outcome), RejectDigestOrZero32: bytes.Clone(attempt.RejectDigestOrZero32), TimeoutTierOrZero: attempt.TimeoutTierOrZero})
+			row.Attempts = append(row.Attempts, &internaltypes.DispatchAttemptStoreV1{DispatchTicketHash: bytes.Clone(attempt.DispatchTicketHash), Rank: attempt.Rank, Member: member, Outcome: int32(attempt.Outcome), RejectDigestOrZero32: bytes.Clone(attempt.RejectDigestOrZero32), TimeoutTierOrZero: attempt.TimeoutTierOrZero, RejectReason: int32(attempt.RejectReason)})
 		}
 		stored.Rounds = append(stored.Rounds, row)
 	}
@@ -125,7 +125,7 @@ func (k Keeper) ProjectDispatchRecordStore(stored internaltypes.DispatchRecordSt
 		if round == nil {
 			return types.DispatchRecordState{}, fmt.Errorf("stored dispatch round is nil")
 		}
-		row := &types.DispatchRoundV1{DispatchRound: round.DispatchRound, HandraiseRootDigest: bytes.Clone(round.HandraiseRootDigest), RosterHash: bytes.Clone(round.RosterHash)}
+		row := &types.DispatchRoundV1{DispatchRound: round.DispatchRound, HandraiseRootDigest: bytes.Clone(round.HandraiseRootDigest), RosterHash: bytes.Clone(round.RosterHash), Pass: round.Pass}
 		for _, attempt := range round.Attempts {
 			if attempt == nil {
 				return types.DispatchRecordState{}, fmt.Errorf("stored dispatch attempt is nil")
@@ -134,7 +134,7 @@ func (k Keeper) ProjectDispatchRecordStore(stored internaltypes.DispatchRecordSt
 			if err != nil {
 				return types.DispatchRecordState{}, err
 			}
-			row.Attempts = append(row.Attempts, &types.DispatchAttemptV1{DispatchTicketHash: bytes.Clone(attempt.DispatchTicketHash), Rank: attempt.Rank, Member: member, Outcome: types.DispatchAttemptOutcomeV1(attempt.Outcome), RejectDigestOrZero32: bytes.Clone(attempt.RejectDigestOrZero32), TimeoutTierOrZero: attempt.TimeoutTierOrZero})
+			row.Attempts = append(row.Attempts, &types.DispatchAttemptV1{DispatchTicketHash: bytes.Clone(attempt.DispatchTicketHash), Rank: attempt.Rank, Member: member, Outcome: types.DispatchAttemptOutcomeV1(attempt.Outcome), RejectDigestOrZero32: bytes.Clone(attempt.RejectDigestOrZero32), TimeoutTierOrZero: attempt.TimeoutTierOrZero, RejectReason: types.DispatchRejectReasonV1(attempt.RejectReason)})
 		}
 		state.Rounds = append(state.Rounds, row)
 	}

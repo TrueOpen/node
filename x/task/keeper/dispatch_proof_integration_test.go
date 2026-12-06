@@ -65,7 +65,7 @@ func (f *dispatchFixture) rejectedDispatchEntry(t *testing.T) (*types.DispatchEn
 	require.NoError(t, err)
 	entry.WinnerTicket.Rank = 1
 	entry.Record.Rounds[0].Attempts[0].Rank = 1
-	entry.Record.Rounds[0].Attempts = append([]*types.DispatchAttemptV1{{DispatchTicketHash: reject.DispatchTicketHash, Rank: 0, Member: member, Outcome: types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_REJECTED, RejectDigestOrZero32: digest[:]}}, entry.Record.Rounds[0].Attempts...)
+	entry.Record.Rounds[0].Attempts = append([]*types.DispatchAttemptV1{{DispatchTicketHash: reject.DispatchTicketHash, Rank: 0, Member: member, Outcome: types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_REJECTED, RejectDigestOrZero32: digest[:], RejectReason: reject.RejectReason}}, entry.Record.Rounds[0].Attempts...)
 	f.resignEntry(t, entry)
 	return entry, reject
 }

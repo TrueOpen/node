@@ -116,7 +116,10 @@ type anchorDraw struct {
 
 // anchorAuditDraw fixes the audit rate of a task from the order value and the
 // Worker's effective bond at sampling, and throws the coin with the sampling
-// beacon. It never fails: missing facts read as zero (zero bond = always audited).
+// beacon. It never fails: missing facts read as zero (zero bond = always
+// audited). A Worker without a bond on a task drawn under stakeless admission
+// is audited at the floor rate instead: there is no bond for the formula to
+// weigh, and admitting such Workers is the point of that mode.
 func (k Keeper) anchorAuditDraw(ctx context.Context, taskKey types.TaskKey, worker string, beacon []byte, params types.TaskParamsV1) anchorDraw {
 	orderValue := uint64(0)
 	if core, err := k.TaskCore.Get(ctx, taskKey); err == nil {
@@ -135,10 +138,17 @@ func (k Keeper) anchorAuditDraw(ctx context.Context, taskKey types.TaskKey, work
 	// deterrent is therefore the smaller of the two penalties.
 	deterrentBps := anchorDeterrentSlashBps(v)
 	rate := anchorAuditRateBps(orderValue, bond, deterrentBps, v.AnchorAuditRiskMarginBps, v.AnchorAuditMinRateBps)
+	unbondedFloor := bond == 0 && k.taskStakelessAdmission(ctx, taskKey)
+	if unbondedFloor {
+		rate = min(v.AnchorAuditMinRateBps, types.BasisPointsMaximum)
+	}
 	coin := anchorAuditCoin(sdkCtx.ChainID(), taskKey, beacon)
 	selected := anchorCoinSelects(coin, rate)
 	basis := fmt.Sprintf("order %d; effective bond %d x %d bps deterrent (min of reject %d, timeout %d); margin %d bps; floor %d bps; rate %d bps; coin %016x; selected %t",
 		orderValue, bond, deterrentBps, v.AnchorRejectSlashBps, v.AnchorTimeoutSlashBps, v.AnchorAuditRiskMarginBps, v.AnchorAuditMinRateBps, rate, coin, selected)
+	if unbondedFloor {
+		basis += "; unbonded Worker under stakeless admission at the floor"
+	}
 	return anchorDraw{rate: rate, selected: selected, basis: basis, bond: bond}
 }
 

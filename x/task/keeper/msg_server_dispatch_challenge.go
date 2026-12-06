@@ -5,6 +5,9 @@ import (
 	"context"
 	"fmt"
 
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 	"github.com/TrueOpen/wire/dispatch"
@@ -88,15 +91,15 @@ func (m msgServer) ChallengeDispatchDraw(ctx context.Context, req *types.MsgChal
 		if err := m.k.identifyDispatchChallenge(ctx, &row); err != nil {
 			return row, 0, err
 		}
-		roster, first, pool, frozen, err := m.k.dispatchChallengeDrawInputs(ctx, record, core, req.DispatchRound, req.Roster, req.GetFirstRoundRoster(), params)
+		inputs, err := m.k.dispatchChallengeDrawInputs(ctx, record, core, req.DispatchRound, req.Roster, req.GetFirstRoundRoster(), params)
 		if err != nil {
 			return row, 0, err
 		}
-		order, sticky, err := dispatchExpectedOrder(sdkContextFrom(ctx).ChainID(), record, first, pool, frozen, core.OrderSequence)
+		order, sticky, err := dispatchExpectedOrder(sdkContextFrom(ctx).ChainID(), record, inputs.first, inputs.pool, inputs.classes, inputs.params, core.OrderSequence)
 		if err != nil {
 			return row, 0, err
 		}
-		wrong := dispatchDrawIsWrong(record, core.OrderSequence, req.DispatchRound, roster, pool, order, sticky)
+		wrong := dispatchDrawIsWrong(record, core.OrderSequence, req.DispatchRound, inputs, order, sticky)
 		if !wrong {
 			return row, 0, invalidDispatchChallengeProof("committed draw follows the frozen pool order")
 		}
@@ -108,39 +111,52 @@ func (m msgServer) ChallengeDispatchDraw(ctx context.Context, req *types.MsgChal
 	return &types.MsgChallengeDispatchDrawResponse{Challenge: &row, Status: mutation}, nil
 }
 
-func (k Keeper) dispatchChallengeDrawInputs(ctx context.Context, record types.DispatchRecordState, core types.TaskCoreState, number uint32, roster, first *types.DispatchRosterV1, params types.TaskParamsV1) ([]dispatch.RosterMember, []dispatch.RosterMember, []dispatch.RosterMember, types.TaskParamsV1, error) {
-	var frozen types.TaskParamsV1
-	members, err := k.committedDispatchRoster(ctx, record, number, roster, params.Dispatch)
+// dispatchDrawInputs are what a draw or omission challenge recomputes from:
+// the committed rosters of the challenged and the first round, the frozen
+// profile pool with its classes, and the task's frozen parameters.
+type dispatchDrawInputs struct {
+	roster, first, pool []dispatch.RosterMember
+	classes             dispatchClasses
+	params              types.TaskParamsV1
+}
+
+func (k Keeper) dispatchChallengeDrawInputs(ctx context.Context, record types.DispatchRecordState, core types.TaskCoreState, number uint32, roster, first *types.DispatchRosterV1, params types.TaskParamsV1) (dispatchDrawInputs, error) {
+	var in dispatchDrawInputs
+	var err error
+	in.roster, err = k.committedDispatchRoster(ctx, record, number, roster, params.Dispatch)
 	if err != nil {
-		return nil, nil, nil, frozen, invalidDispatchChallengeProof(err.Error())
+		return in, invalidDispatchChallengeProof(err.Error())
 	}
-	firstMembers := members
+	in.first = in.roster
 	if number != 0 {
-		firstMembers, err = k.committedDispatchRoster(ctx, record, 0, first, params.Dispatch)
+		in.first, err = k.committedDispatchRoster(ctx, record, 0, first, params.Dispatch)
 		if err != nil {
-			return nil, nil, nil, frozen, invalidDispatchChallengeProof(err.Error())
+			return in, invalidDispatchChallengeProof(err.Error())
 		}
 	} else if first != nil {
 		if _, err := k.committedDispatchRoster(ctx, record, 0, first, params.Dispatch); err != nil {
-			return nil, nil, nil, frozen, invalidDispatchChallengeProof(err.Error())
+			return in, invalidDispatchChallengeProof(err.Error())
 		}
 	}
-	pool, err := k.frozenDispatchPool(ctx, record, core)
+	in.pool, in.classes, err = k.frozenDispatchPool(ctx, record, core)
 	if err != nil {
-		return nil, nil, nil, frozen, err
+		return in, err
 	}
-	frozen, err = k.ParamsForTask(ctx, core.TaskId)
-	if err != nil {
-		return nil, nil, nil, frozen, err
-	}
-	return members, firstMembers, pool, frozen, nil
+	in.params, err = k.ParamsForTask(ctx, core.TaskId)
+	return in, err
 }
 
-func dispatchDrawIsWrong(record types.DispatchRecordState, sequence uint64, number uint32, roster, pool []dispatch.RosterMember, order []uint32, sticky bool) bool {
+// dispatchDrawIsWrong checks one round against the recomputed order. Under
+// stakeless admission each round is checked within its pass: its roster and
+// attempts must be of the pass's class, and the rank range starts from zero in
+// the first round of a pass. Members asked in an earlier round are not owed a
+// second ask. The last winner's place needs no separate check there: it holds
+// the first position of its class, and ranks rise within a pass.
+func dispatchDrawIsWrong(record types.DispatchRecordState, sequence uint64, number uint32, in dispatchDrawInputs, order []uint32, sticky bool) bool {
 	if record.StickyApplied != sticky {
 		return true
 	}
-	if sticky {
+	if sticky && !in.classes.stakeless {
 		first := record.Rounds[0].Attempts[0]
 		if first.Rank != 0 || first.Member.OperatorAddress != record.StickySnapshot.GetLastRecordWinner() {
 			return true
@@ -154,24 +170,24 @@ func dispatchDrawIsWrong(record types.DispatchRecordState, sequence uint64, numb
 	} else if record.StickyAnchorSequence != sequence || record.StickyRunCount != 1 {
 		return true
 	}
-	rosterSlots := make(map[uint32]bool, len(roster))
-	for _, member := range roster {
-		expected, found := dispatchPoolMember(pool, member.Slot)
-		if !found || !dispatchRosterMemberEqual(member, expected) {
-			return true
-		}
-		rosterSlots[member.Slot] = true
-	}
 	round, err := dispatchRound(record, number)
 	if err != nil || len(round.Attempts) == 0 {
 		return true
+	}
+	rosterSlots := make(map[uint32]bool, len(in.roster))
+	for _, member := range in.roster {
+		expected, found := dispatchPoolMember(in.pool, member.Slot)
+		if !found || !dispatchRosterMemberEqual(member, expected) || in.classes.stakeless && in.classes.class(member.Slot) != passClass(round.Pass) {
+			return true
+		}
+		rosterSlots[member.Slot] = true
 	}
 	seen := make(map[uint32]bool, len(round.Attempts))
 	for _, attempt := range round.Attempts {
 		if uint64(attempt.Rank) >= uint64(len(order)) || order[attempt.Rank] != attempt.Member.Slot || !rosterSlots[attempt.Member.Slot] {
 			return true
 		}
-		expected, found := dispatchPoolMember(pool, attempt.Member.Slot)
+		expected, found := dispatchPoolMember(in.pool, attempt.Member.Slot)
 		if !found || attempt.Member.SlotVersion != expected.SlotVersion || attempt.Member.OperatorAddress != expected.OperatorAddress {
 			return true
 		}
@@ -183,15 +199,77 @@ func dispatchDrawIsWrong(record types.DispatchRecordState, sequence uint64, numb
 		if err != nil || len(previous.Attempts) == 0 {
 			return true
 		}
-		lower = uint64(previous.Attempts[len(previous.Attempts)-1].Rank) + 1
+		if previous.Pass == round.Pass {
+			lower = uint64(previous.Attempts[len(previous.Attempts)-1].Rank) + 1
+		}
 	}
+	asked := dispatchAskedBefore(record, number)
 	upper := uint64(round.Attempts[len(round.Attempts)-1].Rank)
 	for rank := lower; rank <= upper; rank++ {
-		if rosterSlots[order[rank]] && !seen[uint32(rank)] {
+		if rosterSlots[order[rank]] && !seen[uint32(rank)] && !asked[order[rank]] {
 			return true
 		}
 	}
 	return false
+}
+
+// dispatchAskedBefore is the set of slots the record asked in rounds before
+// the given one.
+func dispatchAskedBefore(record types.DispatchRecordState, number uint32) map[uint32]bool {
+	asked := make(map[uint32]bool)
+	for _, round := range record.Rounds {
+		if round.DispatchRound >= number {
+			continue
+		}
+		for _, attempt := range round.Attempts {
+			asked[attempt.Member.Slot] = true
+		}
+	}
+	return asked
+}
+
+// stakelessOmissionVictim checks that a member omitted under stakeless
+// admission was owed an ask in the round: it is of the pass's class, the record
+// did not ask it in another round, its bond could take the duty, and for a
+// bonded member the period quota puts it in this pass rather than the other.
+// Quota and bond are read as the challenge is handled.
+func (k Keeper) stakelessOmissionVictim(ctx context.Context, record types.DispatchRecordState, core types.TaskCoreState, round *types.DispatchRoundV1, victim dispatch.RosterMember, in dispatchDrawInputs, height uint64) error {
+	class := in.classes.class(victim.Slot)
+	if class != passClass(round.Pass) {
+		return fmt.Errorf("omitted member is outside the round's pass")
+	}
+	for _, other := range record.Rounds {
+		for _, attempt := range other.Attempts {
+			if attempt.Member.Slot == victim.Slot {
+				return fmt.Errorf("omitted member was asked in another round")
+			}
+		}
+	}
+	orderValue, err := shared.ParseAmount(core.OrderValue)
+	if err != nil {
+		return err
+	}
+	address, err := sdk.AccAddressFromBech32(victim.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	sdkCtx := sdkContextFrom(ctx)
+	bond, found := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue, true)
+	if !found || !bondCoversDuty(bond, 0, true, k.hubKeeper.GetHubParams(sdkCtx).DispatchWeight.UnstakedInflightCap) {
+		return fmt.Errorf("omitted member could not take the duty")
+	}
+	period, quota := hubtypes.WorkerSettlementPeriod(core.CreatedHeight, in.params.Verification.BatchSettlementPeriodBlocks)
+	if class != 0 || !quota {
+		return nil
+	}
+	usedUp, err := k.hubKeeper.WorkerQuotaUsedUp(ctx, victim.OperatorAddress, period, orderValue, height)
+	if err != nil {
+		return err
+	}
+	if usedUp != (round.Pass == dispatchPassQuotaUsed) {
+		return fmt.Errorf("omitted member's period quota puts it in another pass")
+	}
+	return nil
 }
 
 func (m msgServer) ChallengeDispatchOmission(ctx context.Context, req *types.MsgChallengeDispatchOmission) (*types.MsgChallengeDispatchOmissionResponse, error) {
@@ -203,7 +281,7 @@ func (m msgServer) ChallengeDispatchOmission(ctx context.Context, req *types.Msg
 		if err != nil {
 			return row, 0, err
 		}
-		roster, first, pool, frozen, err := m.k.dispatchChallengeDrawInputs(ctx, record, core, req.DispatchRound, req.Roster, req.GetFirstRoundRoster(), params)
+		inputs, err := m.k.dispatchChallengeDrawInputs(ctx, record, core, req.DispatchRound, req.Roster, req.GetFirstRoundRoster(), params)
 		if err != nil {
 			return row, 0, err
 		}
@@ -218,19 +296,24 @@ func (m msgServer) ChallengeDispatchOmission(ctx context.Context, req *types.Msg
 		if err != nil {
 			return row, 0, invalidDispatchChallengeProof(err.Error())
 		}
-		victim, found := dispatchPoolMember(pool, handraise.Member.Slot)
+		victim, found := dispatchPoolMember(inputs.pool, handraise.Member.Slot)
 		if !found || victim.SlotVersion != handraise.Member.SlotVersion || victim.OperatorAddress != handraise.Member.OperatorAddress {
 			return row, 0, invalidDispatchChallengeProof("omitted handraise is outside the frozen profile pool")
 		}
-		if err := verifyRosterAbsence(roster, victim, req.NonInclusionProof); err != nil {
+		if err := verifyRosterAbsence(inputs.roster, victim, req.NonInclusionProof); err != nil {
 			return row, 0, invalidDispatchChallengeProof(err.Error())
+		}
+		if inputs.classes.stakeless {
+			if err := m.k.stakelessOmissionVictim(ctx, record, core, round, victim, inputs, height); err != nil {
+				return row, 0, invalidDispatchChallengeProof(err.Error())
+			}
 		}
 		row.XDispatchRound = &types.DispatchChallengeState_DispatchRound{DispatchRound: req.DispatchRound}
 		row.XVictimOperatorAddress = &types.DispatchChallengeState_VictimOperatorAddress{VictimOperatorAddress: victim.OperatorAddress}
 		if err := m.k.identifyDispatchChallenge(ctx, &row); err != nil {
 			return row, 0, err
 		}
-		order, _, err := dispatchExpectedOrder(sdkContextFrom(ctx).ChainID(), record, first, pool, frozen, core.OrderSequence)
+		order, _, err := dispatchExpectedOrder(sdkContextFrom(ctx).ChainID(), record, inputs.first, inputs.pool, inputs.classes, inputs.params, core.OrderSequence)
 		if err != nil {
 			return row, 0, err
 		}

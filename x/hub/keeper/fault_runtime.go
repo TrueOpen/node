@@ -345,6 +345,11 @@ func (k Keeper) applyRoleFault(ctx context.Context, roleAddress, role, faultType
 	if slash.Applied > 0 || slash.Unfilled > 0 {
 		emitRoleSlashedEvent(ctx, duty, roleAddress, prospective.FaultId, slash, faultType)
 	}
+	// The penalty runs alongside the legacy jail during the shadow period and
+	// replaces it under weight rule 2; a replayed fault returned above.
+	if err := k.applyPenaltyForFault(ctx, roleAddress, duty, faultType, height); err != nil {
+		return roleFaultApplyResult{}, err
+	}
 	if shouldJailForFault(faultType) {
 		jail, tombstoned, err := k.incJail(ctx, roleAddress, role, height, eventLifecycleReasonForFault(faultType))
 		if err != nil {
@@ -363,7 +368,13 @@ func (k Keeper) applyRoleFault(ctx context.Context, roleAddress, role, faultType
 			result.State = prospective
 		}
 	}
-	if shouldTombstoneForFault(faultType) && slashable {
+	ruleV2, err := k.weightRuleV2(ctx)
+	if err != nil {
+		return roleFaultApplyResult{}, err
+	}
+	// A forgery no longer removes a node for good under weight rule 2; the
+	// slash and the cheat factor are its consequences.
+	if shouldTombstoneForFault(faultType) && slashable && !ruleV2 {
 		if err := k.SetTombstone(ctx, roleAddress, height, faultType); err != nil {
 			return roleFaultApplyResult{}, err
 		}
@@ -401,6 +412,11 @@ func (k Keeper) incJail(ctx context.Context, operatorAddress, duty string, heigh
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return ServiceJailSnapshot{}, false, err
+	}
+	// Weight rule 2 replaces the operator-global jail with per-duty penalty
+	// states, so no fault may raise the legacy counter or its tombstone.
+	if params.DispatchWeight.WeightRuleVersion == types.WeightRuleVersionV2 {
+		return serviceJailSnapshot(bond, duty), false, nil
 	}
 	threshold := params.Service.TombstoneJailCountThreshold
 	if threshold == 0 {
@@ -547,7 +563,11 @@ func (k Keeper) advanceJailClearCounter(ctx context.Context, operatorAddress str
 		// Leaving jail restores the live status that register/top-up produce.
 		// Promotion to ACTIVE stays owned by support activation.
 		bond.Status = types.ServiceBondStatusRegistered
-		applyPostSlashBondStatus(&bond)
+		stakeless, err := k.stakelessAdmission(ctx)
+		if err != nil {
+			return ServiceJailSnapshot{}, err
+		}
+		applyPostSlashBondStatus(&bond, stakeless)
 	}
 	if err := bond.Validate(); err != nil {
 		return ServiceJailSnapshot{}, err

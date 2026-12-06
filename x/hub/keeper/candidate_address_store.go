@@ -52,7 +52,10 @@ func (k Keeper) WriteCandidateSlotCurrent(ctx context.Context, slot uint32, stat
 	if stored.Slot != slot {
 		return fmt.Errorf("candidate slot key mismatch")
 	}
-	return k.CandidateSlotCurrent.Set(ctx, slot, stored)
+	if err := k.CandidateSlotCurrent.Set(ctx, slot, stored); err != nil {
+		return err
+	}
+	return k.noteCandidateSlotStatus(ctx, state)
 }
 
 func (k Keeper) exportCandidateSlotCurrents(ctx context.Context) ([]types.CandidateSlotCurrentState, error) {

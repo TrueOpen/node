@@ -84,6 +84,7 @@ func (b dispatchTestBank) SendCoinsFromModuleToModule(ctx context.Context, from,
 
 type dispatchTestHub struct {
 	internalStubHubKeeper
+	modelRegistrant string
 	store           corestore.KVStoreService
 	builders        []string
 	keys            map[string]*secp.PrivateKey
@@ -104,6 +105,8 @@ type dispatchTestHub struct {
 	quotaTerms   hubtypes.WorkerQuotaTerms
 	quota        *quotaLedgerStub
 	roleFaults   []hubtypes.TaskRoleFaultFact
+	// profile, when set, replaces the text profile GetProfileState returns.
+	profile *hubtypes.ProfileStateSnapshot
 }
 
 func (h *dispatchTestHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
@@ -164,13 +167,22 @@ func (h *dispatchTestHub) ResolveCandidatePoolMember(_ context.Context, id []byt
 func (h *dispatchTestHub) GetModelStatus(sdk.Context, []byte) hubtypes.ModelStatus {
 	return hubtypes.ModelStatusActive
 }
+
+// GetModelProposerAddress returns the mock model's registrant, the model
+// revenue payee of every task this fixture admits.
+func (h *dispatchTestHub) GetModelProposerAddress(sdk.Context, []byte) (string, error) {
+	return h.modelRegistrant, nil
+}
 func (h *dispatchTestHub) GetProfileState(sdk.Context, []byte, uint32) (hubtypes.ProfileStateSnapshot, bool) {
+	if h.profile != nil {
+		return *h.profile, true
+	}
 	return hubtypes.ProfileStateSnapshot{ResourceTier: 1, Status: hubtypes.ModelStatusActive, TaskTypes: []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_TEXT_GENERATION}, MinStake: 1_000_000, PricingProfile: shared.PricingProfile{VerifyRatioBps: 1000, MinOrderValue: 1}, ExecutionSnapshotHash: bytes32(0x45), ExecutionSnapshot: shared.ProfileExecutionSnapshot{RuntimeClass: shared.RuntimeClassV1, VerificationProfile: shared.VerificationProfile{EvidenceSchemaHash: bytes32(0x46), JudgmentFunctionVersion: shared.JudgmentFunctionVersionV1, CanonicalEncodingVersion: shared.CanonicalEncodingVersionV1, MetricAggregateProofVersion: shared.MetricAggregateProofVersionV1, VerificationMode: shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE, TokenScope: shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS}}}, true
 }
 func (h *dispatchTestHub) GetParameterBucketVersion(context.Context, shared.BucketKind, string, uint64) (hubtypes.ParameterBucketVersionState, error) {
 	return hubtypes.ParameterBucketVersionState{Version: 9, EffectiveHeight: 1, TimeoutEntries: hubtypes.TimeoutBucketEntriesV1{Entries: []hubtypes.TimeoutBucketEntryV1{{UpperWorkUnitsInclusive: 10000, TimeoutBlocks: 40}}}}, nil
 }
-func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, _ sdk.AccAddress, _ uint64) (hubtypes.ServiceBondSnapshot, bool) {
+func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, _ sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	status := h.bondStatus
 	if status == hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_UNSPECIFIED {
 		status = hubtypes.ServiceBondStatusActive
@@ -254,6 +266,8 @@ func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*
 	f.keeper.bankKeeper = f.bank
 	require.NoError(t, f.bank.setBalance(f.ctx, sdk.AccAddress(owner[:]), 100_000_000))
 	f.hub = &dispatchTestHub{store: f.keeper.storeService, keys: map[string]*secp.PrivateKey{}, vrf: ed25519.NewKeyFromSeed(bytes32(0x51))}
+	f.hub.modelRegistrant, err = f.keeper.addressCodec.BytesToString(bytes.Repeat([]byte{0x6d}, 20))
+	require.NoError(t, err)
 	for i := byte(0x11); i < 0x14; i++ {
 		key := secp.PrivKeyFromBytes(bytes32(i))
 		address := shared.EVMAddressFromSecp256k1PublicKey(key.PubKey())
@@ -267,7 +281,7 @@ func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*
 	f.worker, err = f.keeper.addressCodec.BytesToString(worker[:])
 	require.NoError(t, err)
 	f.hub.keys[f.worker] = workerKey
-	f.hub.pool = hubtypes.CandidatePoolSnapshotState{SchemaVersion: 1, Epoch: 1, SnapshotId: bytes32(0x47), PoolHash: bytes32(0x48), Status: hubtypes.CandidatePoolSnapshotStatus_CANDIDATE_POOL_SNAPSHOT_STATUS_ACTIVE, SlotCapacity: 8, ActiveCount: 1, ActiveBitmapHash: bytes32(0x49), MemberSetHash: bytes32(0x50), EffectiveHeight: 120, PublishedHeight: 120, ExpiresHeight: 240, WorkerStakeWeightPpm: 300_000, WorkerPerformanceWeightPpm: 700_000}
+	f.hub.pool = hubtypes.CandidatePoolSnapshotState{SchemaVersion: 1, Epoch: 1, SnapshotId: bytes32(0x47), PoolHash: bytes32(0x48), Status: hubtypes.CandidatePoolSnapshotStatus_CANDIDATE_POOL_SNAPSHOT_STATUS_ACTIVE, SlotCapacity: 8, ActiveCount: 1, ActiveBitmapHash: bytes32(0x49), MemberSetHash: bytes32(0x50), EffectiveHeight: 120, PublishedHeight: 120, ExpiresHeight: 240, WeightRuleVersion: hubtypes.WeightRuleVersionV1, ScoreFloorPpm: hubtypes.DefaultDispatchWeightParams().ScoreFloorPpm, WorkerStakeWeightPpm: 300_000, WorkerPerformanceWeightPpm: 700_000}
 	f.hub.member = hubtypes.CandidatePoolMemberState{Epoch: 1, Slot: 1, SlotVersion: 1, OperatorAddress: f.worker, BindingHash: bytes32(0x52), WeightInputs: &hubtypes.CandidateWeightInputsV1{ActiveBond: shared.NewAmount(4_000_000), AvailableBond: shared.NewAmount(4_000_000), PerformanceScorePpm: 1_000_000, PerformanceMethodVersion: 1, CandidateJailFactorPpm: 1_000_000, InferenceCapable: true, Profiles: []*hubtypes.CandidateProfileWeightInputV1{{ModelId: bytes32(0x55), ProfileVersion: 1, ProfileSupportFresh: true, InferenceCapable: true, MinStakeSnapshot: shared.NewAmount(1_000_000)}}}}
 	f.keeper.hubKeeper = f.hub
 	delegate := shared.EVMAddressFromSecp256k1PublicKey(f.delegateKey.PubKey())

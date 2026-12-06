@@ -470,6 +470,9 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	if err := k.EnsureFreezeRiskScheduleInvariant(ctx); err != nil {
 		return fmt.Errorf("freeze risk schedule invariant: %w", err)
 	}
+	if err := k.initDispatchWeightGenesis(ctx, genState, sdkContextHeight(sdk.UnwrapSDKContext(ctx))); err != nil {
+		return fmt.Errorf("dispatch weight genesis: %w", err)
+	}
 	return nil
 }
 
@@ -865,6 +868,20 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if err := k.EnsureBuilderCompensationLedgerInvariant(ctx); err != nil {
+		return nil, err
+	}
+	performanceParams, err := k.Params.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	today, err := k.PerformanceToday(ctx, performanceParams, sdkContextHeight(sdk.UnwrapSDKContext(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	if err := k.EnsurePerformanceBucketTotalsInvariant(ctx, today); err != nil {
+		return nil, err
+	}
+	if err := k.exportDispatchWeightGenesis(ctx, genesis); err != nil {
 		return nil, err
 	}
 	return genesis, nil

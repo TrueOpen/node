@@ -19,6 +19,8 @@ message DispatchAttemptStoreV1 {
   int32 outcome = 4;
   bytes reject_digest_or_zero32 = 5;
   uint32 timeout_tier_or_zero = 6;
+  // Why a REJECTED attempt was refused; zero for any other outcome.
+  int32 reject_reason = 7;
 }
 
 // DispatchRoundStoreV1 owns the only retained attempt vector for its round.
@@ -27,6 +29,8 @@ message DispatchRoundStoreV1 {
   bytes handraise_root_digest = 2;
   bytes roster_hash = 3;
   repeated DispatchAttemptStoreV1 attempts = 4;
+  // The dispatch pass of the round under stakeless admission, zero otherwise.
+  uint32 pass = 5;
 }
 
 // DispatchStickySnapshotStoreV1 preserves the pre-admission sticky authority.

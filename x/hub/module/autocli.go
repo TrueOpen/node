@@ -189,6 +189,46 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "snapshot_id"}},
 				},
 				{
+					RpcMethod:      "PerformanceCounter",
+					Use:            "performance-counter [operator-address] [bucket-id] [duty]",
+					Short:          "Shows one node's performance counter in a bucket for a duty",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}, {ProtoField: "bucket_id"}, {ProtoField: "duty"}},
+				},
+				{
+					RpcMethod:      "PerformanceScorePreview",
+					Use:            "performance-score-preview [operator-address] [model-id] [profile-version] [duty]",
+					Short:          "Computes a node's performance score from live counters, for reference",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}, {ProtoField: "model_id"}, {ProtoField: "profile_version"}, {ProtoField: "duty"}},
+				},
+				{
+					RpcMethod: "PerformanceScores",
+					Use:       "performance-scores",
+					Short:     "Lists every performance counter row with its scores and penalty factor",
+				},
+				{
+					RpcMethod:      "PerformanceBucketTotals",
+					Use:            "performance-bucket-totals [bucket-id] [duty]",
+					Short:          "Shows a bucket's daily settled and speed totals for a duty",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "bucket_id"}, {ProtoField: "duty"}},
+				},
+				{
+					RpcMethod:      "PerformanceBucketID",
+					Use:            "performance-bucket-id [model-id] [profile-version]",
+					Short:          "Shows the performance bucket and verification mode of a profile",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "model_id"}, {ProtoField: "profile_version"}},
+				},
+				{
+					RpcMethod:      "PenaltyState",
+					Use:            "penalty-state [operator-address]",
+					Short:          "Shows a node's penalty states and per-duty penalty factors",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}},
+				},
+				{
+					RpcMethod: "CandidateSlotWaitlist",
+					Use:       "candidate-slot-waitlist",
+					Short:     "Lists nodes waiting for a candidate slot in queue order",
+				},
+				{
 					RpcMethod:      "CompetitionEpoch",
 					Use:            "competition-epoch [reward-bucket] [epoch]",
 					Short:          "Shows the CompetitionGate histogram snapshot for a reward bucket + epoch",
