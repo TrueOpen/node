@@ -362,8 +362,7 @@ func (k Keeper) runTaskCleanupStep(
 		advanceTaskCleanupPhase(cursor)
 		return taskCleanupStepResult{}, nil
 	case types.TaskCleanupPhase_TASK_CLEANUP_PHASE_CANDIDATE_FACTS:
-		if deleted, err := deleteFirstMapRow(ctx, k.TaskCandidateFact,
-			collections.NewPrefixedTripleRange[types.Hash32Key, int32, uint32](taskKey)); err != nil || deleted {
+		if deleted, err := k.deleteFirstCandidateFact(ctx, taskKey); err != nil || deleted {
 			return taskCleanupStepResult{visited: 1, deleted: boolCount(deleted)}, err
 		}
 		if deleted, err := deleteFirstMapRow(ctx, k.TaskCandidateFinalizeCursor,
@@ -413,6 +412,40 @@ func deleteFirstMapRow[K, V any](ctx context.Context, store collections.Map[K, V
 		return false, err
 	}
 	return true, store.Remove(ctx, key)
+}
+
+// deleteFirstCandidateFact deletes one candidate fact of a terminal task. A
+// fact of a stage that never reached its assignment still holds its pending
+// stage duty, because only the assignment releases it. The task has ended, so
+// the duty ends with the fact; the union that tells the two apart is deleted
+// in a later phase.
+func (k Keeper) deleteFirstCandidateFact(ctx context.Context, taskKey types.TaskKey) (bool, error) {
+	iter, err := k.TaskCandidateFact.Iterate(ctx, collections.NewPrefixedTripleRange[types.Hash32Key, int32, uint32](taskKey))
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	if !iter.Valid() {
+		return false, nil
+	}
+	key, err := iter.Key()
+	if err != nil {
+		return false, err
+	}
+	held, err := k.stageHoldsDuties(ctx, collections.Join(key.K1(), key.K2()))
+	if err != nil {
+		return false, err
+	}
+	if held {
+		fact, err := k.ReadTaskCandidateFact(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if err := k.hubKeeper.ReleasePendingStageDuty(ctx, fact.OperatorAddress); err != nil {
+			return false, err
+		}
+	}
+	return true, k.TaskCandidateFact.Remove(ctx, key)
 }
 
 func (k Keeper) cleanupVerifierWindow(ctx context.Context, taskKey types.TaskKey, cursor *types.TaskCleanupCursorState) (taskCleanupStepResult, error) {
