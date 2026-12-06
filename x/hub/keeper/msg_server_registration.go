@@ -19,6 +19,9 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 	if err != nil {
 		return nil, err
 	}
+	if err := m.k.requireNotIsolatedOwner(ctx, proposerBytes, "model proposer"); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+	}
 	if len(req.Profile.ModelId) != shared.Hash32KeySize {
 		return nil, errorsmod.Wrap(types.ErrInvalidModel, "raw model_id is required")
 	}

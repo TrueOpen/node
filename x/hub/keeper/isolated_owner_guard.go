@@ -93,5 +93,19 @@ func (k Keeper) IsRegisteredParticipantOrServiceAddress(ctx context.Context, add
 			return true, nil
 		}
 	}
+	modelIter, err := k.Model.Iterate(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer modelIter.Close()
+	for ; modelIter.Valid(); modelIter.Next() {
+		row, err := modelIter.Value()
+		if err != nil {
+			return false, err
+		}
+		if row.ProposerAddress == addrStr {
+			return true, nil
+		}
+	}
 	return false, nil
 }

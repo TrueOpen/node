@@ -26,6 +26,11 @@ func (m msgServer) OpenChallengeRound(ctx context.Context, req *types.MsgOpenCha
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	if restricted, err := m.k.IsIsolatedOwnerAccount(ctx, openerBytes); err != nil {
+		return nil, err
+	} else if restricted {
+		return nil, types.ErrIsolatedOwnerAccountRestricted.Wrap("isolated session owner accounts cannot open challenge rounds")
+	}
 	maxDebit, err := shared.ParseAmount(req.MaxTotalDebit)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "max_total_debit: %v", err)

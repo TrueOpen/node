@@ -10,8 +10,6 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
-	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
-	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/cosmos/evm/crypto/ethsecp256k1"
 
@@ -124,6 +122,13 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 			iter.Close()
 			return fmt.Errorf("isolated owner account %s collides with a Hub participant or service address", ownerAddr)
 		}
+		if nonce, err := app.TaskKeeper.SessionNonce.Get(ctx, tasktypes.AddrKey(ownerAcc)); err == nil && nonce.NextSessionNonce > 1 {
+			iter.Close()
+			return fmt.Errorf("isolated owner account %s has session nonce %d > 1", ownerAddr, nonce.NextSessionNonce)
+		} else if err != nil && !errors.Is(err, collections.ErrNotFound) {
+			iter.Close()
+			return err
+		}
 		isolated[ownerAddr] = struct{}{}
 	}
 	if err := iter.Close(); err != nil {
@@ -152,26 +157,32 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		if err := voteIter.Close(); err != nil {
 			return err
 		}
-		var distrCollision string
-		app.DistrKeeper.IterateDelegatorWithdrawAddrs(sdkCtx, func(del, withdraw sdk.AccAddress) bool {
-			if _, hit := isolated[del.String()]; hit {
-				distrCollision = del.String()
-				return true
+		validators, err := app.StakingKeeper.GetAllValidators(ctx)
+		if err != nil {
+			return err
+		}
+		for _, val := range validators {
+			valAddr, err := sdk.ValAddressFromBech32(val.OperatorAddress)
+			if err != nil {
+				continue
 			}
-			if _, hit := isolated[withdraw.String()]; hit {
-				distrCollision = withdraw.String()
-				return true
+			delAddr := sdk.AccAddress(valAddr)
+			if _, hit := isolated[delAddr.String()]; hit {
+				return fmt.Errorf("isolated owner account %s collides with a validator operator address", delAddr.String())
 			}
-			return false
-		})
-		if distrCollision != "" {
-			return fmt.Errorf("isolated owner account %s collides with a distribution withdraw address", distrCollision)
+			withdrawAddr, err := app.DistrKeeper.GetDelegatorWithdrawAddr(ctx, delAddr)
+			if err != nil {
+				return err
+			}
+			if _, hit := isolated[withdrawAddr.String()]; hit {
+				return fmt.Errorf("isolated owner account %s collides with a validator distribution withdraw address", withdrawAddr.String())
+			}
 		}
 	}
 
 	// Verify TaskGasReimbursement rows agree 1-to-1 with GasReimbursementByFeePayerIndex
 	// and never name a registered isolated owner account as fee_payer. During the
-	// exact pre-upgrade boot before task migration 5 -> 6 runs, skip only the
+	// exact pre-upgrade boot before task migration 6 -> 7 runs, skip only the
 	// derived-index presence check (the upgrade's afterMigrations re-runs this
 	// invariant immediately once the backfill completes).
 	pendingBackfill, err := app.pendingGasReimbursementIndexBackfill(sdkCtx)
@@ -248,39 +259,8 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		}
 	}
 
-	// Reject any non-terminal governance proposal containing MsgSetWithdrawAddress
-	// so EndBlock proposal execution cannot bypass the Ante guard.
-	propIter, err := app.GovKeeper.Proposals.Iterate(ctx, nil)
-	if err != nil {
-		return err
-	}
-	for ; propIter.Valid(); propIter.Next() {
-		proposal, err := propIter.Value()
-		if err != nil {
-			propIter.Close()
-			return err
-		}
-		if proposal.Status != govv1.ProposalStatus_PROPOSAL_STATUS_DEPOSIT_PERIOD &&
-			proposal.Status != govv1.ProposalStatus_PROPOSAL_STATUS_VOTING_PERIOD {
-			continue
-		}
-		msgs, err := proposal.GetMsgs()
-		if err != nil {
-			propIter.Close()
-			return err
-		}
-		for _, msg := range msgs {
-			if _, isSetWithdraw := msg.(*distrtypes.MsgSetWithdrawAddress); isSetWithdraw {
-				propIter.Close()
-				return fmt.Errorf("active governance proposal %d contains forbidden MsgSetWithdrawAddress", proposal.Id)
-			}
-		}
-	}
-	if err := propIter.Close(); err != nil {
-		return err
-	}
-
 	var openShieldSessions uint64
+	expectedFunderSessions := make(map[string]struct{})
 	streamIter, err := app.TaskKeeper.Stream.Iterate(ctx, nil)
 	if err != nil {
 		return err
@@ -324,6 +304,13 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 					if err != nil || app.BankKeeper.BlockedAddr(refundAcc) {
 						return fmt.Errorf("isolated stream refund_target %s is invalid or blocked", refund.GetAccountAddress())
 					}
+					idxKey := tasktypes.NewSessionByFunderKey(tasktypes.AddrKey(funderAcc), tasktypes.Hash32Key(stream.SessionId))
+					if has, err := app.TaskKeeper.SessionByFunderIndex.Has(ctx, idxKey); err != nil {
+						return err
+					} else if !has {
+						return fmt.Errorf("active isolated stream is missing its SessionByFunderIndex entry")
+					}
+					expectedFunderSessions[string(funderAcc)+"|"+string(stream.SessionId)] = struct{}{}
 				}
 			case tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL:
 				if refund == nil || refund.Kind != tasktypes.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
@@ -343,6 +330,25 @@ func (app *App) ensureIsolatedOwnerAccounts(ctx context.Context) error {
 		} else if ownerIsolated {
 			return fmt.Errorf("public stream owner %s cannot be in isolated_owner_accounts", stream.OwnerUserAddress)
 		}
+	}
+	funderIdxIter, err := app.TaskKeeper.SessionByFunderIndex.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer funderIdxIter.Close()
+	var funderIdxCount int
+	for ; funderIdxIter.Valid(); funderIdxIter.Next() {
+		idxKey, err := funderIdxIter.Key()
+		if err != nil {
+			return err
+		}
+		if _, ok := expectedFunderSessions[string(idxKey.K1())+"|"+string(idxKey.K2())]; !ok {
+			return fmt.Errorf("SessionByFunderIndex entry has no matching non-closed ACCOUNT-funded isolated stream")
+		}
+		funderIdxCount++
+	}
+	if funderIdxCount != len(expectedFunderSessions) {
+		return fmt.Errorf("SessionByFunderIndex count %d disagrees with active ACCOUNT-funded isolated stream count %d", funderIdxCount, len(expectedFunderSessions))
 	}
 	shieldTree, err := app.ShieldKeeper.Tree.Get(ctx)
 	if err != nil {

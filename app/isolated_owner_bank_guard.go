@@ -2,16 +2,31 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	distrkeeper "github.com/cosmos/cosmos-sdk/x/distribution/keeper"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
+	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 
-	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
+
+var msgSetWithdrawAddressTypeURL = sdk.MsgTypeURL(&distrtypes.MsgSetWithdrawAddress{})
+
+// distributionWithdrawClosedCircuit blocks /cosmos.distribution.v1beta1.MsgSetWithdrawAddress
+// at the MsgServiceRouter execution boundary for both direct transactions and
+// governance proposals (including any pre-upgrade queued proposals).
+type distributionWithdrawClosedCircuit struct{}
+
+func (distributionWithdrawClosedCircuit) IsAllowed(_ context.Context, typeURL string) (bool, error) {
+	if typeURL == msgSetWithdrawAddressTypeURL {
+		return false, fmt.Errorf("%s is disabled", typeURL)
+	}
+	return true, nil
+}
 
 // installIsolatedOwnerBankRestriction registers a bank-layer SendRestrictionFn
 // enforcing that registered one-time isolated session owner accounts:
@@ -44,33 +59,47 @@ func (app *App) installIsolatedOwnerBankRestriction() {
 }
 
 type distributionWithdrawAddrChecker struct {
-	distr distrkeeper.Keeper
+	distr   distrkeeper.Keeper
+	staking *stakingkeeper.Keeper
 }
 
-// ProvideDistributionWithdrawAddrChecker exposes x/distribution's custom
-// delegator withdraw-address lookup to x/task so CreateIsolatedSession can
-// reject colliding addresses at message-execution time under full gas metering.
-func ProvideDistributionWithdrawAddrChecker(distr distrkeeper.Keeper) tasktypes.DistributionWithdrawAddrChecker {
-	return distributionWithdrawAddrChecker{distr: distr}
+// ProvideDistributionWithdrawAddrChecker exposes a bounded validator-set lookup
+// of x/distribution withdraw addresses to x/task so CreateIsolatedSession never
+// performs an unbounded scan over arbitrary DelegatorWithdrawAddr entries.
+func ProvideDistributionWithdrawAddrChecker(distr distrkeeper.Keeper, staking *stakingkeeper.Keeper) tasktypes.DistributionWithdrawAddrChecker {
+	return distributionWithdrawAddrChecker{distr: distr, staking: staking}
 }
 
 func (c distributionWithdrawAddrChecker) IsDistributionWithdrawAddress(ctx context.Context, addr sdk.AccAddress) (bool, error) {
-	if len(addr) == 0 {
+	if len(addr) == 0 || c.staking == nil {
 		return false, nil
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	if gm := sdkCtx.GasMeter(); gm != nil && gm.Limit() != 0 && gm.GasRemaining() < 1024 {
 		gm.ConsumeGas(1024, "iterator_open_guard")
 	}
-	var found bool
-	c.distr.IterateDelegatorWithdrawAddrs(sdkCtx, func(del, withdraw sdk.AccAddress) bool {
-		if del.Equals(addr) || withdraw.Equals(addr) {
-			found = true
-			return true
+	validators, err := c.staking.GetAllValidators(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, val := range validators {
+		valAddr, err := sdk.ValAddressFromBech32(val.OperatorAddress)
+		if err != nil {
+			continue
 		}
-		return false
-	})
-	return found, nil
+		delAddr := sdk.AccAddress(valAddr)
+		if delAddr.Equals(addr) {
+			return true, nil
+		}
+		withdrawAddr, err := c.distr.GetDelegatorWithdrawAddr(ctx, delAddr)
+		if err != nil {
+			return false, err
+		}
+		if withdrawAddr.Equals(addr) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type isolatedOwnerAnteGuard struct {
@@ -81,57 +110,13 @@ func newIsolatedOwnerAnteGuard(task taskkeeper.Keeper) sdk.AnteDecorator {
 	return isolatedOwnerAnteGuard{task: task}
 }
 
-// AnteHandle blocks MsgSetWithdrawAddress from targeting or originating from
-// either an already-registered isolated owner account or an isolated owner
-// created earlier/later in the same multi-message transaction. It performs
-// only O(1) point lookups per message and runs inside SetUpContextDecorator's
-// gas-recovery boundary; existing withdraw-address collisions for
-// MsgCreateIsolatedSession are checked at message-execution time in x/task.
+// AnteHandle rejects MsgSetWithdrawAddress unconditionally at O(1) ante time,
+// closing both permissionless DelegatorWithdrawAddr table bloat and mempool
+// front-running against MsgCreateIsolatedSession.
 func (g isolatedOwnerAnteGuard) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
-	wctx := sdk.WrapSDKContext(ctx)
-	msgs := tx.GetMsgs()
-	var createdOwners map[string]struct{}
-	for _, msg := range msgs {
-		var ownerPubkey []byte
-		switch create := msg.(type) {
-		case *tasktypes.MsgCreateIsolatedSession:
-			ownerPubkey = create.OwnerPubkey
-		case *shieldtypes.MsgCreateShieldedSession:
-			ownerPubkey = create.OwnerPubkey
-		default:
-			continue
-		}
-		if _, ownerAcc, err := tasktypes.ParseIsolatedOwnerPubKey(ownerPubkey); err == nil {
-			if createdOwners == nil {
-				createdOwners = make(map[string]struct{}, 1)
-			}
-			createdOwners[string(ownerAcc)] = struct{}{}
-		}
-	}
-	for _, msg := range msgs {
-		m, ok := msg.(*distrtypes.MsgSetWithdrawAddress)
-		if !ok {
-			continue
-		}
-		if delAddr, err := sdk.AccAddressFromBech32(m.DelegatorAddress); err == nil {
-			if _, sameTx := createdOwners[string(delAddr)]; sameTx {
-				return ctx, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot configure a distribution withdraw address in the same transaction")
-			}
-			if restricted, err := g.task.IsIsolatedOwnerAccount(wctx, delAddr); err != nil {
-				return ctx, err
-			} else if restricted {
-				return ctx, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot configure a distribution withdraw address")
-			}
-		}
-		if withdrawAddr, err := sdk.AccAddressFromBech32(m.WithdrawAddress); err == nil {
-			if _, sameTx := createdOwners[string(withdrawAddr)]; sameTx {
-				return ctx, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot be set as a distribution withdraw address in the same transaction")
-			}
-			if restricted, err := g.task.IsIsolatedOwnerAccount(wctx, withdrawAddr); err != nil {
-				return ctx, err
-			} else if restricted {
-				return ctx, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("isolated owner account cannot be set as a distribution withdraw address")
-			}
+	for _, msg := range tx.GetMsgs() {
+		if _, ok := msg.(*distrtypes.MsgSetWithdrawAddress); ok {
+			return ctx, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("MsgSetWithdrawAddress is disabled")
 		}
 	}
 	return next(ctx, tx, simulate)
