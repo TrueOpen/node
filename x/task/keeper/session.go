@@ -134,7 +134,7 @@ func (k Keeper) replaceStreamState(ctx context.Context, previous, stream types.S
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(previousKey, streamKey) || previous.OwnerUserAddress != stream.OwnerUserAddress {
+		if !bytes.Equal(previousKey, streamKey) || previous.OwnerUserAddress != stream.OwnerUserAddress || !sameStreamIsolation(previous, stream) {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "stream identity is immutable")
 		}
 		if err := k.removeSessionLifecycleIndexes(ctx, previousKey, previous.LastActiveHeight); err != nil {

@@ -98,6 +98,9 @@ type ModuleInputs struct {
 	// period of the Worker quota and the open-obligation condition of an
 	// unbonding withdrawal.
 	WorkerSettlementView types.WorkerSettlementView
+	// IsolatedOwnerChecker is implemented by the task keeper so Hub registration
+	// and key rotation reject one-time isolated session owner accounts.
+	IsolatedOwnerChecker types.IsolatedOwnerChecker
 	// BridgeUpstream is supplied by app wiring over the pinned Hyperlane
 	// keepers. It is optional so a chain without a bridge, and every direct
 	// keeper fixture, still wires; ValidateBridgeUpstream reports its absence
@@ -133,6 +136,7 @@ func ProvideModule(in ModuleInputs) ModuleOutputs {
 		WorkerCandidateWeightProvider: in.WorkerCandidateWeightProvider,
 		ConsensusIdentityChecker:      in.ConsensusIdentityChecker,
 		WorkerSettlementView:          in.WorkerSettlementView,
+		IsolatedOwnerChecker:          in.IsolatedOwnerChecker,
 	}
 	hub := in.HubKeeper.WithBridgeUpstream(in.BridgeUpstream)
 	if in.VrfPoPVerifier != nil {

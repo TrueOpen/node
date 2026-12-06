@@ -773,8 +773,7 @@ func (k Keeper) cleanupCompactionBodies(ctx context.Context, taskKey types.TaskK
 		case 0:
 			deleted, err = k.deleteOneTaskCommitDetail(ctx, taskKey)
 		case 1:
-			deleted, err = deleteFirstMapRow(ctx, k.TaskGasReimbursement,
-				collections.NewPrefixedTripleRange[types.Hash32Key, types.Hash32Key, uint32](taskKey))
+			deleted, err = k.deleteOneTaskGasReimbursement(ctx, taskKey)
 		case 2:
 			deleted, err = deleteFirstMapRow(ctx, k.VerifierPayout,
 				collections.NewPrefixedPairRange[types.Hash32Key, uint32](taskKey))
@@ -799,6 +798,36 @@ func (k Keeper) cleanupCompactionBodies(ctx context.Context, taskKey types.TaskK
 		cursor.LastProcessedKey = []byte{stage}
 	}
 	return taskCleanupStepResult{}, false, nil
+}
+
+func (k Keeper) deleteOneTaskGasReimbursement(ctx context.Context, taskKey types.TaskKey) (bool, error) {
+	iter, err := k.TaskGasReimbursement.Iterate(ctx,
+		collections.NewPrefixedTripleRange[types.Hash32Key, types.Hash32Key, uint32](taskKey))
+	if err != nil {
+		return false, err
+	}
+	if !iter.Valid() {
+		return false, iter.Close()
+	}
+	entry, err := iter.KeyValue()
+	if closeErr := iter.Close(); closeErr != nil {
+		return false, closeErr
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := k.TaskGasReimbursement.Remove(ctx, entry.Key); err != nil {
+		return false, err
+	}
+	indexKey := types.NewGasReimbursementByFeePayerKey(entry.Value.FeePayer, entry.Value.TaskId, entry.Value.TxHash, entry.Value.ItemIndex)
+	if has, err := k.GasReimbursementByFeePayerIndex.Has(ctx, indexKey); err != nil {
+		return false, err
+	} else if has {
+		if err := k.GasReimbursementByFeePayerIndex.Remove(ctx, indexKey); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (k Keeper) deleteOneTaskCommitDetail(ctx context.Context, taskKey types.TaskKey) (bool, error) {

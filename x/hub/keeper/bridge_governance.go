@@ -359,6 +359,9 @@ func (k Keeper) ExecuteRotateBridgeSignerV1(
 	); err != nil {
 		return err
 	}
+	if err := k.requireNotIsolatedOwner(ctx, sdk.AccAddress(action.NextBridgeSignerAddressRaw20), "bridge signer"); err != nil {
+		return err
+	}
 	// Current signer raw20 is globally unique. Rotating onto an address
 	// another operator already holds would make the ISM set ambiguous.
 	if err := k.requireUnusedBridgeSigner(ctx, action.TargetOperator, action.NextBridgeSignerAddressRaw20); err != nil {

@@ -27,6 +27,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgRecordDispatch{}, "trueopen/x/task/MsgRecordDispatch"},
 	{&MsgUpdateTaskParams{}, "trueopen/x/task/MsgUpdateTaskParams"},
 	{&MsgCreateSession{}, "trueopen/x/task/MsgCreateSession"},
+	{&MsgCreateIsolatedSession{}, "trueopen/x/task/MsgCreateIsolatedSession"},
 	{&MsgUpdateSessionKey{}, "trueopen/x/task/MsgUpdateSessionKey"},
 	{&MsgCancelOrder{}, "trueopen/x/task/MsgCancelOrder"},
 	{&MsgSubmitInferReceipt{}, "trueopen/x/task/MsgSubmitInferReceipt"},

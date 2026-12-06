@@ -43,6 +43,9 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 			meta.ParamsVersion,
 		)
 	}
+	if req.Params.SchemaVersion < current.SchemaVersion {
+		return nil, errorsmod.Wrapf(types.ErrTaskParamsRuntimeImmutable, "schema_version cannot downgrade from %d to %d", current.SchemaVersion, req.Params.SchemaVersion)
+	}
 	if field, changed := types.GenesisOnlyTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsGenesisOnly, field)
 	}
@@ -227,7 +230,7 @@ func (m *msgServer) createSession(ctx context.Context, req *types.MsgCreateSessi
 	if err := m.k.WriteSessionNonce(ctx, owner, nonceState); err != nil {
 		return nil, err
 	}
-	if err := emitTypedEvent(ctx, &types.EventSessionCreated{SessionId: sessionID, Owner: owner, Nonce: nonce}); err != nil {
+	if err := emitTypedEvent(ctx, &types.EventSessionCreated{SessionId: sessionID, Owner: owner, Nonce: nonce, AdminReserve: shared.NewAmount(0)}); err != nil {
 		return nil, err
 	}
 	if err := emitTypedEvent(ctx, &types.EventSessionDeposited{SessionId: sessionID, Owner: owner, Amount: req.InitialDeposit, Balance: stream.Balance}); err != nil {

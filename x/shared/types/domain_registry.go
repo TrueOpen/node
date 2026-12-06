@@ -103,6 +103,7 @@ const (
 	DomainInferEvidenceCommitmentsV1      = "TRUEOPEN_INFER_EVIDENCE_COMMITMENTS_V1"
 	DomainInferReceiptV3                  = "TRUEOPEN_INFER_RECEIPT_V3"
 	DomainInputTokenIDsV1                 = "TRUEOPEN_INPUT_TOKEN_IDS_V1"
+	DomainIsolatedSessionOwnerProofV1     = "TRUEOPEN_ISOLATED_SESSION_OWNER_PROOF_V1"
 	DomainMetricSummaryV1                 = "TRUEOPEN_METRIC_SUMMARY_V1"
 	DomainModelChainProjectionV2          = "TRUEOPEN_MODEL_CHAIN_PROJECTION_V2"
 	DomainModelChainProjectionV3          = "TRUEOPEN_MODEL_CHAIN_PROJECTION_V3"

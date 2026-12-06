@@ -129,6 +129,8 @@ var (
 	SessionNonceKey                     = MustVersionedStorePrefix("session_nonce", CurrentStoreSchemaVersion)
 	StreamStateKey                      = MustVersionedStorePrefix("stream_state", CurrentStoreSchemaVersion)
 	SessionByOwnerIndexKey              = MustVersionedStorePrefix("session_by_owner_index", CurrentStoreSchemaVersion)
+	SessionByFunderIndexKey             = MustVersionedStorePrefix("session_by_funder_index", CurrentStoreSchemaVersion)
+	IsolatedOwnerAccountsKey            = MustVersionedStorePrefix("isolated_owner_accounts", CurrentStoreSchemaVersion)
 	SessionLifecycleIndexKeyPrefix      = MustVersionedStorePrefix("session_lifecycle_index", CurrentStoreSchemaVersion)
 	SessionHistoryPruneCursorKey        = MustVersionedStorePrefix("session_history_prune_cursor", CurrentStoreSchemaVersion)
 	SessionHistoryPruneIndexKey         = MustVersionedStorePrefix("session_history_prune_index", CurrentStoreSchemaVersion)
@@ -204,6 +206,7 @@ var (
 	RoundEconomicEffectApplyCursorStateKey = MustVersionedStorePrefix("round_economic_effect_apply_cursor", CurrentStoreSchemaVersion)
 	TaskRoundSummaryStateKey               = MustVersionedStorePrefix("task_round_summary", CurrentStoreSchemaVersion)
 	TaskGasReimbursementStateKey           = MustVersionedStorePrefix("task_gas_reimbursement", CurrentStoreSchemaVersion)
+	GasReimbursementByFeePayerIndexKey     = MustVersionedStorePrefix("gas_reimbursement_by_fee_payer_index", CurrentStoreSchemaVersion)
 	VerifierPayoutStateKey                 = MustVersionedStorePrefix("verifier_payout", CurrentStoreSchemaVersion)
 	TaskSettlementStateKey                 = MustVersionedStorePrefix("task_settlement", CurrentStoreSchemaVersion)
 	SettlementFactsRetainedStateKey        = MustVersionedStorePrefix("settlement_facts_retained", CurrentStoreSchemaVersion)
@@ -312,6 +315,14 @@ type SessionByOwnerKey = collections.Pair[AddrKey, Hash32Key]
 
 func NewSessionByOwnerKey(owner AddrKey, sessionID Hash32Key) SessionByOwnerKey {
 	return collections.Join(owner, sessionID)
+}
+
+// SessionByFunderKey = (funder_address, session_id). Tracks ACTIVE/IDLE
+// account-funded isolated sessions toward the funder's active-session limit.
+type SessionByFunderKey = collections.Pair[AddrKey, Hash32Key]
+
+func NewSessionByFunderKey(funder AddrKey, sessionID Hash32Key) SessionByFunderKey {
+	return collections.Join(funder, sessionID)
 }
 
 // SessionLifecycleIndexKey = (due_height, session_id, action). action is
@@ -575,6 +586,15 @@ type ValueEvidenceReceiptKey = collections.Quad[Hash32Key, uint32, AddrKey, uint
 
 func NewValueEvidenceReceiptKey(taskID Hash32Key, round uint32, target AddrKey, position uint64) ValueEvidenceReceiptKey {
 	return collections.Join4(taskID, round, target, position)
+}
+
+// GasReimbursementByFeePayerKey indexes retained TaskGasReimbursement rows by
+// their canonical 20-byte fee_payer address so isolated session creation can
+// reject fee payers of retained reimbursements in O(1).
+type GasReimbursementByFeePayerKey = collections.Quad[AddrKey, Hash32Key, Hash32Key, uint32]
+
+func NewGasReimbursementByFeePayerKey(feePayer AddrKey, taskID, txHash Hash32Key, itemIndex uint32) GasReimbursementByFeePayerKey {
+	return collections.Join4(feePayer, taskID, txHash, itemIndex)
 }
 
 var (

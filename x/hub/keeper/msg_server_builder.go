@@ -21,6 +21,9 @@ func (m msgServer) RegisterBuilder(ctx context.Context, req *types.MsgRegisterBu
 	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidBuilder, err.Error())
 	}
+	if err := m.k.requireNotIsolatedOwner(ctx, sdk.AccAddress(builderBytes), "builder operator"); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidBuilder, err.Error())
+	}
 	stored, builderExists, err := m.k.loadBuilder(ctx, builder)
 	if err != nil {
 		return nil, err

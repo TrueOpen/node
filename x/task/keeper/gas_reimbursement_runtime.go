@@ -11,6 +11,7 @@ import (
 	"sort"
 
 	storetypes "cosmossdk.io/store/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -79,8 +80,18 @@ func (k Keeper) ApplyTaskGasReimbursementIntents(
 	if gasBasis == 0 {
 		return fmt.Errorf("task gas reimbursement gas basis is zero")
 	}
-	if _, _, err := k.canonicalAddress("fee_payer", feePayer); err != nil {
+	feePayerBytes, _, err := k.canonicalAddress("fee_payer", feePayer)
+	if err != nil {
 		return err
+	}
+	// Isolated session owner accounts are permanently blocked from receiving
+	// non-fee transfers (including ClaimEarnings). Skipping gas reimbursement
+	// preserves the task's tx_fee_reserve_remaining for normal settlement refund
+	// instead of burning it into unclaimable Hub earnings.
+	if restricted, err := k.IsIsolatedOwnerAccount(ctx, sdk.AccAddress(feePayerBytes)); err != nil {
+		return err
+	} else if restricted {
+		return nil
 	}
 	// Gas reimbursement computes ONE Tx-level reimbursable pool and then splits it:
 	//

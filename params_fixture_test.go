@@ -164,15 +164,16 @@ func (v paramsVector) digestOf(fields [][]byte) string {
 // whole of DomainRegistryV1[...].Fields: params is one of them, not 116.
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	// One vector per params domain, plus the fee rule 2 body of the Task
-	// domain, which a historical parameter row still carries.
+	// One vector per params domain, plus the fee rule 2 body and schema v2
+	// isolated-session body of the Task domain.
 	names := make([]string, 0, len(fixture.Vectors))
 	for _, vector := range fixture.Vectors {
 		names = append(names, vector.Name)
 	}
-	require.Equal(t, []string{"hub_params_v2", "task_params_v1", "task_params_v1_fee_rule_2"}, names)
+	require.Equal(t, []string{"hub_params_v2", "task_params_v1", "task_params_v1_fee_rule_2", "task_params_v1_isolated_session"}, names)
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[1]))
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[2]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[3]))
 
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {
@@ -429,12 +430,9 @@ func paramsMessageDescriptor(t *testing.T, fullName string) protoreflect.Message
 }
 
 // paramsFieldsFromMessage renders a message as the fixture's nested field list,
-// in proto field-number ascending order.
-//
-// It reads every declared field rather than only the populated ones. proto3 omits
-// defaults from the wire, so a leaf whose value happens to be zero is absent from
-// the dynamic message and present in the Go struct the producer hashes; skipping
-// it here would publish a tree with a hole in it that the producer does not have.
+// in proto field-number ascending order, honoring version-gated omissions on
+// TaskParamsV1 (schema_version < 2 omits isolated_session) and TaskFeeParamsV1
+// (fee_rule_version <= 2 omits routing_fee_bps and model_revenue_bps).
 func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescriptor, message protoreflect.Message) []paramsField {
 	t.Helper()
 	fields := descriptor.Fields()
@@ -442,6 +440,9 @@ func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescri
 	rendered := make([]paramsField, 0, framed)
 	for i := 0; i < framed; i++ {
 		field := fields.Get(i)
+		if paramsFieldOmittedByVersion(descriptor, message, field) {
+			continue
+		}
 		name := string(field.Name())
 		if field.IsList() {
 			list := message.Get(field).List()
@@ -461,6 +462,26 @@ func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescri
 		rendered = append(rendered, paramsScalarOrMessageField(t, field, message.Get(field), name))
 	}
 	return rendered
+}
+
+func paramsFieldOmittedByVersion(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {
+	switch descriptor.FullName() {
+	case "task.v1.TaskParamsV1":
+		if field.Name() == "isolated_session" {
+			sv := descriptor.Fields().ByName("schema_version")
+			if sv != nil && message.Get(sv).Uint() < uint64(tasktypes.TaskParamsSchemaVersionV2) {
+				return true
+			}
+		}
+	case "task.v1.TaskFeeParamsV1":
+		if field.Name() == "routing_fee_bps" || field.Name() == "model_revenue_bps" {
+			frv := descriptor.Fields().ByName("fee_rule_version")
+			if frv != nil && message.Get(frv).Uint() <= tasktypes.TaskFeeRuleVersionV2 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func paramsScalarOrMessageField(t *testing.T, field protoreflect.FieldDescriptor, value protoreflect.Value, name string) paramsField {
@@ -544,7 +565,13 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 // all of its fields except a fee rule 2 TaskFeeParamsV1, which frames fields
 // 1-7 so that a historical body keeps the commitment it was published with.
 func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message protoreflect.Message) int {
-	if descriptor.FullName() == "task.v1.TaskFeeParamsV1" {
+	switch descriptor.FullName() {
+	case "task.v1.TaskParamsV1":
+		version := descriptor.Fields().ByName("schema_version")
+		if message.Get(version).Uint() < uint64(tasktypes.TaskParamsSchemaVersionV2) {
+			return 13
+		}
+	case "task.v1.TaskFeeParamsV1":
 		version := descriptor.Fields().ByName("fee_rule_version")
 		if message.Get(version).Uint() == tasktypes.TaskFeeRuleVersionV2 {
 			return 7

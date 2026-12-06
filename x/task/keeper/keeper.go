@@ -1,12 +1,14 @@
 package keeper
 
 import (
+	"context"
 	"fmt"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/core/address"
 	corestore "cosmossdk.io/core/store"
 	"github.com/cosmos/cosmos-sdk/codec"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	internaltypes "github.com/TrueOpen/node/x/task/internal/types"
@@ -41,6 +43,7 @@ type Keeper struct {
 	bankKeeper            types.BankKeeper
 	hubKeeper             types.HubKeeper
 	stakingKeeper         types.StakingKeeper // ADR-0040 v4: nil until the app binds it; validator votes then refuse
+	distrWithdrawChecker  types.DistributionWithdrawAddrChecker
 
 	Schema     collections.Schema
 	Params     collections.Item[types.TaskParamsV1]
@@ -67,6 +70,8 @@ type Keeper struct {
 	SessionNonce                     collections.Map[types.AddrKey, internaltypes.SessionNonceStoreState]
 	Stream                           collections.Map[types.SessionStoreKey, internaltypes.StreamStoreState]
 	SessionByOwnerIndex              collections.KeySet[types.SessionByOwnerKey]
+	SessionByFunderIndex             collections.KeySet[types.SessionByFunderKey]
+	IsolatedOwnerAccounts            collections.KeySet[types.AddrKey]
 	SessionLifecycleIndex            collections.KeySet[types.SessionLifecycleIndexKey]
 	OrderSequence                    collections.Map[types.OrderSequenceStateKeyPair, types.OrderSequenceState]
 	SessionHistoryPruneCursor        collections.Map[types.SessionStoreKey, types.SessionHistoryPruneCursorState]
@@ -179,6 +184,7 @@ type Keeper struct {
 	RoundEconomicEffectApplyCursor       collections.Map[types.VerifyRoundKey, types.RoundEconomicEffectApplyCursorState]
 	TaskRoundSummary                     collections.Map[types.TaskKey, types.TaskRoundSummaryState]
 	TaskGasReimbursement                 collections.Map[types.TaskGasReimbursementKey, internaltypes.TaskGasReimbursementStoreState]
+	GasReimbursementByFeePayerIndex      collections.KeySet[types.GasReimbursementByFeePayerKey]
 	VerifierPayout                       collections.Map[types.VerifierPayoutKey, internaltypes.VerifierPayoutStoreState]
 	TaskSettlement                       collections.Map[types.TaskKey, internaltypes.TaskSettlementStoreState]
 	SettlementFactsRetained              collections.Map[types.TaskKey, internaltypes.SettlementFactsStoreState]
@@ -293,6 +299,8 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		SessionNonce:                     collections.NewMap(sb, types.SessionNonceKey, "session_nonce", types.AddrKeyCodec, codec.CollValue[internaltypes.SessionNonceStoreState](cdc)),
 		Stream:                           collections.NewMap(sb, types.StreamStateKey, "stream_state", types.Hash32KeyCodec, codec.CollValue[internaltypes.StreamStoreState](cdc)),
 		SessionByOwnerIndex:              collections.NewKeySet(sb, types.SessionByOwnerIndexKey, "session_by_owner_index", sessionOwnerKeyCodec),
+		SessionByFunderIndex:             collections.NewKeySet(sb, types.SessionByFunderIndexKey, "session_by_funder_index", sessionOwnerKeyCodec),
+		IsolatedOwnerAccounts:            collections.NewKeySet(sb, types.IsolatedOwnerAccountsKey, "isolated_owner_accounts", types.AddrKeyCodec),
 		SessionLifecycleIndex:            collections.NewKeySet(sb, types.SessionLifecycleIndexKeyPrefix, "session_lifecycle_index", sessionLifecycleKeyCodec),
 		OrderSequence:                    collections.NewMap(sb, types.OrderSequenceStateKey, "order_sequence", orderSequenceKeyCodec, codec.CollValue[types.OrderSequenceState](cdc)),
 		SessionHistoryPruneCursor:        collections.NewMap(sb, types.SessionHistoryPruneCursorKey, "session_history_prune_cursor", types.Hash32KeyCodec, codec.CollValue[types.SessionHistoryPruneCursorState](cdc)),
@@ -378,6 +386,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		RoundEconomicEffectApplyCursor:       collections.NewMap(sb, types.RoundEconomicEffectApplyCursorStateKey, "round_economic_effect_apply_cursor", verifyRoundKeyCodec, codec.CollValue[types.RoundEconomicEffectApplyCursorState](cdc)),
 		TaskRoundSummary:                     collections.NewMap(sb, types.TaskRoundSummaryStateKey, "task_round_summary", types.Hash32KeyCodec, codec.CollValue[types.TaskRoundSummaryState](cdc)),
 		TaskGasReimbursement:                 collections.NewMap(sb, types.TaskGasReimbursementStateKey, "task_gas_reimbursement", taskGasReimbursementKeyCodec, codec.CollValue[internaltypes.TaskGasReimbursementStoreState](cdc)),
+		GasReimbursementByFeePayerIndex:      collections.NewKeySet(sb, types.GasReimbursementByFeePayerIndexKey, "gas_reimbursement_by_fee_payer_index", collections.QuadKeyCodec(types.AddrKeyCodec, types.Hash32KeyCodec, types.Hash32KeyCodec, collections.Uint32Key)),
 		VerifierPayout:                       collections.NewMap(sb, types.VerifierPayoutStateKey, "verifier_payout", verifyRoundKeyCodec, codec.CollValue[internaltypes.VerifierPayoutStoreState](cdc)),
 		TaskSettlement:                       collections.NewMap(sb, types.TaskSettlementStateKey, "task_settlement", types.Hash32KeyCodec, codec.CollValue[internaltypes.TaskSettlementStoreState](cdc)),
 		SettlementFactsRetained:              collections.NewMap(sb, types.SettlementFactsRetainedStateKey, "settlement_facts_retained", types.Hash32KeyCodec, codec.CollValue[internaltypes.SettlementFactsStoreState](cdc)),
@@ -419,9 +428,25 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 func (k Keeper) GetAuthority() []byte       { return k.authority }
 func (k Keeper) HubKeeper() types.HubKeeper { return k.hubKeeper }
 
+// IsIsolatedOwnerAccount reports whether addr is registered as a one-time
+// isolated session owner account.
+func (k Keeper) IsIsolatedOwnerAccount(ctx context.Context, addr sdk.AccAddress) (bool, error) {
+	if len(addr) != taskAccountAddressBytes {
+		return false, nil
+	}
+	return k.IsolatedOwnerAccounts.Has(ctx, types.AddrKey(addr))
+}
+
 // WithStakingKeeper binds the consensus validator set that weighs anchor audit
 // votes (ADR-0040 v4). Tests that never vote may leave it unbound.
 func (k Keeper) WithStakingKeeper(stakingKeeper types.StakingKeeper) Keeper {
 	k.stakingKeeper = stakingKeeper
+	return k
+}
+
+// WithDistributionWithdrawAddrChecker binds the optional x/distribution lookup
+// used when creating an isolated session owner account.
+func (k Keeper) WithDistributionWithdrawAddrChecker(checker types.DistributionWithdrawAddrChecker) Keeper {
+	k.distrWithdrawChecker = checker
 	return k
 }

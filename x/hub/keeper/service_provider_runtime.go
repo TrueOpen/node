@@ -48,6 +48,9 @@ func (k Keeper) prepareRegisterService(
 	if err != nil {
 		return StakeServiceResult{}, err
 	}
+	if err := k.requireNotIsolatedOwner(ctx, sdk.AccAddress(operatorBytes), "operator"); err != nil {
+		return StakeServiceResult{}, err
+	}
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return StakeServiceResult{}, err
