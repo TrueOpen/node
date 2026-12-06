@@ -464,8 +464,15 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	_, err = guard.AnteHandle(ctx, raceOrder2.GetTx(), false, noopNext)
 	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountRestricted)
 
-	// Existing custom withdraw address rejected inside CreateIsolatedSession msg execution.
-	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, funderAddr, freshAcc))
+	// Existing validator custom withdraw address rejected inside CreateIsolatedSession msg execution.
+	vals, err := application.StakingKeeper.GetAllValidators(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, vals)
+	genesisValOpBytes, err := application.StakingKeeper.ValidatorAddressCodec().StringToBytes(vals[0].GetOperator())
+	require.NoError(t, err)
+	genesisValAcc := sdk.AccAddress(genesisValOpBytes)
+
+	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, genesisValAcc, freshAcc))
 	freshDigest, err := tasktypes.IsolatedSessionOwnerProofDigest(tasktypes.IsolatedSessionOwnerProofInput{
 		ChainID:        SimAppChainID,
 		OwnerPubkey:    freshPub,
@@ -493,13 +500,13 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 		InitialBuilder: initialBuilder,
 	})
 	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountAlreadyExists)
-	require.NoError(t, application.DistrKeeper.DeleteDelegatorWithdrawAddr(ctx, funderAddr, freshAcc))
+	require.NoError(t, application.DistrKeeper.DeleteDelegatorWithdrawAddr(ctx, genesisValAcc, freshAcc))
 
-	// 6. EnsureCrossModuleReferences rejects a forced distribution-withdraw collision
+	// 6. EnsureCrossModuleReferences rejects a forced validator distribution-withdraw collision
 	//    and passes again once cleared.
-	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, funderAddr, ownerAcc))
+	require.NoError(t, application.DistrKeeper.SetWithdrawAddr(ctx, genesisValAcc, ownerAcc))
 	require.ErrorContains(t, application.EnsureCrossModuleReferences(ctx), "distribution withdraw address")
-	require.NoError(t, application.DistrKeeper.DeleteDelegatorWithdrawAddr(ctx, funderAddr, ownerAcc))
+	require.NoError(t, application.DistrKeeper.DeleteDelegatorWithdrawAddr(ctx, genesisValAcc, ownerAcc))
 	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
 
 	// 7. Real ProvideGovernanceContentRuntime wires IsolatedOwnerChecker into Hub:
@@ -640,9 +647,10 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, valAcc, resetAddr, "BurnBondV1 must reset isolated withdraw address to validator operator even when WithdrawAddrEnabled is false")
 
-	// 8. Governance proposals containing MsgSetWithdrawAddress are rejected both at
-	//    submission hook (ValidateSubmittedGovernanceProposal) and at cross-module
-	//    startup/genesis checks (EnsureCrossModuleReferences).
+	// 8. Governance proposals containing MsgSetWithdrawAddress are rejected at
+	//    submission hook (ValidateSubmittedGovernanceProposal) AND blocked at the
+	//    MsgServiceRouter circuit-breaker execution boundary, while pre-existing
+	//    queued proposals do NOT brick node startup / upgrade EnsureCrossModuleReferences.
 	anySetWithdraw, err := codectypes.NewAnyWithValue(&distrtypes.MsgSetWithdrawAddress{
 		DelegatorAddress: application.GovKeeper.GetAuthority(),
 		WithdrawAddress:  ownerAcc.String(),
@@ -655,9 +663,44 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 		Messages: []*codectypes.Any{anySetWithdraw},
 	}))
 	require.ErrorContains(t, govRT.ValidateSubmittedGovernanceProposal(ctx, badPropID), "MsgSetWithdrawAddress")
-	require.ErrorContains(t, application.EnsureCrossModuleReferences(ctx), "MsgSetWithdrawAddress")
+	require.NoError(t, application.EnsureCrossModuleReferences(ctx), "pre-upgrade MsgSetWithdrawAddress proposal must not brick startup")
+	setWithdrawHandler := application.MsgServiceRouter().Handler(&distrtypes.MsgSetWithdrawAddress{})
+	require.NotNil(t, setWithdrawHandler)
+	_, err = setWithdrawHandler(ctx, &distrtypes.MsgSetWithdrawAddress{
+		DelegatorAddress: application.GovKeeper.GetAuthority(),
+		WithdrawAddress:  ownerAcc.String(),
+	})
+	require.ErrorContains(t, err, "is disabled", "MsgServiceRouter circuit breaker must block MsgSetWithdrawAddress execution")
 	require.NoError(t, application.GovKeeper.Proposals.Remove(ctx, badPropID))
 	require.NoError(t, application.EnsureCrossModuleReferences(ctx))
+
+	// 9. ModelState.ProposerAddress and OpenChallengeRound isolation:
+	//    a registered model proposer cannot be adopted as an isolated owner, and an
+	//    isolated owner cannot register a model or open a challenge round.
+	proposerAddr, _ := makeSigner(t, 77)
+	modelID := bytes.Repeat([]byte{0x91}, 32)
+	require.NoError(t, application.HubKeeper.Model.Set(ctx, shared.Hash32Key(modelID), hubtypes.ModelState{
+		ModelId:              modelID,
+		ProposerAddress:      proposerAddr.String(),
+		LatestProfileVersion: 1,
+	}))
+	used, err := application.HubKeeper.IsRegisteredParticipantOrServiceAddress(ctx, proposerAddr)
+	require.NoError(t, err)
+	require.True(t, used, "model proposer must be rejected for isolated owner adoption")
+	require.NoError(t, application.HubKeeper.Model.Remove(ctx, shared.Hash32Key(modelID)))
+
+	regModelHandler := application.MsgServiceRouter().Handler(&hubtypes.MsgRegisterModelProfile{})
+	require.NotNil(t, regModelHandler)
+	_, err = regModelHandler(ctx, &hubtypes.MsgRegisterModelProfile{
+		ProposerAddress: ownerAcc.String(),
+	})
+	require.ErrorContains(t, err, "isolated session owner")
+
+	_, err = ms.OpenChallengeRound(ctx, &tasktypes.MsgOpenChallengeRound{
+		OpenerAddress: ownerAcc.String(),
+		TaskId:        bytes.Repeat([]byte{0x92}, 32),
+	})
+	require.ErrorIs(t, err, tasktypes.ErrIsolatedOwnerAccountRestricted)
 }
 
 func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
@@ -673,9 +716,9 @@ func TestIsolatedSessionUpgradeBackfillsGasReimbursementIndex(t *testing.T) {
 	stateBytes, valHash := buildMinimalGenesis(t, application)
 	initChainAndCommit(t, application, stateBytes, valHash)
 
-	// Commit pre-upgrade (task v5) state at H-1 as the old binary would:
+	// Commit pre-upgrade (task v6) state at H-1 as the old binary would:
 	// a retained TaskGasReimbursement row without its derived fee-payer index,
-	// task module version 5, and the upgrade scheduled for H (upgradeHeight).
+	// task module version 6, and the upgrade scheduled for H (upgradeHeight).
 	prior := application.LastBlockHeight() + 1
 	upgradeHeight := prior + 1
 	_, err = application.FinalizeBlock(&abci.RequestFinalizeBlock{

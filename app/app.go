@@ -213,7 +213,7 @@ func New(
 	// breaker is consulted by the router for every message before its handler
 	// runs, so a closed message has no reachable route even though the upstream
 	// modules are mounted whole for their state, Genesis and Query services.
-	app.MsgServiceRouter().SetCircuit(appbridge.NewMsgClosedSet(nil))
+	app.MsgServiceRouter().SetCircuit(appbridge.NewMsgClosedSet(distributionWithdrawClosedCircuit{}))
 	if err := app.installBridgeAnteHandler(); err != nil {
 		panic(err)
 	}

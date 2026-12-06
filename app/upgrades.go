@@ -61,6 +61,9 @@ func (app *App) plannedUpgrades() []upgrade {
 		// Isolated sessions remain disabled until governance upgrades task
 		// params to schema_version 2 and enables isolated_session_enabled.
 		{name: IsolatedSessionBaseUpgradeName, afterMigrations: func(ctx sdk.Context) error {
+			if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
+				return err
+			}
 			return app.EnsureCrossModuleReferences(ctx)
 		}},
 	}
