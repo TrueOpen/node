@@ -68,10 +68,6 @@ func (r *runtimeInvariantRegistry) runChecks(ctx sdk.Context, scope invariantSco
 	return r.runChecksWithOptions(ctx, scope, nil, false)
 }
 
-func (r *runtimeInvariantRegistry) runChecksWithTaskParams(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error) error {
-	return r.runChecksWithOptions(ctx, scope, taskParamsCheck, false)
-}
-
 func (r *runtimeInvariantRegistry) runChecksWithOptions(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error, skipShield bool) error {
 	for _, route := range r.routes {
 		if skipShield && route.moduleName == shieldtypes.ModuleName {
