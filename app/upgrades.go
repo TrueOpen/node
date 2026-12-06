@@ -57,19 +57,30 @@ func (app *App) plannedUpgrades() []upgrade {
 // registered.
 const TwoStepSamplingUpgradeName = "v0.6.4-two-step-sampling"
 
+// upgradeDueAtNextBlock returns the plan this binary runs in the next block:
+// the stored plan for that height, when the height is not skipped and this
+// binary has the handler.
+func (app *App) upgradeDueAtNextBlock(ctx sdk.Context) (upgradetypes.Plan, bool, error) {
+	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
+	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
+		return upgradetypes.Plan{}, false, nil
+	}
+	if err != nil {
+		return upgradetypes.Plan{}, false, err
+	}
+	if plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||
+		app.UpgradeKeeper.IsSkipHeight(plan.Height) || !app.UpgradeKeeper.HasHandler(plan.Name) {
+		return upgradetypes.Plan{}, false, nil
+	}
+	return plan, true, nil
+}
+
 // loadedTaskParamsCheck selects the version-4 commitment check only at the
 // state boundary where the scheduled migration has yet to run.
 func (app *App) loadedTaskParamsCheck(ctx sdk.Context) (func(context.Context) error, error) {
-	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
-	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
-		return nil, nil
-	}
-	if err != nil {
+	plan, due, err := app.upgradeDueAtNextBlock(ctx)
+	if err != nil || !due || plan.Name != TwoStepSamplingUpgradeName {
 		return nil, err
-	}
-	if plan.Name != TwoStepSamplingUpgradeName || plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||
-		app.UpgradeKeeper.IsSkipHeight(plan.Height) || !app.UpgradeKeeper.HasHandler(plan.Name) {
-		return nil, nil
 	}
 	versions, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
 	if err != nil {
@@ -141,6 +152,13 @@ func (app *App) upgradeHandler(u upgrade) upgradetypes.UpgradeHandler {
 			if err := u.afterMigrations(sdk.UnwrapSDKContext(ctx)); err != nil {
 				return nil, fmt.Errorf("upgrade %q: post-migration step: %w", u.name, err)
 			}
+		}
+		// Earlier binaries never released the stage duties of hand-raises
+		// whose stage ended without an assignment, and this binary refuses to
+		// start on counts that disagree with Task. Every upgrade into it
+		// recounts them.
+		if err := app.reconcilePendingStageDuties(sdk.UnwrapSDKContext(ctx), "upgrade "+u.name); err != nil {
+			return nil, fmt.Errorf("upgrade %q: recount pending stage duties: %w", u.name, err)
 		}
 		return toVM, nil
 	}

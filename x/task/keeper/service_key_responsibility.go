@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -110,6 +112,94 @@ func (k Keeper) releaseCandidateStageDuties(ctx context.Context, facts []types.T
 		}
 	}
 	return nil
+}
+
+// stageHoldsDuties reports whether the candidate facts of a stage still hold
+// their pending stage duties. The assignment releases all of them in the write
+// that marks the union FINALIZED; until then each fact holds one. Facts are
+// only written while the union is open, so a stage without a union holds none.
+func (k Keeper) stageHoldsDuties(ctx context.Context, stageKey types.TaskStageKey) (bool, error) {
+	union, err := k.TaskStageHandraiseUnion.Get(ctx, stageKey)
+	if errIsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return union.Status != types.TaskCandidateStageStatusV1_TASK_CANDIDATE_STAGE_STATUS_V1_FINALIZED, nil
+}
+
+// PendingStageDutyHolds counts, per operator, the hand-raises that hold a
+// pending stage duty: each candidate fact of a stage that has not reached its
+// assignment, and each accepted hand-raise in the working row of an open panel
+// round. The Hub's pending_stage_duty_count of an operator must equal its
+// entry here.
+func (k Keeper) PendingStageDutyHolds(ctx context.Context) (map[string]uint32, error) {
+	holds := make(map[string]uint32)
+	hold := func(operator string) error {
+		if holds[operator] == ^uint32(0) {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "pending stage duty holds overflow")
+		}
+		holds[operator]++
+		return nil
+	}
+	facts, err := k.TaskCandidateFact.Iterate(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer facts.Close()
+	// Facts iterate in (task, stage, slot) order, so the facts of one stage
+	// are adjacent and its union is read once.
+	var (
+		stage     types.TaskStageKey
+		stageRead bool
+		held      bool
+	)
+	for ; facts.Valid(); facts.Next() {
+		key, err := facts.Key()
+		if err != nil {
+			return nil, err
+		}
+		if !stageRead || stage.K2() != key.K2() || !bytes.Equal(stage.K1(), key.K1()) {
+			stage, stageRead = collections.Join(key.K1(), key.K2()), true
+			if held, err = k.stageHoldsDuties(ctx, stage); err != nil {
+				return nil, err
+			}
+		}
+		if !held {
+			continue
+		}
+		fact, err := k.ReadTaskCandidateFact(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if err := hold(fact.OperatorAddress); err != nil {
+			return nil, err
+		}
+	}
+	selections, err := k.AnchorPanelSelection.Iterate(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer selections.Close()
+	for ; selections.Valid(); selections.Next() {
+		taskKey, err := selections.Key()
+		if err != nil {
+			return nil, err
+		}
+		selection, found, err := k.loadAnchorPanelSelection(ctx, taskKey)
+		if err != nil || !found {
+			// dropAnchorPanelSelection removes a row it cannot read without
+			// releasing anything, so such a row holds nothing.
+			continue
+		}
+		for _, fact := range selection.Facts {
+			if err := hold(fact.OperatorAddress); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return holds, nil
 }
 
 // releaseFailedTaskResponsibilities closes every terminal Hub responsibility
