@@ -248,6 +248,13 @@ func New(
 		if err != nil {
 			return nil, err
 		}
+		// Task does not export the working row of an open panel round: the
+		// imported round closes without it, ending its hand-raises, while the
+		// Hub count exported with them stays. Rebuild the count from the
+		// imported Task state before anything checks or uses it.
+		if err := app.reconcilePendingStageDuties(ctx, "genesis"); err != nil {
+			return nil, fmt.Errorf("invalid TrueOpen genesis stage duties: %w", err)
+		}
 		if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen cross-module genesis: %w", err)
 		}
@@ -369,6 +376,16 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 		return fmt.Errorf("refusing to load inconsistent TrueOpen cross-module state: %w", err)
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	// Every upgrade recounts the stage duties before its block uses them, so
+	// at the height before one the counts may still be those an earlier
+	// binary leaked.
+	if _, due, err := app.upgradeDueAtNextBlock(sdkCtx); err != nil {
+		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
+	} else if !due {
+		if err := app.ensurePendingStageDutyCounts(sdkCtx); err != nil {
+			return fmt.Errorf("refusing to load inconsistent TrueOpen stage duties: %w", err)
+		}
+	}
 	taskParamsCheck, err := app.loadedTaskParamsCheck(sdkCtx)
 	if err != nil {
 		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
