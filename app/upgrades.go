@@ -65,8 +65,12 @@ func (app *App) plannedUpgrades() []upgrade {
 		// every node switches to the binary that admits the task type.
 		{name: SpeechGenerationUpgradeName},
 		// Worker bond against the order: hub 5 -> 6 writes Service field 29,
-		// worker_bond_order_value_multiple = 400, and recommits the Hub
-		// parameters. No store key changes.
+		// worker_bond_order_value_multiple = 400, recommits the Hub
+		// parameters and starts the jail episode of every jailed operator at
+		// the upgrade height. The same binary limits jail escalation to one
+		// per overload, lets a first panel round wait for its panel, and pays
+		// an unjudged delivery. No store key changes (one new Hub prefix
+		// inside the existing store).
 		{name: WorkerBondMultipleUpgradeName},
 	}
 }

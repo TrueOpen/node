@@ -21,6 +21,45 @@
   - Devnet enters it without governance: every validator halts the running
     binary at H-1 and starts this one with
     `TRUEOPEN_SCHEDULE_UPGRADE=v0.6.9-worker-bond-multiple@H`.
+  - The same plan carries the fixes for the devnet regression run of
+    2026-12-07 (base: the live binary ab40004 + the invariant fix 8838516),
+    below. No further module version or store key change; one new Hub prefix
+    (`hub/jail_escalation_height/v1`) inside the existing store.
+
+- **Consensus-breaking: one jail per overload (devnet plan
+  `v0.6.9-worker-bond-multiple`).** A `verifier_miss` or `commit_no_result`
+  on a duty assigned at or before the operator's last jail escalation is
+  recorded (liability closed without credit, seat lost, slash if any) but
+  raises neither `jail_count` nor the penalty tier again: the duty was already
+  held when the jail struck. Task passes the duty's assignment height (panel
+  round `assignment_height`; a verification round's selection randomness
+  height); the Hub keeps the height of each operator's last escalation. A
+  duty assigned after the jail, an unknown assignment height, and every fault
+  about what an operator did (divergence, mismatch, forgery, anchor reject)
+  escalate as before. The hub 5 -> 6 migration starts the episode of every
+  operator jailed at the upgrade at the upgrade height. Before this, three
+  duties in flight tombstoned an honest overloaded Verifier within minutes.
+
+- **Consensus-breaking: a first panel round waits for its panel (devnet plan
+  `v0.6.9-worker-bond-multiple`).** When the first panel round of an anchor
+  audit cannot form a panel (too few eligible operators, too few hand-raises,
+  no draw beacon, a drawn member without liability), it no longer closes
+  NO_VERDICT in the same block: it drops the window and freezes a new one
+  every `challenge.handraise_window_blocks`, until its formation deadline
+  (proof deadline + `anchor_verdict_window_blocks`, never later than what the
+  rest of the audit needs before its verdict deadline). Late and re-audit
+  rounds keep their single attempt. A round imported without its working row
+  re-forms instead of closing.
+
+- **Consensus-breaking: an unjudged delivery pays the Worker (devnet plan
+  `v0.6.9-worker-bond-multiple`).** A panel audit that ends without a decision
+  although a panel was drawn and no member revealed REJECT or UNAVAILABLE
+  (members silent, abstaining, or PASS short of the threshold) settles as a
+  PASS: the Worker is paid its price, members that revealed are paid their
+  seat, the seats of silent members go to the treasury, and silent members
+  keep their `verifier_miss` / `commit_no_result`. An audit with a vote against
+  the Worker, or whose panel was never drawn, still settles unverified
+  (refund, nobody paid, nobody penalised).
 
 - **Consensus-breaking: speech generation.** Upgrade plan
   `v0.6.8-speech-generation`; no module version, store key, parameter or
