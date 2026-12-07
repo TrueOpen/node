@@ -56,6 +56,9 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: RevenueSplitUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
 		}},
+		// Local devnet plan: no migration. The devnet already ran the plan
+		// above; this one only runs the stage duty recount every upgrade does.
+		{name: "devnet-stage-duty-recount"},
 		// Speech generation: a diffusion-class profile may declare
 		// SPEECH_GENERATION and an order may name it. No module version, store
 		// key or parameter changes; the plan only fixes the height at which
@@ -90,9 +93,11 @@ const TwoStepSamplingUpgradeName = "v0.6.4-two-step-sampling"
 func (app *App) upgradeDueAtNextBlock(ctx sdk.Context) (upgradetypes.Plan, bool, error) {
 	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
 	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
-		return upgradetypes.Plan{}, false, nil
-	}
-	if err != nil {
+		var scheduled bool
+		if plan, scheduled, err = app.scheduledUpgradeAtNextBlock(ctx); err != nil || !scheduled {
+			return upgradetypes.Plan{}, false, err
+		}
+	} else if err != nil {
 		return upgradetypes.Plan{}, false, err
 	}
 	if plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||
