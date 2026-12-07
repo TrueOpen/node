@@ -213,6 +213,11 @@ type Keeper struct {
 	PenaltyState            collections.Map[types.PenaltyStateKeyPair, types.PenaltyState]
 	JailMigrationCursor     collections.Item[types.JailMigrationCursorState]
 
+	// JailEscalationHeight is the height of the last fault that raised an
+	// operator's jail. A missed Verifier duty assigned at or before it belongs
+	// to the episode that jail already answered (fault_runtime.go).
+	JailEscalationHeight collections.Map[string, uint64]
+
 	// Candidate slot admission without a bond. StakedByBond, UnstakedCount,
 	// WaitlistByOperator and UnstakedIdle are derived and rebuilt at genesis;
 	// UnstakedBySeq records allocation order and is exported.
@@ -527,6 +532,7 @@ func NewKeeper(
 		PerformanceDayBase:      collections.NewItem(sb, types.PerformanceDayBaseKey, "performance_day_base", codec.CollValue[types.PerformanceDayBaseState](cdc)),
 		PenaltyState:            collections.NewMap(sb, types.PenaltyStateKey, "penalty_state", collections.PairKeyCodec(addressStringKeyCodec, collections.Int32Key), codec.CollValue[types.PenaltyState](cdc)),
 		JailMigrationCursor:     collections.NewItem(sb, types.JailMigrationCursorKey, "jail_migration_cursor", codec.CollValue[types.JailMigrationCursorState](cdc)),
+		JailEscalationHeight:    collections.NewMap(sb, types.JailEscalationHeightKey, "jail_escalation_height", addressStringKeyCodec, collections.Uint64Value),
 
 		CandidateSlotUnstakedCount:         collections.NewItem(sb, types.CandidateSlotUnstakedCountKey, "candidate_slot_unstaked_count", collections.Uint64Value),
 		CandidateSlotStakedByBond:          collections.NewKeySet(sb, types.CandidateSlotStakedByBondKey, "candidate_slot_staked_by_bond", collections.PairKeyCodec(collections.Uint64Key, addressStringKeyCodec)),

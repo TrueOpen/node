@@ -138,6 +138,7 @@ func (k Keeper) prepareSettlementFaults(
 				OperatorAddress: fact.OperatorAddress, Duty: shared.DutyVerifier, FaultType: fact.FaultType,
 				ClassificationSource: classificationSource,
 				EvidenceDigest:       append([]byte(nil), evidenceDigest...), SlashBps: slashBps, Height: height,
+				DutyAssignedHeight: fact.AssignedHeight,
 			})
 			if err != nil {
 				return inputs, err
