@@ -5,7 +5,8 @@
 - **Consensus-breaking: speech generation.** Upgrade plan
   `v0.6.8-speech-generation`; no module version, store key, parameter or
   migration changes of its own. Wire is pinned at the candidate commit
-  `12ca85c` of TrueOpen/wire#73 and must be re-pinned to the merged commit
+  `00c4051` (TrueOpen/wire#73 head; was `12ca85c`, docs and vectors only in
+  between) and must be re-pinned to the merged commit
   before release.
   - The plan is cumulative. On a chain that has not applied
     `v0.6.7-shielded-pool` (no `shield` store in the last commit), it adds the
