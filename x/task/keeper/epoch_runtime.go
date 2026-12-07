@@ -46,6 +46,11 @@ func (k Keeper) epochTaskSummaryBounds(ctx context.Context, epoch uint64) (start
 
 // registerEpochTaskSummarySource freezes the settlement-height source and its
 // delayed epoch schedule. Exact replay rewrites the same KeySet entries.
+//
+// A source whose epoch summary was already dispatched is skipped. Cleanup can
+// hold a settled task past the summary due height (audit verdict deadlines,
+// open batches, challenge windows), so a late source is a legitimate ordering
+// and must not fail EndBlock: the dispatched receipt is final.
 func (k Keeper) registerEpochTaskSummarySource(ctx context.Context, summary types.TaskTerminalSummaryState) error {
 	if summary.SettlementHeight == 0 {
 		return nil
@@ -55,10 +60,8 @@ func (k Keeper) registerEpochTaskSummarySource(ctx context.Context, summary type
 		return err
 	}
 	epoch := shared.EpochForHeight(summary.SettlementHeight, k.epochLengthBlocks(ctx))
-	if dispatched, err := k.EpochTaskSummaryReceipt.Has(ctx, epoch); err != nil {
+	if dispatched, err := k.EpochTaskSummaryReceipt.Has(ctx, epoch); err != nil || dispatched {
 		return err
-	} else if dispatched {
-		return errorsmod.Wrapf(types.ErrInvariantBroken, "late epoch summary source for dispatched epoch %d", epoch)
 	}
 	_, endHeight, dueHeight, err := k.epochTaskSummaryBounds(ctx, epoch)
 	if err != nil {
