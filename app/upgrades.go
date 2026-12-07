@@ -91,8 +91,19 @@ func (app *App) plannedUpgrades() []upgrade {
 				return app.EnsureCrossModuleReferences(ctx)
 			},
 		},
+		// Speech generation: a diffusion-class profile may declare
+		// SPEECH_GENERATION and an order may name it. No module version, store
+		// key or parameter changes; the plan only fixes the height at which
+		// every node switches to the binary that admits the task type.
+		{name: SpeechGenerationUpgradeName},
 	}
 }
+
+// SpeechGenerationUpgradeName is the governance plan name of the upgrade that
+// admits task type SPEECH_GENERATION for profiles of runtime class
+// DIFFUSION_STEP_SAMPLE_V1 (wire docs/ANCHOR_SPEECH_GENERATION_V1.md). It runs
+// no migration of its own.
+const SpeechGenerationUpgradeName = "v0.6.8-speech-generation"
 
 // ShieldedPoolUpgradeName is the governance plan name for the in-place upgrade
 // that mounts the x/shield store key and initializes x/shield state.

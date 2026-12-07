@@ -246,7 +246,7 @@ func (s ProfileState) validateDiffusionExecution() error {
 	}
 	for index, taskType := range s.TaskTypes {
 		if !shared.IsDiffusionTaskType(taskType) || (index > 0 && taskType <= s.TaskTypes[index-1]) {
-			return fmt.Errorf("a diffusion profile's task_types must be sorted, unique, and IMAGE_GENERATION or VIDEO_GENERATION")
+			return fmt.Errorf("a diffusion profile's task_types must be sorted, unique, and IMAGE_GENERATION, VIDEO_GENERATION or SPEECH_GENERATION")
 		}
 	}
 	verification := s.VerificationProfile
@@ -326,7 +326,7 @@ func isKnownTaskType(value shared.TaskType) bool {
 }
 
 // ValidateNewProfileTaskTypes refuses a new text profile that declares an
-// image or video task type, which only a diffusion profile may serve. It is a
+// image, video or speech task type, which only a diffusion profile may serve. It is a
 // registration rule, not part of Validate: a stored profile is never
 // reinterpreted by a later rule.
 func ValidateNewProfileTaskTypes(s ProfileState) error {

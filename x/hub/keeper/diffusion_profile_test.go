@@ -163,6 +163,9 @@ func TestTextProfileCannotTakeDiffusionValues(t *testing.T) {
 		"video task type": func(p *shared.ModelProfileProjection) {
 			p.TaskTypes = []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_VIDEO_GENERATION}
 		},
+		"speech task type": func(p *shared.ModelProfileProjection) {
+			p.TaskTypes = []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_SPEECH_GENERATION}
+		},
 		"anchor version 3": func(p *shared.ModelProfileProjection) {
 			p.VerificationProfile.EvidenceSchema.RequiredInferEvidence = append(p.VerificationProfile.EvidenceSchema.RequiredInferEvidence,
 				shared.InferEvidenceRequirementV1{
@@ -206,4 +209,32 @@ func TestProfileVersionKeepsTheRuntimeClass(t *testing.T) {
 	toText := testModelProfileProjection(chainID, proposer, "class-image", 2, testServiceBondMinInitial)
 	require.ErrorContains(t, registerProjectionForTest(t, f, proposer, toText), "runtime_class")
 	require.NoError(t, registerProjectionForTest(t, f, proposer, diffusionProjectionForTest(t, chainID, proposer, "class-image", secondVersion)))
+}
+
+// A diffusion-class profile may declare SPEECH_GENERATION, alone or after the
+// image and video task types; the reserved AUDIO_GENERATION registers nowhere.
+func TestSpeechProfileRegistration(t *testing.T) {
+	f := initFixture(t)
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *types.DefaultGenesis()))
+	chainID := sdk.UnwrapSDKContext(f.ctx).ChainID()
+	proposer := hubAddress(t, 249)
+	withTypes := func(taskTypes ...shared.TaskType) func(*shared.ModelProfileProjection) {
+		return func(p *shared.ModelProfileProjection) { p.TaskTypes = taskTypes }
+	}
+	speech, image, video, audio := shared.TaskType_TASK_TYPE_SPEECH_GENERATION, shared.TaskType_TASK_TYPE_IMAGE_GENERATION,
+		shared.TaskType_TASK_TYPE_VIDEO_GENERATION, shared.TaskType_TASK_TYPE_AUDIO_GENERATION
+
+	require.NoError(t, registerProjectionForTest(t, f, proposer, diffusionProjectionForTest(t, chainID, proposer, "speech-only", withTypes(speech))))
+	require.NoError(t, registerProjectionForTest(t, f, proposer, diffusionProjectionForTest(t, chainID, proposer, "all-three", withTypes(image, video, speech))))
+	for name, edit := range map[string]func(*shared.ModelProfileProjection){
+		"unsorted":        withTypes(speech, image),
+		"repeated":        withTypes(speech, speech),
+		"reserved audio":  withTypes(audio),
+		"speech and text": withTypes(shared.TaskType_TASK_TYPE_CHAT, speech),
+	} {
+		t.Run(name, func(t *testing.T) {
+			label := "speech-" + strings.ReplaceAll(name, " ", "-")
+			require.Error(t, registerProjectionForTest(t, f, proposer, diffusionProjectionForTest(t, chainID, proposer, label, edit)))
+		})
+	}
 }
