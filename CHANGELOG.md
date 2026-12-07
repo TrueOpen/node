@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Consensus-breaking: speech generation.** Upgrade plan
+  `v0.6.8-speech-generation`; no module version, store key, parameter or
+  migration changes. This is the backport onto the shared devnet's build
+  (`9b6318a`, hub 5 / task 6): Wire is pinned at `3ff46b4`, the same contract
+  cherry-picked onto wire v0.6.3 (branch `backport/v0.6.3-speech-generation`).
+  - A profile of runtime class `DIFFUSION_STEP_SAMPLE_V1` may declare
+    `SPEECH_GENERATION` (8) next to `IMAGE_GENERATION` and `VIDEO_GENERATION`;
+    every other registration rule of a diffusion profile is unchanged. A new
+    text profile cannot declare it.
+  - An order may name `SPEECH_GENERATION`. Admission serves it from diffusion
+    profiles that declare it, and the generation params canonical JSON writes
+    it as `"SPEECH_GENERATION"`. The receipt, the anchor-only audit, the
+    recorded sample values, the opening and the panel rules are those of every
+    version-3 audit: the chain does not tell a speech task from an image task.
+  - `AUDIO_GENERATION` (9) is reserved: no profile may declare it and no
+    order may name it.
+
 - **Consensus-breaking: image and video generation, audited by diffusion step
   sampling.** In the same upgrade plan `v0.6.5-revenue-split`; no store
   migration, and text profiles and their audits keep their rules.

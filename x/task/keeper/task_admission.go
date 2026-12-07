@@ -207,7 +207,8 @@ func orderedTaskBuilders(set hubtypes.BuilderSetState, dispatchBuilder string) (
 
 // profileAllowsTaskType reports whether a profile serves the order's task
 // type: one the profile declares and its runtime class executes - text and
-// chat for a text profile, image and video generation for a diffusion one.
+// chat for a text profile, image, video and speech generation for a diffusion
+// one.
 func profileAllowsTaskType(runtimeClass string, allowed []shared.TaskType, taskType shared.TaskType) bool {
 	for _, candidate := range allowed {
 		if candidate == taskType {

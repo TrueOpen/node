@@ -207,3 +207,32 @@ func TestValidateUpgrades(t *testing.T) {
 		})
 	}
 }
+
+// The speech generation plan carries no migration: applied at its height by
+// the binary that registers it, it leaves every module version unchanged and
+// the chain keeps producing blocks.
+func TestUpgrade_SpeechGenerationPlanIsANoOp(t *testing.T) {
+	app, valHash := bootUpgradeApp(t)
+	registered := false
+	for _, planned := range app.plannedUpgrades() {
+		if planned.name == SpeechGenerationUpgradeName {
+			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil
+		}
+	}
+	require.True(t, registered, "the speech generation plan must be registered without store upgrades or a post-migration step")
+	require.True(t, app.UpgradeKeeper.HasHandler(SpeechGenerationUpgradeName))
+
+	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	upgradeHeight := app.LastBlockHeight() + 1
+	scheduleUpgrade(t, app, SpeechGenerationUpgradeName, upgradeHeight)
+	require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+	done, err := app.UpgradeKeeper.GetDoneHeight(upgradeCtx(app), SpeechGenerationUpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, upgradeHeight, done)
+	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	require.Equal(t, versionsBefore, versionsAfter)
+	advanceBlock(t, app, valHash)
+}

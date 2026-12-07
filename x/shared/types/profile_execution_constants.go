@@ -53,7 +53,13 @@ func IsDiffusionRuntimeClass(runtimeClass string) bool {
 }
 
 // IsDiffusionTaskType reports whether a task type is one only a diffusion
-// profile serves: image or video generation.
+// profile serves: image, video or speech generation. A speech profile uses the
+// same runtime class, evidence requirement and audit as an image or video
+// profile (wire docs/ANCHOR_SPEECH_GENERATION_V1.md); what its checker
+// recomputes is fixed off chain by the registry entry behind
+// registration_hash. AUDIO_GENERATION is reserved and served by no profile.
 func IsDiffusionTaskType(taskType TaskType) bool {
-	return taskType == TaskType_TASK_TYPE_IMAGE_GENERATION || taskType == TaskType_TASK_TYPE_VIDEO_GENERATION
+	return taskType == TaskType_TASK_TYPE_IMAGE_GENERATION ||
+		taskType == TaskType_TASK_TYPE_VIDEO_GENERATION ||
+		taskType == TaskType_TASK_TYPE_SPEECH_GENERATION
 }

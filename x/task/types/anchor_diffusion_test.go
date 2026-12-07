@@ -94,3 +94,55 @@ func TestDiffusionGenerationParamsMatchTheWireVectors(t *testing.T) {
 	}
 	require.True(t, seen[shared.TaskType_TASK_TYPE_IMAGE_GENERATION] && seen[shared.TaskType_TASK_TYPE_VIDEO_GENERATION])
 }
+
+// The fixed generation parameters of a speech order derive the digest Wire
+// publishes in testdata/v1/task/anchor_speech_v1.json (a byte-for-byte copy,
+// TestWireVectorCopiesAreReleaseBytes): the task type is written
+// SPEECH_GENERATION. An order may name it; the reserved AUDIO_GENERATION has
+// no canonical form and no order may name it.
+func TestSpeechGenerationParamsMatchTheWireVector(t *testing.T) {
+	raw, err := os.ReadFile("testdata/anchor_speech_v1.json")
+	require.NoError(t, err)
+	var doc struct {
+		Vectors []struct {
+			Domain      string `json:"domain"`
+			PayloadUTF8 string `json:"payload_utf8"`
+			DigestHex   string `json:"digest_hex"`
+		} `json:"vectors"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	seen := false
+	for _, vector := range doc.Vectors {
+		if vector.Domain != shared.DomainTaskGenerationParamsV1 {
+			continue
+		}
+		var payload struct {
+			MaxOutputDuration  uint64 `json:"max_output_duration"`
+			MaxOutputTokens    uint64 `json:"max_output_tokens"`
+			ModelID            string `json:"model_id"`
+			OutputBudgetBucket uint32 `json:"output_budget_bucket"`
+			ProfileVersion     uint32 `json:"profile_version"`
+			TaskType           string `json:"task_type"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(vector.PayloadUTF8), &payload))
+		require.Equal(t, "SPEECH_GENERATION", payload.TaskType)
+		modelID, err := hex.DecodeString(payload.ModelID[2:])
+		require.NoError(t, err)
+		params := types.GenerationParamsV1{
+			GenerationParamsSchemaVersion: 1, MaxOutputTokens: payload.MaxOutputTokens, MaxOutputDuration: payload.MaxOutputDuration,
+			DecodingParams: types.DecodingParamsV1{TopPPpm: 1000000, RepetitionPenaltyPpm: 1000000},
+		}
+		limits := types.DefaultTaskParams().Generation
+		speech := shared.TaskType_TASK_TYPE_SPEECH_GENERATION
+		canonical, err := types.CanonicalGenerationParamsV1(modelID, payload.ProfileVersion, speech, payload.OutputBudgetBucket, params, limits)
+		require.NoError(t, err)
+		require.Equal(t, vector.PayloadUTF8, string(canonical))
+		digest, err := types.GenerationParamsDigest(modelID, payload.ProfileVersion, speech, payload.OutputBudgetBucket, params, limits)
+		require.NoError(t, err)
+		require.Equal(t, vector.DigestHex, hex.EncodeToString(digest))
+		_, err = types.CanonicalGenerationParamsV1(modelID, payload.ProfileVersion, shared.TaskType_TASK_TYPE_AUDIO_GENERATION, payload.OutputBudgetBucket, params, limits)
+		require.Error(t, err)
+		seen = true
+	}
+	require.True(t, seen)
+}
