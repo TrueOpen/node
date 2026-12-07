@@ -703,6 +703,22 @@ func (f *anchorPanelFixture) requireAuditedPaid(t *testing.T, settlement types.T
 	require.Empty(t, *f.faults, "an honest Worker is never faulted")
 }
 
+// requireUnjudgedPaid asserts the settlement of a delivered task whose drawn
+// panel fell silent (or passed it short of the threshold) without any member
+// stating anything against the Worker: the Worker is paid its own price and is
+// not faulted, and only the members that revealed are paid (payouts of them).
+func (f *anchorPanelFixture) requireUnjudgedPaid(t *testing.T, settlement types.TaskSettlementState, payouts uint32) {
+	t.Helper()
+	require.Equal(t, types.TaskVerdict_TASK_VERDICT_PASS, settlement.Verdict)
+	require.Equal(t, types.TaskFailureClass_TASK_FAILURE_CLASS_NONE, settlement.FailureClass)
+	gross := anchorOnlyGenerated * f.priceTokens / 1_000_000
+	require.Equal(t, shared.NewAmount(gross), settlement.WorkerGross, "the Worker is paid its price, without the verify share")
+	maintenance := gross * uint64(f.maintenance) / 10_000
+	require.Equal(t, shared.NewAmount(gross-maintenance), settlement.WorkerNet)
+	require.Equal(t, payouts, settlement.VerifierPayoutCount, "only members that revealed are paid")
+	require.Empty(t, *f.faults, "no fault is proven against the Worker: it is never penalised")
+}
+
 // requireUnverifiedRefunded asserts the settlement of a task whose panel
 // audit reached no decision: the task fails without a fault, the Worker and
 // the panel members are paid nothing, and the user gets its reservation back.

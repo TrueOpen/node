@@ -197,8 +197,8 @@ func TestPanelCommitAndRevealRules(t *testing.T) {
 }
 
 // Fewer than two commits at the commit deadline: the round is closed without a
-// decision in the next block. The task ends unverified and is refunded; the
-// Worker is not punished and not paused.
+// decision in the next block. Nothing was stated against the delivered task,
+// so the Worker is paid; it is not punished and not paused.
 func TestPanelRoundWithTooFewCommitsEndsWithoutADecision(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 6)
 	round := f.assign(t)
@@ -214,7 +214,7 @@ func TestPanelRoundWithTooFewCommitsEndsWithoutADecision(t *testing.T) {
 	require.ErrorContains(t, f.reveal(t, round, round.Members[0], votePass, commitDeadline+2), "not accepting verifier results")
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	f.requireUnverifiedRefunded(t, settlement)
+	f.requireUnjudgedPaid(t, settlement, 0)
 	require.Empty(t, *f.faults)
 	require.Zero(t, f.hubState.paused[f.worker])
 
