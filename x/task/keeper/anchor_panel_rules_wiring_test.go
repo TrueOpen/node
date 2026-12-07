@@ -202,7 +202,7 @@ func TestNoSecondAutomaticRoundIsOpened(t *testing.T) {
 	f.requireNoPanelWork(t)
 	settlement, err := f.settleNow(t, height+1)
 	require.NoError(t, err)
-	f.requireUnverifiedRefunded(t, settlement)
+	f.requireUnjudgedPaid(t, settlement, 0)
 	require.Empty(t, *f.faults)
 }
 

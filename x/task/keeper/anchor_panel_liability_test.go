@@ -119,16 +119,17 @@ func TestPanelMemberWithCommitAndNoResultGetsCommitNoResult(t *testing.T) {
 	f.requireVerifierFault(t, 0, round.Members[2], hubtypes.FaultTypeCommitNoResult, assignment.ResultRevealMissingSlashBps)
 }
 
-// Nobody commits: the task ends unverified and refunded, nobody is paid, the
-// Worker is not faulted, paused or counted, and each of the three members
-// gets verifier_miss.
-func TestSilentPanelGivesThreeVerifierMissesAndNothingToTheWorker(t *testing.T) {
+// Nobody commits: the audit ends without a verdict, the delivered task pays
+// the Worker (nothing was stated against it), no member is paid, the Worker is
+// not faulted, paused or counted, and each of the three members gets
+// verifier_miss.
+func TestSilentPanelGivesThreeVerifierMissesAndPaysTheWorker(t *testing.T) {
 	f := newProvedAnchorLateFixture(t, 4_000, 12)
 	audit := f.silence(t)
 	round := audit.PanelRounds[0]
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	f.requireUnverifiedRefunded(t, settlement)
+	f.requireUnjudgedPaid(t, settlement, 0)
 	require.False(t, f.workerPaused())
 	_, counted := f.ledger(t)
 	require.False(t, counted)
@@ -151,7 +152,9 @@ func TestMemberOfARoundWithoutRevealPhaseIsNotFaultedForNoResult(t *testing.T) {
 	require.Equal(t, noVerdict, audit.TaskVerdict)
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	f.requireUnverifiedRefunded(t, settlement)
+	// A commit says nothing against the Worker: the delivered task is paid,
+	// and the member without a reveal earns no seat.
+	f.requireUnjudgedPaid(t, settlement, 0)
 	require.Len(t, f.hubState.verifierFaults, 2)
 	f.requireVerifierFault(t, 0, round.Members[1], hubtypes.FaultTypeVerifierMiss, 0)
 	f.requireVerifierFault(t, 1, round.Members[2], hubtypes.FaultTypeVerifierMiss, 0)

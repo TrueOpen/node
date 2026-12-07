@@ -225,7 +225,7 @@ func TestPanelTwoStepBadBeaconRestartsTheListWindowDraw(t *testing.T) {
 
 // A silent panel on a two-step audit is no fault of the Worker: no pause, no
 // late window, the audit ends without a verdict inside its verdict deadline
-// and the task is refunded with nobody paid.
+// and the delivered task pays the Worker and no member.
 func TestPanelTwoStepSilentVerifiersAreNoFaultOfTheWorker(t *testing.T) {
 	f := newPanelTwoStepFixture(t, 12)
 	f.postList(t, f.audit.SampleHeight+1)
@@ -236,7 +236,7 @@ func TestPanelTwoStepSilentVerifiersAreNoFaultOfTheWorker(t *testing.T) {
 	require.Less(t, audit.ResultHeight, audit.VerdictDeadlineHeight)
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	f.requireUnverifiedRefunded(t, settlement)
+	f.requireUnjudgedPaid(t, settlement, 0)
 }
 
 // After the draw the Worker's deadlines are watched like those of a one-step

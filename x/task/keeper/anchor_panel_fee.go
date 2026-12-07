@@ -26,7 +26,8 @@ import (
 // anchorPanelWithoutDecision reports a Verifier-panel audit that ended
 // without a verdict: no decision in its round, no panel that could be formed,
 // or a schedule that ran out. Its task is settled like a verification round
-// without consensus: failed without a fault, nobody paid, the user refunded.
+// without consensus (failed without a fault, nobody paid, the user refunded)
+// unless it is an unjudged delivery (anchorPanelUnjudgedDelivery).
 func anchorPanelWithoutDecision(anchor *types.AnchorAuditState) bool {
 	if anchor == nil || !isAnchorPanelAudit(*anchor) || anchor.TaskVerdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
 		return false
@@ -36,11 +37,58 @@ func anchorPanelWithoutDecision(anchor *types.AnchorAuditState) bool {
 	return !(isAnchorTwoStep(*anchor) && anchorListRecorded(*anchor) && len(anchor.Positions) == 0)
 }
 
+// anchorPanelUnjudgedDelivery reports a panel audit without a decision in
+// which the Worker had delivered and submitted its material, a panel was
+// drawn for it, and no member stated anything against the Worker: no member
+// of any round revealed REJECT or UNAVAILABLE. The members fell silent (or
+// abstained, or passed it short of the threshold). Nothing is proven or even
+// alleged against the Worker; the failure is entirely on the Verifier side.
+// Such a task settles as a PASS for the Worker: the Worker is paid for the
+// delivered order, a member that revealed is paid its seat, and the seat of
+// a member that did not vote goes to the treasury, as in any decided round.
+// The silent members get their verifier_miss as before.
+//
+// This does not reward collusion: two members who would stay silent for a
+// cheating Worker can already pass it by voting PASS (the residual risk of
+// ADR-0040 decision 5 and ADR-0046 decision 9). An audit whose panel was
+// never drawn is not covered: it settles without a decision as before,
+// because a Worker could otherwise profit from exhausting the Verifiers'
+// capacity; the first round waits for a panel up to its formation deadline
+// (anchorPanelFormationDeadline) instead.
+func anchorPanelUnjudgedDelivery(anchor *types.AnchorAuditState) bool {
+	if !anchorPanelWithoutDecision(anchor) ||
+		anchor.ResultSource != types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_VERIFIER_PANEL ||
+		len(anchor.WorkerProofHash) != types.Hash32Len {
+		return false
+	}
+	drawn := false
+	for _, round := range anchor.PanelRounds {
+		if len(round.Members) == 0 {
+			continue
+		}
+		drawn = true
+		if round.RejectUnbacked {
+			return false
+		}
+		if _, reject, unavailable := anchorPanelTally(round); reject > 0 || unavailable > 0 {
+			return false
+		}
+	}
+	return drawn
+}
+
+// anchorPanelUnverified reports a panel audit that settles without a
+// decision: the task fails without a fault, nobody is paid and the user is
+// refunded.
+func anchorPanelUnverified(anchor *types.AnchorAuditState) bool {
+	return anchorPanelWithoutDecision(anchor) && !anchorPanelUnjudgedDelivery(anchor)
+}
+
 // anchorPanelPaidRounds lists the rounds of an audit that are paid from the
 // task: drawn, closed, and not the re-audit.
 func anchorPanelPaidRounds(anchor *types.AnchorAuditState) []types.AnchorPanelRoundState {
-	if anchor == nil || !isAnchorPanelAudit(*anchor) || anchorPanelWithoutDecision(anchor) {
-		// An audit that reached no decision pays nobody.
+	if anchor == nil || !isAnchorPanelAudit(*anchor) || anchorPanelUnverified(anchor) {
+		// An audit that settles without a decision pays nobody.
 		return nil
 	}
 	var rounds []types.AnchorPanelRoundState
