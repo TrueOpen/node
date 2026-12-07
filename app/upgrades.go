@@ -88,8 +88,23 @@ func (app *App) plannedUpgrades() []upgrade {
 		// through RunMigrations. On a chain that applied v0.6.7 the handler
 		// only re-runs the post-upgrade checks.
 		app.shieldedPoolUpgrade(SpeechGenerationUpgradeName),
+		// Worker bond against the order: hub 5 -> 6 writes Service field 29,
+		// worker_bond_order_value_multiple = 400, and recommits the Hub
+		// parameters. Cumulative like v0.6.8: a chain that skipped
+		// v0.6.7-shielded-pool or v0.6.8-speech-generation gets x/shield and
+		// every pending task and hub migration in the same handler. Because
+		// RunMigrations runs every pending step, an earlier plan name executed
+		// by this binary also runs hub 5 -> 6; this plan then only re-runs the
+		// post-upgrade checks.
+		app.shieldedPoolUpgrade(WorkerBondMultipleUpgradeName),
 	}
 }
+
+// WorkerBondMultipleUpgradeName is the governance plan name of the upgrade
+// that turns on the rule that a Worker's bond in force is at least
+// worker_bond_order_value_multiple times the order_value of an order it
+// serves (hub ServiceParamsV1 field 29, written as 400).
+const WorkerBondMultipleUpgradeName = "v0.6.9-worker-bond-multiple"
 
 // shieldedPoolUpgrade returns the v0.6.7-shielded-pool upgrade under the plan
 // name given. Every later plan of this binary is built from it, so a chain

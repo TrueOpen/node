@@ -46,6 +46,8 @@ func TestUpgrade_CumulativeFromPreShieldedPool(t *testing.T) {
 		{name: "speech plan on a chain without x/shield", plan: SpeechGenerationUpgradeName, dropShield: true},
 		{name: "shielded pool plan on a chain without x/shield", plan: ShieldedPoolUpgradeName, dropShield: true},
 		{name: "speech plan on a chain with x/shield", plan: SpeechGenerationUpgradeName, dropShield: false},
+		{name: "worker bond plan on a chain without x/shield", plan: WorkerBondMultipleUpgradeName, dropShield: true},
+		{name: "worker bond plan on a chain with x/shield", plan: WorkerBondMultipleUpgradeName, dropShield: false},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			runCumulativeUpgrade(t, testCase.plan, testCase.dropShield)
@@ -102,7 +104,12 @@ func runCumulativeUpgrade(t *testing.T, planName string, dropShield bool) {
 	versions, err := source.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	versions[tasktypes.ModuleName] = 6
+	// Hub 5: before the worker bond multiple (hub 5 -> 6).
+	versions[hubtypes.ModuleName] = 5
 	require.NoError(t, source.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
+	hubParamsBefore, err := source.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Zero(t, hubParamsBefore.Service.WorkerBondOrderValueMultiple)
 	if dropShield {
 		// A chain built before v0.6.7 has no x/shield entry at all, which is
 		// not the same as an entry at version 0: RunMigrations initializes a
@@ -172,6 +179,10 @@ func runCumulativeUpgrade(t *testing.T, planName string, dropShield bool) {
 	hasIdx, err := upgraded.TaskKeeper.GasReimbursementByFeePayerIndex.Has(after, idxKey)
 	require.NoError(t, err)
 	require.True(t, hasIdx, "task 6 -> 7 must run in the same handler")
+	hubParamsAfter, err := upgraded.HubKeeper.Params.Get(after)
+	require.NoError(t, err)
+	require.Equal(t, hubtypes.RecommendedWorkerBondOrderValueMultiple, hubParamsAfter.Service.WorkerBondOrderValueMultiple,
+		"hub 5 -> 6 must run in the same handler")
 
 	shieldParams, err := upgraded.ShieldKeeper.Params.Get(after)
 	require.NoError(t, err)

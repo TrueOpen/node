@@ -741,6 +741,10 @@ github.com/Shopify/sarama v1.19.0/go.mod h1:FVkBWblsNy7DGZRfXLU0O9RCGt5g3g3yEuWX
 github.com/Shopify/toxiproxy v2.1.4+incompatible/go.mod h1:OXgGpZ6Cli1/URJOF1DMxUHB2q5Ap20/P/eIdh4G0pI=
 github.com/TrueOpen/wire v0.6.4-0.20261207075707-00c40512c069 h1:a5KNDtz8WhNzY0ujwDzkI5Ga48RBPJc61o9/llUv/TA=
 github.com/TrueOpen/wire v0.6.4-0.20261207075707-00c40512c069/go.mod h1:CHGgSYdH+0kK6yMcyk6obRVBX2r3wPvGzvlrudSPsgU=
+github.com/TrueOpen/wire v0.6.4-0.20261207191025-2e3d22216cfc h1:tc4MOjZCqUBqwjD6vKuWqxPQcWV5kwIKcdeNYooABo4=
+github.com/TrueOpen/wire v0.6.4-0.20261207191025-2e3d22216cfc/go.mod h1:CHGgSYdH+0kK6yMcyk6obRVBX2r3wPvGzvlrudSPsgU=
+github.com/TrueOpen/wire v0.6.4-0.20261207192240-85c0b4aed4ab h1:VPQLzc3QZYL74GY4sosduqahTBvCB8OETOdOsgvL1xI=
+github.com/TrueOpen/wire v0.6.4-0.20261207192240-85c0b4aed4ab/go.mod h1:CHGgSYdH+0kK6yMcyk6obRVBX2r3wPvGzvlrudSPsgU=
 github.com/VictoriaMetrics/fastcache v1.12.2 h1:N0y9ASrJ0F6h0QaC3o6uJb3NIZ9VKLjCM7NQbSmF7WI=
 github.com/VictoriaMetrics/fastcache v1.12.2/go.mod h1:AmC+Nzz1+3G2eCPapF6UcsnkThDcMsQicp4xDukwJYI=
 github.com/VividCortex/gohistogram v1.0.0 h1:6+hBz+qvs0JOrrNhhmR7lFxo5sINxBCGXrdtl/UvroE=

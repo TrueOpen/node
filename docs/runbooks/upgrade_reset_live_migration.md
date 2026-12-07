@@ -177,8 +177,8 @@ the chain. A state-breaking change ships in one binary release as follows:
 3. Keep every plan cumulative. A chain may skip a plan and take a later one
    with a later binary, and the store key set is fixed while the store is
    opened, before any handler runs. Build a plan that follows one which adds
-   a store key from that plan's entry (as `v0.6.8-speech-generation` is built
-   from `shieldedPoolUpgrade`): the store loader adds only the stores the last
+   a store key from that plan's entry (as `v0.6.8-speech-generation` and
+   `v0.6.9-worker-bond-multiple` are built from `shieldedPoolUpgrade`): the store loader adds only the stores the last
    commit lacks, and a module listed in `initializedAfterMigrations` is not
    initialized from its default genesis by `RunMigrations`. Test the plan from
    the oldest state it accepts, with the store absent from the commit info

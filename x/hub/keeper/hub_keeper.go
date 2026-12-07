@@ -185,8 +185,9 @@ func (k Keeper) GetHubParams(ctx sdk.Context) types.HubParamsSnapshot {
 		BusinessDenom:                params.Phase0.BusinessDenom,
 		MinValidatorSeparation:       params.Service.MinValidatorSeparation,
 		WorkerQuota: types.WorkerQuotaTerms{
-			PeriodValueBpsOfBond: params.Service.WorkerQuotaPeriodValueBpsOfBond,
-			BondFloorByTier:      params.Service.WorkerBondFloorByTier,
+			PeriodValueBpsOfBond:   params.Service.WorkerQuotaPeriodValueBpsOfBond,
+			BondFloorByTier:        params.Service.WorkerBondFloorByTier,
+			BondOrderValueMultiple: params.Service.WorkerBondOrderValueMultiple,
 		},
 	}
 }

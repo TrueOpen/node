@@ -45,6 +45,10 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// penalty tiers; slot indexes, activity clocks and the rule of
 		// already activated snapshot headers are written.
 		4: func(ctx sdk.Context) error { return k.MigrateDispatchWeight(ctx) },
+		// 5 -> 6 (Worker bond against the order): Service field 29,
+		// worker_bond_order_value_multiple, is written with the recommended
+		// 400 and the parameter body is recommitted.
+		5: func(ctx sdk.Context) error { return k.MigrateWorkerBondOrderValueMultiple(ctx) },
 	}
 }
 

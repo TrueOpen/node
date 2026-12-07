@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **Consensus-breaking: Worker bond against the order.** Upgrade plan
+  `v0.6.9-worker-bond-multiple`; hub consensus version 5 -> 6. Wire is pinned
+  at `85c0b4a` (TrueOpen/wire#73 head; hub `ServiceParamsV1` field 29 is `2e3d222`) and
+  must be re-pinned to the merged commit before release.
+  - New Hub parameter `service.worker_bond_order_value_multiple` (k). With
+    k > 0 the dispatch record of a winner whose bond in force (the effective
+    active bond of the current epoch) is below k x the order's `order_value`
+    (`worker_max + verify_max`) is refused as winner ineligible,
+    BOND_INSUFFICIENT; the product is taken in 128 bits and an overflow is
+    above every bond. The rule holds in both admission modes: with k > 0 a
+    Worker with no bond serves no order. Verifier duties are unchanged.
+  - A `LIABILITY_EXHAUSTED` reject holds (and is not counted) when the Worker's
+    bond in force, zero without a bond row, is below k x `order_value`. A
+    TIMEOUT attempt of such a member (the Builder skips it with a ticket that
+    times out unsent) is not counted as a reject, and an omission challenge
+    for such a member under stakeless admission fails.
+  - `DefaultParams` keeps k at zero (rule off); `RecommendedWorkerBondOrderValueMultiple`
+    is 400 and the bound `MaxWorkerBondOrderValueMultiple` 100000. The field is
+    framed in `TRUEOPEN_HUB_PARAMS_V2`. Migration hub 5 -> 6 writes k = 400
+    unless governance already set a value, and commits the parameter body as a
+    new params version. Governance changes k through `MsgUpdateHubParams`
+    (`scripts/gov_update_hub_param.sh service.worker_bond_order_value_multiple <k>`).
+  - The plan is cumulative like `v0.6.8-speech-generation` (built from the
+    v0.6.7 entry): a chain that skipped v0.6.7 or v0.6.8 gets x/shield, paused,
+    and every pending task and hub migration in the same handler. Because
+    `RunMigrations` runs every pending step, an earlier plan executed by this
+    binary also runs hub 5 -> 6.
+  - Before the upgrade, Workers that serve large orders top up their service
+    bond to k x the largest order value they take; otherwise those orders are
+    not dispatched to them.
+
 - **Consensus-breaking: speech generation.** Upgrade plan
   `v0.6.8-speech-generation`; no module version, store key, parameter or
   migration changes of its own. Wire is pinned at the candidate commit

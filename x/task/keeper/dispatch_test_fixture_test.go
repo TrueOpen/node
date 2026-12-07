@@ -115,6 +115,17 @@ type dispatchTestHub struct {
 	roleFaults   []hubtypes.TaskRoleFaultFact
 	// profile, when set, replaces the text profile GetProfileState returns.
 	profile *hubtypes.ProfileStateSnapshot
+	// effectiveBonds, when set, replaces the bond in force GetServiceBond
+	// reports for an operator; noBond lists operators without a bond row.
+	effectiveBonds map[string]uint64
+	noBond         map[string]bool
+	// attemptFacts records what RecordDispatchAttempts received.
+	attemptFacts []hubtypes.DispatchAttemptsFact
+}
+
+func (h *dispatchTestHub) RecordDispatchAttempts(_ context.Context, fact hubtypes.DispatchAttemptsFact) error {
+	h.attemptFacts = append(h.attemptFacts, fact)
+	return nil
 }
 
 func (h *dispatchTestHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
@@ -190,7 +201,10 @@ func (h *dispatchTestHub) GetProfileState(sdk.Context, []byte, uint32) (hubtypes
 func (h *dispatchTestHub) GetParameterBucketVersion(context.Context, shared.BucketKind, string, uint64) (hubtypes.ParameterBucketVersionState, error) {
 	return hubtypes.ParameterBucketVersionState{Version: 9, EffectiveHeight: 1, TimeoutEntries: hubtypes.TimeoutBucketEntriesV1{Entries: []hubtypes.TimeoutBucketEntryV1{{UpperWorkUnitsInclusive: 10000, TimeoutBlocks: 40}}}}, nil
 }
-func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, _ sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
+func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
+	if h.noBond[address.String()] {
+		return hubtypes.ServiceBondSnapshot{}, false
+	}
 	status := h.bondStatus
 	if status == hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_UNSPECIFIED {
 		status = hubtypes.ServiceBondStatusActive
@@ -199,7 +213,11 @@ func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, _ sdk.AccAddress, _ uint
 	if h.availableBond != nil {
 		available = *h.availableBond
 	}
-	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: 4_000_000, EffectiveActiveBond: 4_000_000, AvailableBond: available, RequiredTaskLiability: 30_000, BondVersion: 1,
+	effective := uint64(4_000_000)
+	if bond, ok := h.effectiveBonds[address.String()]; ok {
+		effective = bond
+	}
+	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: 30_000, BondVersion: 1,
 		DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
 }
 func (h *dispatchTestHub) GetModelCapability(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelCapabilitySnapshot, bool) {
