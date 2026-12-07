@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 
+	"cosmossdk.io/store/rootmulti"
 	storetypes "cosmossdk.io/store/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
+	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 
@@ -29,6 +31,11 @@ type upgrade struct {
 	// that is not a per-module migration (for example writing the default of a
 	// parameter added by this upgrade). It may be nil.
 	afterMigrations func(ctx sdk.Context) error
+	// initializedAfterMigrations lists modules whose store this upgrade adds
+	// and whose state afterMigrations writes. A module absent from the version
+	// map is otherwise initialized by RunMigrations from its DefaultGenesis,
+	// which would run before, and pre-empt, the state afterMigrations sets.
+	initializedAfterMigrations []string
 }
 
 // plannedUpgrades is the upgrade registry of this binary. It is empty until the
@@ -70,39 +77,55 @@ func (app *App) plannedUpgrades() []upgrade {
 		// Shielded pool: mounts the new x/shield store key and initializes default
 		// x/shield genesis state paused (shield_paused=true) until audited circuits
 		// are registered and governance explicitly unpauses deposits.
-		{
-			name: ShieldedPoolUpgradeName,
-			storeUpgrades: &storetypes.StoreUpgrades{
-				Added: []string{shieldtypes.StoreKey},
-			},
-			afterMigrations: func(ctx sdk.Context) error {
-				if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
-					return err
-				}
-				if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
-					return err
-				} else if !has {
-					gs := shieldtypes.DefaultGenesis()
-					gs.Params.ShieldPaused = true
-					if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
-						return err
-					}
-				}
-				return app.EnsureCrossModuleReferences(ctx)
-			},
-		},
+		app.shieldedPoolUpgrade(ShieldedPoolUpgradeName),
 		// Speech generation: a diffusion-class profile may declare
-		// SPEECH_GENERATION and an order may name it. No module version, store
-		// key or parameter changes; the plan only fixes the height at which
-		// every node switches to the binary that admits the task type.
-		{name: SpeechGenerationUpgradeName},
+		// SPEECH_GENERATION and an order may name it. The plan itself changes
+		// no module version, store key or parameter, but it is cumulative: a
+		// chain that never applied v0.6.7-shielded-pool (or an earlier plan)
+		// gets every step it skipped in the same handler. The x/shield store
+		// is added only when the last commit lacks it, x/shield starts paused
+		// exactly as under v0.6.7, and pending task and hub migrations run
+		// through RunMigrations. On a chain that applied v0.6.7 the handler
+		// only re-runs the post-upgrade checks.
+		app.shieldedPoolUpgrade(SpeechGenerationUpgradeName),
+	}
+}
+
+// shieldedPoolUpgrade returns the v0.6.7-shielded-pool upgrade under the plan
+// name given. Every later plan of this binary is built from it, so a chain
+// still without x/shield can take any of them: the store loader adds the
+// x/shield store only when the last commit does not hold it, and
+// afterMigrations initializes x/shield paused only when it has no Params.
+func (app *App) shieldedPoolUpgrade(name string) upgrade {
+	return upgrade{
+		name: name,
+		storeUpgrades: &storetypes.StoreUpgrades{
+			Added: []string{shieldtypes.StoreKey},
+		},
+		initializedAfterMigrations: []string{shieldtypes.ModuleName},
+		afterMigrations: func(ctx sdk.Context) error {
+			if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
+				return err
+			}
+			if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
+				return err
+			} else if !has {
+				gs := shieldtypes.DefaultGenesis()
+				gs.Params.ShieldPaused = true
+				if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
+					return err
+				}
+			}
+			return app.EnsureCrossModuleReferences(ctx)
+		},
 	}
 }
 
 // SpeechGenerationUpgradeName is the governance plan name of the upgrade that
 // admits task type SPEECH_GENERATION for profiles of runtime class
 // DIFFUSION_STEP_SAMPLE_V1 (wire docs/ANCHOR_SPEECH_GENERATION_V1.md). It runs
-// no migration of its own.
+// no migration of its own, but it carries the v0.6.7-shielded-pool store
+// upgrade and initialization for a chain that has not applied v0.6.7.
 const SpeechGenerationUpgradeName = "v0.6.8-speech-generation"
 
 // ShieldedPoolUpgradeName is the governance plan name for the in-place upgrade
@@ -253,14 +276,66 @@ func (app *App) registerUpgrades(upgrades []upgrade) error {
 	}
 	for _, u := range upgrades {
 		if u.name == info.Name && u.storeUpgrades != nil {
-			app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(info.Height, u.storeUpgrades))
+			app.SetStoreLoader(missingStoresLoader(info.Height, u.storeUpgrades))
 		}
 	}
 	return nil
 }
 
+// missingStoresLoader is upgradetypes.UpgradeStoreLoader with the added store
+// keys narrowed to those the last commit does not hold. An upgrade can then
+// carry the store additions of an earlier plan, for a chain that skipped it,
+// without re-adding a store that a chain which applied it already has:
+// re-adding sets an initial version above the store's existing versions, and
+// the store then fails to load.
+func missingStoresLoader(upgradeHeight int64, storeUpgrades *storetypes.StoreUpgrades) baseapp.StoreLoader {
+	return func(ms storetypes.CommitMultiStore) error {
+		last := ms.LastCommitID().Version
+		if upgradeHeight != last+1 {
+			return baseapp.DefaultStoreLoader(ms)
+		}
+		committed := map[string]struct{}{}
+		if rs, ok := ms.(*rootmulti.Store); ok && last > 0 {
+			info, err := rs.GetCommitInfo(last)
+			if err != nil {
+				return fmt.Errorf("read commit info at height %d: %w", last, err)
+			}
+			for _, store := range info.StoreInfos {
+				committed[store.Name] = struct{}{}
+			}
+		}
+		narrowed := &storetypes.StoreUpgrades{
+			Renamed: storeUpgrades.Renamed,
+			Deleted: storeUpgrades.Deleted,
+		}
+		for _, name := range storeUpgrades.Added {
+			if _, ok := committed[name]; !ok {
+				narrowed.Added = append(narrowed.Added, name)
+			}
+		}
+		return upgradetypes.UpgradeStoreLoader(upgradeHeight, narrowed)(ms)
+	}
+}
+
 func (app *App) upgradeHandler(u upgrade) upgradetypes.UpgradeHandler {
 	return func(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
+		if len(u.initializedAfterMigrations) > 0 {
+			vm := make(module.VersionMap, len(fromVM)+len(u.initializedAfterMigrations))
+			for name, version := range fromVM {
+				vm[name] = version
+			}
+			for _, name := range u.initializedAfterMigrations {
+				if _, ok := vm[name]; ok {
+					continue
+				}
+				m, ok := app.ModuleManager.Modules[name].(module.HasConsensusVersion)
+				if !ok {
+					return nil, fmt.Errorf("upgrade %q: module %q has no consensus version", u.name, name)
+				}
+				vm[name] = m.ConsensusVersion()
+			}
+			fromVM = vm
+		}
 		toVM, err := app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
 		if err != nil {
 			return nil, fmt.Errorf("upgrade %q: run module migrations: %w", u.name, err)

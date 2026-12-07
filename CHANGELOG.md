@@ -4,8 +4,26 @@
 
 - **Consensus-breaking: speech generation.** Upgrade plan
   `v0.6.8-speech-generation`; no module version, store key, parameter or
-  migration changes. Wire is pinned at the candidate commit `12ca85c` of
-  TrueOpen/wire#73 and must be re-pinned to the merged commit before release.
+  migration changes of its own. Wire is pinned at the candidate commit
+  `12ca85c` of TrueOpen/wire#73 and must be re-pinned to the merged commit
+  before release.
+  - The plan is cumulative. On a chain that has not applied
+    `v0.6.7-shielded-pool` (no `shield` store in the last commit), it adds the
+    `shield` store, initializes x/shield with `shield_paused=true` and runs
+    the pending task and hub migrations, exactly as v0.6.7 would have; on a
+    chain that applied v0.6.7 it changes no store. Before this change the
+    binary could not open the store of such a chain at the plan height
+    (`version of store shield mismatch`), and the chain halted.
+  - Fix for `v0.6.7-shielded-pool` on a chain without an x/shield entry in
+    the module version map: RunMigrations initialized x/shield from its
+    default genesis, with `shield_paused=false`, before the upgrade could
+    write the paused state. Both plans now record x/shield at its consensus
+    version first and write the paused genesis themselves. A chain that
+    already applied v0.6.7 with an earlier binary should check
+    `shield_paused` in its x/shield params.
+  - Store additions carried by a plan are applied only for stores the last
+    commit does not hold, so an upgrade can repeat an earlier plan's
+    additions safely.
   - A profile of runtime class `DIFFUSION_STEP_SAMPLE_V1` may declare
     `SPEECH_GENERATION` (8) next to `IMAGE_GENERATION` and `VIDEO_GENERATION`;
     every other registration rule of a diffusion profile is unchanged. A new

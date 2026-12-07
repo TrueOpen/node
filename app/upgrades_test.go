@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubmodule "github.com/TrueOpen/node/x/hub/module"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskmodule "github.com/TrueOpen/node/x/task/module"
 )
 
@@ -208,18 +209,25 @@ func TestValidateUpgrades(t *testing.T) {
 	}
 }
 
-// The speech generation plan carries no migration: applied at its height by
-// the binary that registers it, it leaves every module version unchanged and
-// the chain keeps producing blocks.
+// The speech generation plan carries no migration of its own: applied at its
+// height by the binary that registers it, on a chain that already applied
+// v0.6.7, it leaves every module version unchanged and the chain keeps
+// producing blocks. It carries the v0.6.7 store upgrade for chains that did
+// not (TestUpgrade_CumulativeFromPreShieldedPool).
 func TestUpgrade_SpeechGenerationPlanIsANoOp(t *testing.T) {
 	app, valHash := bootUpgradeApp(t)
 	registered := false
 	for _, planned := range app.plannedUpgrades() {
 		if planned.name == SpeechGenerationUpgradeName {
-			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil
+			registered = planned.storeUpgrades != nil &&
+				len(planned.storeUpgrades.Added) == 1 && planned.storeUpgrades.Added[0] == shieldtypes.StoreKey &&
+				len(planned.storeUpgrades.Renamed) == 0 && len(planned.storeUpgrades.Deleted) == 0 &&
+				planned.afterMigrations != nil
 		}
 	}
-	require.True(t, registered, "the speech generation plan must be registered without store upgrades or a post-migration step")
+	require.True(t, registered, "the speech generation plan must carry the v0.6.7 x/shield store upgrade and post-migration step")
+	shieldParamsBefore, err := app.ShieldKeeper.Params.Get(upgradeCtx(app))
+	require.NoError(t, err)
 	require.True(t, app.UpgradeKeeper.HasHandler(SpeechGenerationUpgradeName))
 
 	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
@@ -234,5 +242,8 @@ func TestUpgrade_SpeechGenerationPlanIsANoOp(t *testing.T) {
 	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
 	require.NoError(t, err)
 	require.Equal(t, versionsBefore, versionsAfter)
+	shieldParamsAfter, err := app.ShieldKeeper.Params.Get(upgradeCtx(app))
+	require.NoError(t, err)
+	require.Equal(t, shieldParamsBefore, shieldParamsAfter)
 	advanceBlock(t, app, valHash)
 }
