@@ -109,6 +109,18 @@ func TestTombstonedOperatorClosesOrphanedTaskLiabilityWithoutHalting(t *testing.
 	hasNode, err = f.keeper.CortexNode.Has(f.ctx, identity.Address)
 	require.NoError(t, err)
 	require.True(t, hasNode, "retained candidate bindings still own dispatch proof authority")
+	// Every counter is zero now and only the RETIRING candidate slot keeps the
+	// identity. FinalizeBlock runs this invariant on every block; it used to
+	// reject exactly this state (devnet halt at 2433243).
+	retained, err := f.keeper.ReadCortexNodeStore(f.ctx, identity.Address)
+	require.NoError(t, err)
+	require.Zero(t, retained.ActiveTaskLiabilityCount)
+	require.Zero(t, retained.PendingStageDutyCount)
+	require.Zero(t, retained.PendingEvidenceSubmissionCount)
+	hasSlot, err := f.keeper.OperatorCandidateSlot.Has(f.ctx, identity.Address)
+	require.NoError(t, err)
+	require.True(t, hasSlot)
+	require.NoError(t, f.keeper.EnsureServiceIdentityLifecycleInvariant(f.ctx))
 
 	// The money and the candidate slot reference still settle. Only the
 	// participant-scoped counter is gone, together with the identity that owned
@@ -141,6 +153,7 @@ func TestTerminalCandidateProofIdentityFollowsSnapshotLifetime(t *testing.T) {
 	key, err := proof.ResolveProofKey(1)
 	require.NoError(t, err)
 	require.Equal(t, dispatch.ProofKeyRevoked, key.Status)
+	require.NoError(t, f.keeper.EnsureServiceIdentityLifecycleInvariant(f.ctx))
 	exported, err := f.keeper.ExportGenesis(f.ctx)
 	require.NoError(t, err)
 	require.NoError(t, exported.Validate())
@@ -166,6 +179,57 @@ func TestTerminalCandidateProofIdentityFollowsSnapshotLifetime(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.keeper.GetDispatchServiceProofKey(f.ctx, shared.ParticipantType_PARTICIPANT_TYPE_CORTEX, identity.Address)
 	require.ErrorIs(t, err, collections.ErrNotFound)
+	require.NoError(t, f.keeper.EnsureServiceIdentityLifecycleInvariant(f.ctx))
+}
+
+// Devnet halt at 2433243: the jail ladder tombstoned a panel Verifier while it
+// still had a cortex identity, an open task liability and a candidate slot in
+// the live snapshot. Closing that liability left the identity REVOKED with every
+// counter at zero, kept only by the RETIRING slot, and the per-block
+// service_identity_lifecycle invariant failed FinalizeBlock on it. The invariant
+// must hold at every step, and still reject a terminal identity nothing retains.
+func TestTombstoneWithCortexIdentityKeepsServiceIdentityInvariant(t *testing.T) {
+	threshold := types.DefaultHubParams().Service.TombstoneJailCountThreshold
+	require.NotZero(t, threshold)
+	f, identity, req := seedJailAdmissionLiabilityFixture(t, 9)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(3))
+	_, err := f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.EnsureServiceIdentityLifecycleInvariant(f.ctx))
+
+	bond, err := f.keeper.GetServiceBondState(f.ctx, identity.Address)
+	require.NoError(t, err)
+	bond.JailCount = threshold - 1
+	bond.Status = types.ServiceBondStatusJailed
+	require.NoError(t, f.keeper.WriteServiceBondValue(f.ctx, types.NewServiceBondKey(identity.Address), bond))
+	_, tombstoned, err := f.keeper.IncJail(f.ctx, identity.Address, "verifier", 3)
+	require.NoError(t, err)
+	require.True(t, tombstoned)
+	node, err := f.keeper.ReadCortexNodeStore(f.ctx, identity.Address)
+	require.NoError(t, err, "the open liability keeps a proof-only identity")
+	require.Equal(t, types.ServiceKeyStatusRevoked, node.ServiceKeyStatus)
+	require.Equal(t, uint32(1), node.ActiveTaskLiabilityCount)
+	require.NoError(t, f.keeper.EnsureServiceIdentityLifecycleInvariant(f.ctx))
+
+	// The final liability closes while the snapshot still references the slot.
+	require.NoError(t, f.keeper.ReleaseTaskLiabilities(f.ctx, "session-tombstone-invariant", hex.EncodeToString(req.TaskID), 4))
+	node, err = f.keeper.ReadCortexNodeStore(f.ctx, identity.Address)
+	require.NoError(t, err, "the retained candidate slot keeps the proof-only identity")
+	require.Zero(t, node.ActiveTaskLiabilityCount)
+	require.Zero(t, node.PendingStageDutyCount)
+	require.Zero(t, node.PendingEvidenceSubmissionCount)
+	hasSlot, err := f.keeper.OperatorCandidateSlot.Has(f.ctx, identity.Address)
+	require.NoError(t, err)
+	require.True(t, hasSlot)
+	require.NoError(t, f.keeper.EnsureServiceIdentityLifecycleInvariant(f.ctx))
+	for _, check := range f.keeper.InvariantChecks() {
+		require.NoError(t, check.Check(f.ctx), check.Name)
+	}
+
+	// Without the slot nothing retains the identity any more, so a leftover row
+	// is still a broken invariant.
+	require.NoError(t, f.keeper.OperatorCandidateSlot.Remove(f.ctx, identity.Address))
+	require.ErrorIs(t, f.keeper.EnsureServiceIdentityLifecycleInvariant(f.ctx), types.ErrInvariantBroken)
 }
 
 // The relaxation above is scoped to terminal bonds. A live bond whose cortex

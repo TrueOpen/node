@@ -226,8 +226,10 @@ func (k Keeper) EnsureFreezeRiskScheduleInvariant(ctx context.Context) error {
 
 // EnsureServiceIdentityLifecycleInvariant enforces the owner/delete conditions
 // for the two online identity rows. Cortex identity and descriptor state are
-// present only while the service bond is non-terminal; descriptors for both
-// participant kinds are exact projections of the primary's current version.
+// present only while the service bond is non-terminal, except for the REVOKED
+// proof-only identity a terminal bond keeps until its last hold retires;
+// descriptors for both participant kinds are exact projections of the primary's
+// current version.
 func (k Keeper) EnsureServiceIdentityLifecycleInvariant(ctx context.Context) error {
 	type participant struct {
 		descriptorVersion uint64
@@ -279,9 +281,25 @@ func (k Keeper) EnsureServiceIdentityLifecycleInvariant(ctx context.Context) err
 		seenBonds[entry.Key] = struct{}{}
 		node, hasNode := nodes[entry.Key]
 		terminal := bond.Status == types.ServiceBondStatusExited || bond.Status == types.ServiceBondStatusTombstoned
+		// A terminal bond keeps a REVOKED, descriptor-less proof-only identity for
+		// as long as anything still needs its dispatch proof key: an open task
+		// liability, a pending stage duty or evidence submission, or a retained
+		// candidate slot whose snapshot binding has not retired yet. The last
+		// condition is the one removeCortexIdentityOnTerminalBond and the genesis
+		// validator already apply; leaving it out here halted the devnet at
+		// 2433243 when a tombstoned Verifier's final liability closed while its
+		// candidate slot was still RETIRING behind a live snapshot.
+		retainedCandidate := false
+		if terminal && hasNode {
+			retainedCandidate, err = k.OperatorCandidateSlot.Has(ctx, entry.Key)
+			if err != nil {
+				bonds.Close()
+				return err
+			}
+		}
 		validProofOnly := terminal && hasNode && node.ServiceKeyStatus == types.ServiceKeyStatusRevoked &&
 			node.CurrentDescriptorVersion == 0 &&
-			(node.ActiveTaskLiabilityCount != 0 || node.PendingStageDutyCount != 0 || node.PendingEvidenceSubmissionCount != 0)
+			(node.ActiveTaskLiabilityCount != 0 || node.PendingStageDutyCount != 0 || node.PendingEvidenceSubmissionCount != 0 || retainedCandidate)
 		if terminal && hasNode && !validProofOnly || !terminal && !hasNode {
 			bonds.Close()
 			return errorsmod.Wrapf(types.ErrInvariantBroken, "service bond %s terminal=%t cortex_identity_present=%t", entry.Key, terminal, hasNode)
