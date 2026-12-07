@@ -159,8 +159,9 @@ func TestMemberOfARoundWithoutRevealPhaseIsNotFaultedForNoResult(t *testing.T) {
 }
 
 // The Hub refuses the reservation of the drawn members: the round cannot be
-// formed. It has no members, the audit ends without a verdict, the task is
-// refunded and nobody is faulted.
+// formed from that draw. It has no members and waits for its next window; if
+// that never works the audit ends without a verdict at the formation
+// deadline, the task is refunded and nobody is faulted.
 func TestPanelRoundIsNotFormedWithoutTheReservation(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 6)
 	for _, candidate := range f.candidates {
@@ -174,7 +175,9 @@ func TestPanelRoundIsNotFormedWithoutTheReservation(t *testing.T) {
 	})
 	require.NoError(t, err)
 	f.sweep(t, selection.Window.SelectionRandomnessHeight)
-	audit := f.reload(t)
+	f.requireWaitingForAPanel(t, selection.Window.SelectionRandomnessHeight+f.params.Challenge.HandraiseWindowBlocks)
+	require.Empty(t, f.hubState.reservations)
+	audit := f.exhaustFormation(t)
 	require.Equal(t, noVerdict, audit.TaskVerdict)
 	require.Empty(t, audit.PanelRounds[0].Members)
 	require.Empty(t, f.hubState.reservations)
@@ -191,14 +194,16 @@ func TestPanelEligibilityNeedsTheTaskLiability(t *testing.T) {
 	f := newAnchorPanelFixtureBeforeProof(t, 4_000, 6)
 	f.hubState.required = 2_000_000 // above every bond
 	f.openAndProveSampled(t, f.audit)
-	audit := f.reload(t)
-	require.Equal(t, noVerdict, audit.TaskVerdict, "no eligible operator: no panel can be formed")
+	_, found, err := f.keeper.loadAnchorPanelSelection(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.False(t, found, "no eligible operator: no window")
+	require.Equal(t, noVerdict, f.exhaustFormation(t).TaskVerdict, "no eligible operator: no panel can be formed")
 	require.Empty(t, f.hubState.reservations)
 
 	g := newAnchorPanelFixtureBeforeProof(t, 4_000, 6)
 	g.hubState.required = 0
 	g.openAndProveSampled(t, g.audit)
-	require.Equal(t, noVerdict, g.reload(t).TaskVerdict, "a bond that reports no required liability is not eligible")
+	require.Equal(t, noVerdict, g.exhaustFormation(t).TaskVerdict, "a bond that reports no required liability is not eligible")
 }
 
 // A member that holds no reservation (drawn before reservations existed, or
@@ -293,8 +298,8 @@ func (s storeReserveHub) ReserveTaskLiabilityFromFrozenFact(ctx context.Context,
 }
 
 // The Hub takes the reservation of two drawn members and refuses the third:
-// none is kept. The round is not formed, the audit ends without a verdict and
-// the task is refunded.
+// none is kept. The round is not formed from that draw; when no later window
+// forms it either, the audit ends without a verdict and the task is refunded.
 func TestPanelReservationIsAllOrNone(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 6)
 	calls := 0
@@ -310,7 +315,8 @@ func TestPanelReservationIsAllOrNone(t *testing.T) {
 	require.NoError(t, err)
 	f.sweep(t, selection.Window.SelectionRandomnessHeight)
 	require.Equal(t, 3, calls, "two reservations were taken before the refusal")
-	audit := f.reload(t)
+	f.requireWaitingForAPanel(t, selection.Window.SelectionRandomnessHeight+f.params.Challenge.HandraiseWindowBlocks)
+	audit := f.exhaustFormation(t)
 	require.Equal(t, noVerdict, audit.TaskVerdict)
 	require.Empty(t, audit.PanelRounds[0].Members)
 	store := f.keeper.storeService.OpenKVStore(f.at(int64(audit.ResultHeight + 1)))

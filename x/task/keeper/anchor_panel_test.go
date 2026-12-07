@@ -170,20 +170,53 @@ func (f *anchorPanelFixture) publish(t *testing.T, verdict types.AnchorVerdictV1
 	return audit
 }
 
-// Fewer eligible operators than seats: no panel can be formed and the audit
-// ends without a verdict in the proof transaction. The task is refunded.
-func TestTooFewEligibleOperatorsEndsWithoutAVerdict(t *testing.T) {
+// Fewer eligible operators than seats: no panel can be formed yet. The first
+// round stays open and freezes a new window every hand-raise window; when
+// enough operators are eligible again it forms its panel as usual.
+func TestTooFewEligibleOperatorsWaitForAPanel(t *testing.T) {
 	f := newAnchorPanelFixtureBeforeProof(t, 4_000, 5)
 	for _, operator := range f.candidates[:3] {
 		f.hubState.notAudit[operator] = true
 	}
 	f.openAndProveSampled(t, f.audit)
 	audit := f.reload(t)
+	retry := f.params.Challenge.HandraiseWindowBlocks
+	// Two eligible operators cannot seat three: the round waits instead of
+	// closing in the block the Worker's proof opened it.
+	f.requireWaitingForAPanel(t, audit.WorkerProofHeight+retry)
+	require.Less(t, audit.WorkerProofHeight+retry, f.formationDeadline(t))
+	// One operator becomes eligible again: the next attempt forms the panel.
+	delete(f.hubState.notAudit, f.candidates[0])
+	f.sweep(t, audit.WorkerProofHeight+retry)
+	selection := f.selection(t)
+	require.Equal(t, uint32(3), selection.Window.EligibleCount)
+	require.Equal(t, audit.WorkerProofHeight+retry, selection.Window.EligibilityFrozenHeight)
+	round := f.assign(t)
+	require.Equal(t, audit.WorkerProofHeight, round.OpenHeight, "it is the same round")
+	f.castVotes(t, round, round.AssignmentHeight+1, votePass, votePass)
+	settlement := f.settlePublished(t)
+	f.requireAuditedPaid(t, settlement)
+}
+
+// When too few operators stay eligible, the first round ends without a
+// verdict at its formation deadline, and only then: the task is refunded and
+// nobody is faulted.
+func TestTooFewEligibleOperatorsEndWithoutAVerdictAtTheFormationDeadline(t *testing.T) {
+	f := newAnchorPanelFixtureBeforeProof(t, 4_000, 5)
+	for _, operator := range f.candidates[:3] {
+		f.hubState.notAudit[operator] = true
+	}
+	f.openAndProveSampled(t, f.audit)
+	deadline := f.formationDeadline(t)
+	audit := f.exhaustFormation(t)
 	require.Len(t, audit.PanelRounds, 1)
 	require.Equal(t, noVerdict, audit.PanelRounds[0].Result, "two eligible operators cannot seat three")
-	require.Equal(t, audit.WorkerProofHeight, audit.PanelRounds[0].ClosedHeight)
+	require.Equal(t, deadline, audit.PanelRounds[0].ClosedHeight)
 	require.Equal(t, noVerdict, audit.TaskVerdict)
-	require.Equal(t, audit.WorkerProofHeight, audit.ResultHeight)
+	require.Equal(t, deadline, audit.ResultHeight)
+	require.Less(t, deadline+f.params.Challenge.CandidateWindowDelayBlocks+f.params.Challenge.HandraiseWindowBlocks+
+		2*f.params.Challenge.AssignmentDelayBlocks+panelVoteWindow+panelPublication, audit.VerdictDeadlineHeight,
+		"a panel formed at the deadline still fits the audit's life")
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
 	f.requireUnverifiedRefunded(t, settlement)
@@ -285,9 +318,10 @@ func TestPanelHandraiseRules(t *testing.T) {
 	}
 }
 
-// Fewer hand-raises than seats: no panel is drawn and the audit ends without
-// a verdict.
-func TestTooFewHandraisesEndTheRoundWithoutAConclusion(t *testing.T) {
+// Fewer hand-raises than seats: no panel is drawn from this window. The
+// window's duties are released and the round draws again from a new window
+// one hand-raise window later.
+func TestTooFewHandraisesDrawAgainFromANewWindow(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 7)
 	selection := f.selection(t)
 	f.sweep(t, selection.Window.WindowRandomnessHeight)
@@ -298,14 +332,17 @@ func TestTooFewHandraisesEndTheRoundWithoutAConclusion(t *testing.T) {
 	})
 	require.NoError(t, err)
 	f.sweep(t, selection.Window.SelectionRandomnessHeight)
-	audit := f.reload(t)
-	require.Equal(t, noVerdict, audit.PanelRounds[0].Result)
-	require.Empty(t, audit.PanelRounds[0].Members)
-	require.Len(t, audit.PanelRounds, 1)
-	require.Equal(t, noVerdict, audit.TaskVerdict)
-	for operator, count := range f.hubState.duties {
-		require.Zerof(t, count, "duty of %s released when the round closed", operator)
-	}
+	next := selection.Window.SelectionRandomnessHeight + f.params.Challenge.HandraiseWindowBlocks
+	f.requireWaitingForAPanel(t, next)
+	// The next attempt freezes a new window, whose hand-raisers are drawn.
+	f.sweep(t, next)
+	again := f.selection(t)
+	require.Equal(t, next, again.Window.EligibilityFrozenHeight)
+	round := f.assign(t)
+	require.Len(t, round.Members, 3)
+	f.castVotes(t, round, round.AssignmentHeight+1, votePass, votePass)
+	settlement := f.settlePublished(t)
+	f.requireAuditedPaid(t, settlement)
 }
 
 // The draw is a function of the frozen facts and the beacon: two chains with
