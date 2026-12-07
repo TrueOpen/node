@@ -21,6 +21,10 @@ type VerifierDeadlineFact struct {
 	HasCommit       bool
 	HasResult       bool
 	FaultType       string
+	// AssignedHeight is when the round's Verifiers were drawn (its selection
+	// randomness height): the Hub covers a missed duty assigned before the
+	// Verifier's last jail with that jail.
+	AssignedHeight uint64
 }
 
 // VerificationDeadlineFacts is the bounded result of reading one frozen
@@ -298,7 +302,8 @@ func (k Keeper) BuildVerificationDeadlineFacts(ctx context.Context, assignment t
 			result.AcceptedHeight > assignment.RevealDeadlineHeight) {
 			return out, errorsmod.Wrap(types.ErrInvariantBroken, "result row does not match a timely accepted commit")
 		}
-		fact := VerifierDeadlineFact{OperatorAddress: selected.OperatorAddress, Slot: selected.Slot, HasCommit: hasCommit, HasResult: hasResult}
+		fact := VerifierDeadlineFact{OperatorAddress: selected.OperatorAddress, Slot: selected.Slot, HasCommit: hasCommit, HasResult: hasResult,
+			AssignedHeight: assignment.SelectionRandomnessHeight}
 		switch {
 		case !hasCommit:
 			reported := false

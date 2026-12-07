@@ -147,6 +147,8 @@ type anchorPanelMemberFault struct {
 	PanelRound uint32
 	Operator   string
 	FaultType  string
+	// AssignedHeight is the height the round's members were drawn at.
+	AssignedHeight uint64
 }
 
 // anchorPanelMemberFaults classifies the members of the audit's closed panel
@@ -185,9 +187,9 @@ func (k Keeper) anchorPanelMemberFaults(ctx context.Context, audit types.AnchorA
 			}
 			switch {
 			case !committed && round.ClosedHeight > clock.CommitDeadline:
-				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeVerifierMiss})
+				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeVerifierMiss, AssignedHeight: round.AssignmentHeight})
 			case committed && resultDue:
-				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeCommitNoResult})
+				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeCommitNoResult, AssignedHeight: round.AssignmentHeight})
 			}
 		}
 	}
@@ -239,6 +241,9 @@ func (k Keeper) applyAnchorPanelMemberFaults(
 			OperatorAddress: fault.Operator, Duty: shared.DutyVerifier, FaultType: fault.FaultType,
 			ClassificationSource: row.ClassificationSource,
 			EvidenceDigest:       append([]byte(nil), row.EvidenceDigest...), SlashBps: slashBps, Height: height,
+			// A member that missed a duty it already held when an earlier miss
+			// jailed it is not jailed again for it (one overload, one jail).
+			DutyAssignedHeight: fault.AssignedHeight,
 		})
 		if err != nil {
 			continue

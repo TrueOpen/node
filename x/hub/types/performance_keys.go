@@ -14,6 +14,9 @@ var (
 	PerformanceDayBaseKey      = MustVersionedStorePrefix("performance_day_base", CurrentStoreSchemaVersion)
 	PenaltyStateKey            = MustVersionedStorePrefix("penalty_state", CurrentStoreSchemaVersion)
 	JailMigrationCursorKey     = MustVersionedStorePrefix("jail_migration_cursor", CurrentStoreSchemaVersion)
+	// JailEscalationHeightKey holds, per operator, the height of the last fault
+	// that raised its jail (fault_runtime.go, jailEpisodeCovers).
+	JailEscalationHeightKey = MustVersionedStorePrefix("jail_escalation_height", CurrentStoreSchemaVersion)
 
 	CandidateSlotUnstakedCountKey      = MustVersionedStorePrefix("candidate_slot_unstaked_count", CurrentStoreSchemaVersion)
 	CandidateSlotStakedByBondKey       = MustVersionedStorePrefix("candidate_slot_staked_by_bond", CurrentStoreSchemaVersion)

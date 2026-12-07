@@ -104,7 +104,7 @@ func (k Keeper) ApplyTaskRoleFault(ctx context.Context, fact types.TaskRoleFault
 	result, err := k.applyRoleFaultAtomic(
 		ctx, fact.OperatorAddress, role, fact.FaultType,
 		hex.EncodeToString(fact.SessionID), hex.EncodeToString(fact.TaskID), hex.EncodeToString(fact.EvidenceDigest),
-		fact.ClassificationSource, fact.SlashBps, fact.Height, fact.RequestedAmount,
+		fact.ClassificationSource, fact.SlashBps, fact.Height, fact.RequestedAmount, fact.DutyAssignedHeight,
 	)
 	if err != nil {
 		return types.RoleFaultState{}, err
@@ -155,7 +155,7 @@ func (k Keeper) ApplyWorkerObjectiveEvidence(
 		ctx, fact.WorkerOperatorAddress, types.ServiceBondRoleWorker, types.FaultTypeObjectiveForgery,
 		sessionID, taskID, hex.EncodeToString(fact.EvidenceDigest),
 		shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE,
-		fact.FrozenSlashBps, height, 0,
+		fact.FrozenSlashBps, height, 0, 0,
 	)
 	if err != nil {
 		return types.RoleFaultState{}, err
@@ -174,10 +174,10 @@ func roleFromDuty(duty shared.Duty) (string, error) {
 	}
 }
 
-func (k Keeper) applyRoleFaultAtomic(ctx context.Context, operatorAddress, role, faultType, sessionID, taskID, evidenceDigest string, classificationSource shared.FailureClassificationSource, slashBps uint32, height uint64, requestedAmount uint64) (roleFaultApplyResult, error) {
+func (k Keeper) applyRoleFaultAtomic(ctx context.Context, operatorAddress, role, faultType, sessionID, taskID, evidenceDigest string, classificationSource shared.FailureClassificationSource, slashBps uint32, height uint64, requestedAmount uint64, dutyAssignedHeight uint64) (roleFaultApplyResult, error) {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, commit := sdkCtx.CacheContext()
-	result, err := k.applyRoleFault(sdk.WrapSDKContext(cacheCtx), operatorAddress, role, faultType, sessionID, taskID, evidenceDigest, classificationSource, slashBps, height, requestedAmount)
+	result, err := k.applyRoleFault(sdk.WrapSDKContext(cacheCtx), operatorAddress, role, faultType, sessionID, taskID, evidenceDigest, classificationSource, slashBps, height, requestedAmount, dutyAssignedHeight)
 	if err != nil {
 		return roleFaultApplyResult{}, err
 	}
@@ -185,7 +185,7 @@ func (k Keeper) applyRoleFaultAtomic(ctx context.Context, operatorAddress, role,
 	return result, nil
 }
 
-func (k Keeper) applyRoleFault(ctx context.Context, roleAddress, role, faultType, sessionID, taskID, evidenceDigest string, classificationSource shared.FailureClassificationSource, slashBps uint32, height uint64, requestedAmount uint64) (roleFaultApplyResult, error) {
+func (k Keeper) applyRoleFault(ctx context.Context, roleAddress, role, faultType, sessionID, taskID, evidenceDigest string, classificationSource shared.FailureClassificationSource, slashBps uint32, height uint64, requestedAmount uint64, dutyAssignedHeight uint64) (roleFaultApplyResult, error) {
 	_, roleAddress, err := k.requireCanonicalAddress("operator_address", roleAddress)
 	if err != nil {
 		return roleFaultApplyResult{}, err
@@ -345,12 +345,31 @@ func (k Keeper) applyRoleFault(ctx context.Context, roleAddress, role, faultType
 	if slash.Applied > 0 || slash.Unfilled > 0 {
 		emitRoleSlashedEvent(ctx, duty, roleAddress, prospective.FaultId, slash, faultType)
 	}
+	// A missed Verifier duty that was already assigned when the operator's
+	// last jail struck belongs to that episode: it is recorded, and its seat
+	// and its slash (if any) are lost, but it raises neither the jail nor the
+	// penalty again. Without this one overload jailed an honest Verifier once
+	// per duty it held, and three duties in flight tombstoned it.
+	sameEpisode, err := k.jailEpisodeCovers(ctx, roleAddress, faultType, dutyAssignedHeight)
+	if err != nil {
+		return roleFaultApplyResult{}, err
+	}
+	if sameEpisode {
+		// The fault row keeps jail_delta 0: that is the record of it.
+		jail, err := k.GetJail(ctx, roleAddress, role)
+		result.Jail = jail
+		return result, err
+	}
 	// The penalty runs alongside the legacy jail during the shadow period and
 	// replaces it under weight rule 2; a replayed fault returned above.
 	if err := k.applyPenaltyForFault(ctx, roleAddress, duty, faultType, height); err != nil {
 		return roleFaultApplyResult{}, err
 	}
 	if shouldJailForFault(faultType) {
+		// The episode of this escalation starts here.
+		if err := k.JailEscalationHeight.Set(ctx, roleAddress, height); err != nil {
+			return roleFaultApplyResult{}, err
+		}
 		jail, tombstoned, err := k.incJail(ctx, roleAddress, role, height, eventLifecycleReasonForFault(faultType))
 		if err != nil {
 			return roleFaultApplyResult{}, err
@@ -714,6 +733,44 @@ func shouldJailForFault(faultType string) bool {
 	default:
 		return false
 	}
+}
+
+// isDutyMissFault reports the faults of a Verifier that did not do a duty it
+// was assigned: no commit, or a commit and no result. They are the faults an
+// overloaded honest Verifier gets, and the only ones an earlier escalation can
+// cover (jailEpisodeCovers). A fault about what a Verifier or Worker did
+// (forgery, divergence, a wrong value) is never covered.
+func isDutyMissFault(faultType string) bool {
+	switch strings.TrimSpace(faultType) {
+	case types.FaultTypeVerifierMiss, types.FaultTypeCommitNoResult:
+		return true
+	default:
+		return false
+	}
+}
+
+// jailEpisodeCovers reports whether a duty-miss fault on a duty assigned at
+// dutyAssignedHeight is covered by the operator's last jail escalation: the
+// duty was assigned at or before that escalation, so it was already in flight
+// when the jail struck and the operator could no longer avoid missing it.
+// The escalation is limited to one per such episode, as an anchor timeout is
+// counted once per Worker and settlement period. A duty assigned after the
+// escalation is the operator's own new choice and escalates as before. An
+// unknown assignment height, or no recorded escalation (one older than the
+// upgrade that introduced the record, or a chain imported from genesis),
+// covers nothing.
+func (k Keeper) jailEpisodeCovers(ctx context.Context, operatorAddress, faultType string, dutyAssignedHeight uint64) (bool, error) {
+	if !isDutyMissFault(faultType) || dutyAssignedHeight == 0 {
+		return false, nil
+	}
+	escalated, err := k.JailEscalationHeight.Get(ctx, operatorAddress)
+	if errors.Is(err, collections.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return dutyAssignedHeight <= escalated, nil
 }
 
 func shouldTombstoneForFault(faultType string) bool {
