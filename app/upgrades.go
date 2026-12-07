@@ -89,8 +89,9 @@ func (app *App) plannedUpgrades() []upgrade {
 		// only re-runs the post-upgrade checks.
 		app.shieldedPoolUpgrade(SpeechGenerationUpgradeName),
 		// Worker bond against the order: hub 5 -> 6 writes Service field 29,
-		// worker_bond_order_value_multiple = 400, and recommits the Hub
-		// parameters. Cumulative like v0.6.8: a chain that skipped
+		// worker_bond_order_value_multiple = 400, recommits the Hub
+		// parameters and starts the jail episode of every jailed operator at
+		// the plan height. Cumulative like v0.6.8: a chain that skipped
 		// v0.6.7-shielded-pool or v0.6.8-speech-generation gets x/shield and
 		// every pending task and hub migration in the same handler. Because
 		// RunMigrations runs every pending step, an earlier plan name executed

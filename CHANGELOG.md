@@ -32,6 +32,36 @@
   - Before the upgrade, Workers that serve large orders top up their service
     bond to k x the largest order value they take; otherwise those orders are
     not dispatched to them.
+  - The same plan carries the fixes for the devnet regression run of
+    2026-12-07, below (one new Hub prefix `hub/jail_escalation_height/v1`
+    inside the existing store; no further module version or store key
+    change).
+
+- **Consensus-breaking: one jail per overload (plan
+  `v0.6.9-worker-bond-multiple`).** A `verifier_miss` or `commit_no_result`
+  on a duty assigned at or before the operator's last jail escalation is
+  recorded (liability closed without credit, seat lost, slash if any) but
+  raises neither `jail_count` nor the penalty tier again. Task passes the
+  duty's assignment height; the Hub keeps the height of each operator's last
+  escalation. A duty assigned after it, an unknown assignment height, and every
+  fault about what an operator did escalate as before. The hub 5 -> 6
+  migration starts the episode of every operator jailed at the upgrade at the
+  upgrade height.
+
+- **Consensus-breaking: a first panel round waits for its panel (plan
+  `v0.6.9-worker-bond-multiple`).** When the first panel round cannot form a
+  panel it no longer closes NO_VERDICT at once: it freezes a new candidate
+  window every `challenge.handraise_window_blocks` until its formation
+  deadline (proof deadline + `anchor_verdict_window_blocks`, capped so the
+  rest of the panel schedule still fits before the verdict deadline). Late and
+  re-audit rounds keep one attempt.
+
+- **Consensus-breaking: an unjudged delivery pays the Worker (plan
+  `v0.6.9-worker-bond-multiple`).** A panel audit without a decision whose
+  drawn members revealed no REJECT or UNAVAILABLE settles as a PASS for the
+  Worker; members that revealed are paid their seat, silent members get
+  nothing and keep their fault. An undecided audit with a vote against the
+  Worker, or one whose panel was never drawn, settles unverified as before.
 
 - **Consensus-breaking: speech generation.** Upgrade plan
   `v0.6.8-speech-generation`; no module version, store key, parameter or
