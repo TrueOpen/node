@@ -15,7 +15,9 @@ import (
 // Verifier-panel audit: three Verifiers check the Worker's proof and vote.
 //
 //	proof recorded ─► round 2 (the panel round) ─► PASS / REJECT ─► provisional verdict
-//	                    │                                             │ publication window
+//	                    │  (no panel yet: a new window every           │ publication window
+//	                    │   hand-raise window, until its formation      │
+//	                    │   deadline)                                  │
 //	                    ├─ no decision ─► ends without a verdict      ├─ nobody asks ─► final
 //	                    │   (task refunded)                           └─ re-audit (other members)
 //	                    └─ threshold UNAVAILABLE ─► Worker timeout:        ├─ opposite decision ─► that one is final
@@ -165,9 +167,11 @@ func (k Keeper) retireAnchorPanelWork(ctx context.Context, taskKey types.TaskKey
 }
 
 // openAnchorPanelRound appends a new panel round to the audit and freezes its
-// candidate window. When no panel can be formed the round is closed at once
-// with no conclusion and the audit moves on from there. The caller stores the
-// audit row.
+// candidate window. When no panel can be formed yet, the first panel round
+// keeps trying until its formation deadline (formAnchorPanelSelection); any
+// other round, or the first one past that deadline, is closed with no
+// conclusion and the audit moves on from there. The caller stores the audit
+// row.
 func (k Keeper) openAnchorPanelRound(
 	ctx context.Context,
 	taskKey types.TaskKey,
@@ -197,12 +201,30 @@ func (k Keeper) openAnchorPanelRound(
 	if err != nil {
 		return k.closeAnchorPanelRound(ctx, taskKey, audit, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, height)
 	}
-	selection, formed, err := k.freezeAnchorPanelSelection(ctx, taskKey, *audit, panelRound, params, height)
+	return k.formAnchorPanelSelection(ctx, taskKey, audit, params, height)
+}
+
+// formAnchorPanelSelection freezes the candidate window of the audit's open
+// round at height and schedules the round's next step. When the chain does
+// not hold enough eligible operators for a panel it hands the round to
+// retryOrCloseUnformedAnchorPanel. The caller stores the audit row.
+func (k Keeper) formAnchorPanelSelection(
+	ctx context.Context,
+	taskKey types.TaskKey,
+	audit *types.AnchorAuditState,
+	params types.TaskParamsV1,
+	height uint64,
+) error {
+	index, open := anchorPanelOpenRound(*audit)
+	if !open {
+		return nil
+	}
+	selection, formed, err := k.freezeAnchorPanelSelection(ctx, taskKey, *audit, audit.PanelRounds[index].PanelRound, params, height)
 	if err != nil {
 		return err
 	}
 	if !formed {
-		return k.closeAnchorPanelRound(ctx, taskKey, audit, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, height)
+		return k.retryOrCloseUnformedAnchorPanel(ctx, taskKey, audit, params, height)
 	}
 	consumer := fmt.Sprintf("%x", []byte(taskKey))
 	if err := k.hubKeeper.AcquireBeaconConsumerRef(ctx, selection.Window.WindowRandomnessHeight,
@@ -217,6 +239,89 @@ func (k Keeper) openAnchorPanelRound(
 		return err
 	}
 	return k.setAnchorPanelDue(ctx, taskKey, selection.Window.WindowRandomnessHeight)
+}
+
+// anchorPanelFormationDeadline is the last height at which the first panel
+// round of an audit (kind INITIAL, not the round of a late submission) may
+// still form its panel; zero for every other round, which is given one
+// attempt.
+//
+// The panel part of an audit's life (AnchorEffectiveVerdictWindowBlocks) is
+// the verdict window, then the panel round, a re-audit, the publication
+// window and, with late submission, the late window and its round. The first
+// round may use the verdict window to form: from the proof deadline plus the
+// verdict window, what is left until the verdict deadline still holds one full
+// round span (selection and vote window) and everything after it, so the task
+// retention the parameters were validated against is never outlived.
+func anchorPanelFormationDeadline(audit types.AnchorAuditState, round types.AnchorPanelRoundState, params types.TaskParamsV1) uint64 {
+	if round.Kind != types.AnchorPanelRoundKindV1_ANCHOR_PANEL_ROUND_KIND_V1_INITIAL || round.Attempt != 0 ||
+		audit.ProofDeadlineHeight == 0 || audit.VerdictDeadlineHeight == 0 {
+		return 0
+	}
+	params.Verification.AnchorAuditMode = types.AnchorAuditModePanel
+	if _, ok := params.AnchorPanelRoundSpanBlocks(); !ok {
+		return 0
+	}
+	effective := params.AnchorEffectiveVerdictWindowBlocks()
+	if effective < params.Verification.AnchorVerdictWindowBlocks {
+		return 0
+	}
+	rest := effective - params.Verification.AnchorVerdictWindowBlocks
+	if audit.VerdictDeadlineHeight <= rest {
+		return 0
+	}
+	deadline, overflow := checkedHeightAdd(audit.ProofDeadlineHeight, params.Verification.AnchorVerdictWindowBlocks)
+	if overflow {
+		return 0
+	}
+	if limit := audit.VerdictDeadlineHeight - rest; deadline > limit {
+		deadline = limit
+	}
+	return deadline
+}
+
+// anchorPanelFormationRetryBlocks is how long an unformed first round waits
+// before it freezes a new candidate window: one hand-raise window, the time a
+// window takes to collect hand-raises anyway.
+func anchorPanelFormationRetryBlocks(params types.TaskParamsV1) uint64 {
+	if params.Challenge.HandraiseWindowBlocks == 0 {
+		return 1
+	}
+	return params.Challenge.HandraiseWindowBlocks
+}
+
+// retryOrCloseUnformedAnchorPanel handles an open round whose panel could not
+// be formed: too few eligible operators, too few hand-raises, a draw beacon
+// that never came, or a drawn member that could not take its liability. The
+// first panel round drops its working row and tries again after
+// anchorPanelFormationRetryBlocks, up to its formation deadline: Verifiers
+// that were busy, jailed or out of liability at one attempt may serve at the
+// next, and nobody is at fault while it waits. Past the deadline, and for any
+// other round, the round is closed without a conclusion, as before. The
+// caller stores the audit row.
+func (k Keeper) retryOrCloseUnformedAnchorPanel(
+	ctx context.Context,
+	taskKey types.TaskKey,
+	audit *types.AnchorAuditState,
+	params types.TaskParamsV1,
+	height uint64,
+) error {
+	index, open := anchorPanelOpenRound(*audit)
+	if !open {
+		return nil
+	}
+	deadline := anchorPanelFormationDeadline(*audit, audit.PanelRounds[index], params)
+	next, overflow := checkedHeightAdd(height, anchorPanelFormationRetryBlocks(params))
+	if deadline == 0 || overflow || height >= deadline {
+		return k.closeAnchorPanelRound(ctx, taskKey, audit, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, height)
+	}
+	if err := k.dropAnchorPanelSelection(ctx, taskKey); err != nil {
+		return err
+	}
+	if next > deadline {
+		next = deadline
+	}
+	return k.setAnchorPanelDue(ctx, taskKey, next)
 }
 
 // closeAnchorPanelRound closes the audit's open round with result and takes
@@ -359,9 +464,24 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 	case open && len(audit.PanelRounds[index].Members) == 0:
 		round := &audit.PanelRounds[index]
 		params, paramsErr := k.ParamsForTask(ctx, taskKey)
-		selection, found, loadErr := k.loadAnchorPanelSelection(ctx, taskKey)
-		if paramsErr != nil || loadErr != nil || !found || selection.PanelRound != round.PanelRound {
+		if paramsErr != nil {
 			err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+			break
+		}
+		selection, found, loadErr := k.loadAnchorPanelSelection(ctx, taskKey)
+		if loadErr != nil || (found && selection.PanelRound != round.PanelRound) {
+			err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+			break
+		}
+		if !found {
+			// A first round waiting to form its panel (or one imported without
+			// its working row) freezes a new candidate window now, up to its
+			// formation deadline; any other round has had its one attempt.
+			if deadline := anchorPanelFormationDeadline(audit, *round, params); deadline != 0 && height <= deadline {
+				err = k.formAnchorPanelSelection(ctx, taskKey, &audit, params, height)
+			} else {
+				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+			}
 			break
 		}
 		window := selection.Window
@@ -372,8 +492,10 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			}
 			ready, materializeErr := k.materializeAnchorPanelWindow(ctx, &selection, height)
 			switch {
-			case materializeErr != nil || (!ready && height >= window.AssignmentDeadlineHeight):
+			case materializeErr != nil:
 				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+			case !ready && height >= window.AssignmentDeadlineHeight:
+				err = k.retryOrCloseUnformedAnchorPanel(ctx, taskKey, &audit, params, height)
 			case !ready:
 				err = k.setAnchorPanelDue(ctx, taskKey, height+1)
 			default:
@@ -395,7 +517,8 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 		case !beaconFound && height < window.AssignmentDeadlineHeight:
 			err = k.setAnchorPanelDue(ctx, taskKey, height+1)
 		case !beaconFound || !drawn:
-			err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+			// Fewer hand-raises than seats, or no draw beacon in time.
+			err = k.retryOrCloseUnformedAnchorPanel(ctx, taskKey, &audit, params, height)
 		default:
 			deadline, overflow := checkedHeightAdd(height, params.Verification.AnchorPanelVoteWindowBlocks)
 			if overflow {
@@ -405,8 +528,8 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			minStakeMet, metErr := anchorPanelMinStakeMet(members, selection.Facts)
 			if metErr != nil || k.reserveAnchorPanelLiabilities(ctx, taskKey, selection, members, height) != nil {
 				// A drawn member cannot take the Verifier liability: the
-				// round cannot be formed.
-				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+				// panel cannot be formed from this draw.
+				err = k.retryOrCloseUnformedAnchorPanel(ctx, taskKey, &audit, params, height)
 				break
 			}
 			round.Members = members
@@ -518,8 +641,9 @@ func (k Keeper) anchorPanelHasWork(ctx context.Context, taskKey types.TaskKey, s
 // audit that is not final: the open assignments of its members, its place in
 // the under-review list, and a visit by the sweep in the first block. The
 // working selection row of a round that was still choosing its members is not
-// part of the exported state; such a round is closed by that first visit with
-// no conclusion and the audit goes on from there.
+// part of the exported state; that first visit freezes a new candidate window
+// for such a round (formAnchorPanelSelection), or closes it with no conclusion
+// when it may not try again.
 func (k Keeper) rebuildAnchorPanelIndexes(ctx context.Context, taskKey types.TaskKey, state types.AnchorAuditState) error {
 	if isAnchorPanelAudit(state) {
 		// The proof listing is kept for final audits too: a sibling may still

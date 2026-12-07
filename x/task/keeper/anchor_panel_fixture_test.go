@@ -488,6 +488,62 @@ func (f *anchorPanelFixture) assign(t *testing.T) types.AnchorPanelRoundState {
 	return round
 }
 
+// formationDeadline is the formation deadline of the audit's open round.
+func (f *anchorPanelFixture) formationDeadline(t *testing.T) uint64 {
+	t.Helper()
+	audit := f.reload(t)
+	require.NotEmpty(t, audit.PanelRounds)
+	params, err := f.keeper.ParamsForTask(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	deadline := anchorPanelFormationDeadline(audit, audit.PanelRounds[len(audit.PanelRounds)-1], params)
+	require.NotZero(t, deadline)
+	return deadline
+}
+
+// requireWaitingForAPanel asserts that the audit's first round is open, has no
+// members and no working row, and is scheduled for its next attempt.
+func (f *anchorPanelFixture) requireWaitingForAPanel(t *testing.T, next uint64) {
+	t.Helper()
+	audit := f.reload(t)
+	require.Zero(t, audit.ResultHeight, "an unformed first round does not end the audit")
+	require.Len(t, audit.PanelRounds, 1)
+	require.Zero(t, audit.PanelRounds[0].ClosedHeight)
+	require.Empty(t, audit.PanelRounds[0].Members)
+	_, found, err := f.keeper.loadAnchorPanelSelection(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.False(t, found, "the failed window is dropped")
+	require.Equal(t, next, f.dueHeight(t))
+	for operator, count := range f.hubState.duties {
+		require.Zerof(t, count, "duty of %s released with the failed window", operator)
+	}
+}
+
+// exhaustFormation runs the panel queue until the audit is final and returns
+// it. With nothing changing, the first round tries again every hand-raise
+// window and closes at its formation deadline; the attempts in between are
+// skipped (a waiting round is visited at the deadline directly), since they
+// fail like the first one.
+func (f *anchorPanelFixture) exhaustFormation(t *testing.T) types.AnchorAuditState {
+	t.Helper()
+	deadline := f.formationDeadline(t)
+	for i := 0; i < 1_000; i++ {
+		audit := f.reload(t)
+		if audit.ResultHeight != 0 {
+			return audit
+		}
+		due, err := f.keeper.AnchorPanelDueHeight.Get(f.ctx, f.taskKey)
+		require.NoError(t, err, "an unformed round always has its next visit scheduled")
+		_, choosing, err := f.keeper.loadAnchorPanelSelection(f.ctx, f.taskKey)
+		require.NoError(t, err)
+		if !choosing && due < deadline {
+			due = deadline
+		}
+		f.sweep(t, due)
+	}
+	t.Fatal("the round never closed")
+	return types.AnchorAuditState{}
+}
+
 func (f *anchorPanelFixture) proofVerdict(verdict types.AnchorVerdictV1) types.ProofVerdictResultV1 {
 	msg := types.ProofVerdictResultV1{
 		OpeningHash: f.audit.OpeningHash, ProofHash: f.audit.WorkerProofHash, Verdict: verdict,
