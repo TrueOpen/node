@@ -162,15 +162,23 @@ func (k Keeper) countReject(ctx context.Context, operator string, bucket []byte,
 }
 
 // liabilityExhaustionHolds checks a LIABILITY_EXHAUSTED reject at record
-// height: a bonded Worker's available bond is below this order's reservation,
-// or a Worker with no bond is at the in-flight cap.
+// height: the Worker's bond in force is below worker_bond_order_value_multiple
+// times the order's value (a Worker without a bond row has a bond of zero), a
+// bonded Worker's available bond is below this order's reservation, or a
+// Worker with no bond is at the in-flight cap.
 func (k Keeper) liabilityExhaustionHolds(ctx context.Context, params types.HubParamsV2, operator string, orderValue uint64, stakeless bool, height uint64) (bool, error) {
 	bond, exists, err := k.loadServiceBond(ctx, operator)
-	if err != nil || !exists {
+	if err != nil {
 		return false, err
 	}
 	epoch := epochForHeight(height, normalizedEpochLengthBlocks(params))
+	if !exists {
+		return types.BondBelowOrderMultiple(0, orderValue, params.Service.WorkerBondOrderValueMultiple), nil
+	}
 	effective := types.EffectiveActiveBond(bond, epoch)
+	if types.BondBelowOrderMultiple(effective, orderValue, params.Service.WorkerBondOrderValueMultiple) {
+		return true, nil
+	}
 	if effective == 0 {
 		if !stakeless {
 			return false, nil

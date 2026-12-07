@@ -71,7 +71,10 @@ func TestVerifierPanelUpgradeRecommitsParameterBodies(t *testing.T) {
 
 	hubAfter, err := app.HubKeeper.Params.Get(ctx)
 	require.NoError(t, err)
-	require.Equal(t, hubParams, hubAfter, "no Hub parameter value changes")
+	// The one value a later hub migration of the same plan writes: hub 5 -> 6
+	// sets worker_bond_order_value_multiple.
+	hubParams.Service.WorkerBondOrderValueMultiple = hubtypes.RecommendedWorkerBondOrderValueMultiple
+	require.Equal(t, hubParams, hubAfter, "no other Hub parameter value changes")
 	hubMeta, err := app.HubKeeper.GetHubParamsMeta(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), hubMeta.ParamsVersion)

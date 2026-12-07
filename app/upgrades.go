@@ -64,8 +64,18 @@ func (app *App) plannedUpgrades() []upgrade {
 		// key or parameter changes; the plan only fixes the height at which
 		// every node switches to the binary that admits the task type.
 		{name: SpeechGenerationUpgradeName},
+		// Worker bond against the order: hub 5 -> 6 writes Service field 29,
+		// worker_bond_order_value_multiple = 400, and recommits the Hub
+		// parameters. No store key changes.
+		{name: WorkerBondMultipleUpgradeName},
 	}
 }
+
+// WorkerBondMultipleUpgradeName is the governance plan name of the upgrade
+// that turns on the rule that a Worker's bond in force is at least
+// worker_bond_order_value_multiple times the order_value of an order it
+// serves (hub ServiceParamsV1 field 29, written as 400).
+const WorkerBondMultipleUpgradeName = "v0.6.9-worker-bond-multiple"
 
 // SpeechGenerationUpgradeName is the governance plan name of the upgrade that
 // admits task type SPEECH_GENERATION for profiles of runtime class

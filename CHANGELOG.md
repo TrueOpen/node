@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Consensus-breaking: Worker bond against the order (devnet).** Upgrade
+  plan `v0.6.9-worker-bond-multiple`; hub consensus version 5 -> 6, no store
+  key change. Wire is pinned at `fd6ce44` (branch
+  `backport/v0.6.3-speech-generation`, the TrueOpen/wire#73 change `2e3d222`
+  on v0.6.3). Same rule and migration as the main-line change (node#77):
+  - New Hub parameter `service.worker_bond_order_value_multiple` (k). With
+    k > 0 the dispatch record of a winner whose bond in force is below k x the
+    order's `order_value` (`worker_max + verify_max`) is refused as winner
+    ineligible, BOND_INSUFFICIENT, in both admission modes (a Worker with no
+    bond serves no order while k > 0). Verifier duties are unchanged.
+  - A `LIABILITY_EXHAUSTED` reject holds when the bond in force (zero without
+    a bond row) is below k x `order_value`; a TIMEOUT attempt of such a member
+    is not counted as a reject; an omission challenge for such a member fails.
+  - `DefaultParams` keeps k = 0. Migration hub 5 -> 6 writes
+    `RecommendedWorkerBondOrderValueMultiple` (400) unless a value is already
+    set and commits the parameter body as a new params version.
+  - Devnet enters it without governance: every validator halts the running
+    binary at H-1 and starts this one with
+    `TRUEOPEN_SCHEDULE_UPGRADE=v0.6.9-worker-bond-multiple@H`.
+
 - **Consensus-breaking: speech generation.** Upgrade plan
   `v0.6.8-speech-generation`; no module version, store key, parameter or
   migration changes. This is the backport onto the shared devnet's build

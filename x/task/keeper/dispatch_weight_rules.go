@@ -163,12 +163,23 @@ func (k Keeper) recordDispatchPerformance(ctx context.Context, state types.Dispa
 			return err
 		}
 		fact := hubtypes.DispatchAttemptsFact{BucketID: bucket, OrderValue: orderValue, StakelessAdmission: stakeless, Height: state.RecordedHeight}
+		multiple := k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).WorkerQuota.BondOrderValueMultiple
 		for _, round := range state.Rounds {
 			for _, attempt := range round.Attempts {
 				if attempt == nil || attempt.Member == nil {
 					continue
 				}
-				fact.Attempts = append(fact.Attempts, hubtypes.DispatchAttemptFact{Operator: attempt.Member.OperatorAddress, Count: dispatchAttemptCount(attempt)})
+				count := dispatchAttemptCount(attempt)
+				if attempt.Outcome == types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_TIMEOUT && multiple != 0 &&
+					k.bondBelowOrderMultiple(ctx, attempt.Member.OperatorAddress, orderValue, stakeless, multiple) {
+					// The member's bond in force is below
+					// worker_bond_order_value_multiple times this order's value:
+					// it could not have served the order, and the Builder
+					// skipped it with a ticket that timed out unsent. That is no
+					// reject of the member.
+					count = hubtypes.DispatchAttemptUncounted
+				}
+				fact.Attempts = append(fact.Attempts, hubtypes.DispatchAttemptFact{Operator: attempt.Member.OperatorAddress, Count: count})
 			}
 		}
 		return k.hubKeeper.RecordDispatchAttempts(ctx, fact)
@@ -245,4 +256,18 @@ func factSlots(facts []types.TaskCandidateFactState) []uint32 {
 		slots[i] = fact.Slot
 	}
 	return slots
+}
+
+// bondBelowOrderMultiple reports whether operator's bond in force is below
+// multiple times orderValue. An operator with no bond row has a bond of zero.
+func (k Keeper) bondBelowOrderMultiple(ctx context.Context, operator string, orderValue uint64, stakeless bool, multiple uint32) bool {
+	address, err := sdk.AccAddressFromBech32(operator)
+	if err != nil {
+		return false
+	}
+	effective := uint64(0)
+	if bond, found := k.hubKeeper.GetServiceBond(sdk.UnwrapSDKContext(ctx), address, orderValue, stakeless); found {
+		effective = bond.EffectiveActiveBond
+	}
+	return hubtypes.BondBelowOrderMultiple(effective, orderValue, multiple)
 }
