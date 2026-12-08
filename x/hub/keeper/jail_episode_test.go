@@ -121,3 +121,91 @@ func TestOnlyDutyMissesAreCoveredByTheJailEpisode(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), jail.JailCount)
 }
+
+// The episode starts at the deadline the first miss happened at, not at the
+// later settlement that applied its fault (plan v0.6.10-audit3, audit 3
+// finding 3). A duty held before that miss is covered; a seat taken after it
+// (while the first miss had not settled yet) escalates. A jail for something
+// the operator did opens no episode, so it covers no later missed duty.
+func TestMissEpisodeStartsAtTheMissNotTheSettlement(t *testing.T) {
+	f, identity, request := seedJailAdmissionLiabilityFixture(t, 7)
+	setPanelCapability(t, f, request, false, true)
+	request.AuditPanel = true
+	tasks := make([][]byte, 5)
+	for i := range tasks {
+		taskID, err := hex.DecodeString(hubHash(fmt.Sprintf("miss-episode-task-%d", i)))
+		require.NoError(t, err)
+		_, err = f.keeper.AcquireCandidatePoolTaskRef(f.ctx, taskID, request.CandidatePoolSnapshotID, 2)
+		require.NoError(t, err)
+		reserve := request
+		reserve.TaskID = taskID
+		_, err = f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, reserve)
+		require.NoError(t, err)
+		tasks[i] = taskID
+	}
+	apply := func(task int, faultType string, assigned, missed, height uint64) types.RoleFaultState {
+		t.Helper()
+		f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(height)))
+		state, err := f.keeper.ApplyTaskRoleFault(f.ctx, types.TaskRoleFaultFact{
+			SessionID: hubHashBytes("miss-episode-session"), TaskID: tasks[task],
+			OperatorAddress: identity.Address, Duty: shared.DutyVerifier, FaultType: faultType,
+			ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_SETTLEMENT,
+			EvidenceDigest:       hubHashBytes(fmt.Sprintf("miss-episode-evidence-%d", task)), Height: height,
+			DutyAssignedHeight: assigned, DutyMissHeight: missed,
+		})
+		require.NoError(t, err)
+		return state
+	}
+	episode := func() uint64 {
+		t.Helper()
+		start, err := f.keeper.JailEscalationHeight.Get(f.ctx, identity.Address)
+		require.NoError(t, err)
+		return start
+	}
+	// Duty 0 (assigned at 2) is missed at its commit deadline 5 and settles at 10.
+	require.Equal(t, uint32(1), apply(0, types.FaultTypeVerifierMiss, 2, 5, 10).JailDelta)
+	require.Equal(t, uint64(5), episode(), "the episode starts at the miss")
+	// Duty 1 was held at 5: covered.
+	require.Zero(t, apply(1, types.FaultTypeVerifierMiss, 3, 6, 11).JailDelta)
+	// Duty 2 was taken at 7, after the first miss and before it settled.
+	require.Equal(t, uint32(1), apply(2, types.FaultTypeVerifierMiss, 7, 9, 12).JailDelta, "a seat taken after the first miss is no backlog")
+	require.Equal(t, uint64(9), episode())
+	// Duty 3 was held at 9 (the second miss): covered by the new episode.
+	require.Zero(t, apply(3, types.FaultTypeCommitNoResult, 8, 14, 15).JailDelta)
+	require.Equal(t, uint64(9), episode(), "a covered miss does not move the episode")
+}
+
+func TestJailForAnActionOpensNoMissEpisode(t *testing.T) {
+	f, identity, request := seedJailAdmissionLiabilityFixture(t, 8)
+	setPanelCapability(t, f, request, false, true)
+	request.AuditPanel = true
+	tasks := make([][]byte, 2)
+	for i := range tasks {
+		taskID, err := hex.DecodeString(hubHash(fmt.Sprintf("action-episode-task-%d", i)))
+		require.NoError(t, err)
+		_, err = f.keeper.AcquireCandidatePoolTaskRef(f.ctx, taskID, request.CandidatePoolSnapshotID, 2)
+		require.NoError(t, err)
+		reserve := request
+		reserve.TaskID = taskID
+		_, err = f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, reserve)
+		require.NoError(t, err)
+		tasks[i] = taskID
+	}
+	fact := func(task int, faultType string, height uint64) types.TaskRoleFaultFact {
+		return types.TaskRoleFaultFact{
+			SessionID: hubHashBytes("action-episode-session"), TaskID: tasks[task],
+			OperatorAddress: identity.Address, Duty: shared.DutyVerifier, FaultType: faultType,
+			ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_SETTLEMENT,
+			EvidenceDigest:       hubHashBytes(fmt.Sprintf("action-episode-evidence-%d", task)), Height: height,
+			DutyAssignedHeight: 2, DutyMissHeight: 5,
+		}
+	}
+	mismatch, err := f.keeper.ApplyTaskRoleFault(f.ctx, fact(0, types.FaultTypeCommitRevealMismatch, 10))
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), mismatch.JailDelta)
+	_, err = f.keeper.JailEscalationHeight.Get(f.ctx, identity.Address)
+	require.Error(t, err, "a jail for an action opens no miss episode")
+	miss, err := f.keeper.ApplyTaskRoleFault(f.ctx, fact(1, types.FaultTypeVerifierMiss, 11))
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), miss.JailDelta, "the first miss escalates although an earlier jail struck")
+}

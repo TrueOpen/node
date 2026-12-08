@@ -25,6 +25,9 @@ type VerifierDeadlineFact struct {
 	// randomness height): the Hub covers a missed duty assigned before the
 	// Verifier's last jail with that jail.
 	AssignedHeight uint64
+	// MissHeight is the deadline the Verifier missed: the round's commit
+	// deadline for verifier_miss, its reveal deadline for commit_no_result.
+	MissHeight uint64
 }
 
 // VerificationDeadlineFacts is the bounded result of reading one frozen
@@ -317,9 +320,11 @@ func (k Keeper) BuildVerificationDeadlineFacts(ctx context.Context, assignment t
 			}
 			if !reported {
 				fact.FaultType = hubtypes.FaultTypeVerifierMiss
+				fact.MissHeight = assignment.CommitDeadlineHeight
 			}
 		case !hasResult:
 			fact.FaultType = hubtypes.FaultTypeCommitNoResult
+			fact.MissHeight = assignment.RevealDeadlineHeight
 		}
 		if hasCommit {
 			out.AcceptedCommitCount++
