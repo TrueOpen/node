@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"cosmossdk.io/collections"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -163,6 +165,9 @@ func (k Keeper) retireAnchorPanelWork(ctx context.Context, taskKey types.TaskKey
 	if err := k.retireAnchorLateWork(ctx, taskKey, state); err != nil {
 		return err
 	}
+	if err := k.clearAnchorPanelExcluded(ctx, taskKey); err != nil {
+		return err
+	}
 	return k.AnchorUnderReviewIndex.Remove(ctx, taskKey)
 }
 
@@ -306,22 +311,35 @@ func (k Keeper) retryOrCloseUnformedAnchorPanel(
 	params types.TaskParamsV1,
 	height uint64,
 ) error {
+	_, err := k.retryOrCloseUnformedAnchorPanelClosed(ctx, taskKey, audit, params, height)
+	return err
+}
+
+// retryOrCloseUnformedAnchorPanelClosed is retryOrCloseUnformedAnchorPanel
+// that also reports whether it closed the round.
+func (k Keeper) retryOrCloseUnformedAnchorPanelClosed(
+	ctx context.Context,
+	taskKey types.TaskKey,
+	audit *types.AnchorAuditState,
+	params types.TaskParamsV1,
+	height uint64,
+) (bool, error) {
 	index, open := anchorPanelOpenRound(*audit)
 	if !open {
-		return nil
+		return false, nil
 	}
 	deadline := anchorPanelFormationDeadline(*audit, audit.PanelRounds[index], params)
 	next, overflow := checkedHeightAdd(height, anchorPanelFormationRetryBlocks(params))
 	if deadline == 0 || overflow || height >= deadline {
-		return k.closeAnchorPanelRound(ctx, taskKey, audit, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, height)
+		return true, k.closeAnchorPanelRound(ctx, taskKey, audit, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, height)
 	}
 	if err := k.dropAnchorPanelSelection(ctx, taskKey); err != nil {
-		return err
+		return false, err
 	}
 	if next > deadline {
 		next = deadline
 	}
-	return k.setAnchorPanelDue(ctx, taskKey, next)
+	return false, k.setAnchorPanelDue(ctx, taskKey, next)
 }
 
 // closeAnchorPanelRound closes the audit's open round with result and takes
@@ -518,15 +536,25 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			break
 		}
 		members, selectedHash, beaconFound, drawn := k.drawAnchorPanel(ctx, selection, params, k.anchorPanelRoundSize(ctx, audit, params), height)
-		if beaconFound {
-			k.recordVerifierWindowPerformance(ctx, audit.TaskId, selection.Members, selection.Facts, height)
+		// The hand-raises of a window are counted once per round: for the
+		// window that forms the panel, or the one at which the round gives
+		// up. A window that is tried again is not counted, so a Verifier at
+		// capacity is not marked as not raising once per retry of the same
+		// task (plan v0.6.10-audit3, audit 3 finding 11).
+		countWindow := func() {
+			if beaconFound {
+				k.recordVerifierWindowPerformance(ctx, audit.TaskId, selection.Members, selection.Facts, height)
+			}
 		}
 		switch {
 		case !beaconFound && height < window.AssignmentDeadlineHeight:
 			err = k.setAnchorPanelDue(ctx, taskKey, height+1)
 		case !beaconFound || !drawn:
 			// Fewer hand-raises than seats, or no draw beacon in time.
-			err = k.retryOrCloseUnformedAnchorPanel(ctx, taskKey, &audit, params, height)
+			var closed bool
+			if closed, err = k.retryOrCloseUnformedAnchorPanelClosed(ctx, taskKey, &audit, params, height); err == nil && closed {
+				countWindow()
+			}
 		default:
 			deadline, overflow := checkedHeightAdd(height, params.Verification.AnchorPanelVoteWindowBlocks)
 			if overflow {
@@ -534,12 +562,30 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 				break
 			}
 			minStakeMet, metErr := anchorPanelMinStakeMet(members, selection.Facts)
-			if metErr != nil || k.reserveAnchorPanelLiabilities(ctx, taskKey, selection, members, height) != nil {
+			failed, reserveErr := "", error(nil)
+			if metErr == nil {
+				failed, reserveErr = k.reserveAnchorPanelLiabilities(ctx, taskKey, selection, members, height)
+			}
+			if metErr != nil || reserveErr != nil {
 				// A drawn member cannot take the Verifier liability: the
-				// panel cannot be formed from this draw.
-				err = k.retryOrCloseUnformedAnchorPanel(ctx, taskKey, &audit, params, height)
+				// panel cannot be formed from this draw. That member is kept
+				// out of every later window of the task: the draw can be
+				// visited after its beacon is public (a backlog in the
+				// queue), and a member that saw it could otherwise fail its
+				// own reservation on purpose (a bond change) to buy a
+				// redraw (audit 3 finding 12).
+				if failed != "" {
+					if err = k.excludeAnchorPanelMember(ctx, taskKey, failed); err != nil {
+						break
+					}
+				}
+				var closed bool
+				if closed, err = k.retryOrCloseUnformedAnchorPanelClosed(ctx, taskKey, &audit, params, height); err == nil && closed {
+					countWindow()
+				}
 				break
 			}
+			countWindow()
 			round.Members = members
 			round.MemberMinStakeMet = minStakeMet
 			round.AssignmentHeight = height
@@ -630,6 +676,15 @@ func (k Keeper) anchorPanelHasWork(ctx context.Context, taskKey types.TaskKey, s
 	}
 	if has, err := k.AnchorUnderReviewIndex.Has(ctx, taskKey); err != nil || has {
 		return has, err
+	}
+	iter, err := k.AnchorPanelExcluded.Iterate(ctx, collections.NewPrefixedPairRange[types.TaskKey, types.AddrKey](taskKey))
+	if err != nil {
+		return false, err
+	}
+	excluded := iter.Valid()
+	iter.Close()
+	if excluded {
+		return true, nil
 	}
 	for _, round := range state.PanelRounds {
 		for _, member := range round.Members {

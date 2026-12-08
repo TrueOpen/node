@@ -53,6 +53,13 @@ type panelHubState struct {
 	// round-effect entry, in order; ledger, when set, moves their money.
 	effects []hubtypes.RoundEconomicEffectApplyRequest
 	ledger  *challengeLedger
+	// windows records the Verifier window performance counts, in order.
+	windows []hubtypes.VerifierWindowFact
+}
+
+func (s panelHubStub) RecordVerifierWindow(_ context.Context, fact hubtypes.VerifierWindowFact) error {
+	s.state.windows = append(s.state.windows, fact)
+	return nil
 }
 
 // panelHubStub adds a populated candidate pool and audit-capable operators to

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -45,20 +46,25 @@ import (
 
 // reserveAnchorPanelLiabilities reserves the Verifier liability of every drawn
 // member, all or none. An error means the round cannot be formed.
+//
+// It reports the member whose own reservation failed, if one did: the draw
+// that picked it cannot be completed, and the member is not offered a seat
+// on the task again (excludeAnchorPanelMember), so failing its own
+// reservation cannot buy a member a redraw of the panel.
 func (k Keeper) reserveAnchorPanelLiabilities(
 	ctx context.Context,
 	taskKey types.TaskKey,
 	selection anchorPanelSelection,
 	members []string,
 	height uint64,
-) error {
+) (string, error) {
 	core, err := k.TaskCore.Get(ctx, taskKey)
 	if err != nil {
-		return err
+		return "", err
 	}
 	orderValue, err := shared.ParseAmount(core.OrderValue)
 	if err != nil {
-		return err
+		return "", err
 	}
 	facts := make(map[string]types.TaskCandidateFactState, len(selection.Facts))
 	for _, fact := range selection.Facts {
@@ -69,7 +75,7 @@ func (k Keeper) reserveAnchorPanelLiabilities(
 	for _, member := range members {
 		fact, ok := facts[member]
 		if !ok {
-			return fmt.Errorf("drawn member has no frozen fact")
+			return "", fmt.Errorf("drawn member has no frozen fact")
 		}
 		amounts := make([]uint64, 0, 4)
 		for _, amount := range []shared.Amount{
@@ -77,7 +83,7 @@ func (k Keeper) reserveAnchorPanelLiabilities(
 		} {
 			value, err := shared.ParseAmount(amount)
 			if err != nil {
-				return err
+				return "", err
 			}
 			amounts = append(amounts, value)
 		}
@@ -90,11 +96,33 @@ func (k Keeper) reserveAnchorPanelLiabilities(
 			CapabilityVersionSnapshot: fact.CapabilityVersionSnapshot, SupportVersionSnapshot: fact.SupportVersionSnapshot,
 			ModelID: core.ModelId, ProfileVersion: core.ProfileVersion, Height: height, AuditPanel: true,
 		}); err != nil {
-			return err
+			return member, err
 		}
 	}
 	write()
-	return nil
+	return "", nil
+}
+
+// excludeAnchorPanelMember keeps operator out of every later candidate
+// window of the task's panel audit.
+func (k Keeper) excludeAnchorPanelMember(ctx context.Context, taskKey types.TaskKey, operator string) error {
+	raw, err := k.sessionAddressToStore("excluded panel member", operator)
+	if err != nil {
+		return err
+	}
+	return k.AnchorPanelExcluded.Set(ctx, collections.Join(taskKey, types.AddrKey(raw)))
+}
+
+// anchorPanelExcluded reports whether operator is excluded from the task's
+// panel windows.
+func (k Keeper) anchorPanelExcluded(ctx context.Context, taskKey types.TaskKey, operatorBytes []byte) bool {
+	found, err := k.AnchorPanelExcluded.Has(ctx, collections.Join(taskKey, types.AddrKey(operatorBytes)))
+	return err == nil && found
+}
+
+// clearAnchorPanelExcluded drops the task's exclusions.
+func (k Keeper) clearAnchorPanelExcluded(ctx context.Context, taskKey types.TaskKey) error {
+	return k.AnchorPanelExcluded.Clear(ctx, collections.NewPrefixedPairRange[types.TaskKey, types.AddrKey](taskKey))
 }
 
 // releaseAnchorPanelRevealed releases the reservation of every member of a
