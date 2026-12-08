@@ -1361,6 +1361,10 @@ func genesisSeedProjection(seed genesisSeedProfile, modelID []byte) (shared.Mode
 			taskTypes[i] = shared.TaskType_TASK_TYPE_IMAGE_GENERATION
 		case "MULTIMODAL":
 			taskTypes[i] = shared.TaskType_TASK_TYPE_MULTIMODAL
+		case "VIDEO_GENERATION":
+			taskTypes[i] = shared.TaskType_TASK_TYPE_VIDEO_GENERATION
+		case "SPEECH_GENERATION":
+			taskTypes[i] = shared.TaskType_TASK_TYPE_SPEECH_GENERATION
 		default:
 			return shared.ModelProfileProjection{}, fmt.Errorf("unsupported task_type %q", value)
 		}

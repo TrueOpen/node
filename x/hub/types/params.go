@@ -651,6 +651,7 @@ func canonicalHubParamsValues(p HubParamsV2) []canonicalHubParamsValue {
 			hubParamsScalar(shared.BoolByte(p.Service.UnbondRequiresNoOpenTasks)),
 			hubParamsScalar(shared.BoolByte(p.Service.MinValidatorSeparation)),
 			hubParamsRepeated(hubParamsWorkerBondFloors(p.Service.WorkerBondFloorByTier)),
+			hubParamsScalar(shared.Uint32BE(p.Service.WorkerBondOrderValueMultiple)),
 		),
 		hubParamsMessage(
 			hubParamsScalar(shared.Uint32BE(p.Builder.BuilderSetCap)),

@@ -196,35 +196,39 @@ func TestPanelCommitAndRevealRules(t *testing.T) {
 	require.ErrorContains(t, f.reveal(t, round, round.Members[2], votePass, round.VoteDeadlineHeight), "not accepting verifier results")
 }
 
-// Fewer than two commits at the commit deadline: the round is closed without a
-// decision in the next block. The task ends unverified and is refunded; the
-// Worker is not punished and not paused.
+// Fewer than two commits at the commit deadline: the round still runs its
+// reveal phase (plan v0.6.10-audit3: a lone revealed PASS is heard). A lone
+// committer that never reveals leaves the round without a decision at the
+// reveal deadline. The task ends unverified and is refunded; the Worker is
+// not punished and not paused; the committer gets commit_no_result and the
+// two others verifier_miss.
 func TestPanelRoundWithTooFewCommitsEndsWithoutADecision(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 6)
 	round := f.assign(t)
 	require.NoError(t, f.commit(t, round, round.Members[0], votePass, round.AssignmentHeight+1))
 	commitDeadline := f.commitDeadline(t, round)
 	require.Zero(t, f.sweep(t, commitDeadline))
-	require.Equal(t, uint64(1), f.sweep(t, commitDeadline+1))
+	f.sweep(t, commitDeadline+1)
+	require.Zero(t, f.round(t).ClosedHeight, "one commit keeps the round open for its reveal")
+	revealDeadline := f.clock(t, round, commitDeadline+1).RevealDeadline
+	f.sweep(t, revealDeadline+1)
 	audit := f.reload(t)
-	require.Equal(t, commitDeadline+1, audit.PanelRounds[0].ClosedHeight)
+	require.Equal(t, revealDeadline+1, audit.PanelRounds[0].ClosedHeight)
 	require.Equal(t, noVerdict, audit.PanelRounds[0].Result)
 	require.Equal(t, noVerdict, audit.TaskVerdict)
+	require.Zero(t, audit.ProvisionalHeight)
 	require.Len(t, audit.PanelRounds, 1)
-	require.ErrorContains(t, f.reveal(t, round, round.Members[0], votePass, commitDeadline+2), "not accepting verifier results")
+	require.ErrorContains(t, f.reveal(t, round, round.Members[0], votePass, revealDeadline+2), "not accepting verifier results")
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
 	f.requireUnverifiedRefunded(t, settlement)
-	require.Empty(t, *f.faults)
-	require.Zero(t, f.hubState.paused[f.worker])
-
-	facts, err := f.keeper.anchorPanelDeadlineFacts(f.ctx, f.taskID, audit.PanelRounds[0], f.params)
-	require.NoError(t, err)
-	require.Len(t, facts.VerifierFacts, 3)
-	require.Equal(t, uint32(1), facts.AcceptedCommitCount)
-	require.Equal(t, hubtypes.FaultTypeCommitNoResult, facts.VerifierFacts[0].FaultType)
-	require.Equal(t, hubtypes.FaultTypeVerifierMiss, facts.VerifierFacts[1].FaultType)
-	require.Equal(t, hubtypes.FaultTypeVerifierMiss, facts.VerifierFacts[2].FaultType)
+	require.False(t, f.workerPaused())
+	_, counted := f.ledger(t)
+	require.False(t, counted)
+	require.Len(t, f.hubState.verifierFaults, 3)
+	require.Equal(t, hubtypes.FaultTypeCommitNoResult, f.hubState.verifierFaults[0].FaultType, "the lone committer had its reveal phase")
+	require.Equal(t, hubtypes.FaultTypeVerifierMiss, f.hubState.verifierFaults[1].FaultType)
+	require.Equal(t, hubtypes.FaultTypeVerifierMiss, f.hubState.verifierFaults[2].FaultType)
 }
 
 // A member that committed and does not reveal holds the round open to its

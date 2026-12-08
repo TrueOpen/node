@@ -38,7 +38,9 @@ func TestVerifierPanelUpgradeRecommitsParameterBodies(t *testing.T) {
 	// The panel release moved Task 4 -> 5 and Hub 3 -> 4; later Task
 	// migrations run in the same plan on a chain that skipped them.
 	versions["task"] = 4
-	versions["hub"] = (hubmodule.AppModule{}).ConsensusVersion() - 1
+	// Hub 5: the migrations run are 5 -> 6 (which recommits the parameter
+	// body) and 6 -> 7.
+	versions["hub"] = 5
 	require.NoError(t, app.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
 
 	upgradeHeight := app.LastBlockHeight() + 1
@@ -71,7 +73,10 @@ func TestVerifierPanelUpgradeRecommitsParameterBodies(t *testing.T) {
 
 	hubAfter, err := app.HubKeeper.Params.Get(ctx)
 	require.NoError(t, err)
-	require.Equal(t, hubParams, hubAfter, "no Hub parameter value changes")
+	// The one value a hub migration of the same plan writes: hub 5 -> 6 sets
+	// worker_bond_order_value_multiple; 6 -> 7 changes no parameter.
+	hubParams.Service.WorkerBondOrderValueMultiple = hubtypes.RecommendedWorkerBondOrderValueMultiple
+	require.Equal(t, hubParams, hubAfter, "no other Hub parameter value changes")
 	hubMeta, err := app.HubKeeper.GetHubParamsMeta(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), hubMeta.ParamsVersion)

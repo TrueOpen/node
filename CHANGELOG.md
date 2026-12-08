@@ -2,6 +2,134 @@
 
 ## Unreleased
 
+- **Consensus-breaking: third audit fixes.** Upgrade plan `v0.6.10-audit3`
+  (cumulative like v0.6.8/v0.6.9); hub consensus version 6 -> 7, task
+  unchanged; no parameter change (one new Task prefix,
+  `task/anchor_panel_excluded/v1`, inside the existing store). Same fixes as
+  the devnet build `devnet/v0.6.10-candidate`.
+  - Hub 6 -> 7: every operator with a jail count that is not tombstoned and
+    has no miss episode start gets one (the last jailing duty miss among its
+    surviving fault rows, else H); existing starts are kept. InitGenesis
+    derives the starts the same way, so an imported chain keeps them.
+  - An under-bonded winner (effective bond below
+    `worker_bond_order_value_multiple` x `order_value`) is refused
+    WINNER_NOT_ELIGIBLE with no winner-ineligible receipt and no fault
+    (audit finding 1). Tombstoned and unbonding winners are still
+    self-ineligible.
+  - A panel audit pays the Worker only when a member revealed PASS (finding
+    2): a round without a decision with at least one revealed PASS, no
+    REJECT or UNAVAILABLE, no unbacked REJECT and no GATEWAY_FILE or
+    REQUEST_INVALID abstention closes as a provisional PASS (publication
+    window, open to a re-audit; an overturned PASS is a wrong vote). Every
+    other audit without a decision (all silent, all abstaining, a vote
+    against the Worker, never drawn) settles unverified: refund, nobody paid,
+    nobody penalised. This withdraws v0.6.9's "unjudged delivery pays". A
+    round with one commit runs its reveal phase; a committer that does not
+    reveal then owes `commit_no_result`.
+  - A miss episode starts at the missed deadline, not at the fault's
+    settlement (finding 3): `TaskRoleFaultFact.DutyMissHeight`; a duty
+    assigned after the first miss escalates even before that miss settles;
+    only duty-miss faults open an episode.
+  - A first panel round counts its window performance once (finding 11); a
+    drawn member whose own reservation fails is excluded from the task's
+    later windows (finding 12).
+
+- **Consensus-breaking: Worker bond against the order.** Upgrade plan
+  `v0.6.9-worker-bond-multiple`; hub consensus version 5 -> 6. Wire is pinned
+  at `85c0b4a` (TrueOpen/wire#73 head; hub `ServiceParamsV1` field 29 is `2e3d222`) and
+  must be re-pinned to the merged commit before release.
+  - New Hub parameter `service.worker_bond_order_value_multiple` (k). With
+    k > 0 the dispatch record of a winner whose bond in force (the effective
+    active bond of the current epoch) is below k x the order's `order_value`
+    (`worker_max + verify_max`) is refused as winner ineligible,
+    BOND_INSUFFICIENT; the product is taken in 128 bits and an overflow is
+    above every bond. The rule holds in both admission modes: with k > 0 a
+    Worker with no bond serves no order. Verifier duties are unchanged.
+  - A `LIABILITY_EXHAUSTED` reject holds (and is not counted) when the Worker's
+    bond in force, zero without a bond row, is below k x `order_value`. A
+    TIMEOUT attempt of such a member (the Builder skips it with a ticket that
+    times out unsent) is not counted as a reject, and an omission challenge
+    for such a member under stakeless admission fails.
+  - `DefaultParams` keeps k at zero (rule off); `RecommendedWorkerBondOrderValueMultiple`
+    is 400 and the bound `MaxWorkerBondOrderValueMultiple` 100000. The field is
+    framed in `TRUEOPEN_HUB_PARAMS_V2`. Migration hub 5 -> 6 writes k = 400
+    unless governance already set a value, and commits the parameter body as a
+    new params version. Governance changes k through `MsgUpdateHubParams`
+    (`scripts/gov_update_hub_param.sh service.worker_bond_order_value_multiple <k>`).
+  - The plan is cumulative like `v0.6.8-speech-generation` (built from the
+    v0.6.7 entry): a chain that skipped v0.6.7 or v0.6.8 gets x/shield, paused,
+    and every pending task and hub migration in the same handler. Because
+    `RunMigrations` runs every pending step, an earlier plan executed by this
+    binary also runs hub 5 -> 6.
+  - Before the upgrade, Workers that serve large orders top up their service
+    bond to k x the largest order value they take; otherwise those orders are
+    not dispatched to them.
+  - The same plan carries the fixes for the devnet regression run of
+    2026-12-07, below (one new Hub prefix `hub/jail_escalation_height/v1`
+    inside the existing store; no further module version or store key
+    change).
+
+- **Consensus-breaking: one jail per overload (plan
+  `v0.6.9-worker-bond-multiple`).** A `verifier_miss` or `commit_no_result`
+  on a duty assigned at or before the operator's last jail escalation is
+  recorded (liability closed without credit, seat lost, slash if any) but
+  raises neither `jail_count` nor the penalty tier again. Task passes the
+  duty's assignment height; the Hub keeps the height of each operator's last
+  escalation. A duty assigned after it, an unknown assignment height, and every
+  fault about what an operator did escalate as before. The hub 5 -> 6
+  migration starts the episode of every operator jailed at the upgrade at the
+  upgrade height.
+
+- **Consensus-breaking: a first panel round waits for its panel (plan
+  `v0.6.9-worker-bond-multiple`).** When the first panel round cannot form a
+  panel it no longer closes NO_VERDICT at once: it freezes a new candidate
+  window every `challenge.handraise_window_blocks` until its formation
+  deadline (proof deadline + `anchor_verdict_window_blocks`, capped so the
+  rest of the panel schedule still fits before the verdict deadline). Late and
+  re-audit rounds keep one attempt.
+
+- **Consensus-breaking: an unjudged delivery pays the Worker (plan
+  `v0.6.9-worker-bond-multiple`).** A panel audit without a decision whose
+  drawn members revealed no REJECT or UNAVAILABLE settles as a PASS for the
+  Worker; members that revealed are paid their seat, silent members get
+  nothing and keep their fault. An undecided audit with a vote against the
+  Worker, or one whose panel was never drawn, settles unverified as before.
+
+- **Consensus-breaking: speech generation.** Upgrade plan
+  `v0.6.8-speech-generation`; no module version, store key, parameter or
+  migration changes of its own. Wire is pinned at the candidate commit
+  `00c4051` (TrueOpen/wire#73 head; was `12ca85c`, docs and vectors only in
+  between) and must be re-pinned to the merged commit
+  before release.
+  - The plan is cumulative. On a chain that has not applied
+    `v0.6.7-shielded-pool` (no `shield` store in the last commit), it adds the
+    `shield` store, initializes x/shield with `shield_paused=true` and runs
+    the pending task and hub migrations, exactly as v0.6.7 would have; on a
+    chain that applied v0.6.7 it changes no store. Before this change the
+    binary could not open the store of such a chain at the plan height
+    (`version of store shield mismatch`), and the chain halted.
+  - Fix for `v0.6.7-shielded-pool` on a chain without an x/shield entry in
+    the module version map: RunMigrations initialized x/shield from its
+    default genesis, with `shield_paused=false`, before the upgrade could
+    write the paused state. Both plans now record x/shield at its consensus
+    version first and write the paused genesis themselves. A chain that
+    already applied v0.6.7 with an earlier binary should check
+    `shield_paused` in its x/shield params.
+  - Store additions carried by a plan are applied only for stores the last
+    commit does not hold, so an upgrade can repeat an earlier plan's
+    additions safely.
+  - A profile of runtime class `DIFFUSION_STEP_SAMPLE_V1` may declare
+    `SPEECH_GENERATION` (8) next to `IMAGE_GENERATION` and `VIDEO_GENERATION`;
+    every other registration rule of a diffusion profile is unchanged. A new
+    text profile cannot declare it.
+  - An order may name `SPEECH_GENERATION`. Admission serves it from diffusion
+    profiles that declare it, and the generation params canonical JSON writes
+    it as `"SPEECH_GENERATION"`. The receipt, the anchor-only audit, the
+    recorded sample values, the opening and the panel rules are those of every
+    version-3 audit: the chain does not tell a speech task from an image task.
+  - `AUDIO_GENERATION` (9) is reserved: no profile may declare it and no
+    order may name it.
+
 - **Consensus-breaking: image and video generation, audited by diffusion step
   sampling.** In the same upgrade plan `v0.6.5-revenue-split`; no store
   migration, and text profiles and their audits keep their rules.

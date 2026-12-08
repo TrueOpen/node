@@ -208,6 +208,19 @@ type TaskRoleFaultFact struct {
 	// RequestedAmount is the absolute slash of an anchor fault (ADR-0040 v6),
 	// computed by Task from the bond fixed at sampling; ignored otherwise.
 	RequestedAmount uint64
+	// DutyAssignedHeight is the height at which the duty the fault is about
+	// was assigned, or zero when Task does not know it. A verifier_miss or
+	// commit_no_result on a duty assigned at or before the start of the
+	// operator's current miss episode is recorded without raising the jail
+	// again: it was already held when the first miss happened (one overload,
+	// one jail).
+	DutyAssignedHeight uint64
+	// DutyMissHeight is the deadline the duty was missed at (the commit
+	// deadline for verifier_miss, the reveal deadline for commit_no_result),
+	// or zero when Task does not know it. A duty-miss fault that raises the
+	// jail starts its episode there, not at the (later) height the fault is
+	// applied, so seats taken after the miss are not covered.
+	DutyMissHeight uint64
 }
 
 // ServiceBondFacts is the raw bond of one operator at the current epoch.

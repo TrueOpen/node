@@ -71,7 +71,7 @@ func (k Keeper) prepareSettlementFaults(
 			// Worker; the task's failure class is the Worker's evidence fault.
 			failureClass = types.TaskFailureClass_TASK_FAILURE_CLASS_WORKER_EVIDENCE_FAULT
 		}
-		if verifyRound == inputs.EffectiveRound && anchorPanelWithoutDecision(inputs.Anchor) &&
+		if verifyRound == inputs.EffectiveRound && anchorPanelUnverified(inputs.Anchor) &&
 			failureClass == types.TaskFailureClass_TASK_FAILURE_CLASS_NONE {
 			// The panel reached no decision: the class of a round that could
 			// not be verified, with no fault of anybody.
@@ -138,6 +138,7 @@ func (k Keeper) prepareSettlementFaults(
 				OperatorAddress: fact.OperatorAddress, Duty: shared.DutyVerifier, FaultType: fact.FaultType,
 				ClassificationSource: classificationSource,
 				EvidenceDigest:       append([]byte(nil), evidenceDigest...), SlashBps: slashBps, Height: height,
+				DutyAssignedHeight: fact.AssignedHeight, DutyMissHeight: fact.MissHeight,
 			})
 			if err != nil {
 				return inputs, err

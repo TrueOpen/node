@@ -23,6 +23,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubmodule "github.com/TrueOpen/node/x/hub/module"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskmodule "github.com/TrueOpen/node/x/task/module"
 )
 
@@ -206,4 +208,88 @@ func TestValidateUpgrades(t *testing.T) {
 			require.ErrorContains(t, err, testCase.wantErr)
 		})
 	}
+}
+
+// The speech generation plan carries no migration of its own: applied at its
+// height by the binary that registers it, on a chain that already applied
+// v0.6.7, it leaves every module version unchanged and the chain keeps
+// producing blocks. It carries the v0.6.7 store upgrade for chains that did
+// not (TestUpgrade_CumulativeFromPreShieldedPool).
+func TestUpgrade_SpeechGenerationPlanIsANoOp(t *testing.T) {
+	app, valHash := bootUpgradeApp(t)
+	registered := false
+	for _, planned := range app.plannedUpgrades() {
+		if planned.name == SpeechGenerationUpgradeName {
+			registered = planned.storeUpgrades != nil &&
+				len(planned.storeUpgrades.Added) == 1 && planned.storeUpgrades.Added[0] == shieldtypes.StoreKey &&
+				len(planned.storeUpgrades.Renamed) == 0 && len(planned.storeUpgrades.Deleted) == 0 &&
+				planned.afterMigrations != nil
+		}
+	}
+	require.True(t, registered, "the speech generation plan must carry the v0.6.7 x/shield store upgrade and post-migration step")
+	shieldParamsBefore, err := app.ShieldKeeper.Params.Get(upgradeCtx(app))
+	require.NoError(t, err)
+	require.True(t, app.UpgradeKeeper.HasHandler(SpeechGenerationUpgradeName))
+
+	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	upgradeHeight := app.LastBlockHeight() + 1
+	scheduleUpgrade(t, app, SpeechGenerationUpgradeName, upgradeHeight)
+	require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+	done, err := app.UpgradeKeeper.GetDoneHeight(upgradeCtx(app), SpeechGenerationUpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, upgradeHeight, done)
+	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	require.Equal(t, versionsBefore, versionsAfter)
+	shieldParamsAfter, err := app.ShieldKeeper.Params.Get(upgradeCtx(app))
+	require.NoError(t, err)
+	require.Equal(t, shieldParamsBefore, shieldParamsAfter)
+	advanceBlock(t, app, valHash)
+}
+
+// The worker bond plan on a chain at hub 5 (one that applied
+// v0.6.8-speech-generation with the previous binary) runs hub 5 -> 6: Service
+// field 29 is written with the recommended 400, and from the plan height on
+// the Hub parameters the dispatch record check reads carry it.
+func TestUpgrade_WorkerBondMultiplePlanWritesTheMultiple(t *testing.T) {
+	app, valHash := bootUpgradeApp(t)
+	require.True(t, app.UpgradeKeeper.HasHandler(WorkerBondMultipleUpgradeName))
+	ctx := upgradeCtx(app)
+	versions, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	versions[hubtypes.ModuleName] = 5
+	require.NoError(t, app.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
+	before, err := app.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Zero(t, before.Service.WorkerBondOrderValueMultiple, "genesis leaves the rule off")
+	require.Zero(t, app.HubKeeper.GetHubParams(ctx).WorkerQuota.BondOrderValueMultiple)
+	metaBefore, err := app.HubKeeper.GetHubParamsMeta(ctx)
+	require.NoError(t, err)
+
+	upgradeHeight := app.LastBlockHeight() + 1
+	scheduleUpgrade(t, app, WorkerBondMultipleUpgradeName, upgradeHeight)
+	require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+	after := upgradeCtx(app)
+	done, err := app.UpgradeKeeper.GetDoneHeight(after, WorkerBondMultipleUpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, upgradeHeight, done)
+	got, err := app.UpgradeKeeper.GetModuleVersionMap(after)
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), got[hubtypes.ModuleName], "hub 5 -> 6 -> 7")
+	params, err := app.HubKeeper.Params.Get(after)
+	require.NoError(t, err)
+	require.Equal(t, hubtypes.RecommendedWorkerBondOrderValueMultiple, params.Service.WorkerBondOrderValueMultiple)
+	require.Equal(t, hubtypes.RecommendedWorkerBondOrderValueMultiple, app.HubKeeper.GetHubParams(after).WorkerQuota.BondOrderValueMultiple)
+	meta, err := app.HubKeeper.GetHubParamsMeta(after)
+	require.NoError(t, err)
+	if metaBefore.ParamsVersion != 0 {
+		require.Equal(t, metaBefore.ParamsVersion+1, meta.ParamsVersion, "the new body is committed as a new params version")
+		want, err := hubtypes.HubParamsHash(SimAppChainID, meta.ParamsVersion, params)
+		require.NoError(t, err)
+		require.Equal(t, want, meta.ParamsHash)
+	}
+	advanceBlock(t, app, valHash)
 }
