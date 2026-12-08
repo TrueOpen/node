@@ -339,7 +339,10 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 			return err
 		}
 	}
-	for _, rec := range gs.Circuits {
+	for i, rec := range gs.Circuits {
+		if _, err := types.ValidateCircuitRecordForChain(chainID, rec); err != nil {
+			return fmt.Errorf("shield genesis circuits[%d]: %w", i, err)
+		}
 		if err := k.Circuits.Set(ctx, rec.CircuitVersion, rec); err != nil {
 			return err
 		}

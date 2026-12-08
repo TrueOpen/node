@@ -274,8 +274,10 @@ func emitTypedEvent(ctx context.Context, event proto.Message) error {
 }
 
 // RegisterCircuit installs one validated circuit record (intended for genesis and upgrade handlers).
+// On mainnet chain IDs, known deterministic development verifying keys are rejected fail-closed.
 func (k Keeper) RegisterCircuit(ctx context.Context, rec types.ShieldCircuitRecordV1) error {
-	if _, err := types.ValidateCircuitRecord(rec); err != nil {
+	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
+	if _, err := types.ValidateCircuitRecordForChain(chainID, rec); err != nil {
 		return err
 	}
 	exists, err := k.Circuits.Has(ctx, rec.CircuitVersion)
@@ -286,6 +288,19 @@ func (k Keeper) RegisterCircuit(ctx context.Context, rec types.ShieldCircuitReco
 		return types.ErrInvalidCircuit.Wrapf("circuit_version %d already registered", rec.CircuitVersion)
 	}
 	return k.Circuits.Set(ctx, rec.CircuitVersion, rec)
+}
+
+// AllInvariants aggregates every registered x/shield invariant into one Cosmos SDK Invariant.
+func AllInvariants(k Keeper) sdk.Invariant {
+	return func(ctx sdk.Context) (string, bool) {
+		wrapped := sdk.WrapSDKContext(ctx)
+		for _, check := range k.InvariantChecks() {
+			if err := check.Check(wrapped); err != nil {
+				return sdk.FormatInvariant(types.ModuleName, check.Name, err.Error()), true
+			}
+		}
+		return sdk.FormatInvariant(types.ModuleName, "all-invariants", "all x/shield invariants passed"), false
+	}
 }
 
 // InvariantChecks returns the registered x/shield runtime and genesis invariants.
@@ -310,6 +325,11 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 			Name:        "circuit-records",
 			Description: "every registered verifying key record is valid",
 			Check:       k.checkCircuitsInvariant,
+		},
+		{
+			Name:        "nullifier-records",
+			Description: "every spent nullifier entry matches its canonical BN254 Fr store key",
+			Check:       k.checkNullifiersInvariant,
 		},
 	}
 }
@@ -457,6 +477,7 @@ func (k Keeper) checkParamsInvariant(ctx context.Context) error {
 }
 
 func (k Keeper) checkCircuitsInvariant(ctx context.Context) error {
+	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
 	iter, err := k.Circuits.Iterate(ctx, nil)
 	if err != nil {
 		return err
@@ -470,8 +491,29 @@ func (k Keeper) checkCircuitsInvariant(ctx context.Context) error {
 		if kv.Key != kv.Value.CircuitVersion {
 			return fmt.Errorf("circuit store key %d != circuit_version %d", kv.Key, kv.Value.CircuitVersion)
 		}
-		if _, err := types.ValidateCircuitRecord(kv.Value); err != nil {
+		if _, err := types.ValidateCircuitRecordForChain(chainID, kv.Value); err != nil {
 			return fmt.Errorf("circuit %d invalid: %w", kv.Key, err)
+		}
+	}
+	return nil
+}
+
+func (k Keeper) checkNullifiersInvariant(ctx context.Context) error {
+	iter, err := k.Nullifiers.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		kv, err := iter.KeyValue()
+		if err != nil {
+			return err
+		}
+		if _, err := types.ValidateCanonicalFrBytes(kv.Key); err != nil {
+			return fmt.Errorf("nullifier store key invalid: %w", err)
+		}
+		if !bytes.Equal(kv.Key, kv.Value.Nullifier) {
+			return fmt.Errorf("nullifier store key %x != entry nullifier %x", kv.Key, kv.Value.Nullifier)
 		}
 	}
 	return nil

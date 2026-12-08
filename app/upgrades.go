@@ -1,16 +1,23 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	storetypes "cosmossdk.io/store/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
+	servertypes "github.com/cosmos/cosmos-sdk/server/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
+	"github.com/spf13/cast"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -91,7 +98,143 @@ func (app *App) plannedUpgrades() []upgrade {
 				return app.EnsureCrossModuleReferences(ctx)
 			},
 		},
+		// Shielded pool V2: installs the universal 2-in/2-out BN254 Groth16
+		// JoinSplit circuit (circuit_version = 5) with mainnet dev-VK protection
+		// and verifies all x/shield invariants fail-closed.
+		{
+			name:            ShieldedPoolV2UpgradeName,
+			afterMigrations: app.runShieldedPoolV2Upgrade,
+		},
 	}
+}
+
+// ShieldedPoolV2UpgradeName is the governance plan name for the consensus
+// upgrade that installs the universal JoinSplit V2 BN254 Groth16 circuit
+// (shield_joinsplit_v2_bn254, circuit_version = 5).
+const ShieldedPoolV2UpgradeName = "v0.6.10-shield-v2"
+
+const (
+	// ShieldV2VKPathOption configures the filesystem path to an audited gnark
+	// shield_joinsplit_v2.vk.bin file for the v0.6.10-shield-v2 upgrade.
+	ShieldV2VKPathOption = "shield.v2-vk-path"
+	// ShieldV2VKHexOption configures raw hex-encoded gnark V2 verifying key
+	// bytes in AppOptions for the v0.6.10-shield-v2 upgrade.
+	ShieldV2VKHexOption = "shield.v2-vk-hex"
+)
+
+// KnownDevShieldVKHashes exposes the deterministic development shield Groth16
+// verifying key SHA-256 blocklist enforced on mainnet chain IDs.
+var KnownDevShieldVKHashes = shieldtypes.KnownDevShieldVKHashes
+
+// IsMainnetChainID reports whether chainID identifies a TrueOpen mainnet chain.
+func IsMainnetChainID(chainID string) bool {
+	return shieldtypes.IsMainnetChainID(chainID)
+}
+
+// ShieldV2VKFromAppOptions loads an optional configured V2 gnark verifying key
+// from app.toml / AppOptions (either shield.v2-vk-path or shield.v2-vk-hex).
+func ShieldV2VKFromAppOptions(opts servertypes.AppOptions) ([]byte, error) {
+	if opts == nil {
+		return nil, nil
+	}
+	if rawHex := opts.Get(ShieldV2VKHexOption); rawHex != nil {
+		s := strings.TrimSpace(cast.ToString(rawHex))
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "0x"), "0X")
+		if s != "" {
+			bz, err := hex.DecodeString(s)
+			if err != nil {
+				return nil, fmt.Errorf("decode %s: %w", ShieldV2VKHexOption, err)
+			}
+			return bz, nil
+		}
+	}
+	if rawPath := opts.Get(ShieldV2VKPathOption); rawPath != nil {
+		p := strings.TrimSpace(cast.ToString(rawPath))
+		if p != "" {
+			bz, err := os.ReadFile(p)
+			if err != nil {
+				return nil, fmt.Errorf("read %s (%q): %w", ShieldV2VKPathOption, p, err)
+			}
+			return bz, nil
+		}
+	}
+	return nil, nil
+}
+
+// SetShieldV2UpgradeVK overrides the V2 verifying key bytes used by the
+// v0.6.10-shield-v2 consensus upgrade handler on this App instance.
+func (app *App) SetShieldV2UpgradeVK(vkBytes []byte) {
+	app.shieldV2UpgradeVK = bytes.Clone(vkBytes)
+}
+
+func (app *App) resolveShieldV2UpgradeVK(chainID string) ([]byte, error) {
+	if len(app.shieldV2UpgradeVK) > 0 {
+		return bytes.Clone(app.shieldV2UpgradeVK), nil
+	}
+	if IsMainnetChainID(chainID) {
+		return nil, shieldtypes.ErrInvalidVerifyingKey.Wrapf(
+			"upgrade %q on mainnet chain %q requires an audited V2 verifying key via %s (embedded dev/testnet fallback is forbidden on mainnet)",
+			ShieldedPoolV2UpgradeName, chainID, ShieldV2VKPathOption,
+		)
+	}
+	return shieldtypes.DevShieldJoinSplitV2VKBytes(), nil
+}
+
+// InstallShieldV2Circuit validates and registers the universal 2-in/2-out
+// shield_joinsplit_v2_bn254 circuit (circuit_version = 5) in x/shield,
+// enforcing the Mainnet Dev-VK Guard, gnark curve/subgroup deserialization,
+// and fail-closed x/shield invariants.
+func InstallShieldV2Circuit(sdkCtx sdk.Context, sk shieldkeeper.Keeper, vkBytes []byte) error {
+	if sdkCtx.BlockHeight() < 0 {
+		return shieldtypes.ErrInvariantBroken.Wrap("negative block height during shield V2 circuit install")
+	}
+	if err := shieldtypes.ValidateShieldVKForChain(sdkCtx.ChainID(), vkBytes); err != nil {
+		return err
+	}
+	rec, err := shieldtypes.BuildShieldV2CircuitRecord(uint64(sdkCtx.BlockHeight()), vkBytes)
+	if err != nil {
+		return err
+	}
+	vk, err := shieldtypes.ValidateCircuitRecordForChain(sdkCtx.ChainID(), rec)
+	if err != nil {
+		return err
+	}
+	if err := vk.Precompute(); err != nil {
+		return shieldtypes.ErrInvalidVerifyingKey.Wrapf("precompute V2 verifying key: %v", err)
+	}
+	if err := sk.RegisterCircuit(sdkCtx, rec); err != nil {
+		return err
+	}
+	if msg, broken := shieldkeeper.AllInvariants(sk)(sdkCtx); broken {
+		return shieldtypes.ErrInvariantBroken.Wrap(msg)
+	}
+	return nil
+}
+
+func (app *App) runShieldedPoolV2Upgrade(ctx sdk.Context) error {
+	if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
+		return err
+	}
+	if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
+		return err
+	} else if !has {
+		gs := shieldtypes.DefaultGenesis()
+		gs.Params.ShieldPaused = true
+		if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
+			return err
+		}
+	}
+	vkBytes, err := app.resolveShieldV2UpgradeVK(ctx.ChainID())
+	if err != nil {
+		return err
+	}
+	if err := InstallShieldV2Circuit(ctx, app.ShieldKeeper, vkBytes); err != nil {
+		return err
+	}
+	if msg, broken := shieldkeeper.AllInvariants(app.ShieldKeeper)(ctx); broken {
+		return shieldtypes.ErrInvariantBroken.Wrap(msg)
+	}
+	return app.EnsureCrossModuleReferences(ctx)
 }
 
 // ShieldedPoolUpgradeName is the governance plan name for the in-place upgrade

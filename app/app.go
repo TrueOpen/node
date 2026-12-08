@@ -92,6 +92,7 @@ type App struct {
 	HubKeeper          hubkeeper.Keeper
 	TaskKeeper         taskkeeper.Keeper
 	ShieldKeeper       shieldkeeper.Keeper
+	shieldV2UpgradeVK  []byte
 	trueopenInvariants *runtimeInvariantRegistry
 	taskEventServer    *taskevents.Server
 	bridgeUpstream     appbridge.UpstreamAdapter
@@ -178,6 +179,11 @@ func New(
 	if err != nil {
 		panic(err)
 	}
+	shieldUpgradeVK, err := ShieldV2VKFromAppOptions(appOpts)
+	if err != nil {
+		panic(err)
+	}
+	app.shieldV2UpgradeVK = shieldUpgradeVK
 
 	var appModules map[string]appmodule.AppModule
 	if err := depinject.Inject(appConfig,
