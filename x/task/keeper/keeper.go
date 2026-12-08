@@ -138,6 +138,9 @@ type Keeper struct {
 	AnchorPanelDueHeight   collections.Map[types.TaskKey, uint64]
 	AnchorPanelMemberIndex collections.KeySet[types.RoleActiveTaskKey]
 	AnchorUnderReviewIndex collections.KeySet[types.TaskKey]
+	// AnchorPanelExcluded is derived working state of an open audit, not
+	// exported: an imported chain forgets the exclusions of its open audits.
+	AnchorPanelExcluded collections.KeySet[collections.Pair[types.TaskKey, types.AddrKey]]
 	WorkerTimeoutLedger    collections.Map[types.AddrKey, types.WorkerTimeoutLedgerState]
 	WorkerLateIndex        collections.KeySet[types.RoleActiveTaskKey]
 	VerifierAuditStanding  collections.Map[types.AddrKey, types.VerifierAuditStandingState]
@@ -348,6 +351,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		AnchorPanelDueHeight:                collections.NewMap(sb, types.AnchorPanelDueHeightKey, "anchor_panel_due_height", types.Hash32KeyCodec, collections.Uint64Value),
 		AnchorPanelMemberIndex:              collections.NewKeySet(sb, types.AnchorPanelMemberIndexKey, "anchor_panel_member_index", roleActiveTaskKeyCodec),
 		AnchorUnderReviewIndex:              collections.NewKeySet(sb, types.AnchorUnderReviewIndexKey, "anchor_under_review_index", types.Hash32KeyCodec),
+		AnchorPanelExcluded:                 collections.NewKeySet(sb, types.AnchorPanelExcludedKey, "anchor_panel_excluded", collections.PairKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec)),
 		WorkerTimeoutLedger:                 collections.NewMap(sb, types.WorkerTimeoutLedgerKey, "worker_timeout_ledger", types.AddrKeyCodec, codec.CollValue[types.WorkerTimeoutLedgerState](cdc)),
 		WorkerLateIndex:                     collections.NewKeySet(sb, types.WorkerLateIndexKey, "worker_late_index", roleActiveTaskKeyCodec),
 		AnchorProofGroupIndex:               collections.NewKeySet(sb, types.AnchorProofGroupIndexKey, "anchor_proof_group_index", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec)),

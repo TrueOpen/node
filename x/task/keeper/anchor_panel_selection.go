@@ -415,6 +415,9 @@ func (k Keeper) freezeAnchorPanelSelection(
 			if _, served := prior[operator]; served {
 				return false
 			}
+			if k.anchorPanelExcluded(ctx, taskKey, operatorBytes) {
+				return false
+			}
 			_, err := k.loadAnchorPanelEligibilityFacts(ctx, core, assignment, operatorBytes, operator, hubParams)
 			return err == nil
 		})

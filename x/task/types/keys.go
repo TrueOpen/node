@@ -165,6 +165,10 @@ var (
 	AnchorPanelDueHeightKey   = MustVersionedStorePrefix("anchor_panel_due_height", CurrentStoreSchemaVersion)
 	AnchorPanelMemberIndexKey = MustVersionedStorePrefix("anchor_panel_member_index", CurrentStoreSchemaVersion)
 	AnchorUnderReviewIndexKey = MustVersionedStorePrefix("anchor_under_review_index", CurrentStoreSchemaVersion)
+	// AnchorPanelExcludedKey lists, per task, the operators a panel draw of
+	// that task picked whose own liability could not be reserved: no later
+	// window of the task offers them a seat (plan v0.6.10-audit3).
+	AnchorPanelExcludedKey = MustVersionedStorePrefix("anchor_panel_excluded", CurrentStoreSchemaVersion)
 	// Late submission: a Worker's rolling ledger of settlement periods with a
 	// timeout of its own, and its audits that timed out and are not final.
 	WorkerTimeoutLedgerKey = MustVersionedStorePrefix("worker_timeout_ledger", CurrentStoreSchemaVersion)
