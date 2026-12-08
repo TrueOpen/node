@@ -25,8 +25,12 @@ func DefaultParams() ShieldParamsV1 {
 		SchemaVersion: ShieldParamsSchemaVersionV1,
 		ShieldPaused:  false,
 		ShieldDenominations: []shared.Amount{
+			shared.NewAmount(100_000),
+			shared.NewAmount(500_000),
 			shared.NewAmount(1_000_000),
+			shared.NewAmount(5_000_000),
 			shared.NewAmount(10_000_000),
+			shared.NewAmount(50_000_000),
 			shared.NewAmount(100_000_000),
 		},
 		ShieldRootHistoryBlocks:        DefaultShieldRootHistoryBlocks,
@@ -39,6 +43,11 @@ func DefaultParams() ShieldParamsV1 {
 		ProofVerifyGasCost:             DefaultProofVerifyGasCost,
 		TreeInsertGasCost:              DefaultTreeInsertGasCost,
 	}
+}
+
+// DefaultShieldParams is an alias for DefaultParams.
+func DefaultShieldParams() ShieldParamsV1 {
+	return DefaultParams()
 }
 
 // ValidateShieldParams enforces all ShieldParamsV1 invariants.
@@ -94,6 +103,24 @@ func (p ShieldParamsV1) HasDenomination(amount uint64) bool {
 		}
 	}
 	return false
+}
+
+// MinDenomination returns the smallest configured denomination in ShieldParamsV1.ShieldDenominations.
+func (p ShieldParamsV1) MinDenomination() (uint64, error) {
+	if len(p.ShieldDenominations) == 0 {
+		return 0, ErrInvalidParams.Wrap("shield_denominations must not be empty")
+	}
+	var minVal uint64
+	for i, d := range p.ShieldDenominations {
+		val, err := shared.ParseAmount(d)
+		if err != nil || val == 0 {
+			return 0, ErrInvalidParams.Wrapf("shield_denominations[%d] must be a positive canonical uint64 amount", i)
+		}
+		if i == 0 || val < minVal {
+			minVal = val
+		}
+	}
+	return minVal, nil
 }
 
 func frameAmountV1(a shared.Amount) (shared.CanonicalFrameV1, error) {

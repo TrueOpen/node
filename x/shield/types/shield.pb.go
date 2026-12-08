@@ -39,6 +39,8 @@ const (
 	ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT ShieldCircuitKindV1 = 3
 	// Spends pool notes to withdraw a fixed denomination back to the original deposit address.
 	ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW ShieldCircuitKindV1 = 4
+	// Universal 2-input, 2-output circuit verifying CREATE_SESSION, DEPOSIT_SESSION, MERGE_SPLIT, and WITHDRAW.
+	ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT ShieldCircuitKindV1 = 5
 )
 
 var ShieldCircuitKindV1_name = map[int32]string{
@@ -47,14 +49,16 @@ var ShieldCircuitKindV1_name = map[int32]string{
 	2: "SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION",
 	3: "SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT",
 	4: "SHIELD_CIRCUIT_KIND_V1_WITHDRAW",
+	5: "SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT",
 }
 
 var ShieldCircuitKindV1_value = map[string]int32{
-	"SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED":     0,
-	"SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION":  1,
-	"SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION": 2,
-	"SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT":     3,
-	"SHIELD_CIRCUIT_KIND_V1_WITHDRAW":        4,
+	"SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED":          0,
+	"SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION":       1,
+	"SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION":      2,
+	"SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT":          3,
+	"SHIELD_CIRCUIT_KIND_V1_WITHDRAW":             4,
+	"SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT": 5,
 }
 
 func (x ShieldCircuitKindV1) String() string {

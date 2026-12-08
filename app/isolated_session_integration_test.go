@@ -174,8 +174,8 @@ func TestIsolatedSessionBankGuardEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), sweepRes.SessionWithdraw)
 
-	require.Equal(t, funderBefore-adminReserve, application.BankKeeper.GetBalance(ctxAfter, funderAddr, denom).Amount.Uint64())
-	require.Equal(t, adminReserve-1_000, application.BankKeeper.GetBalance(ctxAfter, ownerAcc, denom).Amount.Uint64())
+	require.Equal(t, funderBefore-1_000, application.BankKeeper.GetBalance(ctxAfter, funderAddr, denom).Amount.Uint64())
+	require.Equal(t, uint64(0), application.BankKeeper.GetBalance(ctxAfter, ownerAcc, denom).Amount.Uint64())
 	require.NoError(t, application.TaskKeeper.EnsureEscrowReservedInvariant(ctxAfter))
 
 	// Verify MsgCreateIsolatedSession marshals cleanly into a canonical Web3/Amino sign doc.

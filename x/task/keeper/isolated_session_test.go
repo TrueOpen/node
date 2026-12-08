@@ -262,7 +262,8 @@ func TestCreateIsolatedSessionLifecycleAndRouting(t *testing.T) {
 	require.Equal(t, uint64(1), sweepRes.SessionWithdraw)
 
 	remainingExpected := initialDeposit + topUp - partialWithdraw
-	require.Equal(t, funderBeforeWithdraw+partialWithdraw+remainingExpected, bank.balance(f.ctx, sdk.AccAddress(f.ownerRaw)))
+	require.Equal(t, funderBeforeWithdraw+partialWithdraw+remainingExpected+adminReserve, bank.balance(f.ctx, sdk.AccAddress(f.ownerRaw)))
+	require.Equal(t, uint64(0), bank.balance(f.ctx, isoOwnerAcc), "unused admin_reserve must be swept from one-time owner on terminal close")
 	require.NoError(t, f.keeper.EnsureEscrowReservedInvariant(f.ctx))
 
 	hasFunderIdx, err := f.keeper.SessionByFunderIndex.Has(f.ctx, types.NewSessionByFunderKey(f.ownerRaw, resp.SessionId))
@@ -879,4 +880,210 @@ func bytes20(b byte) []byte {
 		out[i] = b
 	}
 	return out
+}
+
+type mockShieldRefundCall struct {
+	sessionID          []byte
+	refundOwnerBinding []byte
+	amount             uint64
+	isFinalClose       bool
+}
+
+type mockShieldRefundHook struct {
+	reservedPartial int
+	calls           []mockShieldRefundCall
+}
+
+func (m *mockShieldRefundHook) ReserveShieldPartialWithdrawSlot(_ context.Context) error {
+	m.reservedPartial++
+	return nil
+}
+
+func (m *mockShieldRefundHook) ReleaseShieldPartialWithdrawSlot(_ context.Context) error {
+	m.reservedPartial--
+	return nil
+}
+
+func (m *mockShieldRefundHook) OnShieldSessionRefund(_ context.Context, sessionID []byte, refundOwnerBinding []byte, amount uint64, isFinalClose bool) error {
+	m.calls = append(m.calls, mockShieldRefundCall{
+		sessionID:          append([]byte(nil), sessionID...),
+		refundOwnerBinding: append([]byte(nil), refundOwnerBinding...),
+		amount:             amount,
+		isFinalClose:       isFinalClose,
+	})
+	return nil
+}
+
+func buildShieldedIsolatedCreateRequest(
+	t *testing.T,
+	f *dispatchFixture,
+	ownerPriv *secp.PrivateKey,
+	deposit, reserve uint64,
+	refundBinding []byte,
+) (types.ShieldedSessionCreateRequest, sdk.AccAddress) {
+	t.Helper()
+	pubBytes := ownerPriv.PubKey().SerializeCompressed()
+	_, ownerAcc, err := types.ParseIsolatedOwnerPubKey(pubBytes)
+	require.NoError(t, err)
+	builderRaw, err := f.keeper.addressCodec.StringToBytes(f.hub.builders[0])
+	require.NoError(t, err)
+	proof := signIsolatedOwnerProof(t, ownerPriv, types.IsolatedSessionOwnerProofInput{
+		ChainID:        sdk.UnwrapSDKContext(f.ctx).ChainID(),
+		OwnerPubkey:    pubBytes,
+		OwnerAddress:   ownerAcc,
+		FunderKind:     types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL,
+		FunderAccount:  nil,
+		RefundKind:     types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE,
+		RefundTarget:   refundBinding,
+		InitialBuilder: builderRaw,
+		InitialDeposit: deposit,
+		AdminReserve:   reserve,
+	})
+	return types.ShieldedSessionCreateRequest{
+		OwnerPubkey:         pubBytes,
+		OwnerProofSignature: proof,
+		InitialBuilder:      f.hub.builders[0],
+		InitialDeposit:      shared.NewAmount(deposit),
+		AdminReserve:        shared.NewAmount(reserve),
+		RefundOwnerBinding:  refundBinding,
+	}, ownerAcc
+}
+
+func TestShieldedIsolatedSessionCanonicalReserveAndTerminalSweep(t *testing.T) {
+	const adminReserve = uint64(50_000)
+	const initialDeposit = uint64(1_000_000)
+
+	f, _, bank := newIsolatedSessionFixture(t, adminReserve)
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.IsolatedSession.IsolatedSessionFunderTypes = []types.SessionFunderKindV1{
+		types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT,
+		types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL,
+	}
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+
+	hook := &mockShieldRefundHook{}
+	f.keeper.SetShieldRefundHook(hook)
+	shieldPoolMod := authtypes.NewModuleAddress(shared.ShieldPoolModuleName)
+	taskEscrowMod := authtypes.NewModuleAddress(shared.TaskEscrowModuleName)
+	feeCollectorMod := authtypes.NewModuleAddress(authtypes.FeeCollectorName)
+	require.NoError(t, bank.setBalance(f.ctx, shieldPoolMod, 10_000_000))
+
+	// 1. Canonical admin_reserve anti-fingerprinting: > min, < min, and 0 are rejected even with valid owner signatures.
+	refundBinding := bytes32(0xa1)
+	for _, badReserve := range []uint64{0, adminReserve - 1, adminReserve + 1, adminReserve * 2} {
+		priv := secp.PrivKeyFromBytes(bytes32(byte(0x70 + badReserve%7)))
+		badReq, _ := buildShieldedIsolatedCreateRequest(t, f, priv, initialDeposit, badReserve, refundBinding)
+		_, _, err := f.keeper.ValidateCreateShieldedIsolatedSession(f.ctx, badReq)
+		require.ErrorIs(t, err, types.ErrInvalidAdminReserve, "admin_reserve=%d must be rejected", badReserve)
+		_, err = f.keeper.CreateShieldedIsolatedSession(f.ctx, badReq)
+		require.ErrorIs(t, err, types.ErrInvalidAdminReserve, "admin_reserve=%d must be rejected", badReserve)
+	}
+
+	// 2. Scoped context bypass IsIsolatedReserveSweepAllowed checks exact (fromAddr == allowedOwner && toAddr == taskEscrow).
+	sampleOwner := sdk.AccAddress(bytes20(0x31))
+	otherOwner := sdk.AccAddress(bytes20(0x32))
+	require.False(t, IsIsolatedReserveSweepAllowed(f.ctx, sampleOwner, taskEscrowMod, taskEscrowMod))
+	scopedCtx := withIsolatedReserveSweepAllowance(f.ctx, sampleOwner)
+	require.True(t, IsIsolatedReserveSweepAllowed(scopedCtx, sampleOwner, taskEscrowMod, taskEscrowMod))
+	require.False(t, IsIsolatedReserveSweepAllowed(scopedCtx, otherOwner, taskEscrowMod, taskEscrowMod))
+	require.False(t, IsIsolatedReserveSweepAllowed(scopedCtx, sampleOwner, feeCollectorMod, taskEscrowMod))
+	require.False(t, IsIsolatedReserveSweepAllowed(sdk.UnwrapSDKContext(scopedCtx), otherOwner, taskEscrowMod, taskEscrowMod))
+	require.True(t, IsIsolatedReserveSweepAllowed(sdk.UnwrapSDKContext(scopedCtx), sampleOwner, taskEscrowMod, taskEscrowMod))
+
+	// 3. Shielded session WithdrawSession(CLOSE) sweeps partial unused admin_reserve into OnShieldSessionRefund.
+	ms := NewMsgServerImpl(f.keeper)
+	shieldPriv1 := secp.PrivKeyFromBytes(bytes32(0x81))
+	req1, ownerAcc1 := buildShieldedIsolatedCreateRequest(t, f, shieldPriv1, initialDeposit, adminReserve, refundBinding)
+	_, _, err = f.keeper.ValidateCreateShieldedIsolatedSession(f.ctx, req1)
+	require.NoError(t, err)
+	created1, err := f.keeper.CreateShieldedIsolatedSession(f.ctx, req1)
+	require.NoError(t, err)
+	require.Equal(t, adminReserve, bank.balance(f.ctx, ownerAcc1))
+	require.NoError(t, f.keeper.EnsureEscrowReservedInvariant(f.ctx))
+
+	// Simulate 12,000 spent on tx fees -> 38,000 remaining in ownerAcc1.
+	const feeSpent = uint64(12_000)
+	const remainingReserve = adminReserve - feeSpent
+	require.NoError(t, bank.SendCoinsFromAccountToModule(
+		f.ctx,
+		ownerAcc1,
+		authtypes.FeeCollectorName,
+		sdk.NewCoins(sdk.NewInt64Coin(dispatchTestDenom, int64(feeSpent))),
+	))
+	require.Equal(t, remainingReserve, bank.balance(f.ctx, ownerAcc1))
+
+	poolBeforeClose := bank.balance(f.ctx, shieldPoolMod)
+	closeResp, err := ms.WithdrawSession(f.ctx, &types.MsgWithdrawSession{
+		SignerAddress: created1.OwnerAddress,
+		SessionId:     created1.SessionID,
+		Action:        &types.MsgWithdrawSession_Close{Close: &types.CloseSessionV1{}},
+	})
+	require.NoError(t, err)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(closeResp.EffectiveHeight)))
+	_, err = f.keeper.RunEndBlockDeadlineSweeps(f.ctx, closeResp.EffectiveHeight, 10)
+	require.NoError(t, err)
+
+	require.Equal(t, uint64(0), bank.balance(f.ctx, ownerAcc1))
+	require.Equal(t, poolBeforeClose+initialDeposit+remainingReserve, bank.balance(f.ctx, shieldPoolMod))
+	require.Len(t, hook.calls, 1)
+	require.Equal(t, initialDeposit+remainingReserve, hook.calls[0].amount)
+	require.True(t, hook.calls[0].isFinalClose)
+	require.NoError(t, f.keeper.EnsureEscrowReservedInvariant(f.ctx))
+
+	// 4. IDLE -> CLOSED lifecycle TTL sweep when stream.Balance == 0 ALSO sweeps unused admin_reserve
+	//    for both ACCOUNT-funded and SHIELD_POOL-funded isolated sessions!
+	shieldPriv2 := secp.PrivKeyFromBytes(bytes32(0x82))
+	req2, ownerAcc2 := buildShieldedIsolatedCreateRequest(t, f, shieldPriv2, initialDeposit, adminReserve, refundBinding)
+	created2, err := f.keeper.CreateShieldedIsolatedSession(f.ctx, req2)
+	require.NoError(t, err)
+
+	accPriv2 := secp.PrivKeyFromBytes(bytes32(0x83))
+	accReq2, accOwner2 := buildIsolatedCreateRequest(t, f, f.owner, f.ownerRaw, accPriv2, initialDeposit, adminReserve, nil)
+	accCreated2, err := ms.CreateIsolatedSession(f.ctx, accReq2)
+	require.NoError(t, err)
+
+	// Drain session balances via partial AMOUNT withdrawal while leaving admin_reserve untouched in owner accounts.
+	w1, err := ms.WithdrawSession(f.ctx, &types.MsgWithdrawSession{
+		SignerAddress: created2.OwnerAddress,
+		SessionId:     created2.SessionID,
+		Action:        &types.MsgWithdrawSession_Amount{Amount: &types.WithdrawAmountV1{Amount: shared.NewAmount(initialDeposit)}},
+	})
+	require.NoError(t, err)
+	w2, err := ms.WithdrawSession(f.ctx, &types.MsgWithdrawSession{
+		SignerAddress: accCreated2.OwnerAddress,
+		SessionId:     accCreated2.SessionId,
+		Action:        &types.MsgWithdrawSession_Amount{Amount: &types.WithdrawAmountV1{Amount: shared.NewAmount(initialDeposit)}},
+	})
+	require.NoError(t, err)
+	effH := max(w1.EffectiveHeight, w2.EffectiveHeight)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(effH)))
+	_, err = f.keeper.RunEndBlockDeadlineSweeps(f.ctx, effH, 10)
+	require.NoError(t, err)
+	require.Len(t, hook.calls, 2) // partial withdraw recorded on hook.calls[1]
+	require.False(t, hook.calls[1].isFinalClose)
+	require.Equal(t, initialDeposit, hook.calls[1].amount)
+
+	// Advance to IDLE due height, mark both IDLE, then advance to CLOSE due height (with Balance == 0!).
+	idleH := effH + params.Session.SessionIdleTtlBlocks + 1
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(idleH)))
+	_, err = f.keeper.SweepExpiredSessionLifecycle(f.ctx, idleH, 10)
+	require.NoError(t, err)
+
+	poolBeforeTTLClose := bank.balance(f.ctx, shieldPoolMod)
+	funderBeforeTTLClose := bank.balance(f.ctx, sdk.AccAddress(f.ownerRaw))
+	closeH := effH + params.Session.SessionCloseTtlBlocks + 1
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(closeH)))
+	lifeRes, err := f.keeper.SweepExpiredSessionLifecycle(f.ctx, closeH, 10)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, lifeRes.ClosedCount, uint64(2))
+
+	require.Equal(t, uint64(0), bank.balance(f.ctx, ownerAcc2))
+	require.Equal(t, uint64(0), bank.balance(f.ctx, accOwner2))
+	require.Equal(t, poolBeforeTTLClose+adminReserve, bank.balance(f.ctx, shieldPoolMod))
+	require.Equal(t, funderBeforeTTLClose+adminReserve, bank.balance(f.ctx, sdk.AccAddress(f.ownerRaw)))
+	require.Len(t, hook.calls, 3)
+	require.Equal(t, adminReserve, hook.calls[2].amount)
+	require.True(t, hook.calls[2].isFinalClose)
+	require.NoError(t, f.keeper.EnsureEscrowReservedInvariant(f.ctx))
 }

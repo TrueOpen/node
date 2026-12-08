@@ -305,9 +305,6 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 			return err
 		}
 		cur := append([]byte(nil), leaf.NoteCommitment...)
-		if err := k.MerkleNodes.Set(ctx, collections.Join(uint32(0), leaf.LeafIndex), cur); err != nil {
-			return err
-		}
 		curIdx := leaf.LeafIndex
 		for d := uint32(0); d < types.MerkleTreeDepth; d++ {
 			var hashErr error
@@ -321,8 +318,11 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 				return hashErr
 			}
 			curIdx >>= 1
-			if err := k.MerkleNodes.Set(ctx, collections.Join(d+1, curIdx), cur); err != nil {
-				return err
+			parentDepth := d + 1
+			if parentDepth >= merkleCheckpointMinDepth && ((leaf.LeafIndex+1)&((uint64(1)<<parentDepth)-1)) == 0 {
+				if err := k.MerkleNodes.Set(ctx, collections.Join(parentDepth, curIdx), cur); err != nil {
+					return err
+				}
 			}
 		}
 	}

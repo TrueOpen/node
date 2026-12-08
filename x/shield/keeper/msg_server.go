@@ -126,14 +126,16 @@ func (m *msgServer) updateShieldCircuitStatus(ctx context.Context, req *types.Ms
 		return nil, err
 	}
 	oldStatus := rec.Status
+	supportsWithdrawOnly := rec.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW ||
+		rec.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT
 	allowed := false
 	switch oldStatus {
 	case types.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_ACTIVE:
 		allowed = req.Status == types.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_DISABLED ||
-			(rec.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW &&
+			(supportsWithdrawOnly &&
 				req.Status == types.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY)
 	case types.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY:
-		allowed = rec.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW &&
+		allowed = supportsWithdrawOnly &&
 			req.Status == types.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_DISABLED
 	}
 	if !allowed {
@@ -306,6 +308,28 @@ func (m *msgServer) prepareSpendAdmission(
 	nullifiers [][]byte,
 	relayFeeAmt shared.Amount,
 ) (spendAdmission, error) {
+	return m.prepareSpendAdmissionWithDustSweep(
+		ctx,
+		expectedKind,
+		circuitVersion,
+		proofBytes,
+		merkleRoot,
+		nullifiers,
+		relayFeeAmt,
+		false,
+	)
+}
+
+func (m *msgServer) prepareSpendAdmissionWithDustSweep(
+	ctx context.Context,
+	expectedKind types.ShieldCircuitKindV1,
+	circuitVersion uint32,
+	proofBytes []byte,
+	merkleRoot []byte,
+	nullifiers [][]byte,
+	relayFeeAmt shared.Amount,
+	allowDustSweep bool,
+) (spendAdmission, error) {
 	var out spendAdmission
 	params, err := m.k.Params.Get(ctx)
 	if err != nil {
@@ -325,7 +349,7 @@ func (m *msgServer) prepareSpendAdmission(
 	if err != nil {
 		return out, err
 	}
-	if rec.Kind != expectedKind {
+	if rec.Kind != expectedKind && rec.Kind != types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT {
 		return out, types.ErrInvalidCircuit.Wrapf("circuit_version %d kind %s does not match %s", circuitVersion, rec.Kind, expectedKind)
 	}
 	if height < rec.ActivatedHeight {
@@ -385,8 +409,21 @@ func (m *msgServer) prepareSpendAdmission(
 	if err != nil {
 		return out, err
 	}
-	if relayFee > relayMax {
-		return out, types.ErrRelayFeeExceeded.Wrapf("relay_fee %d exceeds shield_relay_fee_max %d", relayFee, relayMax)
+	maxRelayFee := relayMax
+	if allowDustSweep {
+		minDenom, err := params.MinDenomination()
+		if err != nil {
+			return out, err
+		}
+		sum, overflow := shared.CheckedAddUint64(relayMax, minDenom-1)
+		if overflow {
+			maxRelayFee = ^uint64(0)
+		} else {
+			maxRelayFee = sum
+		}
+	}
+	if relayFee > maxRelayFee {
+		return out, types.ErrRelayFeeExceeded.Wrapf("relay_fee %d exceeds max allowed relay_fee %d", relayFee, maxRelayFee)
 	}
 
 	out = spendAdmission{
@@ -550,28 +587,47 @@ func (m *msgServer) createShieldedSession(ctx context.Context, req *types.MsgCre
 		return nil, err
 	}
 
-	// Public input order: [merkle_root, nullifiers..., initial_deposit, admin_reserve, relay_fee, change_commitment, refund_owner_binding, binding_hash_fr]
-	publicInputs := make([]fr.Element, 0, len(adm.nullifiers)+7)
-	publicInputs = append(publicInputs, adm.rootFr)
-	publicInputs = append(publicInputs, adm.nullifiers...)
-	publicInputs = append(publicInputs,
-		types.Uint64ToFr(initialDeposit),
-		types.Uint64ToFr(adminReserve),
-		types.Uint64ToFr(adm.relayFee),
-		changeFr,
-		refundBindingFr,
-		bindingFr,
-	)
+	sessionOutflow, overflow := shared.CheckedAddUint64(initialDeposit, adminReserve)
+	if overflow {
+		return nil, types.ErrInvalidAmount.Wrap("session funding outflow overflow")
+	}
+
+	var publicInputs []fr.Element
+	if adm.circuit.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT {
+		publicInputs, err = types.BuildUniversalJoinSplitPublicInputs(
+			adm.rootFr,
+			adm.nullifiers,
+			changeFr,
+			fr.Element{},
+			sessionOutflow,
+			adm.relayFee,
+			refundBindingFr,
+			types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION,
+			bindingFr,
+		)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// V1 public input order: [merkle_root, nullifiers..., initial_deposit, admin_reserve, relay_fee, change_commitment, refund_owner_binding, binding_hash_fr]
+		publicInputs = make([]fr.Element, 0, len(adm.nullifiers)+7)
+		publicInputs = append(publicInputs, adm.rootFr)
+		publicInputs = append(publicInputs, adm.nullifiers...)
+		publicInputs = append(publicInputs,
+			types.Uint64ToFr(initialDeposit),
+			types.Uint64ToFr(adminReserve),
+			types.Uint64ToFr(adm.relayFee),
+			changeFr,
+			refundBindingFr,
+			bindingFr,
+		)
+	}
 
 	if err := m.verifySpendProof(ctx, adm, req.Proof, publicInputs); err != nil {
 		return nil, err
 	}
 
-	totalOutflow, overflow := shared.CheckedAddUint64(initialDeposit, adminReserve)
-	if overflow {
-		return nil, types.ErrInvalidAmount.Wrap("session funding outflow overflow")
-	}
-	totalOutflow, overflow = shared.CheckedAddUint64(totalOutflow, adm.relayFee)
+	totalOutflow, overflow := shared.CheckedAddUint64(sessionOutflow, adm.relayFee)
 	if overflow {
 		return nil, types.ErrInvalidAmount.Wrap("session funding outflow overflow")
 	}
@@ -739,17 +795,35 @@ func (m *msgServer) depositShieldedSession(ctx context.Context, req *types.MsgDe
 		return nil, err
 	}
 
-	// Public input order: [merkle_root, nullifiers..., deposit_amount, relay_fee, change_commitment, refund_owner_binding, binding_hash_fr]
-	publicInputs := make([]fr.Element, 0, len(adm.nullifiers)+6)
-	publicInputs = append(publicInputs, adm.rootFr)
-	publicInputs = append(publicInputs, adm.nullifiers...)
-	publicInputs = append(publicInputs,
-		types.Uint64ToFr(depositAmount),
-		types.Uint64ToFr(adm.relayFee),
-		changeFr,
-		refundBindingFr,
-		bindingFr,
-	)
+	var publicInputs []fr.Element
+	if adm.circuit.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT {
+		publicInputs, err = types.BuildUniversalJoinSplitPublicInputs(
+			adm.rootFr,
+			adm.nullifiers,
+			changeFr,
+			fr.Element{},
+			depositAmount,
+			adm.relayFee,
+			refundBindingFr,
+			types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION,
+			bindingFr,
+		)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// V1 public input order: [merkle_root, nullifiers..., deposit_amount, relay_fee, change_commitment, refund_owner_binding, binding_hash_fr]
+		publicInputs = make([]fr.Element, 0, len(adm.nullifiers)+6)
+		publicInputs = append(publicInputs, adm.rootFr)
+		publicInputs = append(publicInputs, adm.nullifiers...)
+		publicInputs = append(publicInputs,
+			types.Uint64ToFr(depositAmount),
+			types.Uint64ToFr(adm.relayFee),
+			changeFr,
+			refundBindingFr,
+			bindingFr,
+		)
+	}
 
 	if err := m.verifySpendProof(ctx, adm, req.Proof, publicInputs); err != nil {
 		return nil, err
@@ -901,12 +975,30 @@ func (m *msgServer) mergeSplitShield(ctx context.Context, req *types.MsgMergeSpl
 		return nil, err
 	}
 
-	// Public input order: [merkle_root, nullifiers..., output_commitments..., relay_fee, binding_hash_fr]
-	publicInputs := make([]fr.Element, 0, len(adm.nullifiers)+len(outFrs)+3)
-	publicInputs = append(publicInputs, adm.rootFr)
-	publicInputs = append(publicInputs, adm.nullifiers...)
-	publicInputs = append(publicInputs, outFrs...)
-	publicInputs = append(publicInputs, types.Uint64ToFr(adm.relayFee), bindingFr)
+	var publicInputs []fr.Element
+	if adm.circuit.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT {
+		publicInputs, err = types.BuildUniversalJoinSplitPublicInputs(
+			adm.rootFr,
+			adm.nullifiers,
+			outFrs[0],
+			outFrs[1],
+			0,
+			adm.relayFee,
+			fr.Element{},
+			types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT,
+			bindingFr,
+		)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// V1 public input order: [merkle_root, nullifiers..., output_commitments..., relay_fee, binding_hash_fr]
+		publicInputs = make([]fr.Element, 0, len(adm.nullifiers)+len(outFrs)+3)
+		publicInputs = append(publicInputs, adm.rootFr)
+		publicInputs = append(publicInputs, adm.nullifiers...)
+		publicInputs = append(publicInputs, outFrs...)
+		publicInputs = append(publicInputs, types.Uint64ToFr(adm.relayFee), bindingFr)
+	}
 
 	if err := m.verifySpendProof(ctx, adm, req.Proof, publicInputs); err != nil {
 		return nil, err
@@ -928,8 +1020,8 @@ func (m *msgServer) mergeSplitShield(ctx context.Context, req *types.MsgMergeSpl
 		}
 	}
 
-	inserted := make([]types.ShieldInsertedLeafV1, 0, nonzeroCount)
-	var newRoot []byte
+	batchItems := make([]leafInsertItem, 0, nonzeroCount)
+	outputSlots := make([]uint32, 0, nonzeroCount)
 	for i, cm := range req.OutputCommitments {
 		if types.IsZero32(cm) {
 			continue
@@ -938,16 +1030,23 @@ func (m *msgServer) mergeSplitShield(ctx context.Context, req *types.MsgMergeSpl
 		if len(req.EncryptedMemos) > 0 {
 			memo = req.EncryptedMemos[i]
 		}
-		leafIdx, root, err := m.k.insertLeaf(ctx, adm.params, cm, memo, nil)
-		if err != nil {
-			return nil, err
-		}
-		newRoot = root
-		inserted = append(inserted, types.ShieldInsertedLeafV1{
-			OutputSlot:     uint32(i),
-			LeafIndex:      leafIdx,
-			NoteCommitment: bytes.Clone(cm),
+		batchItems = append(batchItems, leafInsertItem{
+			commitment:    cm,
+			encryptedMemo: memo,
 		})
+		outputSlots = append(outputSlots, uint32(i))
+	}
+	leafIndices, newRoot, err := m.k.insertLeavesBatch(ctx, adm.params, batchItems)
+	if err != nil {
+		return nil, err
+	}
+	inserted := make([]types.ShieldInsertedLeafV1, len(batchItems))
+	for i := range batchItems {
+		inserted[i] = types.ShieldInsertedLeafV1{
+			OutputSlot:     outputSlots[i],
+			LeafIndex:      leafIndices[i],
+			NoteCommitment: bytes.Clone(batchItems[i].commitment),
+		}
 	}
 
 	if err := emitTypedEvent(ctx, &types.EventShieldMergedSplit{
@@ -981,7 +1080,15 @@ func (m *msgServer) WithdrawShield(ctx context.Context, req *types.MsgWithdrawSh
 }
 
 func (m *msgServer) withdrawShield(ctx context.Context, req *types.MsgWithdrawShield) (*types.MsgWithdrawShieldResponse, error) {
-	adm, err := m.prepareSpendAdmission(
+	allowDustSweep := false
+	if types.IsZero32(req.ChangeCommitment) {
+		_, signerCanonical, sErr := m.k.canonicalAddress("signer_address", req.SignerAddress)
+		_, recipCanonical, rErr := m.k.canonicalAddress("recipient_address", req.RecipientAddress)
+		if sErr == nil && rErr == nil && signerCanonical != recipCanonical {
+			allowDustSweep = true
+		}
+	}
+	adm, err := m.prepareSpendAdmissionWithDustSweep(
 		ctx,
 		types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW,
 		req.CircuitVersion,
@@ -989,6 +1096,7 @@ func (m *msgServer) withdrawShield(ctx context.Context, req *types.MsgWithdrawSh
 		req.MerkleRoot,
 		req.Nullifiers,
 		req.RelayFee,
+		allowDustSweep,
 	)
 	if err != nil {
 		return nil, err
@@ -1065,17 +1173,35 @@ func (m *msgServer) withdrawShield(ctx context.Context, req *types.MsgWithdrawSh
 		return nil, err
 	}
 
-	// Public input order: [merkle_root, nullifiers..., recipient_addr_fr, withdraw_amount, relay_fee, change_commitment, binding_hash_fr]
-	publicInputs := make([]fr.Element, 0, len(adm.nullifiers)+6)
-	publicInputs = append(publicInputs, adm.rootFr)
-	publicInputs = append(publicInputs, adm.nullifiers...)
-	publicInputs = append(publicInputs,
-		recipientFr,
-		types.Uint64ToFr(withdrawAmount),
-		types.Uint64ToFr(adm.relayFee),
-		changeFr,
-		bindingFr,
-	)
+	var publicInputs []fr.Element
+	if adm.circuit.Kind == types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT {
+		publicInputs, err = types.BuildUniversalJoinSplitPublicInputs(
+			adm.rootFr,
+			adm.nullifiers,
+			changeFr,
+			fr.Element{},
+			withdrawAmount,
+			adm.relayFee,
+			recipientFr,
+			types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW,
+			bindingFr,
+		)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// V1 public input order: [merkle_root, nullifiers..., recipient_addr_fr, withdraw_amount, relay_fee, change_commitment, binding_hash_fr]
+		publicInputs = make([]fr.Element, 0, len(adm.nullifiers)+6)
+		publicInputs = append(publicInputs, adm.rootFr)
+		publicInputs = append(publicInputs, adm.nullifiers...)
+		publicInputs = append(publicInputs,
+			recipientFr,
+			types.Uint64ToFr(withdrawAmount),
+			types.Uint64ToFr(adm.relayFee),
+			changeFr,
+			bindingFr,
+		)
+	}
 
 	if err := m.verifySpendProof(ctx, adm, req.Proof, publicInputs); err != nil {
 		return nil, err

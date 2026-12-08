@@ -215,7 +215,7 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	// 1. Deposit invalid denomination -> rejected.
 	_, err = shieldMS.DepositShield(ctx, &shieldtypes.MsgDepositShield{
 		DepositorAddress:     depositorAddr.String(),
-		Amount:               shared.NewAmount(5_000_000),
+		Amount:               shared.NewAmount(3_000_000),
 		NoteSecretCommitment: noteSecret0,
 	})
 	require.ErrorIs(t, err, shieldtypes.ErrInvalidDenomination)
@@ -502,7 +502,8 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), reservedPartialAfter)
 
-	// 6. Final close (CLOSE) on SHIELD_POOL session -> refunds remaining 1_500_000 (payout_seq=2) and releases reserved_close_leaf_slots to 0!
+	// 6. Final close (CLOSE) on SHIELD_POOL session -> sweeps unused adminReserve (50_000) into remaining 1_500_000
+	//    (total refund = 1_550_000, payout_seq=2) and releases reserved_close_leaf_slots to 0!
 	_, err = taskMS.WithdrawSession(ctx, &tasktypes.MsgWithdrawSession{
 		SignerAddress: ownerAcc.String(),
 		SessionId:     createResp.SessionId,
@@ -516,12 +517,14 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	_, err = application.TaskKeeper.RunEndBlockDeadlineSweeps(ctx, uint64(ctx.BlockHeight()), 10)
 	require.NoError(t, err)
 	require.NoError(t, application.ShieldKeeper.EndBlocker(ctx))
+	require.Equal(t, uint64(0), application.BankKeeper.GetBalance(ctx, ownerAcc, denom).Amount.Uint64(),
+		"unused admin_reserve must be swept from isolated owner into shielded session final refund")
 
 	leaf5Resp, err := shieldQS.Note(ctx, &shieldtypes.QueryShieldNoteRequest{LeafIndex: 5})
 	require.NoError(t, err)
 	_, salt2, err := shieldtypes.ShieldRefundSaltV1(SimAppChainID, createResp.SessionId, 2)
 	require.NoError(t, err)
-	wantRefundCm2, err := shieldtypes.DeriveNoteCommitment(1_500_000, refundOwnerBinding, salt2)
+	wantRefundCm2, err := shieldtypes.DeriveNoteCommitment(1_500_000+adminReserve, refundOwnerBinding, salt2)
 	require.NoError(t, err)
 	require.Equal(t, wantRefundCm2, leaf5Resp.Note.NoteCommitment)
 	require.Equal(t, uint64(2), leaf5Resp.Note.GetRefundProvenance().PayoutSeq)
@@ -539,7 +542,7 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// 7. MergeSplitShield merging refund leaves 4 (500_000) + 5 (1_500_000) into one nonzero output (1_990_000) + one zero slot + 10_000 relay_fee.
+	// 7. MergeSplitShield merging refund leaves 4 (500_000) + 5 (1_550_000) into one nonzero output (2_040_000) + one zero slot + 10_000 relay_fee.
 	ctx = ctx.WithBlockHeight(ctx.BlockHeight() + 1)
 	nf4, err := shieldtypes.DeriveNullifier(nk, rhoRefund, 4)
 	require.NoError(t, err)
@@ -552,7 +555,7 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	mergedOwnerBinding, err := shieldtypes.DeriveOwnerBinding(depositorAddr, mergedSecret)
 	require.NoError(t, err)
-	mergedCm, err := shieldtypes.DeriveNoteCommitment(1_990_000, mergedOwnerBinding, nil)
+	mergedCm, err := shieldtypes.DeriveNoteCommitment(2_040_000, mergedOwnerBinding, nil)
 	require.NoError(t, err)
 	zero32 := make([]byte, 32)
 
@@ -614,7 +617,7 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, oldRootHist.Spendable, "superseded historical root beyond root_history_blocks must expire")
 
-	// 9. WithdrawShield (direct recipient-signed, relay_fee = 0) spending merged leaf 6 (1_990_000 -> withdraw 1_000_000 + change 990_000).
+	// 9. WithdrawShield (direct recipient-signed, relay_fee = 0) spending merged leaf 6 (2_040_000 -> withdraw 1_000_000 + change 1_040_000).
 	nf6, err := shieldtypes.DeriveNullifier(nk, rhoMerged, 6)
 	require.NoError(t, err)
 	rhoChangeW := makeTestFr(0x51)
@@ -622,7 +625,7 @@ func TestShieldedPoolEndToEndLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	changeOwnerBindingW, err := shieldtypes.DeriveOwnerBinding(depositorAddr, changeSecretW)
 	require.NoError(t, err)
-	changeCmW, err := shieldtypes.DeriveNoteCommitment(990_000, changeOwnerBindingW, nil)
+	changeCmW, err := shieldtypes.DeriveNoteCommitment(1_040_000, changeOwnerBindingW, nil)
 	require.NoError(t, err)
 
 	recipFrBytes, err := shieldtypes.AddressToFr(depositorAddr)

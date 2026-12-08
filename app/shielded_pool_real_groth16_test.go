@@ -388,7 +388,14 @@ func TestShieldedPoolRealCircomGroth16EndToEnd(t *testing.T) {
 	require.Equal(t, fx.DummySplit.ExpectedLeafIndices[0], dummyResp.InsertedLeaves[0].LeafIndex)
 	require.Equal(t, fx.DummySplit.ExpectedLeafIndices[1], dummyResp.InsertedLeaves[1].LeafIndex)
 
-	// 6. Close isolated session -> x/task refunds 1,500,000 -> x/shield EndBlocker inserts leaf 8 with nonzero refund_salt!
+	// 6. Simulate one-time owner consuming its admin_reserve on tx fees to fee_collector,
+	//    then close isolated session -> x/task refunds 1,500,000 -> x/shield EndBlocker inserts leaf 8 with nonzero refund_salt!
+	require.NoError(t, application.BankKeeper.SendCoinsFromAccountToModule(
+		ctx,
+		ownerAcc,
+		authtypes.FeeCollectorName,
+		sdk.NewCoins(sdk.NewCoin(denom, math.NewIntFromUint64(adminReserveVal))),
+	))
 	_, err = taskMS.WithdrawSession(ctx, &tasktypes.MsgWithdrawSession{
 		SignerAddress: createResp.OwnerAddress,
 		SessionId:     createResp.SessionId,

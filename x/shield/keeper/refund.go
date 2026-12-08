@@ -175,6 +175,12 @@ func (k Keeper) OnShieldSessionRefund(
 // EndBlocker drains queued close-to-pool and withdrawal-to-pool refunds in FIFO
 // queue_id order up to max_shield_refund_inserts_per_block.
 func (k Keeper) EndBlocker(ctx context.Context) error {
+	return k.ProcessPendingShieldRefunds(ctx)
+}
+
+// ProcessPendingShieldRefunds batch-inserts up to max_shield_refund_inserts_per_block
+// queued session refunds into the shielded pool Merkle tree via insertLeavesBatch.
+func (k Keeper) ProcessPendingShieldRefunds(ctx context.Context) error {
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return err
@@ -205,7 +211,8 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}
 
 	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
-	for _, item := range batch {
+	insertItems := make([]leafInsertItem, len(batch))
+	for i, item := range batch {
 		amt, err := shared.ParseAmount(item.Amount)
 		if err != nil || amt == 0 {
 			return types.ErrInvariantBroken.Wrapf("invalid pending refund amount for queue_id %d", item.QueueId)
@@ -218,37 +225,48 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		provenance := &types.ShieldRefundProvenanceV1{
-			SessionId: bytes.Clone(item.SessionId),
-			PayoutSeq: item.PayoutSeq,
+		insertItems[i] = leafInsertItem{
+			commitment:    commitment,
+			encryptedMemo: item.EncryptedMemo,
+			provenance: &types.ShieldRefundProvenanceV1{
+				SessionId: bytes.Clone(item.SessionId),
+				PayoutSeq: item.PayoutSeq,
+			},
 		}
-		// EndBlock refund insertions are system-bounded by max_shield_refund_inserts_per_block
-		// and execute with zero per-tx gas meter charge by using a zero-cost params copy.
-		insertParams := params
-		insertParams.TreeInsertGasCost = 0
-		leafIndex, newRoot, err := k.insertLeaf(ctx, insertParams, commitment, item.EncryptedMemo, provenance)
-		if err != nil {
-			return err
-		}
+	}
+
+	// EndBlock refund insertions are system-bounded by max_shield_refund_inserts_per_block
+	// and execute with zero per-tx gas meter charge by using a zero-cost params copy.
+	insertParams := params
+	insertParams.TreeInsertGasCost = 0
+	leafIndices, newRoot, err := k.insertLeavesBatch(ctx, insertParams, insertItems)
+	if err != nil {
+		return err
+	}
+
+	pendingCount, err := k.getPendingRefundCount(ctx)
+	if err != nil {
+		return err
+	}
+	if pendingCount < uint64(len(batch)) {
+		return types.ErrInvariantBroken.Wrap("pending_refund_count underflow")
+	}
+	for _, item := range batch {
 		if err := k.PendingRefunds.Remove(ctx, item.QueueId); err != nil {
 			return err
 		}
-		pendingCount, err := k.getPendingRefundCount(ctx)
-		if err != nil {
-			return err
-		}
-		if pendingCount == 0 {
-			return types.ErrInvariantBroken.Wrap("pending_refund_count underflow")
-		}
-		if err := k.PendingRefundCount.Set(ctx, pendingCount-1); err != nil {
-			return err
-		}
+	}
+	if err := k.PendingRefundCount.Set(ctx, pendingCount-uint64(len(batch))); err != nil {
+		return err
+	}
+
+	for i, item := range batch {
 		if err := emitTypedEvent(ctx, &types.EventShieldRefundNoteInserted{
 			SessionId:      bytes.Clone(item.SessionId),
 			PayoutSeq:      item.PayoutSeq,
 			Amount:         item.Amount,
-			LeafIndex:      leafIndex,
-			NoteCommitment: commitment,
+			LeafIndex:      leafIndices[i],
+			NoteCommitment: insertItems[i].commitment,
 			NewRoot:        newRoot,
 		}); err != nil {
 			return err

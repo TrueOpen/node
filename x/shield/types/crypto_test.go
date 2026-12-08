@@ -455,3 +455,83 @@ func TestGroth16VerifyAndMalformedRejections(t *testing.T) {
 	_, err = ExpectedPublicInputCount(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT, 0x80000000, 0x80000000)
 	require.ErrorIs(t, err, ErrInvalidCircuit)
 }
+
+func TestUniversalJoinSplitCircuitAndPublicInputs(t *testing.T) {
+	require.Equal(t, int32(5), int32(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT))
+	require.Equal(t, "SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT", ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT.String())
+	require.Equal(t, int32(5), ShieldCircuitKindV1_value["SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT"])
+
+	// Arity rules: UNIVERSAL_JOIN_SPLIT requires input_count == 2, output_count == 2, public_input_count == 10.
+	pubCount, err := ExpectedPublicInputCount(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT, 2, 2)
+	require.NoError(t, err)
+	require.Equal(t, uint32(10), pubCount)
+
+	_, err = ExpectedPublicInputCount(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT, 1, 2)
+	require.ErrorIs(t, err, ErrInvalidCircuit)
+	_, err = ExpectedPublicInputCount(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT, 2, 1)
+	require.ErrorIs(t, err, ErrInvalidCircuit)
+
+	// Status rules: ACTIVE, WITHDRAW_ONLY, and DISABLED are all legal for UNIVERSAL_JOIN_SPLIT.
+	for _, st := range []ShieldCircuitStatusV1{
+		ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_ACTIVE,
+		ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY,
+		ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_DISABLED,
+	} {
+		require.NoError(t, ValidateCircuitStatusForKind(ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT, st))
+	}
+
+	// BuildUniversalJoinSplitPublicInputs checks exact 10-element layout and rejects bad nullifier count / action kind.
+	root := Uint64ToFr(11)
+	nf0, nf1 := Uint64ToFr(22), Uint64ToFr(33)
+	out0, out1 := Uint64ToFr(44), Uint64ToFr(55)
+	extLock := Uint64ToFr(88)
+	binding := Uint64ToFr(99)
+
+	for _, action := range []ShieldCircuitKindV1{
+		ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION,
+		ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION,
+		ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT,
+		ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW,
+	} {
+		pub, err := BuildUniversalJoinSplitPublicInputs(root, []fr.Element{nf0, nf1}, out0, out1, 66, 77, extLock, action, binding)
+		require.NoError(t, err)
+		require.Equal(t, []fr.Element{
+			root,
+			nf0,
+			nf1,
+			out0,
+			out1,
+			Uint64ToFr(66),
+			Uint64ToFr(77),
+			extLock,
+			Uint64ToFr(uint64(action)),
+			binding,
+		}, pub)
+	}
+
+	_, err = BuildUniversalJoinSplitPublicInputs(root, []fr.Element{nf0}, out0, out1, 66, 77, extLock, ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW, binding)
+	require.ErrorIs(t, err, ErrInvalidFieldElement)
+	_, err = BuildUniversalJoinSplitPublicInputs(root, []fr.Element{nf0, nf1}, out0, out1, 66, 77, extLock, ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT, binding)
+	require.ErrorIs(t, err, ErrInvalidCircuit)
+	_, err = BuildUniversalJoinSplitPublicInputs(root, []fr.Element{nf0, nf1}, out0, out1, 66, 77, extLock, ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED, binding)
+	require.ErrorIs(t, err, ErrInvalidCircuit)
+
+	// ValidateCircuitRecord accepts a 10-input UNIVERSAL_JOIN_SPLIT VK in WITHDRAW_ONLY.
+	uVK, _ := buildSyntheticGroth16(t, make([]fr.Element, 10))
+	uVKBytes := MarshalVK(uVK)
+	uVKHash := sha256.Sum256(uVKBytes)
+	uRec := ShieldCircuitRecordV1{
+		CircuitVersion:   5,
+		Kind:             ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT,
+		ProofSystem:      ShieldProofSystemV1_SHIELD_PROOF_SYSTEM_V1_GROTH16_BN254,
+		InputCount:       2,
+		OutputCount:      2,
+		PublicInputCount: 10,
+		Status:           ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY,
+		VerifyingKey:     uVKBytes,
+		VerifyingKeyHash: uVKHash[:],
+		ActivatedHeight:  1,
+	}
+	_, err = ValidateCircuitRecord(uRec)
+	require.NoError(t, err)
+}

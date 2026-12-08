@@ -164,14 +164,23 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 		payout = balance
 	}
 	isClose := kind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_CLOSE
+	var sweptReserve uint64
+	if isClose {
+		var sweepErr error
+		sweptReserve, sweepErr = k.sweepIsolatedOwnerReserveToEscrow(ctx, stream, payout)
+		if sweepErr != nil {
+			return false, sweepErr
+		}
+	}
+	totalPayout := payout + sweptReserve
 	refund := stream.GetRefundTarget()
 	if refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
 		hook := k.getShieldRefundHook()
 		if hook == nil {
 			return false, fmt.Errorf("SHIELD_NOTE session refund hook is not wired")
 		}
-		if payout != 0 {
-			coins, err := k.sessionCoins(ctx, payout)
+		if totalPayout != 0 {
+			coins, err := k.sessionCoins(ctx, totalPayout)
 			if err != nil {
 				return false, err
 			}
@@ -179,11 +188,11 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 				return false, err
 			}
 		}
-		if err := hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), payout, isClose); err != nil {
+		if err := hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), totalPayout, isClose); err != nil {
 			return false, err
 		}
-	} else if payout != 0 {
-		coins, err := k.sessionCoins(ctx, payout)
+	} else if totalPayout != 0 {
+		coins, err := k.sessionCoins(ctx, totalPayout)
 		if err != nil {
 			return false, err
 		}
@@ -225,7 +234,7 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 	event := &types.EventSessionWithdrawEffective{
 		SessionId:        row.sessionID,
 		Kind:             kind,
-		PaidAmount:       shared.NewAmount(payout),
+		PaidAmount:       shared.NewAmount(totalPayout),
 		RemainingBalance: stream.Balance,
 	}
 	if refund := stream.GetRefundTarget(); refund != nil {

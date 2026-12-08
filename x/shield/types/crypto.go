@@ -678,6 +678,11 @@ func ExpectedPublicInputCount(kind ShieldCircuitKindV1, inputCount, outputCount 
 			return 0, ErrInvalidCircuit.Wrap("WITHDRAW circuit output_count must be 1")
 		}
 		expected = uint64(inputCount) + 6
+	case ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT:
+		if inputCount != 2 || outputCount != 2 {
+			return 0, ErrInvalidCircuit.Wrap("UNIVERSAL_JOIN_SPLIT circuit requires input_count == 2 and output_count == 2")
+		}
+		expected = 10
 	default:
 		return 0, ErrInvalidCircuit.Wrapf("unsupported circuit kind %d", kind)
 	}
@@ -694,8 +699,9 @@ func ValidateCircuitStatusForKind(kind ShieldCircuitKindV1, status ShieldCircuit
 		ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_DISABLED:
 		return nil
 	case ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY:
-		if kind != ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW {
-			return ErrInvalidCircuit.Wrap("WITHDRAW_ONLY status is valid only for WITHDRAW circuits")
+		if kind != ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW &&
+			kind != ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT {
+			return ErrInvalidCircuit.Wrap("WITHDRAW_ONLY status is valid only for WITHDRAW and UNIVERSAL_JOIN_SPLIT circuits")
 		}
 		return nil
 	default:
@@ -739,4 +745,41 @@ func ValidateCircuitRecord(rec ShieldCircuitRecordV1) (*VerifyingKey, error) {
 		return nil, ErrInvalidVerifyingKey.Wrap("verifying_key_hash does not match SHA-256(verifying_key)")
 	}
 	return vk, nil
+}
+
+// BuildUniversalJoinSplitPublicInputs constructs the canonical 10-element BN254 Fr
+// public input vector for SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT:
+// [merkle_root, nf0, nf1, out0, out1, public_outflow, relay_fee, ext_lock_fr, action_kind, binding_hash_fr].
+func BuildUniversalJoinSplitPublicInputs(
+	merkleRoot fr.Element,
+	nullifiers []fr.Element,
+	out0, out1 fr.Element,
+	publicOutflow, relayFee uint64,
+	extLockFr fr.Element,
+	actionKind ShieldCircuitKindV1,
+	bindingFr fr.Element,
+) ([]fr.Element, error) {
+	if len(nullifiers) != 2 {
+		return nil, ErrInvalidFieldElement.Wrapf("UNIVERSAL_JOIN_SPLIT requires 2 nullifiers, got %d", len(nullifiers))
+	}
+	switch actionKind {
+	case ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION,
+		ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION,
+		ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT,
+		ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW:
+	default:
+		return nil, ErrInvalidCircuit.Wrapf("invalid UNIVERSAL_JOIN_SPLIT action_kind %s", actionKind)
+	}
+	return []fr.Element{
+		merkleRoot,
+		nullifiers[0],
+		nullifiers[1],
+		out0,
+		out1,
+		Uint64ToFr(publicOutflow),
+		Uint64ToFr(relayFee),
+		extLockFr,
+		Uint64ToFr(uint64(actionKind)),
+		bindingFr,
+	}, nil
 }

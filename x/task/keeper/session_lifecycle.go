@@ -7,6 +7,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -128,6 +129,10 @@ func (k Keeper) advanceSessionLifecycleForIndex(ctx context.Context, sessionKey 
 			}
 			return sessionLifecycleResult{withdrawRequested: 1}, nil
 		}
+		sweptReserve, err := k.sweepIsolatedOwnerReserveToEscrow(ctx, stream, 0)
+		if err != nil {
+			return sessionLifecycleResult{}, err
+		}
 		if refund := stream.GetRefundTarget(); refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
 			hook := k.getShieldRefundHook()
 			if hook == nil {
@@ -138,8 +143,42 @@ func (k Keeper) advanceSessionLifecycleForIndex(ctx context.Context, sessionKey 
 					return sessionLifecycleResult{}, err
 				}
 			}
-			if err := hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), 0, true); err != nil {
+			if sweptReserve != 0 {
+				coins, coinErr := k.sessionCoins(ctx, sweptReserve)
+				if coinErr != nil {
+					return sessionLifecycleResult{}, coinErr
+				}
+				if sendErr := k.bankKeeper.SendCoinsFromModuleToModule(ctx, shared.TaskEscrowModuleName, shared.ShieldPoolModuleName, coins); sendErr != nil {
+					return sessionLifecycleResult{}, sendErr
+				}
+			}
+			if err := hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), sweptReserve, true); err != nil {
 				return sessionLifecycleResult{}, err
+			}
+		} else if sweptReserve != 0 {
+			coins, coinErr := k.sessionCoins(ctx, sweptReserve)
+			if coinErr != nil {
+				return sessionLifecycleResult{}, coinErr
+			}
+			var recipient []byte
+			if refund := stream.GetRefundTarget(); refund != nil {
+				switch refund.Kind {
+				case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
+					recipient, err = k.sessionAddressToStore("session lifecycle refund target", refund.GetAccountAddress())
+					if err != nil {
+						return sessionLifecycleResult{}, err
+					}
+				default:
+					return sessionLifecycleResult{}, errorsmod.Wrapf(types.ErrInvariantBroken, "unsupported session refund kind %d", refund.Kind)
+				}
+			} else {
+				recipient, err = k.sessionAddressToStore("session lifecycle owner", stream.OwnerUserAddress)
+				if err != nil {
+					return sessionLifecycleResult{}, err
+				}
+			}
+			if sendErr := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, shared.TaskEscrowModuleName, sdk.AccAddress(recipient), coins); sendErr != nil {
+				return sessionLifecycleResult{}, sendErr
 			}
 		}
 		if err := k.closeSessionState(ctx, previous, stream, currentHeight); err != nil {

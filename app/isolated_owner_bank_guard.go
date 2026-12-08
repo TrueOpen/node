@@ -10,6 +10,7 @@ import (
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 
+	shared "github.com/TrueOpen/node/x/shared/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -30,7 +31,8 @@ func (distributionWithdrawClosedCircuit) IsAllowed(_ context.Context, typeURL st
 
 // installIsolatedOwnerBankRestriction registers a bank-layer SendRestrictionFn
 // enforcing that registered one-time isolated session owner accounts:
-//   - may only debit funds to the fee_collector module account (transaction fees),
+//   - may only debit funds to the fee_collector module account (transaction fees)
+//     or via x/task's scoped terminal session close sweep into task_escrow,
 //     blocking MsgSend, MultiSend, escrow/bond/challenge funding, and any other debit;
 //   - may never receive incoming transfers after atomic creation (admin_reserve is
 //     transferred before the address is recorded in IsolatedOwnerAccounts).
@@ -39,12 +41,16 @@ func (app *App) installIsolatedOwnerBankRestriction() {
 	if len(feeCollectorAddr) == 0 {
 		panic("fee_collector module address is required for isolated owner bank guard")
 	}
+	taskEscrowAddr := app.AuthKeeper.GetModuleAddress(shared.TaskEscrowModuleName)
+	if len(taskEscrowAddr) == 0 {
+		panic("task_escrow module address is required for isolated owner bank guard")
+	}
 	app.BankKeeper.AppendSendRestriction(func(ctx context.Context, fromAddr, toAddr sdk.AccAddress, _ sdk.Coins) (sdk.AccAddress, error) {
 		fromIsolated, err := app.TaskKeeper.IsIsolatedOwnerAccount(ctx, fromAddr)
 		if err != nil {
 			return nil, err
 		}
-		if fromIsolated && !toAddr.Equals(feeCollectorAddr) {
+		if fromIsolated && !toAddr.Equals(feeCollectorAddr) && !taskkeeper.IsIsolatedReserveSweepAllowed(ctx, fromAddr, toAddr, taskEscrowAddr) {
 			return nil, tasktypes.ErrIsolatedOwnerAccountRestricted.Wrap("isolated session owner accounts may only pay transaction fees")
 		}
 		toIsolated, err := app.TaskKeeper.IsIsolatedOwnerAccount(ctx, toAddr)

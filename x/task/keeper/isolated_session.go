@@ -19,6 +19,85 @@ import (
 
 var _ hubtypes.IsolatedOwnerChecker = Keeper{}
 
+type isolatedReserveSweepKey struct{}
+
+func withIsolatedReserveSweepAllowance(ctx context.Context, ownerAddr sdk.AccAddress) context.Context {
+	if len(ownerAddr) == 0 {
+		return ctx
+	}
+	allowed := append(sdk.AccAddress(nil), ownerAddr...)
+	sdkCtx := sdk.UnwrapSDKContext(ctx).WithValue(isolatedReserveSweepKey{}, allowed)
+	return sdk.WrapSDKContext(sdkCtx)
+}
+
+// IsIsolatedReserveSweepAllowed reports whether ctx carries a module-internal
+// terminal session close sweep allowance for moving remaining admin_reserve out
+// of the one-time isolated session owner account into task_escrow.
+func IsIsolatedReserveSweepAllowed(ctx context.Context, fromAddr, toAddr, taskEscrowAddr sdk.AccAddress) bool {
+	if len(fromAddr) == 0 || !toAddr.Equals(taskEscrowAddr) {
+		return false
+	}
+	var raw any
+	if v := ctx.Value(sdk.SdkContextKey); v != nil {
+		raw = v.(sdk.Context).Value(isolatedReserveSweepKey{})
+	} else {
+		raw = ctx.Value(isolatedReserveSweepKey{})
+	}
+	allowed, ok := raw.(sdk.AccAddress)
+	return ok && len(allowed) > 0 && fromAddr.Equals(allowed)
+}
+
+// sweepIsolatedOwnerReserveToEscrow transfers any unused settlement-denom balance
+// remaining in an isolated session's one-time owner account into task_escrow on
+// terminal session close so it is merged into the session's final refund.
+func (k Keeper) sweepIsolatedOwnerReserveToEscrow(ctx context.Context, stream types.StreamState, basePayout uint64) (uint64, error) {
+	if stream.GetFunder() == nil {
+		return 0, nil
+	}
+	ownerBytes, err := k.sessionAddressToStore("isolated session owner", stream.OwnerUserAddress)
+	if err != nil {
+		return 0, err
+	}
+	ownerAcc := sdk.AccAddress(ownerBytes)
+	isIsolated, err := k.IsIsolatedOwnerAccount(ctx, ownerAcc)
+	if err != nil || !isIsolated {
+		return 0, err
+	}
+	denom := k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).BusinessDenom
+	if denom == "" {
+		return 0, fmt.Errorf("session reserve sweep requires a business denomination")
+	}
+	bal := k.bankKeeper.GetBalance(ctx, ownerAcc, denom)
+	if !bal.Amount.IsPositive() {
+		return 0, nil
+	}
+	maxAdd := ^uint64(0) - basePayout
+	if maxAdd == 0 {
+		return 0, nil
+	}
+	var sweepAmt uint64
+	if bal.Amount.IsUint64() {
+		sweepAmt = bal.Amount.Uint64()
+	} else {
+		sweepAmt = maxAdd
+	}
+	if sweepAmt > maxAdd {
+		sweepAmt = maxAdd
+	}
+	if sweepAmt == 0 {
+		return 0, nil
+	}
+	coins, err := k.sessionCoins(ctx, sweepAmt)
+	if err != nil {
+		return 0, err
+	}
+	sweepCtx := withIsolatedReserveSweepAllowance(ctx, ownerAcc)
+	if err := k.bankKeeper.SendCoinsFromAccountToModule(sweepCtx, ownerAcc, shared.TaskEscrowModuleName, coins); err != nil {
+		return 0, err
+	}
+	return sweepAmt, nil
+}
+
 func (m *msgServer) CreateIsolatedSession(ctx context.Context, req *types.MsgCreateIsolatedSession) (*types.MsgCreateIsolatedSessionResponse, error) {
 	if req == nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidUserAddress, "nil request")
