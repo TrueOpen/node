@@ -66,6 +66,7 @@ func TestPanelLonePassIsPublishedThenPaid(t *testing.T) {
 	for i, member := range round.Members[1:] {
 		f.requireVerifierFault(t, i, member, hubtypes.FaultTypeCommitNoResult, assignment.ResultRevealMissingSlashBps)
 		require.Equal(t, round.AssignmentHeight, f.hubState.verifierFaults[i].DutyAssignedHeight)
+		require.Equal(t, f.clock(t, round, round.AssignmentHeight+1).RevealDeadline, f.hubState.verifierFaults[i].DutyMissHeight)
 	}
 }
 
@@ -106,7 +107,8 @@ func TestPanelLonePassCanBeOverturned(t *testing.T) {
 func TestSilentPanelIsRefunded(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 6)
 	round := f.assign(t)
-	f.sweep(t, f.commitDeadline(t, round)+1)
+	commitDeadline := f.commitDeadline(t, round)
+	f.sweep(t, commitDeadline+1)
 	audit := f.reload(t)
 	require.Equal(t, noVerdict, audit.TaskVerdict)
 	require.Zero(t, audit.ProvisionalHeight)
@@ -117,6 +119,7 @@ func TestSilentPanelIsRefunded(t *testing.T) {
 	for i, member := range round.Members {
 		f.requireVerifierFault(t, i, member, hubtypes.FaultTypeVerifierMiss, 0)
 		require.Equal(t, round.AssignmentHeight, f.hubState.verifierFaults[i].DutyAssignedHeight)
+		require.Equal(t, commitDeadline, f.hubState.verifierFaults[i].DutyMissHeight, "the Hub learns when the miss happened")
 	}
 }
 

@@ -225,6 +225,10 @@ func TestPanelRoundWithTooFewCommitsEndsWithoutADecision(t *testing.T) {
 	require.False(t, f.workerPaused())
 	_, counted := f.ledger(t)
 	require.False(t, counted)
+	require.Len(t, f.hubState.verifierFaults, 3)
+	require.Equal(t, hubtypes.FaultTypeCommitNoResult, f.hubState.verifierFaults[0].FaultType, "the lone committer had its reveal phase")
+	require.Equal(t, hubtypes.FaultTypeVerifierMiss, f.hubState.verifierFaults[1].FaultType)
+	require.Equal(t, hubtypes.FaultTypeVerifierMiss, f.hubState.verifierFaults[2].FaultType)
 }
 
 // A member that committed and does not reveal holds the round open to its

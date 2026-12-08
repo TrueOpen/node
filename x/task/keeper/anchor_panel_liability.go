@@ -149,6 +149,9 @@ type anchorPanelMemberFault struct {
 	FaultType  string
 	// AssignedHeight is the height the round's members were drawn at.
 	AssignedHeight uint64
+	// MissHeight is the deadline the member missed: the commit deadline for
+	// verifier_miss, the reveal deadline for commit_no_result.
+	MissHeight uint64
 }
 
 // anchorPanelMemberFaults classifies the members of the audit's closed panel
@@ -167,12 +170,11 @@ func (k Keeper) anchorPanelMemberFaults(ctx context.Context, audit types.AnchorA
 			// The round did not run past its commit deadline: nobody missed it.
 			continue
 		}
-		threshold, err := types.ConsensusThreshold(uint32(len(round.Members)))
-		if err != nil {
-			continue
-		}
-		// A result was due only if the round had a reveal phase that ran out.
-		resultDue := clock.revealing() && clock.Commits >= threshold && round.ClosedHeight > clock.RevealDeadline
+		// A result was due only if the round had a reveal phase that ran out:
+		// one commit is enough for a reveal phase (plan v0.6.10-audit3). A
+		// round closed at its commit deadline closed before its reveal
+		// deadline, so nobody in it owes a result.
+		resultDue := clock.revealing() && clock.Commits > 0 && round.ClosedHeight > clock.RevealDeadline
 		for _, member := range round.Members {
 			if _, revealed := anchorPanelVoteOf(round, member); revealed {
 				continue
@@ -187,9 +189,11 @@ func (k Keeper) anchorPanelMemberFaults(ctx context.Context, audit types.AnchorA
 			}
 			switch {
 			case !committed && round.ClosedHeight > clock.CommitDeadline:
-				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeVerifierMiss, AssignedHeight: round.AssignmentHeight})
+				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeVerifierMiss,
+					AssignedHeight: round.AssignmentHeight, MissHeight: clock.CommitDeadline})
 			case committed && resultDue:
-				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeCommitNoResult, AssignedHeight: round.AssignmentHeight})
+				out = append(out, anchorPanelMemberFault{PanelRound: round.PanelRound, Operator: member, FaultType: hubtypes.FaultTypeCommitNoResult,
+					AssignedHeight: round.AssignmentHeight, MissHeight: clock.RevealDeadline})
 			}
 		}
 	}
@@ -243,7 +247,7 @@ func (k Keeper) applyAnchorPanelMemberFaults(
 			EvidenceDigest:       append([]byte(nil), row.EvidenceDigest...), SlashBps: slashBps, Height: height,
 			// A member that missed a duty it already held when an earlier miss
 			// jailed it is not jailed again for it (one overload, one jail).
-			DutyAssignedHeight: fault.AssignedHeight,
+			DutyAssignedHeight: fault.AssignedHeight, DutyMissHeight: fault.MissHeight,
 		})
 		if err != nil {
 			continue
