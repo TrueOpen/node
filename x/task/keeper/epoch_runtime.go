@@ -46,6 +46,13 @@ func (k Keeper) epochTaskSummaryBounds(ctx context.Context, epoch uint64) (start
 
 // registerEpochTaskSummarySource freezes the settlement-height source and its
 // delayed epoch schedule. Exact replay rewrites the same KeySet entries.
+//
+// A source whose epoch was already dispatched is skipped: the receipt is final.
+// Arriving after the dispatch is legitimate, not a broken invariant. The due
+// height only waits out the challenge window, while cleanup may hold a settled
+// task far longer (a selected panel audit until its verdict deadline, an open
+// Worker batch, a dispatch challenge window), so another task of the same epoch
+// can be compacted first and trigger the dispatch.
 func (k Keeper) registerEpochTaskSummarySource(ctx context.Context, summary types.TaskTerminalSummaryState) error {
 	if summary.SettlementHeight == 0 {
 		return nil
@@ -55,10 +62,8 @@ func (k Keeper) registerEpochTaskSummarySource(ctx context.Context, summary type
 		return err
 	}
 	epoch := shared.EpochForHeight(summary.SettlementHeight, k.epochLengthBlocks(ctx))
-	if dispatched, err := k.EpochTaskSummaryReceipt.Has(ctx, epoch); err != nil {
+	if dispatched, err := k.EpochTaskSummaryReceipt.Has(ctx, epoch); err != nil || dispatched {
 		return err
-	} else if dispatched {
-		return errorsmod.Wrapf(types.ErrInvariantBroken, "late epoch summary source for dispatched epoch %d", epoch)
 	}
 	_, endHeight, dueHeight, err := k.epochTaskSummaryBounds(ctx, epoch)
 	if err != nil {
@@ -78,9 +83,6 @@ func (k Keeper) rebuildEpochTaskSummarySource(ctx context.Context, summary types
 		return nil
 	}
 	epoch := shared.EpochForHeight(summary.SettlementHeight, k.epochLengthBlocks(ctx))
-	if dispatched, err := k.EpochTaskSummaryReceipt.Has(ctx, epoch); err != nil || dispatched {
-		return err
-	}
 	if cursor, err := k.EpochTaskSummaryCursor.Get(ctx, epoch); err == nil && len(cursor.LastTaskId) != 0 {
 		taskKey, keyErr := taskStoreKey(summary.TaskId)
 		if keyErr != nil {
