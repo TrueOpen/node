@@ -57,6 +57,19 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 			}
 			return k.SeedJailEscalationHeights(ctx)
 		},
+		// 6 -> 7 (plan v0.6.10-audit3): every operator with a jail count that
+		// is not tombstoned and has no miss episode start gets one, from the
+		// last jailing duty miss among its surviving fault rows, or the
+		// upgrade height when none of its jails survives (an UNBONDING
+		// operator was skipped by 5 -> 6 as first shipped). Existing starts
+		// are kept.
+		6: func(ctx sdk.Context) error {
+			height := ctx.BlockHeight()
+			if height <= 0 {
+				return nil
+			}
+			return k.FillJailEscalationHeights(ctx, uint64(height))
+		},
 	}
 }
 

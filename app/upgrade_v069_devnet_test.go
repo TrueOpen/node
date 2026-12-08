@@ -120,7 +120,9 @@ func TestV069UpgradeFromTheDevnetShape(t *testing.T) {
 	after := upgradeCtx(app)
 	got, err := app.UpgradeKeeper.GetModuleVersionMap(after)
 	require.NoError(t, err)
-	require.Equal(t, uint64(6), got[hubtypes.ModuleName])
+	// This binary also carries hub 6 -> 7 (plan v0.6.10-audit3): a chain at
+	// hub 5 upgraded by it runs both migrations.
+	require.Equal(t, uint64(7), got[hubtypes.ModuleName])
 	done, err := app.UpgradeKeeper.GetDoneHeight(after, WorkerBondMultipleUpgradeName)
 	require.NoError(t, err)
 	require.Equal(t, target, done)

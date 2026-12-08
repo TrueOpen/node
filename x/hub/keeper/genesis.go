@@ -342,6 +342,13 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	if err := k.initRoleFaultGenesis(ctx, genState.RoleFaults, genState.Params.Service.RecordRetentionBlocks); err != nil {
 		return fmt.Errorf("role fault genesis: %w", err)
 	}
+	// The miss episode starts (JailEscalationHeight) are not exported; they
+	// are derived again from the imported bonds and role faults, so an
+	// imported chain keeps the one-jail-per-overload protection of the
+	// episodes its fault rows still show.
+	if err := k.FillJailEscalationHeights(ctx, 0); err != nil {
+		return fmt.Errorf("miss episode starts: %w", err)
+	}
 	// No jail/tombstone import: jail_count, normal_action_count_since_jail and
 	// the TOMBSTONED status ride on ServiceBondState
 	// and are imported with genState.ServiceBonds above.

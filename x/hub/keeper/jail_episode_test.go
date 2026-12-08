@@ -209,3 +209,58 @@ func TestJailForAnActionOpensNoMissEpisode(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint32(1), miss.JailDelta, "the first miss escalates although an earlier jail struck")
 }
+
+// The episode start of a jail that predates the record is derived from the
+// surviving fault rows: the height of the last jailing duty miss. A jail for
+// an action gives none; an existing start is kept by the fill (hub 6 -> 7 and
+// InitGenesis) and replaced by the seed (hub 5 -> 6).
+func TestJailEscalationSeedFromFaultRows(t *testing.T) {
+	f, identity, request := seedJailAdmissionLiabilityFixture(t, 9)
+	setPanelCapability(t, f, request, false, true)
+	request.AuditPanel = true
+	tasks := make([][]byte, 2)
+	for i := range tasks {
+		taskID, err := hex.DecodeString(hubHash(fmt.Sprintf("seed-episode-task-%d", i)))
+		require.NoError(t, err)
+		_, err = f.keeper.AcquireCandidatePoolTaskRef(f.ctx, taskID, request.CandidatePoolSnapshotID, 2)
+		require.NoError(t, err)
+		reserve := request
+		reserve.TaskID = taskID
+		_, err = f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, reserve)
+		require.NoError(t, err)
+		tasks[i] = taskID
+	}
+	at := func(height int64) { f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(height)) }
+	apply := func(task int, faultType string, height uint64) {
+		t.Helper()
+		at(int64(height))
+		state, err := f.keeper.ApplyTaskRoleFault(f.ctx, types.TaskRoleFaultFact{
+			SessionID: hubHashBytes("seed-episode-session"), TaskID: tasks[task],
+			OperatorAddress: identity.Address, Duty: shared.DutyVerifier, FaultType: faultType,
+			ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_SETTLEMENT,
+			EvidenceDigest:       hubHashBytes(fmt.Sprintf("seed-episode-evidence-%d", task)), Height: height,
+		})
+		require.NoError(t, err)
+		require.Equal(t, uint32(1), state.JailDelta)
+	}
+	apply(0, types.FaultTypeVerifierMiss, 10)
+	apply(1, types.FaultTypeCommitRevealMismatch, 20)
+	start := func() (uint64, bool) {
+		v, err := f.keeper.JailEscalationHeight.Get(f.ctx, identity.Address)
+		return v, err == nil
+	}
+	require.NoError(t, f.keeper.JailEscalationHeight.Remove(f.ctx, identity.Address))
+	require.NoError(t, f.keeper.FillJailEscalationHeights(f.ctx, 99))
+	v, ok := start()
+	require.True(t, ok)
+	require.Equal(t, uint64(10), v, "the last jailing duty miss, not the later action jail or the fallback")
+
+	require.NoError(t, f.keeper.JailEscalationHeight.Set(f.ctx, identity.Address, 50))
+	require.NoError(t, f.keeper.FillJailEscalationHeights(f.ctx, 99))
+	v, _ = start()
+	require.Equal(t, uint64(50), v, "the fill keeps an existing start")
+	at(60)
+	require.NoError(t, f.keeper.SeedJailEscalationHeights(f.ctx))
+	v, _ = start()
+	require.Equal(t, uint64(10), v, "the 5 -> 6 seed derives it")
+}
