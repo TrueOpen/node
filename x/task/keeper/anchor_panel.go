@@ -358,6 +358,13 @@ func (k Keeper) closeAnchorPanelRound(
 		return err
 	}
 	step, reason := anchorPanelStepAfter(round.Kind, result)
+	provisional := result
+	if step == anchorPanelStepNoVerdict && anchorPanelEndorsed(*round) {
+		// A member revealed PASS and nobody stated anything against the
+		// Worker: a provisional PASS, published and open to a re-audit like a
+		// decided one. The round itself keeps its result (no decision).
+		step, provisional = anchorPanelStepProvisional, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_PASS
+	}
 	switch step {
 	case anchorPanelStepProvisional:
 		params, err := k.ParamsForTask(ctx, taskKey)
@@ -369,22 +376,23 @@ func (k Keeper) closeAnchorPanelRound(
 		if overflow {
 			end = height
 		}
-		audit.ProvisionalVerdict = result
+		audit.ProvisionalVerdict = provisional
 		audit.ProvisionalHeight = height
 		audit.PublicationEndHeight = end
 		if err := k.AnchorUnderReviewIndex.Set(ctx, taskKey); err != nil {
 			return err
 		}
 		if err := emitTypedEvent(ctx, &types.EventAnchorProvisionalVerdict{
-			TaskId: append([]byte(nil), audit.TaskId...), Verdict: result, PublicationEndHeight: end,
+			TaskId: append([]byte(nil), audit.TaskId...), Verdict: provisional, PublicationEndHeight: end,
 		}); err != nil {
 			return err
 		}
 		return k.setAnchorPanelDue(ctx, taskKey, end)
 	case anchorPanelStepNoVerdict:
-		// No decision: fewer than the threshold of equal votes by the vote
-		// deadline, or no panel could be formed. There is no second automatic
-		// round. Silence of the drawn members says nothing about the Worker.
+		// No decision and no endorsement: fewer than the threshold of equal
+		// votes by the vote deadline and no lone PASS, or no panel could be
+		// formed. There is no second automatic round. Silence of the drawn
+		// members says nothing about the Worker either way.
 		audit.TimeoutReason = reason
 		return k.finalizeAnchorPanelAudit(ctx, taskKey, audit, types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT,
 			types.AnchorResultSourceV1_ANCHOR_RESULT_SOURCE_V1_VERIFIER_PANEL,

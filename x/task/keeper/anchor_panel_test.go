@@ -101,10 +101,9 @@ func TestPanelWithoutADecisionEndsTheAuditWithoutAVerdict(t *testing.T) {
 }
 
 // No member of the panel votes. Silence says nothing about the Worker: when
-// the vote deadline has passed the audit ends without a verdict, and since a
-// panel was drawn and nobody stated anything against the delivered task, the
-// Worker is paid for it and not penalised; no member is paid.
-func TestSilentPanelPaysTheWorkerWithoutAFault(t *testing.T) {
+// the vote deadline has passed the audit ends without a verdict: the task is
+// refunded, nobody is paid, and the Worker is not penalised.
+func TestSilentPanelEndsUnverifiedWithoutAFault(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 7)
 	round := f.assign(t)
 	commitDeadline := f.commitDeadline(t, round)
@@ -121,7 +120,7 @@ func TestSilentPanelPaysTheWorkerWithoutAFault(t *testing.T) {
 	f.requireNoPanelWork(t)
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	f.requireUnjudgedPaid(t, settlement, 0)
+	f.requireUnverifiedRefunded(t, settlement)
 	require.Empty(t, *f.faults)
 }
 

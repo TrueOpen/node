@@ -119,17 +119,16 @@ func TestPanelMemberWithCommitAndNoResultGetsCommitNoResult(t *testing.T) {
 	f.requireVerifierFault(t, 0, round.Members[2], hubtypes.FaultTypeCommitNoResult, assignment.ResultRevealMissingSlashBps)
 }
 
-// Nobody commits: the audit ends without a verdict, the delivered task pays
-// the Worker (nothing was stated against it), no member is paid, the Worker is
-// not faulted, paused or counted, and each of the three members gets
-// verifier_miss.
-func TestSilentPanelGivesThreeVerifierMissesAndPaysTheWorker(t *testing.T) {
+// Nobody commits: the task ends unverified and refunded, nobody is paid, the
+// Worker is not faulted, paused or counted, and each of the three members
+// gets verifier_miss.
+func TestSilentPanelGivesThreeVerifierMissesAndNothingToTheWorker(t *testing.T) {
 	f := newProvedAnchorLateFixture(t, 4_000, 12)
 	audit := f.silence(t)
 	round := audit.PanelRounds[0]
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	f.requireUnjudgedPaid(t, settlement, 0)
+	f.requireUnverifiedRefunded(t, settlement)
 	require.False(t, f.workerPaused())
 	_, counted := f.ledger(t)
 	require.False(t, counted)
@@ -140,21 +139,25 @@ func TestSilentPanelGivesThreeVerifierMissesAndPaysTheWorker(t *testing.T) {
 	}
 }
 
-// One member commits and the other two do not: the round ends at the commit
-// deadline without a reveal phase. The member that committed never had its
-// turn to reveal and is not faulted; the two that did not commit missed.
-func TestMemberOfARoundWithoutRevealPhaseIsNotFaultedForNoResult(t *testing.T) {
+// One member commits and reveals PASS and the other two do not commit: the
+// round runs its reveal phase for the one commit and publishes the PASS. The
+// member that revealed is not faulted and its reservation is released; the
+// two that did not commit missed.
+func TestLoneCommitterThatRevealsIsNotFaulted(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 6)
 	round := f.assign(t)
 	require.NoError(t, f.commit(t, round, round.Members[0], votePass, round.AssignmentHeight+1))
-	f.sweep(t, f.commitDeadline(t, round)+1)
+	deadline := f.commitDeadline(t, round)
+	f.sweep(t, deadline+1)
+	require.NoError(t, f.reveal(t, round, round.Members[0], votePass, deadline+1))
 	audit := f.reload(t)
-	require.Equal(t, noVerdict, audit.TaskVerdict)
+	require.Equal(t, votePass, audit.ProvisionalVerdict)
+	f.sweep(t, audit.PublicationEndHeight)
+	audit = f.reload(t)
+	require.Equal(t, votePass, audit.TaskVerdict)
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	// A commit says nothing against the Worker: the delivered task is paid,
-	// and the member without a reveal earns no seat.
-	f.requireUnjudgedPaid(t, settlement, 0)
+	f.requireUnjudgedPaid(t, settlement, 1)
 	require.Len(t, f.hubState.verifierFaults, 2)
 	f.requireVerifierFault(t, 0, round.Members[1], hubtypes.FaultTypeVerifierMiss, 0)
 	f.requireVerifierFault(t, 1, round.Members[2], hubtypes.FaultTypeVerifierMiss, 0)

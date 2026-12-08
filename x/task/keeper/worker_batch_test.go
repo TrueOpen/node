@@ -313,9 +313,9 @@ func TestPaidBatchIsNotTakenBack(t *testing.T) {
 	require.Equal(t, batchWorkerNet, f.credited(f.worker))
 }
 
-// Verifiers that stay silent forfeit nothing: the delivered task, against
-// which nothing was stated, is paid with the batch like the Worker's other
-// tasks of the period, and the Worker is not penalised.
+// Verifiers that stay silent forfeit nothing: the unverified task is refunded
+// and earns nothing, the Worker is not penalised, and what its other tasks
+// earned in the period is paid with the batch.
 func TestSilentPanelsDoNotTouchTheBatch(t *testing.T) {
 	f := newBatchFixture(t, 4_000, 12)
 	f.addMember(t, 0xb1, 100)
@@ -324,17 +324,15 @@ func TestSilentPanelsDoNotTouchTheBatch(t *testing.T) {
 	audit := f.silence(t)
 	settlement, err := f.settleNow(t, audit.ResultHeight+1)
 	require.NoError(t, err)
-	f.requireUnjudgedPaid(t, settlement, 0)
-	net, err := shared.ParseAmount(settlement.WorkerNet)
-	require.NoError(t, err)
+	f.requireUnverifiedRefunded(t, settlement)
 	batch := f.batch(t, 0)
-	require.Equal(t, shared.NewAmount(100+net), batch.WorkerDue)
+	require.Equal(t, shared.NewAmount(100), batch.WorkerDue)
 	require.Empty(t, batch.ForfeitingTaskId)
 	require.Zero(t, batch.OpenTaskCount)
 	f.closes(t, latePeriod)
 	f.pays(t, latePeriod)
 	require.Equal(t, batchSettled, f.batch(t, 0).Status)
-	require.Equal(t, 100+net, f.credited(f.worker))
+	require.Equal(t, uint64(100), f.credited(f.worker))
 	require.Empty(t, *f.faults)
 }
 

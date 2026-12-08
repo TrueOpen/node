@@ -1061,13 +1061,10 @@ func TestRealPanelCommitWithoutRevealIsSlashed(t *testing.T) {
 	c.restart().requireSound()
 }
 
-// (d) Nobody commits: no decision. Nothing was stated against the delivered
-// task, so it settles as a PASS for the Worker: the Worker is paid its price
-// (its net waits in its batch), no member is paid, the three members take
-// verifier_miss, and the Worker is not faulted, not paused and not counted.
-// (Devnet 2026-12-07: the honest Wan 480p order b5f834da was refunded to
-// nothing.)
-func TestRealPanelNoDecisionPaysTheWorkerAndLeavesItAlone(t *testing.T) {
+// (d) Nobody commits: no decision. The task settles as unverified: the user
+// is refunded in full, nobody is paid, the three members take verifier_miss,
+// and the Worker is not faulted, not paused and not counted.
+func TestRealPanelNoDecisionRefundsAndLeavesTheWorkerAlone(t *testing.T) {
 	c, task, round := newProvedRealTask(t)
 	supply := c.supply()
 	workerBond := c.bond(task.worker.address)
@@ -1077,11 +1074,11 @@ func TestRealPanelNoDecisionPaysTheWorkerAndLeavesItAlone(t *testing.T) {
 	require.Equal(t, tasktypes.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT, final.TaskVerdict)
 
 	settlement := c.settle(task)
-	require.Equal(t, tasktypes.TaskVerdict_TASK_VERDICT_PASS, settlement.Verdict)
-	require.Equal(t, tasktypes.TaskFailureClass_TASK_FAILURE_CLASS_NONE, settlement.FailureClass)
-	require.Equal(t, shared.NewAmount(realWorkerGross), settlement.WorkerGross)
-	require.Equal(t, shared.NewAmount(realNet(realWorkerGross)), settlement.WorkerNet)
+	require.Equal(t, tasktypes.TaskVerdict_TASK_VERDICT_NO_CONSENSUS, settlement.Verdict)
+	require.Equal(t, tasktypes.TaskFailureClass_TASK_FAILURE_CLASS_INSUFFICIENT_VERIFIER, settlement.FailureClass)
+	require.Equal(t, shared.NewAmount(0), settlement.WorkerNet)
 	require.Zero(t, settlement.VerifierPayoutCount)
+	require.Equal(t, shared.NewAmount(realReserved), settlement.RefundAmount)
 	faults := c.faults(task)
 	require.Len(t, faults, 3)
 	for _, member := range round.Members {
@@ -1096,9 +1093,9 @@ func TestRealPanelNoDecisionPaysTheWorkerAndLeavesItAlone(t *testing.T) {
 	require.Zero(t, c.jailCount(task.worker.address, hubtypes.ServiceBondRoleWorker))
 	_, err := c.app.TaskKeeper.WorkerTimeoutLedger.Get(c.ctx(), tasktypes.AddrKey(sdk.MustAccAddressFromBech32(task.worker.address)))
 	require.Error(t, err, "the Worker's timeout ledger has no entry")
-	batch, err := c.app.TaskKeeper.WorkerBatch.Get(c.ctx(), collections.Join(tasktypes.AddrKey(sdk.MustAccAddressFromBech32(task.worker.address)), uint64(0)))
+	stream, err := c.app.TaskKeeper.ReadStream(c.ctx(), tasktypes.NewSessionStoreKey(task.session))
 	require.NoError(t, err)
-	require.Equal(t, shared.NewAmount(realNet(realWorkerGross)), batch.WorkerDue, "the Worker's net waits in its batch")
+	require.Equal(t, shared.NewAmount(realSessionFunds), stream.Balance, "the user's session holds its full deposit again")
 	require.Equal(t, supply, c.supply())
 	c.requireSound()
 	c.restart().requireSound()
