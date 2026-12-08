@@ -28,8 +28,10 @@ func fixtureOrderValue(t *testing.T, f *dispatchFixture, signed types.SignedOrde
 }
 
 // With worker_bond_order_value_multiple k set, the record of a winner whose
-// bond in force is below k x order_value is refused as winner ineligible
-// (BOND_INSUFFICIENT); a bond exactly at k x order_value is admitted, and k = 0
+// bond in force is below k x order_value is refused (WINNER_NOT_ELIGIBLE)
+// without a winner-ineligible receipt and without a fault: the bond the record
+// height sees is not always one the Worker could know when it accepted (plan
+// v0.6.10-audit3). A bond exactly at k x order_value is admitted, and k = 0
 // leaves the rule off whatever the bond.
 func TestDispatchWinnerBondOrderValueMultiple(t *testing.T) {
 	const k = hubtypes.RecommendedWorkerBondOrderValueMultiple
@@ -62,30 +64,38 @@ func TestDispatchWinnerBondOrderValueMultiple(t *testing.T) {
 				return
 			}
 			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, response.Results[0].Status)
-			state, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entry.Accept.DispatchTicketHash)
+			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, response.Results[0].RejectCode)
+			found, err := f.keeper.DispatchWinnerIneligible.Has(f.ctx, entry.Accept.DispatchTicketHash)
 			require.NoError(t, err)
-			require.Equal(t, int32(types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT), state.Reason)
+			require.False(t, found, "an order-value multiple refusal leaves no winner-ineligible receipt")
+			require.Empty(t, f.hub.roleFaults, "an order-value multiple refusal is no fault of the Worker")
 		})
 	}
 }
 
-// The multiple gates both admission modes: under stakeless admission a Worker
-// with no bond is refused while k > 0, and admitted (in-flight cap allowing)
-// when k = 0. A product that overflows uint64 exceeds every bond.
+// The multiple gates both admission modes without a fault: under stakeless
+// admission a Worker with no bond is refused while k > 0, and admitted
+// (in-flight cap allowing) when k = 0. A product that overflows uint64
+// exceeds every bond. A tombstoned or unbonding winner is still a
+// self-ineligibility, whatever its bond.
 func TestDispatchWinnerBondRefusalOrderValueMultiple(t *testing.T) {
 	bonded := hubtypes.ServiceBondSnapshot{Status: hubtypes.ServiceBondStatusActive, EffectiveActiveBond: 4_000, AvailableBond: 4_000, RequiredTaskLiability: 30}
 	unbonded := hubtypes.ServiceBondSnapshot{Status: hubtypes.ServiceBondStatusActive}
-	insufficient := types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT
 	none := types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED
 
-	require.Equal(t, none, dispatchWinnerBondRefusal(bonded, 1, false, 4, 10, 400))
-	require.Equal(t, insufficient, dispatchWinnerBondRefusal(bonded, 1, false, 4, 11, 400))
-	require.Equal(t, insufficient, dispatchWinnerBondRefusal(bonded, 1, true, 4, 11, 400), "stakeless admission is gated too")
-	require.Equal(t, insufficient, dispatchWinnerBondRefusal(unbonded, 0, true, 4, 1, 400), "no bond serves no order while k > 0")
-	require.Equal(t, none, dispatchWinnerBondRefusal(unbonded, 0, true, 4, 1, 0), "k = 0 keeps stakeless admission as before")
-	require.Equal(t, insufficient, dispatchWinnerBondRefusal(hubtypes.ServiceBondSnapshot{Status: hubtypes.ServiceBondStatusActive, EffectiveActiveBond: ^uint64(0), AvailableBond: ^uint64(0), RequiredTaskLiability: 1},
-		0, false, 4, ^uint64(0)/2, 3), "an overflowing product is above every bond")
+	require.NoError(t, dispatchWinnerOrderMultipleRefusal(bonded, 10, 400))
+	require.Error(t, dispatchWinnerOrderMultipleRefusal(bonded, 11, 400))
+	require.Equal(t, none, dispatchWinnerBondRefusal(bonded, 1, false, 4), "the multiple is not a self-ineligibility")
+	require.Equal(t, none, dispatchWinnerBondRefusal(bonded, 1, true, 4))
+	require.Error(t, dispatchWinnerOrderMultipleRefusal(unbonded, 1, 400), "no bond serves no order while k > 0")
+	require.NoError(t, dispatchWinnerOrderMultipleRefusal(unbonded, 1, 0), "k = 0 keeps stakeless admission as before")
+	require.Equal(t, none, dispatchWinnerBondRefusal(unbonded, 0, true, 4))
+	require.Error(t, dispatchWinnerOrderMultipleRefusal(hubtypes.ServiceBondSnapshot{Status: hubtypes.ServiceBondStatusActive, EffectiveActiveBond: ^uint64(0)}, ^uint64(0)/2, 3),
+		"an overflowing product is above every bond")
 	require.False(t, hubtypes.BondBelowOrderMultiple(^uint64(0), ^uint64(0)/uint64(hubtypes.MaxWorkerBondOrderValueMultiple), hubtypes.MaxWorkerBondOrderValueMultiple))
+	tombstoned := hubtypes.ServiceBondSnapshot{Status: hubtypes.ServiceBondStatusTombstoned}
+	require.NoError(t, dispatchWinnerOrderMultipleRefusal(tombstoned, 11, 400))
+	require.Equal(t, types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED, dispatchWinnerBondRefusal(tombstoned, 1, false, 4))
 }
 
 // A TIMEOUT attempt of a member whose bond in force is below k x order_value

@@ -163,7 +163,10 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 		return empty, fmt.Errorf("winner service bond authority is unavailable")
 	}
 	hubParams := k.hubKeeper.GetHubParams(sdkContextFrom(ctx))
-	reason := dispatchWinnerBondRefusal(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple)
+	if err := dispatchWinnerOrderMultipleRefusal(bond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple); err != nil {
+		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
+	}
+	reason := dispatchWinnerBondRefusal(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap)
 	if reason != types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED {
 		return empty, &dispatchWinnerIneligibleError{reason: reason}
 	}
@@ -304,19 +307,37 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	return emitTypedEvent(ctx, &types.EventDispatchRecorded{SessionId: admission.order.SessionId, TaskId: admission.taskID[:], OrderSequence: admission.order.OrderSequence, Builder: state.BuilderAddress, WinnerWorker: state.Winner.OperatorAddress, DispatchRecordHash: state.DispatchRecordHash, DispatchTicketHash: state.DispatchTicketHash, ReferenceHeight: state.ReferenceHeight, ReservedAmount: admission.order.MaxFee, InferDeadline: admission.assignment.InferDeadlineHeight})
 }
 
+// dispatchWinnerOrderMultipleRefusal refuses, without a fault, the record of
+// a winner whose bond in force (the effective active bond of the current
+// epoch) is below worker_bond_order_value_multiple times the order's value.
+// Like the tier floor (workerBondRuleRefusal) it refuses this record and
+// nothing else: the order goes to another Worker or fails without a charge.
+// It is not a self-ineligibility, because an honest Worker cannot always
+// know the figure the record height will see: a top-up raises the active
+// bond at once but the effective bond only from the next epoch, a slash on
+// another order lowers it between the ticket and the record, and the rule
+// itself starts at an upgrade height. A tombstoned or unbonding winner is
+// left to dispatchWinnerBondRefusal, which still treats it as ineligible.
+func dispatchWinnerOrderMultipleRefusal(bond hubtypes.ServiceBondSnapshot, orderValue uint64, orderValueMultiple uint32) error {
+	if bond.Status == hubtypes.ServiceBondStatusTombstoned || bond.Status == hubtypes.ServiceBondStatusUnbonding {
+		return nil
+	}
+	if hubtypes.BondBelowOrderMultiple(bond.EffectiveActiveBond, orderValue, orderValueMultiple) {
+		return fmt.Errorf("winner effective bond %d is below worker_bond_order_value_multiple %d x the order value %d", bond.EffectiveActiveBond, orderValueMultiple, orderValue)
+	}
+	return nil
+}
+
 // dispatchWinnerBondRefusal names why the winner's bond cannot take the duty
-// under the admission mode of its snapshot, or UNSPECIFIED when it can. With
-// worker_bond_order_value_multiple set, a bond in force below that multiple
-// of the order's value is BOND_INSUFFICIENT in both admission modes, so a
-// Worker with no bond takes no order while the rule is on.
-func dispatchWinnerBondRefusal(bond hubtypes.ServiceBondSnapshot, minStake uint64, stakeless bool, inflightCap uint32, orderValue uint64, orderValueMultiple uint32) types.DispatchWinnerIneligibleReasonV1 {
+// under the admission mode of its snapshot, or UNSPECIFIED when it can. The
+// order-value multiple is checked before it, without a fault
+// (dispatchWinnerOrderMultipleRefusal).
+func dispatchWinnerBondRefusal(bond hubtypes.ServiceBondSnapshot, minStake uint64, stakeless bool, inflightCap uint32) types.DispatchWinnerIneligibleReasonV1 {
 	switch {
 	case bond.Status == hubtypes.ServiceBondStatusTombstoned:
 		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED
 	case bond.Status == hubtypes.ServiceBondStatusUnbonding:
 		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING
-	case hubtypes.BondBelowOrderMultiple(bond.EffectiveActiveBond, orderValue, orderValueMultiple):
-		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT
 	case stakeless && bond.EffectiveActiveBond == 0:
 		if bond.ActiveTaskLiabilityCount >= inflightCap {
 			return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL
