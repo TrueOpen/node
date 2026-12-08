@@ -278,7 +278,7 @@ func TestUpgrade_WorkerBondMultiplePlanWritesTheMultiple(t *testing.T) {
 	require.Equal(t, upgradeHeight, done)
 	got, err := app.UpgradeKeeper.GetModuleVersionMap(after)
 	require.NoError(t, err)
-	require.Equal(t, uint64(6), got[hubtypes.ModuleName])
+	require.Equal(t, uint64(7), got[hubtypes.ModuleName], "hub 5 -> 6 -> 7")
 	params, err := app.HubKeeper.Params.Get(after)
 	require.NoError(t, err)
 	require.Equal(t, hubtypes.RecommendedWorkerBondOrderValueMultiple, params.Service.WorkerBondOrderValueMultiple)

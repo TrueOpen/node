@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- **Consensus-breaking: third audit fixes.** Upgrade plan `v0.6.10-audit3`
+  (cumulative like v0.6.8/v0.6.9); hub consensus version 6 -> 7, task
+  unchanged; no parameter change (one new Task prefix,
+  `task/anchor_panel_excluded/v1`, inside the existing store). Same fixes as
+  the devnet build `devnet/v0.6.10-candidate`.
+  - Hub 6 -> 7: every operator with a jail count that is not tombstoned and
+    has no miss episode start gets one (the last jailing duty miss among its
+    surviving fault rows, else H); existing starts are kept. InitGenesis
+    derives the starts the same way, so an imported chain keeps them.
+  - An under-bonded winner (effective bond below
+    `worker_bond_order_value_multiple` x `order_value`) is refused
+    WINNER_NOT_ELIGIBLE with no winner-ineligible receipt and no fault
+    (audit finding 1). Tombstoned and unbonding winners are still
+    self-ineligible.
+  - A panel audit pays the Worker only when a member revealed PASS (finding
+    2): a round without a decision with at least one revealed PASS, no
+    REJECT or UNAVAILABLE, no unbacked REJECT and no GATEWAY_FILE or
+    REQUEST_INVALID abstention closes as a provisional PASS (publication
+    window, open to a re-audit; an overturned PASS is a wrong vote). Every
+    other audit without a decision (all silent, all abstaining, a vote
+    against the Worker, never drawn) settles unverified: refund, nobody paid,
+    nobody penalised. This withdraws v0.6.9's "unjudged delivery pays". A
+    round with one commit runs its reveal phase; a committer that does not
+    reveal then owes `commit_no_result`.
+  - A miss episode starts at the missed deadline, not at the fault's
+    settlement (finding 3): `TaskRoleFaultFact.DutyMissHeight`; a duty
+    assigned after the first miss escalates even before that miss settles;
+    only duty-miss faults open an episode.
+  - A first panel round counts its window performance once (finding 11); a
+    drawn member whose own reservation fails is excluded from the task's
+    later windows (finding 12).
+
 - **Consensus-breaking: Worker bond against the order.** Upgrade plan
   `v0.6.9-worker-bond-multiple`; hub consensus version 5 -> 6. Wire is pinned
   at `85c0b4a` (TrueOpen/wire#73 head; hub `ServiceParamsV1` field 29 is `2e3d222`) and

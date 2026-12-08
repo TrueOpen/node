@@ -98,8 +98,22 @@ func (app *App) plannedUpgrades() []upgrade {
 		// by this binary also runs hub 5 -> 6; this plan then only re-runs the
 		// post-upgrade checks.
 		app.shieldedPoolUpgrade(WorkerBondMultipleUpgradeName),
+		// Third audit fixes: hub 6 -> 7 fills in the miss episode start of
+		// every operator with jails that has none (UNBONDING ones included).
+		// The same binary refuses an under-bonded winner without a fault,
+		// pays a Worker only on a revealed PASS (a lone PASS is published for
+		// a re-audit, silence and abstentions refund), starts a miss episode
+		// at the missed deadline, counts a panel window once and excludes a
+		// member that fails its own reservation from the redraw. No parameter
+		// change (one new Task prefix inside the existing store). Cumulative
+		// like v0.6.8 and v0.6.9.
+		app.shieldedPoolUpgrade(Audit3UpgradeName),
 	}
 }
+
+// Audit3UpgradeName is the governance plan name of the upgrade with the
+// fixes of the third audit of the devnet chain (2026-12-08).
+const Audit3UpgradeName = "v0.6.10-audit3"
 
 // WorkerBondMultipleUpgradeName is the governance plan name of the upgrade
 // that turns on the rule that a Worker's bond in force is at least
