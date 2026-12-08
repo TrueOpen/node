@@ -703,10 +703,11 @@ func (f *anchorPanelFixture) requireAuditedPaid(t *testing.T, settlement types.T
 	require.Empty(t, *f.faults, "an honest Worker is never faulted")
 }
 
-// requireUnjudgedPaid asserts the settlement of a delivered task whose drawn
-// panel fell silent (or passed it short of the threshold) without any member
-// stating anything against the Worker: the Worker is paid its own price and is
-// not faulted, and only the members that revealed are paid (payouts of them).
+// requireUnjudgedPaid asserts the settlement of a delivered task whose panel
+// round passed it short of the threshold (a lone revealed PASS published and
+// not overturned, anchorPanelEndorsed): the Worker is paid its own price and
+// is not faulted, and only the members that revealed are paid (payouts of
+// them).
 func (f *anchorPanelFixture) requireUnjudgedPaid(t *testing.T, settlement types.TaskSettlementState, payouts uint32) {
 	t.Helper()
 	require.Equal(t, types.TaskVerdict_TASK_VERDICT_PASS, settlement.Verdict)

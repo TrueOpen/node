@@ -657,9 +657,11 @@ func (k Keeper) advanceAnchorPanelRound(
 	if clock.AllCommitted {
 		return k.setAnchorPanelDue(ctx, taskKey, clock.RevealDeadline+1)
 	}
-	// The commit deadline passed with a member missing.
-	threshold, err := types.ConsensusThreshold(uint32(len(round.Members)))
-	if err != nil || clock.Commits < threshold {
+	// The commit deadline passed with a member missing. A round nobody
+	// committed to closes now. With at least one commit the reveal phase
+	// runs even below the threshold: a lone revealed PASS can still endorse
+	// the Worker (anchorPanelEndorsed).
+	if clock.Commits == 0 {
 		return k.closeAnchorPanelRound(ctx, taskKey, audit, noDecision, height)
 	}
 	if uint32(len(round.Votes)) >= clock.Commits {
