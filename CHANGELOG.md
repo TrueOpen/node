@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Devnet upgrade plan `v0.6.11-first-task-settlement`.** Carries the fix
+  below ("a Worker's first task on a model settles after its epoch has
+  closed"). No module version, parameter or store change and no migration;
+  the plan only fixes the height at which every validator switches binaries:
+  halt the running v0.6.10 binary at H-1 and start this one with
+  `TRUEOPEN_SCHEDULE_UPGRADE=v0.6.11-first-task-settlement@H`. Tasks the
+  old binary refused to settle settle on the Builder's next attempt.
 - **Consensus-breaking: third audit fixes (devnet).** Upgrade plan
   `v0.6.10-audit3`; hub consensus version 6 -> 7, task unchanged at 6; no
   parameter change, no store key change (one new Task prefix,
@@ -351,6 +358,20 @@
   - A member whose vote a re-audit overturned is not paid its seat of that
     round; the seat is not spent and stays in the user's refund. A member
     that cast no vote is not paid, as before; its seat goes to the treasury.
+- **Fix (consensus-breaking): a Worker's first task on a model settles after
+  its epoch has closed.** The first fault-free Worker task of an operator on a
+  model is measured against the P30 order_value cutoff to activate the model
+  support. Settlement read the cutoff from the pointer to the newest closed
+  reward competition and failed with "latest closed P30 pointer is outside
+  the settlement history" when that competition was the one of the task's own
+  epoch or a later one, that is, whenever such a task was settled after its
+  epoch had ended and been closed. The pointer never moves back, so `MsgSettle`
+  failed on every retry and the task stayed unsettled. The cutoff is now the
+  one in force when the task finished: the pointer while it is older than the
+  task's epoch, otherwise the newest retained closed competition of the bucket
+  below the task's epoch, otherwise the bootstrap floor. The reward sample
+  still goes to the executing epoch. No store or parameter change; a task
+  that was refused settles on the next attempt.
 - **Fix (consensus-breaking): rows of a task with a Verifier-panel audit are
   kept while a panel may still have to read them.** A Worker proves the
   audited tasks of one epoch with one proof, and a Verifier that checks it
