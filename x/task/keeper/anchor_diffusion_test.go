@@ -272,6 +272,17 @@ func TestDiffusionAdmissionRules(t *testing.T) {
 	require.False(t, profileAllowsTaskType(image, both, shared.TaskType_TASK_TYPE_TEXT_GENERATION), "a diffusion profile never runs a text order")
 	require.False(t, profileAllowsTaskType(image, []shared.TaskType{shared.TaskType_TASK_TYPE_IMAGE_GENERATION}, shared.TaskType_TASK_TYPE_VIDEO_GENERATION),
 		"the order's task type must be one the profile declares")
+	// Speech generation is served by a diffusion-class profile that declares
+	// it, and by nothing else; the reserved audio task type by no profile.
+	speech := []shared.TaskType{shared.TaskType_TASK_TYPE_SPEECH_GENERATION}
+	require.True(t, profileAllowsTaskType(image, speech, shared.TaskType_TASK_TYPE_SPEECH_GENERATION))
+	require.False(t, profileAllowsTaskType(image, speech, shared.TaskType_TASK_TYPE_IMAGE_GENERATION))
+	require.False(t, profileAllowsTaskType(image, both, shared.TaskType_TASK_TYPE_SPEECH_GENERATION))
+	require.False(t, profileAllowsTaskType(text, append(append([]shared.TaskType{}, both...), speech...), shared.TaskType_TASK_TYPE_SPEECH_GENERATION),
+		"a text profile never runs a speech order")
+	reserved := []shared.TaskType{shared.TaskType_TASK_TYPE_AUDIO_GENERATION}
+	require.False(t, profileAllowsTaskType(image, reserved, shared.TaskType_TASK_TYPE_AUDIO_GENERATION))
+	require.False(t, profileAllowsTaskType(text, reserved, shared.TaskType_TASK_TYPE_AUDIO_GENERATION))
 
 	// The panel must be runnable whatever the network's audit mode.
 	params := types.DefaultTaskParams().WithAnchorDefaults()

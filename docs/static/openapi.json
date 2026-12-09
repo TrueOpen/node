@@ -3521,6 +3521,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "worker_bond_order_value_multiple": {
+          "description": "Field 29: Worker bond against the order it serves. A Worker may be the\nrecorded winner of an order only when its bond in force (the effective\nactive bond of the current epoch, the bond the tier floor reads) is at\nleast this multiple of the order's order_value (worker_max + verify_max),\ncomputed without overflow; an order whose product overflows is refused.\nThe record of any other winner is refused as winner ineligible\n(BOND_INSUFFICIENT), a LIABILITY_EXHAUSTED reject of such an order holds,\nand a timed-out ticket of such a member is not counted against it. It\ngates both admission modes: while it is positive a Worker with no bond\nserves no order. Verifier duties are not affected. Zero leaves the rule\noff, which is the default.",
+          "format": "int64",
+          "type": "integer"
+        },
         "worker_quota_period_value_bps_of_bond": {
           "description": "Order value a Worker may have reserved in one settlement period, in basis\npoints of its effective bond. Zero means no quota.",
           "format": "int64",
@@ -4195,7 +4200,7 @@
     },
     "shared.v1.TaskType": {
       "default": "TASK_TYPE_UNSPECIFIED",
-      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: A text profile (runtime class CAUSAL_LM_PREFILL_LOGPROBS_V1) accepts only\nTEXT_GENERATION and CHAT. A diffusion profile (runtime class\nDIFFUSION_STEP_SAMPLE_V1) accepts only IMAGE_GENERATION and\nVIDEO_GENERATION; see docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md. Values 3,\n4 and 6 are reserved: enabling one requires a new Wire release and a\nmatching execution and verification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.\n - TASK_TYPE_VIDEO_GENERATION: TASK_TYPE_VIDEO_GENERATION accepts video generation tasks.",
+      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: A text profile (runtime class CAUSAL_LM_PREFILL_LOGPROBS_V1) accepts only\nTEXT_GENERATION and CHAT. A diffusion profile (runtime class\nDIFFUSION_STEP_SAMPLE_V1) accepts only IMAGE_GENERATION, VIDEO_GENERATION\nand SPEECH_GENERATION; see docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md and\ndocs/ANCHOR_SPEECH_GENERATION_V1.md. Values 3, 4, 6 and 9 are reserved:\nenabling one requires a new Wire release and a matching execution and\nverification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.\n - TASK_TYPE_VIDEO_GENERATION: TASK_TYPE_VIDEO_GENERATION accepts video generation tasks.\n - TASK_TYPE_SPEECH_GENERATION: TASK_TYPE_SPEECH_GENERATION accepts text-to-speech tasks: the Worker\ndelivers one WAV file (docs/ANCHOR_SPEECH_GENERATION_V1.md).\n - TASK_TYPE_AUDIO_GENERATION: TASK_TYPE_AUDIO_GENERATION is reserved for music and sound generation.",
       "enum": [
         "TASK_TYPE_UNSPECIFIED",
         "TASK_TYPE_TEXT_GENERATION",
@@ -4204,7 +4209,9 @@
         "TASK_TYPE_CLASSIFICATION",
         "TASK_TYPE_IMAGE_GENERATION",
         "TASK_TYPE_MULTIMODAL",
-        "TASK_TYPE_VIDEO_GENERATION"
+        "TASK_TYPE_VIDEO_GENERATION",
+        "TASK_TYPE_SPEECH_GENERATION",
+        "TASK_TYPE_AUDIO_GENERATION"
       ],
       "type": "string"
     },
@@ -4548,13 +4555,14 @@
     },
     "shield.v1.ShieldCircuitKindV1": {
       "default": "SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED",
-      "description": "ShieldCircuitKindV1 identifies which shielded pool statement a registered circuit verifies.\n\n - SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED: Never stored or accepted.\n - SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION: Spends pool notes to create a shielded-funded isolated session with a fixed refund binding.\n - SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION: Spends pool notes to top up an existing shielded-funded isolated session belonging to the same deposit address.\n - SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT: Merges or splits pool notes while keeping all inputs and outputs bound to one deposit address.\n - SHIELD_CIRCUIT_KIND_V1_WITHDRAW: Spends pool notes to withdraw a fixed denomination back to the original deposit address.",
+      "description": "ShieldCircuitKindV1 identifies which shielded pool statement a registered circuit verifies.\n\n - SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED: Never stored or accepted.\n - SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION: Spends pool notes to create a shielded-funded isolated session with a fixed refund binding.\n - SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION: Spends pool notes to top up an existing shielded-funded isolated session belonging to the same deposit address.\n - SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT: Merges or splits pool notes while keeping all inputs and outputs bound to one deposit address.\n - SHIELD_CIRCUIT_KIND_V1_WITHDRAW: Spends pool notes to withdraw a fixed denomination back to the original deposit address.\n - SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT: Universal 2-input, 2-output circuit verifying CREATE_SESSION, DEPOSIT_SESSION, MERGE_SPLIT, and WITHDRAW.",
       "enum": [
         "SHIELD_CIRCUIT_KIND_V1_UNSPECIFIED",
         "SHIELD_CIRCUIT_KIND_V1_CREATE_SESSION",
         "SHIELD_CIRCUIT_KIND_V1_DEPOSIT_SESSION",
         "SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT",
-        "SHIELD_CIRCUIT_KIND_V1_WITHDRAW"
+        "SHIELD_CIRCUIT_KIND_V1_WITHDRAW",
+        "SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT"
       ],
       "type": "string"
     },
@@ -4611,7 +4619,7 @@
     },
     "shield.v1.ShieldCircuitStatusV1": {
       "default": "SHIELD_CIRCUIT_STATUS_V1_UNSPECIFIED",
-      "description": "ShieldCircuitStatusV1 controls whether a registered circuit version may verify new proofs.\nWITHDRAW_ONLY is valid only for SHIELD_CIRCUIT_KIND_V1_WITHDRAW circuits (indicating\ndeprecated-generation exit-only availability); setting a non-WITHDRAW circuit to\nWITHDRAW_ONLY is rejected (non-WITHDRAW circuits transition directly to DISABLED).\n\n - SHIELD_CIRCUIT_STATUS_V1_UNSPECIFIED: Never stored or accepted.\n - SHIELD_CIRCUIT_STATUS_V1_ACTIVE: Accepts all valid proofs for its registered kind.\n - SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY: Valid only on WITHDRAW circuits: accepts exit/migration withdrawals for a deprecated generation.\n - SHIELD_CIRCUIT_STATUS_V1_DISABLED: Fully disabled; all proofs targeting this circuit_version are rejected.",
+      "description": "ShieldCircuitStatusV1 controls whether a registered circuit version may verify new proofs.\nWITHDRAW_ONLY is valid only for SHIELD_CIRCUIT_KIND_V1_WITHDRAW and\nSHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT circuits (indicating deprecated-generation\nexit-only availability); setting any other circuit kind to WITHDRAW_ONLY is rejected.\n\n - SHIELD_CIRCUIT_STATUS_V1_UNSPECIFIED: Never stored or accepted.\n - SHIELD_CIRCUIT_STATUS_V1_ACTIVE: Accepts all valid proofs for its registered kind.\n - SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY: Valid only on WITHDRAW and UNIVERSAL_JOIN_SPLIT circuits: accepts exit/migration withdrawals for a deprecated generation.\n - SHIELD_CIRCUIT_STATUS_V1_DISABLED: Fully disabled; all proofs targeting this circuit_version are rejected.",
       "enum": [
         "SHIELD_CIRCUIT_STATUS_V1_UNSPECIFIED",
         "SHIELD_CIRCUIT_STATUS_V1_ACTIVE",
@@ -6400,7 +6408,7 @@
     },
     "task.v1.DispatchRejectReasonV1": {
       "default": "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
-      "description": "DispatchRejectReasonV1 is the closed DispatchRejectReasonV1 registry.\n\n - DISPATCH_REJECT_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_REJECT_REASON_V1_NO_CAPACITY: NO_CAPACITY is the no capacity value.\n - DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE: PROFILE_UNAVAILABLE is the profile unavailable value.\n - DISPATCH_REJECT_REASON_V1_EXPIRED: EXPIRED is the expired value.\n - DISPATCH_REJECT_REASON_V1_INVALID_TICKET: INVALID_TICKET is the invalid ticket value.\n - DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED: LIABILITY_EXHAUSTED means the Worker cannot reserve the liability this\norder needs: a bonded Worker's available bond is below the order's\nrequired liability, or an unbonded Worker is at the in-flight duty cap.\nThe chain checks the claim at record height and counts the reject only\nwhen it does not hold.",
+      "description": "DispatchRejectReasonV1 is the closed DispatchRejectReasonV1 registry.\n\n - DISPATCH_REJECT_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_REJECT_REASON_V1_NO_CAPACITY: NO_CAPACITY is the no capacity value.\n - DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE: PROFILE_UNAVAILABLE is the profile unavailable value.\n - DISPATCH_REJECT_REASON_V1_EXPIRED: EXPIRED is the expired value.\n - DISPATCH_REJECT_REASON_V1_INVALID_TICKET: INVALID_TICKET is the invalid ticket value.\n - DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED: LIABILITY_EXHAUSTED means the Worker cannot reserve the liability this\norder needs: its bond in force is below worker_bond_order_value_multiple\ntimes the order's value, a bonded Worker's available bond is below the\norder's required liability, or an unbonded Worker is at the in-flight duty\ncap. The chain checks the claim at record height and counts the reject\nonly when it does not hold.",
       "enum": [
         "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
         "DISPATCH_REJECT_REASON_V1_NO_CAPACITY",

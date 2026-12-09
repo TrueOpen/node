@@ -64,6 +64,9 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: RevenueSplitUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
 		}},
+		// Local devnet plan: no migration. The devnet already ran the plan
+		// above; this one only runs the stage duty recount every upgrade does.
+		{name: "devnet-stage-duty-recount"},
 		// Isolated session base: task 6 -> 7 backfills the derived
 		// GasReimbursementByFeePayerIndex from retained reimbursement rows.
 		// Isolated sessions remain disabled until governance upgrades task
@@ -98,6 +101,29 @@ func (app *App) plannedUpgrades() []upgrade {
 				return app.EnsureCrossModuleReferences(ctx)
 			},
 		},
+		// Speech generation: a diffusion-class profile may declare
+		// SPEECH_GENERATION and an order may name it. No module version, store
+		// key or parameter changes; the plan only fixes the height at which
+		// every node switches to the binary that admits the task type.
+		{name: SpeechGenerationUpgradeName},
+		// Worker bond against the order: hub 5 -> 6 writes Service field 29,
+		// worker_bond_order_value_multiple = 400, recommits the Hub
+		// parameters and starts the jail episode of every jailed operator at
+		// the upgrade height. The same binary limits jail escalation to one
+		// per overload, lets a first panel round wait for its panel, and pays
+		// an unjudged delivery. No store key changes (one new Hub prefix
+		// inside the existing store).
+		{name: WorkerBondMultipleUpgradeName},
+		// Third audit fixes: hub 6 -> 7 fills in the miss episode start of
+		// every operator with jails that has none (UNBONDING ones included).
+		// The same binary refuses an under-bonded winner without a fault,
+		// pays a Worker only on a revealed PASS (a lone PASS is published for
+		// a re-audit, silence and abstentions refund), starts a miss episode
+		// at the missed deadline, counts a panel window once and excludes a
+		// member that fails its own reservation from the redraw. No parameter
+		// or store key changes (one new Task prefix inside the existing
+		// store).
+		{name: Audit3UpgradeName},
 		// Shielded pool V2: installs the universal 2-in/2-out BN254 Groth16
 		// JoinSplit circuit (circuit_version = 5) with mainnet dev-VK protection
 		// and verifies all x/shield invariants fail-closed.
@@ -105,8 +131,36 @@ func (app *App) plannedUpgrades() []upgrade {
 			name:            ShieldedPoolV2UpgradeName,
 			afterMigrations: app.runShieldedPoolV2Upgrade,
 		},
+		// First-task settlement fix: a Worker's first task on a model settles
+		// after its epoch has closed (the P30 cutoff is read from the retained
+		// competition history when the pointer has moved on). No module
+		// version, store key or parameter changes; the plan only fixes the
+		// height at which every node switches to the binary with the fix,
+		// because a MsgSettle the old binary fails succeeds on the new one.
+		{name: FirstTaskSettlementUpgradeName},
 	}
 }
+
+// FirstTaskSettlementUpgradeName is the governance plan name of the upgrade
+// to the binary that settles a Worker's first task on a model after its
+// epoch has closed. It runs no migration of its own.
+const FirstTaskSettlementUpgradeName = "v0.6.11-first-task-settlement"
+
+// Audit3UpgradeName is the governance plan name of the upgrade with the
+// fixes of the third audit of the devnet chain (2026-12-08).
+const Audit3UpgradeName = "v0.6.10-audit3"
+
+// WorkerBondMultipleUpgradeName is the governance plan name of the upgrade
+// that turns on the rule that a Worker's bond in force is at least
+// worker_bond_order_value_multiple times the order_value of an order it
+// serves (hub ServiceParamsV1 field 29, written as 400).
+const WorkerBondMultipleUpgradeName = "v0.6.9-worker-bond-multiple"
+
+// SpeechGenerationUpgradeName is the governance plan name of the upgrade that
+// admits task type SPEECH_GENERATION for profiles of runtime class
+// DIFFUSION_STEP_SAMPLE_V1 (wire docs/ANCHOR_SPEECH_GENERATION_V1.md). It runs
+// no migration of its own.
+const SpeechGenerationUpgradeName = "v0.6.8-speech-generation"
 
 // ShieldedPoolV2UpgradeName is the governance plan name for the consensus
 // upgrade that installs the universal JoinSplit V2 BN254 Groth16 circuit
@@ -271,16 +325,8 @@ func (app *App) pendingGasReimbursementIndexBackfill(ctx sdk.Context) (bool, err
 	if ctx.BlockHeight() <= 0 {
 		return false, nil
 	}
-	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
-	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
-		return false, nil
-	}
-	if err != nil {
+	if _, due, err := app.upgradeDueAtNextBlock(ctx); err != nil || !due {
 		return false, err
-	}
-	if plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||
-		app.UpgradeKeeper.IsSkipHeight(plan.Height) || !app.UpgradeKeeper.HasHandler(plan.Name) {
-		return false, nil
 	}
 	versions, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
 	if err != nil {
@@ -310,9 +356,11 @@ const TwoStepSamplingUpgradeName = "v0.6.4-two-step-sampling"
 func (app *App) upgradeDueAtNextBlock(ctx sdk.Context) (upgradetypes.Plan, bool, error) {
 	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
 	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
-		return upgradetypes.Plan{}, false, nil
-	}
-	if err != nil {
+		var scheduled bool
+		if plan, scheduled, err = app.scheduledUpgradeAtNextBlock(ctx); err != nil || !scheduled {
+			return upgradetypes.Plan{}, false, err
+		}
+	} else if err != nil {
 		return upgradetypes.Plan{}, false, err
 	}
 	if plan.Height <= 0 || ctx.BlockHeight() != plan.Height-1 ||

@@ -132,8 +132,9 @@ func TestPanelModeLeavesUnselectedTasksAlone(t *testing.T) {
 	require.ErrorContains(t, err, "verifier handraise envelope is invalid")
 }
 
-// A missing beacon delays the round and, past the round's own deadline, ends
-// it without a conclusion. It is never the Worker's fault.
+// A missing beacon delays the round and, past the window's own deadline, has
+// it try a new window; past the formation deadline it ends without a
+// conclusion. It is never the Worker's fault.
 func TestMissingPanelBeaconNeverFaultsTheWorker(t *testing.T) {
 	f := newAnchorPanelFixture(t, 4_000, 7)
 	selection := f.selection(t)
@@ -143,7 +144,9 @@ func TestMissingPanelBeaconNeverFaultsTheWorker(t *testing.T) {
 	require.Equal(t, window.WindowRandomnessHeight+1, f.dueHeight(t), "the round waits one block at a time")
 	require.Zero(t, f.sweep(t, window.WindowRandomnessHeight), "a waiting round is not revisited in the same block")
 	f.sweep(t, window.AssignmentDeadlineHeight)
-	audit := f.reload(t)
+	// Past the window's own deadline the round tries a new window later.
+	f.requireWaitingForAPanel(t, window.AssignmentDeadlineHeight+f.params.Challenge.HandraiseWindowBlocks)
+	audit := f.exhaustFormation(t)
 	require.Equal(t, noVerdict, audit.PanelRounds[0].Result)
 	require.Len(t, audit.PanelRounds, 1)
 	require.Equal(t, noVerdict, audit.TaskVerdict, "the audit ends without a verdict")
@@ -258,8 +261,8 @@ func TestPanelModeWorkerOmissionIsStillATimeout(t *testing.T) {
 }
 
 // An import restores the derived rows of an audit in flight. A round that was
-// still choosing its members has no working row after the import and is
-// closed by the first sweep with no conclusion.
+// still choosing its members has no working row after the import; the first
+// sweep freezes a new window for it.
 func TestPanelIndexesAreRebuiltOnImport(t *testing.T) {
 	assigned := newAnchorPanelFixture(t, 4_000, 7)
 	round := assigned.assign(t)
@@ -277,10 +280,13 @@ func TestPanelIndexesAreRebuiltOnImport(t *testing.T) {
 	require.NoError(t, choosing.keeper.retireAnchorPanelWork(choosing.ctx, choosing.taskKey, audit))
 	require.NoError(t, choosing.keeper.rebuildAnchorPanelIndexes(choosing.at(500), choosing.taskKey, audit))
 	choosing.sweep(t, 500)
+	again := choosing.selection(t)
+	require.Equal(t, uint64(500), again.Window.EligibilityFrozenHeight, "the first visit freezes a new window")
 	audit = choosing.reload(t)
-	require.Equal(t, noVerdict, audit.PanelRounds[0].Result)
+	require.Zero(t, audit.ResultHeight)
 	require.Len(t, audit.PanelRounds, 1)
-	require.Equal(t, noVerdict, audit.TaskVerdict, "the audit ends without a verdict; the Worker is paid")
+	round = choosing.assign(t)
+	require.Len(t, round.Members, 3)
 
 	published := newAnchorPanelFixture(t, 4_000, 7)
 	audit = published.publish(t, votePass)

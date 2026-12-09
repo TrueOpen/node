@@ -34,6 +34,12 @@ const (
 	// MaxWorkerQuotaPeriodValueBpsOfBond bounds the coefficient at ten times
 	// the bond per period.
 	MaxWorkerQuotaPeriodValueBpsOfBond = uint32(100_000)
+	// RecommendedWorkerBondOrderValueMultiple is the design rule that a
+	// Worker's bond in force is at least 400 times the order_value of an order
+	// it serves. The v0.6.9-worker-bond-multiple upgrade writes it.
+	RecommendedWorkerBondOrderValueMultiple = uint32(400)
+	// MaxWorkerBondOrderValueMultiple bounds worker_bond_order_value_multiple.
+	MaxWorkerBondOrderValueMultiple = uint32(100_000)
 	// WorkerQuotaRetentionPeriods is how many periods behind the newest one a
 	// quota row with nothing reserved is kept before it is deleted.
 	WorkerQuotaRetentionPeriods = uint64(16)
@@ -54,6 +60,22 @@ func NewWorkerQuotaKey(operatorAddress string, period uint64) WorkerQuotaKeyPair
 type WorkerQuotaTerms struct {
 	PeriodValueBpsOfBond uint32
 	BondFloorByTier      []WorkerBondFloorV1
+	// BondOrderValueMultiple is worker_bond_order_value_multiple: zero, or
+	// the multiple of an order's order_value a Worker's bond in force must
+	// reach for the Worker to serve that order.
+	BondOrderValueMultiple uint32
+}
+
+// BondBelowOrderMultiple reports whether a bond in force of bond is below
+// multiple x orderValue, the worker_bond_order_value_multiple rule. A zero
+// multiple leaves the rule off. The product is taken in 128 bits: one that
+// does not fit in a uint64 is above every bond.
+func BondBelowOrderMultiple(bond, orderValue uint64, multiple uint32) bool {
+	if multiple == 0 {
+		return false
+	}
+	hi, required := bits.Mul64(orderValue, uint64(multiple))
+	return hi != 0 || bond < required
 }
 
 // BondFloor returns the minimum effective bond of a Worker serving Profiles of
@@ -119,6 +141,9 @@ func validateDispatchPause(s ServiceBondState) error {
 func validateWorkerBondParams(p ServiceParamsV1) error {
 	if p.WorkerQuotaPeriodValueBpsOfBond > MaxWorkerQuotaPeriodValueBpsOfBond {
 		return fmt.Errorf("worker_quota_period_value_bps_of_bond exceeds %d", MaxWorkerQuotaPeriodValueBpsOfBond)
+	}
+	if p.WorkerBondOrderValueMultiple > MaxWorkerBondOrderValueMultiple {
+		return fmt.Errorf("worker_bond_order_value_multiple exceeds %d", MaxWorkerBondOrderValueMultiple)
 	}
 	previous := uint32(0)
 	for _, entry := range p.WorkerBondFloorByTier {

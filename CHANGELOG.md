@@ -2,6 +2,122 @@
 
 ## Unreleased
 
+- **Devnet upgrade plan `v0.6.11-first-task-settlement`.** Carries the fix
+  below ("a Worker's first task on a model settles after its epoch has
+  closed"). No module version, parameter or store change and no migration;
+  the plan only fixes the height at which every validator switches binaries:
+  halt the running v0.6.10 binary at H-1 and start this one with
+  `TRUEOPEN_SCHEDULE_UPGRADE=v0.6.11-first-task-settlement@H`. Tasks the
+  old binary refused to settle settle on the Builder's next attempt.
+- **Consensus-breaking: third audit fixes (devnet).** Upgrade plan
+  `v0.6.10-audit3`; hub consensus version 6 -> 7, task unchanged at 6; no
+  parameter change, no store key change (one new Task prefix,
+  `task/anchor_panel_excluded/v1`, inside the existing store). Devnet enters
+  it without governance: every validator halts the running v0.6.9 binary at
+  H-1 and starts this one with `TRUEOPEN_SCHEDULE_UPGRADE=v0.6.10-audit3@H`.
+  - Hub 6 -> 7: every operator with a jail count that is not tombstoned and
+    has no miss episode start gets one (the last jailing duty miss among its
+    surviving fault rows, else H); existing starts are kept. InitGenesis
+    derives the starts the same way, so an imported chain keeps them.
+  - An under-bonded winner (effective bond below
+    `worker_bond_order_value_multiple` x `order_value`) is refused
+    WINNER_NOT_ELIGIBLE with no winner-ineligible receipt and no fault
+    (audit finding 1). Tombstoned and unbonding winners are still
+    self-ineligible.
+  - A panel audit pays the Worker only when a member revealed PASS (finding
+    2): a round without a decision with at least one revealed PASS, no
+    REJECT or UNAVAILABLE, no unbacked REJECT and no GATEWAY_FILE or
+    REQUEST_INVALID abstention closes as a provisional PASS (publication
+    window, open to a re-audit; an overturned PASS is a wrong vote). Every
+    other audit without a decision (all silent, all abstaining, a vote
+    against the Worker, never drawn) settles unverified: refund, nobody paid,
+    nobody penalised. This withdraws v0.6.9's "unjudged delivery pays". A
+    round with one commit runs its reveal phase; a committer that does not
+    reveal then owes `commit_no_result`.
+  - A miss episode starts at the missed deadline, not at the fault's
+    settlement (finding 3): `TaskRoleFaultFact.DutyMissHeight`; a duty
+    assigned after the first miss escalates even before that miss settles;
+    only duty-miss faults open an episode.
+  - A first panel round counts its window performance once (finding 11); a
+    drawn member whose own reservation fails is excluded from the task's
+    later windows (finding 12).
+
+- **Consensus-breaking: Worker bond against the order (devnet).** Upgrade
+  plan `v0.6.9-worker-bond-multiple`; hub consensus version 5 -> 6, no store
+  key change. Wire is pinned at `fd6ce44` (branch
+  `backport/v0.6.3-speech-generation`, the TrueOpen/wire#73 change `2e3d222`
+  on v0.6.3). Same rule and migration as the main-line change (node#77):
+  - New Hub parameter `service.worker_bond_order_value_multiple` (k). With
+    k > 0 the dispatch record of a winner whose bond in force is below k x the
+    order's `order_value` (`worker_max + verify_max`) is refused as winner
+    ineligible, BOND_INSUFFICIENT, in both admission modes (a Worker with no
+    bond serves no order while k > 0). Verifier duties are unchanged.
+  - A `LIABILITY_EXHAUSTED` reject holds when the bond in force (zero without
+    a bond row) is below k x `order_value`; a TIMEOUT attempt of such a member
+    is not counted as a reject; an omission challenge for such a member fails.
+  - `DefaultParams` keeps k = 0. Migration hub 5 -> 6 writes
+    `RecommendedWorkerBondOrderValueMultiple` (400) unless a value is already
+    set and commits the parameter body as a new params version.
+  - Devnet enters it without governance: every validator halts the running
+    binary at H-1 and starts this one with
+    `TRUEOPEN_SCHEDULE_UPGRADE=v0.6.9-worker-bond-multiple@H`.
+  - The same plan carries the fixes for the devnet regression run of
+    2026-12-07 (base: the live binary ab40004 + the invariant fix 8838516),
+    below. No further module version or store key change; one new Hub prefix
+    (`hub/jail_escalation_height/v1`) inside the existing store.
+
+- **Consensus-breaking: one jail per overload (devnet plan
+  `v0.6.9-worker-bond-multiple`).** A `verifier_miss` or `commit_no_result`
+  on a duty assigned at or before the operator's last jail escalation is
+  recorded (liability closed without credit, seat lost, slash if any) but
+  raises neither `jail_count` nor the penalty tier again: the duty was already
+  held when the jail struck. Task passes the duty's assignment height (panel
+  round `assignment_height`; a verification round's selection randomness
+  height); the Hub keeps the height of each operator's last escalation. A
+  duty assigned after the jail, an unknown assignment height, and every fault
+  about what an operator did (divergence, mismatch, forgery, anchor reject)
+  escalate as before. The hub 5 -> 6 migration starts the episode of every
+  operator jailed at the upgrade at the upgrade height. Before this, three
+  duties in flight tombstoned an honest overloaded Verifier within minutes.
+
+- **Consensus-breaking: a first panel round waits for its panel (devnet plan
+  `v0.6.9-worker-bond-multiple`).** When the first panel round of an anchor
+  audit cannot form a panel (too few eligible operators, too few hand-raises,
+  no draw beacon, a drawn member without liability), it no longer closes
+  NO_VERDICT in the same block: it drops the window and freezes a new one
+  every `challenge.handraise_window_blocks`, until its formation deadline
+  (proof deadline + `anchor_verdict_window_blocks`, never later than what the
+  rest of the audit needs before its verdict deadline). Late and re-audit
+  rounds keep their single attempt. A round imported without its working row
+  re-forms instead of closing.
+
+- **Consensus-breaking: an unjudged delivery pays the Worker (devnet plan
+  `v0.6.9-worker-bond-multiple`).** A panel audit that ends without a decision
+  although a panel was drawn and no member revealed REJECT or UNAVAILABLE
+  (members silent, abstaining, or PASS short of the threshold) settles as a
+  PASS: the Worker is paid its price, members that revealed are paid their
+  seat, the seats of silent members go to the treasury, and silent members
+  keep their `verifier_miss` / `commit_no_result`. An audit with a vote against
+  the Worker, or whose panel was never drawn, still settles unverified
+  (refund, nobody paid, nobody penalised).
+
+- **Consensus-breaking: speech generation.** Upgrade plan
+  `v0.6.8-speech-generation`; no module version, store key, parameter or
+  migration changes. This is the backport onto the shared devnet's build
+  (`9b6318a`, hub 5 / task 6): Wire is pinned at `3ff46b4`, the same contract
+  cherry-picked onto wire v0.6.3 (branch `backport/v0.6.3-speech-generation`).
+  - A profile of runtime class `DIFFUSION_STEP_SAMPLE_V1` may declare
+    `SPEECH_GENERATION` (8) next to `IMAGE_GENERATION` and `VIDEO_GENERATION`;
+    every other registration rule of a diffusion profile is unchanged. A new
+    text profile cannot declare it.
+  - An order may name `SPEECH_GENERATION`. Admission serves it from diffusion
+    profiles that declare it, and the generation params canonical JSON writes
+    it as `"SPEECH_GENERATION"`. The receipt, the anchor-only audit, the
+    recorded sample values, the opening and the panel rules are those of every
+    version-3 audit: the chain does not tell a speech task from an image task.
+  - `AUDIO_GENERATION` (9) is reserved: no profile may declare it and no
+    order may name it.
+
 - **Consensus-breaking: image and video generation, audited by diffusion step
   sampling.** In the same upgrade plan `v0.6.5-revenue-split`; no store
   migration, and text profiles and their audits keep their rules.
@@ -242,6 +358,20 @@
   - A member whose vote a re-audit overturned is not paid its seat of that
     round; the seat is not spent and stays in the user's refund. A member
     that cast no vote is not paid, as before; its seat goes to the treasury.
+- **Fix (consensus-breaking): a Worker's first task on a model settles after
+  its epoch has closed.** The first fault-free Worker task of an operator on a
+  model is measured against the P30 order_value cutoff to activate the model
+  support. Settlement read the cutoff from the pointer to the newest closed
+  reward competition and failed with "latest closed P30 pointer is outside
+  the settlement history" when that competition was the one of the task's own
+  epoch or a later one, that is, whenever such a task was settled after its
+  epoch had ended and been closed. The pointer never moves back, so `MsgSettle`
+  failed on every retry and the task stayed unsettled. The cutoff is now the
+  one in force when the task finished: the pointer while it is older than the
+  task's epoch, otherwise the newest retained closed competition of the bucket
+  below the task's epoch, otherwise the bootstrap floor. The reward sample
+  still goes to the executing epoch. No store or parameter change; a task
+  that was refused settles on the next attempt.
 - **Fix (consensus-breaking): rows of a task with a Verifier-panel audit are
   kept while a panel may still have to read them.** A Worker proves the
   audited tasks of one epoch with one proof, and a Verifier that checks it

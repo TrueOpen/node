@@ -255,7 +255,9 @@ func (k Keeper) stakelessOmissionVictim(ctx context.Context, record types.Dispat
 	}
 	sdkCtx := sdkContextFrom(ctx)
 	bond, found := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue, true)
-	if !found || !bondCoversDuty(bond, 0, true, k.hubKeeper.GetHubParams(sdkCtx).DispatchWeight.UnstakedInflightCap) {
+	hubParams := k.hubKeeper.GetHubParams(sdkCtx)
+	if !found || !bondCoversDuty(bond, 0, true, hubParams.DispatchWeight.UnstakedInflightCap) ||
+		hubtypes.BondBelowOrderMultiple(bond.EffectiveActiveBond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple) {
 		return fmt.Errorf("omitted member could not take the duty")
 	}
 	period, quota := hubtypes.WorkerSettlementPeriod(core.CreatedHeight, in.params.Verification.BatchSettlementPeriodBlocks)

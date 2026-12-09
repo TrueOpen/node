@@ -268,15 +268,16 @@ func validateTaskOrderScalarScope(order TaskOrderV3) error {
 }
 
 // isTaskTypeV1 reports whether an order may name the task type: text and
-// chat, served by text profiles, and image and video generation, served by
-// diffusion profiles. Admission matches it against the locked profile
+// chat, served by text profiles, and image, video and speech generation,
+// served by diffusion profiles. Admission matches it against the locked profile
 // (profileAllowsTaskType).
 func isTaskTypeV1(value shared.TaskType) bool {
 	switch value {
 	case shared.TaskType_TASK_TYPE_TEXT_GENERATION,
 		shared.TaskType_TASK_TYPE_CHAT,
 		shared.TaskType_TASK_TYPE_IMAGE_GENERATION,
-		shared.TaskType_TASK_TYPE_VIDEO_GENERATION:
+		shared.TaskType_TASK_TYPE_VIDEO_GENERATION,
+		shared.TaskType_TASK_TYPE_SPEECH_GENERATION:
 		return true
 	default:
 		return false

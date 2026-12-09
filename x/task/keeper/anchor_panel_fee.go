@@ -25,8 +25,7 @@ import (
 
 // anchorPanelWithoutDecision reports a Verifier-panel audit that ended
 // without a verdict: no decision in its round, no panel that could be formed,
-// or a schedule that ran out. Its task is settled like a verification round
-// without consensus: failed without a fault, nobody paid, the user refunded.
+// or a schedule that ran out.
 func anchorPanelWithoutDecision(anchor *types.AnchorAuditState) bool {
 	if anchor == nil || !isAnchorPanelAudit(*anchor) || anchor.TaskVerdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
 		return false
@@ -36,11 +35,23 @@ func anchorPanelWithoutDecision(anchor *types.AnchorAuditState) bool {
 	return !(isAnchorTwoStep(*anchor) && anchorListRecorded(*anchor) && len(anchor.Positions) == 0)
 }
 
+// anchorPanelUnverified reports a panel audit that settles without a
+// decision: the task fails without a fault, nobody is paid and the user is
+// refunded (ADR-0040 decision 6). Plan v0.6.9 paid the Worker of a drawn
+// panel that stated nothing against it; plan v0.6.10-audit3 withdrew that,
+// because members who fall silent or abstain have checked nothing. A round
+// in which a member positively revealed PASS and nobody stated anything
+// against the Worker does not end here: it closes as a provisional PASS
+// (anchorPanelEndorsed), open to a re-audit like any published verdict.
+func anchorPanelUnverified(anchor *types.AnchorAuditState) bool {
+	return anchorPanelWithoutDecision(anchor)
+}
+
 // anchorPanelPaidRounds lists the rounds of an audit that are paid from the
 // task: drawn, closed, and not the re-audit.
 func anchorPanelPaidRounds(anchor *types.AnchorAuditState) []types.AnchorPanelRoundState {
-	if anchor == nil || !isAnchorPanelAudit(*anchor) || anchorPanelWithoutDecision(anchor) {
-		// An audit that reached no decision pays nobody.
+	if anchor == nil || !isAnchorPanelAudit(*anchor) || anchorPanelUnverified(anchor) {
+		// An audit that settles without a decision pays nobody.
 		return nil
 	}
 	var rounds []types.AnchorPanelRoundState

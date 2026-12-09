@@ -98,6 +98,8 @@ type App struct {
 	bridgeUpstream     appbridge.UpstreamAdapter
 	closeOnce          sync.Once
 	closeErr           error
+	// scheduledUpgrade is the upgrade ScheduleUpgradeEnv starts at one height.
+	scheduledUpgrade *scheduledUpgrade
 }
 
 func init() {
@@ -313,6 +315,12 @@ func New(
 	// app.toml.
 	nodeHome, _ := appOpts.Get(flags.FlagHome).(string)
 	app.wireBeaconHooks(logger, nodeHome, beaconNodeConfig.VrfKeyRequired)
+
+	scheduledUpgrade, scheduledUpgradeErr := scheduledUpgradeFromEnv()
+	if scheduledUpgradeErr != nil {
+		panic(scheduledUpgradeErr)
+	}
+	app.wireScheduledUpgrade(scheduledUpgrade)
 
 	app.installRuntimeInvariants()
 	if loadLatest {

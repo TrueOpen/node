@@ -45,6 +45,31 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// penalty tiers; slot indexes, activity clocks and the rule of
 		// already activated snapshot headers are written.
 		4: func(ctx sdk.Context) error { return k.MigrateDispatchWeight(ctx) },
+		// 5 -> 6 (plan v0.6.9-worker-bond-multiple): Service field 29,
+		// worker_bond_order_value_multiple, is written with the recommended
+		// 400 and the parameter body is recommitted; every operator jailed at
+		// the upgrade starts its jail episode at the upgrade height, so the
+		// duties it already held cannot jail it again (one overload, one
+		// jail).
+		5: func(ctx sdk.Context) error {
+			if err := k.MigrateWorkerBondOrderValueMultiple(ctx); err != nil {
+				return err
+			}
+			return k.SeedJailEscalationHeights(ctx)
+		},
+		// 6 -> 7 (plan v0.6.10-audit3): every operator with a jail count that
+		// is not tombstoned and has no miss episode start gets one, from the
+		// last jailing duty miss among its surviving fault rows, or the
+		// upgrade height when none of its jails survives (an UNBONDING
+		// operator was skipped by 5 -> 6 as first shipped). Existing starts
+		// are kept.
+		6: func(ctx sdk.Context) error {
+			height := ctx.BlockHeight()
+			if height <= 0 {
+				return nil
+			}
+			return k.FillJailEscalationHeights(ctx, uint64(height))
+		},
 	}
 }
 

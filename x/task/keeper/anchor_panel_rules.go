@@ -33,6 +33,8 @@ const (
 	// one automatic panel round; members that do not respond are their own
 	// loss, so the audit ends without a verdict. Its task is settled like a
 	// verification round without consensus: refunded, nobody paid, no fault.
+	// A round without a decision that a member endorsed (anchorPanelEndorsed)
+	// takes the provisional step with PASS instead.
 	anchorPanelStepNoVerdict
 	// anchorPanelStepWorkerTimeout: the threshold of members could not obtain
 	// the Worker's material.
@@ -87,6 +89,39 @@ func anchorPanelTally(round types.AnchorPanelRoundState) (pass, reject, unavaila
 		}
 	}
 	return pass, reject, unavailable
+}
+
+// anchorPanelEndorsed reports a round without a decision that still passes
+// the Worker: at least one member checked the material and revealed PASS,
+// no member revealed REJECT or UNAVAILABLE, and no member abstained because
+// no Builder could serve the delivered file (GATEWAY_FILE) or because the
+// order should not have been dispatched (REQUEST_INVALID); the user is never
+// charged for either. Members that stayed silent or abstained for their own
+// encoding environment (ENCODING_ENV) state nothing about the Worker. Such a
+// round closes as a provisional PASS (closeAnchorPanelRound): published,
+// open to a re-audit, and a PASS a re-audit overturns is a wrong vote of the
+// member that cast it. A round with silence or abstentions only is not
+// endorsed and ends without a decision (refund, nobody paid).
+func anchorPanelEndorsed(round types.AnchorPanelRoundState) bool {
+	if round.RejectUnbacked {
+		return false
+	}
+	pass, reject, unavailable := anchorPanelTally(round)
+	if pass == 0 || reject != 0 || unavailable != 0 {
+		return false
+	}
+	for _, m := range round.Members {
+		v, ok := anchorPanelVoteOf(round, m)
+		if !ok || v.Verdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT {
+			continue
+		}
+		switch v.AbstainReason {
+		case types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_GATEWAY_FILE,
+			types.AnchorAbstainReasonV1_ANCHOR_ABSTAIN_REASON_V1_REQUEST_INVALID:
+			return false
+		}
+	}
+	return true
 }
 
 // anchorPanelRejectBackers is how many REJECT results of members whose bond
