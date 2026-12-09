@@ -82,8 +82,20 @@ func (app *App) plannedUpgrades() []upgrade {
 		// or store key changes (one new Task prefix inside the existing
 		// store).
 		{name: Audit3UpgradeName},
+		// First-task settlement fix: a Worker's first task on a model settles
+		// after its epoch has closed (the P30 cutoff is read from the retained
+		// competition history when the pointer has moved on). No module
+		// version, store key or parameter changes; the plan only fixes the
+		// height at which every node switches to the binary with the fix,
+		// because a MsgSettle the old binary fails succeeds on the new one.
+		{name: FirstTaskSettlementUpgradeName},
 	}
 }
+
+// FirstTaskSettlementUpgradeName is the governance plan name of the upgrade
+// to the binary that settles a Worker's first task on a model after its
+// epoch has closed. It runs no migration of its own.
+const FirstTaskSettlementUpgradeName = "v0.6.11-first-task-settlement"
 
 // Audit3UpgradeName is the governance plan name of the upgrade with the
 // fixes of the third audit of the devnet chain (2026-12-08).

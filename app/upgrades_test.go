@@ -236,3 +236,31 @@ func TestUpgrade_SpeechGenerationPlanIsANoOp(t *testing.T) {
 	require.Equal(t, versionsBefore, versionsAfter)
 	advanceBlock(t, app, valHash)
 }
+
+// The first-task settlement plan carries no migration either: it only fixes
+// the height at which every node runs the binary with the P30 cutoff fix.
+func TestUpgrade_FirstTaskSettlementPlanIsANoOp(t *testing.T) {
+	app, valHash := bootUpgradeApp(t)
+	registered := false
+	for _, planned := range app.plannedUpgrades() {
+		if planned.name == FirstTaskSettlementUpgradeName {
+			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil
+		}
+	}
+	require.True(t, registered, "the first-task settlement plan must be registered without store upgrades or a post-migration step")
+	require.True(t, app.UpgradeKeeper.HasHandler(FirstTaskSettlementUpgradeName))
+
+	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	upgradeHeight := app.LastBlockHeight() + 1
+	scheduleUpgrade(t, app, FirstTaskSettlementUpgradeName, upgradeHeight)
+	require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+	done, err := app.UpgradeKeeper.GetDoneHeight(upgradeCtx(app), FirstTaskSettlementUpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, upgradeHeight, done)
+	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	require.Equal(t, versionsBefore, versionsAfter)
+	advanceBlock(t, app, valHash)
+}

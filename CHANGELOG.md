@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Devnet upgrade plan `v0.6.11-first-task-settlement`.** Carries the fix
+  below ("a Worker's first task on a model settles after its epoch has
+  closed"). No module version, parameter or store change and no migration;
+  the plan only fixes the height at which every validator switches binaries:
+  halt the running v0.6.10 binary at H-1 and start this one with
+  `TRUEOPEN_SCHEDULE_UPGRADE=v0.6.11-first-task-settlement@H`. Tasks the
+  old binary refused to settle settle on the Builder's next attempt.
 - **Consensus-breaking: third audit fixes (devnet).** Upgrade plan
   `v0.6.10-audit3`; hub consensus version 6 -> 7, task unchanged at 6; no
   parameter change, no store key change (one new Task prefix,
