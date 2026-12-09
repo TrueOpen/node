@@ -1,0 +1,445 @@
+package app
+
+import (
+	"bytes"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cosmossdk.io/log"
+	sdkmath "cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
+	abci "github.com/cometbft/cometbft/abci/types"
+	cmtjson "github.com/cometbft/cometbft/libs/json"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/client/flags"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/stretchr/testify/require"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
+	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
+)
+
+// stripStoreFromPebbleCommits removes every trace of storeName from a closed
+// rootmulti PebbleDB up to latestVersion: its StoreInfo entry in each s/<v>
+// CommitInfo record and all s/k:<storeName>/... IAVL keys. This reproduces the
+// exact on-disk DB produced by an older binary that never mounted storeName.
+func stripStoreFromPebbleCommits(t *testing.T, dataDir string, latestVersion int64, storeName string) {
+	t.Helper()
+	rawDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rawDB.Close()) }()
+
+	for v := int64(1); v <= latestVersion; v++ {
+		cInfoKey := []byte(fmt.Sprintf("s/%d", v))
+		bz, err := rawDB.Get(cInfoKey)
+		require.NoError(t, err)
+		require.NotEmpty(t, bz, "missing CommitInfo at height %d", v)
+
+		var cInfo storetypes.CommitInfo
+		require.NoError(t, cInfo.Unmarshal(bz))
+		filtered := make([]storetypes.StoreInfo, 0, len(cInfo.StoreInfos))
+		removed := false
+		for _, si := range cInfo.StoreInfos {
+			if si.Name == storeName {
+				removed = true
+				continue
+			}
+			filtered = append(filtered, si)
+		}
+		require.True(t, removed, "expected store %q in CommitInfo at height %d before stripping", storeName, v)
+		cInfo.StoreInfos = filtered
+
+		outBz, err := cInfo.Marshal()
+		require.NoError(t, err)
+		require.NoError(t, rawDB.Set(cInfoKey, outBz))
+	}
+
+	prefix := "s/k:" + storeName + "/"
+	iter, err := rawDB.Iterator(nil, nil)
+	require.NoError(t, err)
+	var keysToDelete [][]byte
+	for ; iter.Valid(); iter.Next() {
+		k := iter.Key()
+		if strings.HasPrefix(string(k), prefix) {
+			keysToDelete = append(keysToDelete, bytes.Clone(k))
+		}
+	}
+	require.NoError(t, iter.Close())
+	for _, k := range keysToDelete {
+		require.NoError(t, rawDB.Delete(k))
+	}
+}
+
+// TestV0611UnifiedUpgradeFromTheDevnetShape tests the exact live
+// trueopen-localnet-1 cutover shape from 3ef0dc6-devnet-v0610:
+//   - Chain ID: trueopen-localnet-1
+//   - Pre-upgrade DB stopped at H-1 without data/upgrade-info.json:
+//     hub = 7, task = 6, and x/shield is NOT in module_versions nor in any
+//     historical/latest rootmulti CommitInfo or IAVL store commits.
+//   - Devnet TaskParams is at schema_version 1 with isolated sessions disabled
+//     and customized devnet fields that must be preserved 100%.
+//   - A retained TaskGasReimbursement row exists without its derived fee-payer
+//     index (waiting for task 6 -> 7 BackfillGasReimbursementByFeePayerIndex).
+//   - Re-opening at H-1 with TRUEOPEN_SCHEDULE_UPGRADE=v0.6.11-unified-devnet@H
+//     mounts x/shield via UpgradeStoreLoader and passes EnsureLoadedStoreSchemas().
+//   - Advancing block H applies v0.6.11-unified-devnet, sets module_versions
+//     hub=7, task=7, shield=1, unpauses x/shield with V2 fine denominations and
+//     ACTIVE circuit_version=5, upgrades TaskParams in-place to enable isolated
+//     sessions for ACCOUNT and SHIELD_POOL funders with valid ParamsMeta commitment,
+//     produces 3 further blocks, and passes EnsureLoadedStoreSchemas() on reopen.
+func TestV0611UnifiedUpgradeFromTheDevnetShape(t *testing.T) {
+	const devnetChainID = "trueopen-localnet-1"
+	const prior = int64(4)  // H - 1
+	const target = int64(5) // H
+
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	opts := smokeAppOptions()
+	opts[flags.FlagHome] = homeDir
+
+	diskDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+
+	seedApp := New(log.NewNopLogger(), diskDB, nil, true, opts, baseapp.SetChainID(devnetChainID))
+
+	valSet, err := simtestutil.CreateRandomValidatorSet()
+	require.NoError(t, err)
+	valHash := valSet.Hash()
+
+	userPriv := secp256k1.GenPrivKey()
+	userAcc := authtypes.NewBaseAccount(userPriv.PubKey().Address().Bytes(), userPriv.PubKey(), 0, 0)
+	hubDefault := hubtypes.DefaultHubParams()
+	minBond, err := hubtypes.AmountToUint64(hubDefault.Service.ServiceBondMinInitial, false)
+	require.NoError(t, err)
+
+	operators := []devnetOperator{
+		{status: hubtypes.ServiceBondStatusJailed, jailCount: 2},
+		{status: hubtypes.ServiceBondStatusUnbonding, jailCount: 1},
+		{status: hubtypes.ServiceBondStatusRegistered, jailCount: 0},
+	}
+	balances := []banktypes.Balance{
+		{
+			Address: userAcc.GetAddress().String(),
+			Coins: sdk.NewCoins(
+				sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100_000_000_000_000)),
+				sdk.NewCoin(hubDefault.Phase0.BusinessDenom, sdkmath.NewInt(50_000_000_000)),
+			),
+		},
+		{
+			Address: authtypes.NewModuleAddress(hubtypes.ServiceBondModuleName).String(),
+			Coins:   sdk.NewCoins(sdk.NewCoin(hubDefault.Phase0.BusinessDenom, sdkmath.NewIntFromUint64(2*minBond*uint64(len(operators))))),
+		},
+	}
+
+	genesis, err := simtestutil.GenesisStateWithValSet(
+		seedApp.AppCodec(),
+		seedApp.DefaultGenesis(),
+		valSet,
+		[]authtypes.GenesisAccount{userAcc},
+		balances...,
+	)
+	require.NoError(t, err)
+
+	var hubGS hubtypes.GenesisState
+	seedApp.AppCodec().MustUnmarshalJSON(genesis[hubtypes.ModuleName], &hubGS)
+	hubGS.Params.Service.WorkerBondOrderValueMultiple = hubtypes.RecommendedWorkerBondOrderValueMultiple
+	var opAddrs []string
+	for _, op := range operators {
+		servicePub := secp256k1.GenPrivKey().PubKey().(*secp256k1.PubKey)
+		addr := sdk.AccAddress(hubtypes.ServicePubKeyAddress(servicePub)).String()
+		hubGS.CortexNodes = append(hubGS.CortexNodes, hubtypes.CortexNodeState{
+			SchemaVersion:             1,
+			OperatorAddress:           addr,
+			CurrentServiceAddress:     addr,
+			CurrentServicePubkey:      servicePub.Bytes(),
+			ServiceAuthorizationNonce: 1,
+			ServiceKeyStatus:          hubtypes.ServiceKeyStatusActive,
+			RegisteredHeight:          1,
+			UpdatedHeight:             1,
+		})
+		hubGS.ServiceBonds = append(hubGS.ServiceBonds, hubtypes.ServiceBondState{
+			OperatorAddress:     addr,
+			ActiveBond:          2 * minBond,
+			EffectiveActiveBond: 2 * minBond,
+			BondVersion:         1,
+			Status:              op.status,
+			JailCount:           op.jailCount,
+			LastStakeHeight:     1,
+		})
+		opAddrs = append(opAddrs, addr)
+	}
+	genesis[hubtypes.ModuleName] = seedApp.AppCodec().MustMarshalJSON(&hubGS)
+
+	// Configure devnet TaskParams at schema_version 1 with isolated sessions
+	// disabled and distinct non-default devnet tuning so we verify 100%
+	// preservation of every existing field across the upgrade.
+	var taskGS tasktypes.GenesisState
+	seedApp.AppCodec().MustUnmarshalJSON(genesis[tasktypes.ModuleName], &taskGS)
+	require.Equal(t, tasktypes.TaskParamsSchemaVersion, taskGS.Params.SchemaVersion)
+	require.False(t, taskGS.Params.IsolatedSession.IsolatedSessionEnabled)
+	taskGS.Params.Fee.RoutingFeeBps = 250
+	taskGS.Params.Fee.ModelRevenueBps = 500
+	taskGS.Params.Session.SessionIdleTtlBlocks = 144
+	genesis[tasktypes.ModuleName] = seedApp.AppCodec().MustMarshalJSON(&taskGS)
+
+	stateBytes, err := cmtjson.MarshalIndent(genesis, "", " ")
+	require.NoError(t, err)
+
+	_, err = seedApp.InitChain(&abci.RequestInitChain{
+		ChainId:         devnetChainID,
+		Validators:      []abci.ValidatorUpdate{},
+		ConsensusParams: simtestutil.DefaultConsensusParams,
+		AppStateBytes:   stateBytes,
+	})
+	require.NoError(t, err)
+
+	// Advance blocks 1 .. prior-1 (1..3).
+	for seedApp.LastBlockHeight() < prior-1 {
+		nextH := seedApp.LastBlockHeight() + 1
+		_, err = seedApp.FinalizeBlock(&abci.RequestFinalizeBlock{
+			Height:             nextH,
+			Hash:               testFinalizeBlockHash(nextH),
+			NextValidatorsHash: valHash,
+		})
+		require.NoError(t, err)
+		_, err = seedApp.Commit()
+		require.NoError(t, err)
+	}
+
+	// Finalize block prior (H-1 = 4) and shape state to match 3ef0dc6-devnet-v0610:
+	// - hub = 7 (with JailEscalationHeight seeded for jailed & unbonding operators)
+	// - task = 6 (with a retained TaskGasReimbursement missing its fee-payer index)
+	// - shield absent from module_versions
+	// - NO on-chain UpgradePlan and NO upgrade-info.json on disk.
+	_, err = seedApp.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height:             prior,
+		Hash:               testFinalizeBlockHash(prior),
+		NextValidatorsHash: valHash,
+	})
+	require.NoError(t, err)
+
+	preCtx := seedApp.NewUncachedContext(false, cmtproto.Header{Height: prior, ChainID: devnetChainID})
+	require.NoError(t, seedApp.HubKeeper.JailEscalationHeight.Set(preCtx, opAddrs[0], 2))
+	require.NoError(t, seedApp.HubKeeper.JailEscalationHeight.Set(preCtx, opAddrs[1], 3))
+
+	preTaskParams, err := seedApp.TaskKeeper.Params.Get(preCtx)
+	require.NoError(t, err)
+	preTaskMeta, err := seedApp.TaskKeeper.GetTaskParamsMeta(preCtx)
+	require.NoError(t, err)
+
+	payerPriv := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x67}, 32))
+	_, payerAcc, err := tasktypes.ParseIsolatedOwnerPubKey(payerPriv.PubKey().SerializeCompressed())
+	require.NoError(t, err)
+	reimbTaskID := bytes.Repeat([]byte{0x71}, 32)
+	reimbTxHash := bytes.Repeat([]byte{0x72}, 32)
+	reimbKey := tasktypes.NewTaskGasReimbursementKey(tasktypes.NewTaskKey(reimbTaskID), reimbTxHash, 0)
+	require.NoError(t, seedApp.TaskKeeper.WriteGasReimbursement(preCtx, reimbKey, tasktypes.TaskGasReimbursementV1{
+		TaskId:            reimbTaskID,
+		TxHash:            reimbTxHash,
+		ItemIndex:         0,
+		ReimbursementKind: tasktypes.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD,
+		FeePayer:          payerAcc.String(),
+		GasBasis:          21_000,
+		ActualFeePaid:     shared.NewAmount(21_000),
+		NecessaryFee:      shared.NewAmount(21_000),
+		ReimbursedAmount:  shared.NewAmount(21_000),
+		FeePolicyVersion:  1,
+		AcceptedHeight:    1,
+	}))
+	reimbIdxKey := tasktypes.NewGasReimbursementByFeePayerKey(payerAcc, reimbTaskID, reimbTxHash, 0)
+	require.NoError(t, seedApp.TaskKeeper.GasReimbursementByFeePayerIndex.Remove(preCtx, reimbIdxKey))
+
+	versions, err := seedApp.UpgradeKeeper.GetModuleVersionMap(preCtx)
+	require.NoError(t, err)
+	versions[hubtypes.ModuleName] = 7
+	versions[tasktypes.ModuleName] = 6
+	delete(versions, shieldtypes.ModuleName)
+	require.NoError(t, seedApp.UpgradeKeeper.SetModuleVersionMap(preCtx, versions))
+	// Explicitly delete x/shield from x/upgrade's VersionMap store so that
+	// _, exists := fromVM["shield"] is false, matching trueopen-localnet-1.
+	upgradeStore := preCtx.KVStore(seedApp.GetKey(upgradetypes.StoreKey))
+	upgradeStore.Delete(append([]byte{upgradetypes.VersionMapByte}, []byte(shieldtypes.ModuleName)...))
+
+	checkVM, err := seedApp.UpgradeKeeper.GetModuleVersionMap(preCtx)
+	require.NoError(t, err)
+	_, shieldInVM := checkVM[shieldtypes.ModuleName]
+	require.False(t, shieldInVM, "shield must be completely absent from pre-upgrade module_versions")
+	require.Equal(t, uint64(7), checkVM[hubtypes.ModuleName])
+	require.Equal(t, uint64(6), checkVM[tasktypes.ModuleName])
+
+	_, err = seedApp.Commit()
+	require.NoError(t, err)
+	require.Equal(t, prior, seedApp.LastBlockHeight())
+	require.NoError(t, diskDB.Close())
+
+	// Strip x/shield from every rootmulti CommitInfo (s/1..s/4) and remove all
+	// s/k:shield/... IAVL keys so PebbleDB matches a pre-shield binary DB.
+	stripStoreFromPebbleCommits(t, dataDir, prior, shieldtypes.StoreKey)
+
+	// Without TRUEOPEN_SCHEDULE_UPGRADE, opening the new binary on a pre-shield
+	// DB fails inside LoadLatestVersion because x/shield is missing from CommitInfo.
+	unscheduledDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+	require.Panics(t, func() {
+		_ = New(log.NewNopLogger(), unscheduledDB, nil, true, opts, baseapp.SetChainID(devnetChainID))
+	}, "opening pre-shield DB without TRUEOPEN_SCHEDULE_UPGRADE must fail store loading")
+	require.NoError(t, unscheduledDB.Close())
+
+	// Re-open App at H-1 with TRUEOPEN_SCHEDULE_UPGRADE=v0.6.11-unified-devnet@H.
+	t.Setenv(ScheduleUpgradeEnv, fmt.Sprintf("%s@%d", UnifiedDevnetV0611UpgradeName, target))
+	reopenedDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+
+	reopened := New(log.NewNopLogger(), reopenedDB, nil, true, opts, baseapp.SetChainID(devnetChainID))
+	require.Equal(t, prior, reopened.LastBlockHeight())
+	require.NoError(t, reopened.EnsureLoadedStoreSchemas(), "EnsureLoadedStoreSchemas at H-1 must pass with TRUEOPEN_SCHEDULE_UPGRADE")
+
+	// Advance block H (target = 5) and verify the unified devnet upgrade executes.
+	_, err = reopened.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height:             target,
+		Hash:               testFinalizeBlockHash(target),
+		NextValidatorsHash: valHash,
+	})
+	require.NoError(t, err)
+	_, err = reopened.Commit()
+	require.NoError(t, err)
+	require.Equal(t, target, reopened.LastBlockHeight())
+
+	afterCtx := upgradeCtxForChain(reopened, devnetChainID)
+
+	// 1. Verify applied upgrade height and final module_versions.
+	doneHeight, err := reopened.UpgradeKeeper.GetDoneHeight(afterCtx, UnifiedDevnetV0611UpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, target, doneHeight)
+
+	afterVM, err := reopened.UpgradeKeeper.GetModuleVersionMap(afterCtx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), afterVM[hubtypes.ModuleName])
+	require.Equal(t, uint64(7), afterVM[tasktypes.ModuleName])
+	require.Equal(t, uint64(1), afterVM[shieldtypes.ModuleName])
+
+	// 2. Verify task 6 -> 7 backfilled GasReimbursementByFeePayerIndex.
+	hasReimbIdx, err := reopened.TaskKeeper.GasReimbursementByFeePayerIndex.Has(afterCtx, reimbIdxKey)
+	require.NoError(t, err)
+	require.True(t, hasReimbIdx, "task 6 -> 7 must backfill GasReimbursementByFeePayerIndex")
+
+	// 3. Verify x/shield state: unpaused, V2 fine denominations, circuit_version=5 ACTIVE, invariants passing.
+	shieldParams, err := reopened.ShieldKeeper.Params.Get(afterCtx)
+	require.NoError(t, err)
+	require.False(t, shieldParams.ShieldPaused, "devnet unified upgrade must leave shield_paused == false")
+	require.Equal(t, shieldtypes.DefaultParams().ShieldDenominations, shieldParams.ShieldDenominations)
+	require.True(t, shieldParams.HasDenomination(100_000))
+	require.True(t, shieldParams.HasDenomination(100_000_000))
+
+	circuit5, err := reopened.ShieldKeeper.Circuits.Get(afterCtx, shieldtypes.ShieldJoinSplitV2CircuitVersion)
+	require.NoError(t, err)
+	require.Equal(t, uint32(5), circuit5.CircuitVersion)
+	require.Equal(t, shieldtypes.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_UNIVERSAL_JOIN_SPLIT, circuit5.Kind)
+	require.Equal(t, shieldtypes.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_ACTIVE, circuit5.Status)
+	require.Equal(t, uint64(target), circuit5.ActivatedHeight)
+
+	invMsg, invBroken := shieldkeeper.AllInvariants(reopened.ShieldKeeper)(afterCtx)
+	require.False(t, invBroken, "shield AllInvariants failed after upgrade: %s", invMsg)
+
+	// 4. Verify TaskParams upgraded in-place to schema_version 2 with isolated sessions
+	// enabled for both ACCOUNT and SHIELD_POOL funders, preserving 100% of every other field.
+	afterTaskParams, err := reopened.TaskKeeper.Params.Get(afterCtx)
+	require.NoError(t, err)
+	require.Equal(t, tasktypes.TaskParamsSchemaVersionV2, afterTaskParams.SchemaVersion)
+	require.True(t, afterTaskParams.IsolatedSession.IsolatedSessionEnabled)
+	require.True(t, afterTaskParams.IsolatedSession.HasFunderKind(tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT))
+	require.True(t, afterTaskParams.IsolatedSession.HasFunderKind(tasktypes.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL))
+	require.Equal(t, shared.NewAmount(taskkeeper.DefaultDevnetIsolatedSessionAdminReserve), afterTaskParams.IsolatedSession.IsolatedSessionAdminReserve)
+
+	expectedPreserved := preTaskParams
+	expectedPreserved.SchemaVersion = afterTaskParams.SchemaVersion
+	expectedPreserved.IsolatedSession = afterTaskParams.IsolatedSession
+	require.Equal(t, expectedPreserved, afterTaskParams, "every non-isolated-session devnet TaskParams field must be preserved 100%")
+
+	afterTaskMeta, err := reopened.TaskKeeper.GetTaskParamsMeta(afterCtx)
+	require.NoError(t, err)
+	require.Equal(t, preTaskMeta.ParamsVersion+1, afterTaskMeta.ParamsVersion)
+	wantTaskHash, err := tasktypes.TaskParamsHashV1(devnetChainID, afterTaskMeta.ParamsVersion, afterTaskParams)
+	require.NoError(t, err)
+	require.Equal(t, wantTaskHash, afterTaskMeta.ParamsHash)
+	require.Equal(t, uint64(target), afterTaskMeta.UpdatedHeight)
+
+	archivedHistory, err := reopened.TaskKeeper.ParamsHistory.Get(afterCtx, preTaskMeta.ParamsVersion)
+	require.NoError(t, err)
+	require.Equal(t, preTaskParams, archivedHistory.Params)
+
+	require.NoError(t, reopened.TaskKeeper.EnsureParamsVersionInvariant(afterCtx))
+	require.NoError(t, reopened.EnsureCrossModuleReferences(afterCtx))
+
+	// Exercise a fine-denomination (100_000 uUSDC) shield deposit on the newly mounted x/shield store.
+	noteSecret := make([]byte, 32)
+	noteSecret[31] = 0x55
+	depResp, err := shieldkeeper.NewMsgServerImpl(reopened.ShieldKeeper).DepositShield(afterCtx, &shieldtypes.MsgDepositShield{
+		DepositorAddress:     userAcc.GetAddress().String(),
+		Amount:               shared.NewAmount(100_000),
+		NoteSecretCommitment: noteSecret,
+		EncryptedMemo:        []byte("post-v0611-unified-fine-denom"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), depResp.LeafIndex)
+
+	// 5. Advance 3 more blocks (H+1 .. H+3), committing the post-upgrade shield deposit as well.
+	for i := int64(1); i <= 3; i++ {
+		nextH := target + i
+		_, err = reopened.FinalizeBlock(&abci.RequestFinalizeBlock{
+			Height:             nextH,
+			Hash:               testFinalizeBlockHash(nextH),
+			NextValidatorsHash: valHash,
+		})
+		require.NoError(t, err)
+		_, err = reopened.Commit()
+		require.NoError(t, err)
+	}
+	require.Equal(t, target+3, reopened.LastBlockHeight())
+	require.NoError(t, reopened.EnsureLoadedStoreSchemas())
+	require.NoError(t, reopenedDB.Close())
+
+	// 6. Re-open App from disk after H+3 (first with TRUEOPEN_SCHEDULE_UPGRADE
+	// still set in the environment as systemd leaves it, then cleared) and verify
+	// DefaultStoreLoader + EnsureLoadedStoreSchemas pass cleanly both ways.
+	postDB1, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+	postApp1 := New(log.NewNopLogger(), postDB1, nil, true, opts, baseapp.SetChainID(devnetChainID))
+	require.Equal(t, target+3, postApp1.LastBlockHeight())
+	require.NoError(t, postApp1.EnsureLoadedStoreSchemas())
+	require.NoError(t, postDB1.Close())
+
+	t.Setenv(ScheduleUpgradeEnv, "")
+	postDB2, err := dbm.NewPebbleDB("application", dataDir, nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, postDB2.Close()) }()
+	postApp2 := New(log.NewNopLogger(), postDB2, nil, true, opts, baseapp.SetChainID(devnetChainID))
+	require.Equal(t, target+3, postApp2.LastBlockHeight())
+	require.NoError(t, postApp2.EnsureLoadedStoreSchemas())
+}
+
+func TestV0611UnifiedUpgrade_MainnetDevVKGuard(t *testing.T) {
+	const mainnetChainID = "trueopen-1"
+	app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, nil)
+	beforeHeight := app.LastBlockHeight()
+	scheduleUpgradeOnChain(t, app, mainnetChainID, UnifiedDevnetV0611UpgradeName, beforeHeight+1)
+
+	err := finalizeNext(app, valHash)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "requires an audited V2 verifying key")
+	require.Equal(t, beforeHeight, app.LastBlockHeight())
+}

@@ -248,6 +248,12 @@ func New(
 		panic(err)
 	}
 
+	scheduledUpgrade, scheduledUpgradeErr := scheduledUpgradeFromEnv()
+	if scheduledUpgradeErr != nil {
+		panic(scheduledUpgradeErr)
+	}
+	app.scheduledUpgrade = scheduledUpgrade
+
 	if err := app.registerUpgrades(app.plannedUpgrades()); err != nil {
 		panic(err)
 	}
@@ -316,10 +322,6 @@ func New(
 	nodeHome, _ := appOpts.Get(flags.FlagHome).(string)
 	app.wireBeaconHooks(logger, nodeHome, beaconNodeConfig.VrfKeyRequired)
 
-	scheduledUpgrade, scheduledUpgradeErr := scheduledUpgradeFromEnv()
-	if scheduledUpgradeErr != nil {
-		panic(scheduledUpgradeErr)
-	}
 	app.wireScheduledUpgrade(scheduledUpgrade)
 
 	app.installRuntimeInvariants()

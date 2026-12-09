@@ -138,8 +138,27 @@ func (app *App) plannedUpgrades() []upgrade {
 		// height at which every node switches to the binary with the fix,
 		// because a MsgSettle the old binary fails succeeds on the new one.
 		{name: FirstTaskSettlementUpgradeName},
+		// Unified devnet cutover (v0.6.11-unified-devnet): mounts x/shield on a
+		// chain upgrading from v0.6.10-audit3 (hub 7, task 6 -> 7, shield -> 1),
+		// initializes x/shield genesis and installs JoinSplit V2 circuit 5, and
+		// on non-mainnet chains unpauses x/shield with V2 fine denominations and
+		// upgrades TaskParams in place to enable isolated sessions for both
+		// ACCOUNT and SHIELD_POOL funders.
+		{
+			name: UnifiedDevnetV0611UpgradeName,
+			storeUpgrades: &storetypes.StoreUpgrades{
+				Added: []string{shieldtypes.StoreKey},
+			},
+			afterMigrations: app.runUnifiedDevnetV0611Upgrade,
+		},
 	}
 }
+
+// UnifiedDevnetV0611UpgradeName is the plan name for the unified devnet upgrade
+// bringing a chain from devnet v0.6.10-audit3 (hub 7, task 6, no x/shield store)
+// to unified v0.6.11 (hub 7, task 7, shield 1 + JoinSplit V2 circuit 5 +
+// isolated sessions enabled on non-mainnet chains).
+const UnifiedDevnetV0611UpgradeName = "v0.6.11-unified-devnet"
 
 // FirstTaskSettlementUpgradeName is the governance plan name of the upgrade
 // to the binary that settles a Worker's first task on a model after its
@@ -291,6 +310,60 @@ func (app *App) runShieldedPoolV2Upgrade(ctx sdk.Context) error {
 	return app.EnsureCrossModuleReferences(ctx)
 }
 
+func (app *App) runUnifiedDevnetV0611Upgrade(ctx sdk.Context) error {
+	isMainnet := IsMainnetChainID(ctx.ChainID())
+	if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
+		return err
+	} else if !has {
+		gs := shieldtypes.DefaultGenesis()
+		gs.Params.ShieldPaused = isMainnet
+		if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
+			return err
+		}
+	}
+	vkBytes, err := app.resolveShieldV2UpgradeVK(ctx.ChainID())
+	if err != nil {
+		return err
+	}
+	if err := InstallShieldV2Circuit(ctx, app.ShieldKeeper, vkBytes); err != nil {
+		return err
+	}
+	if !isMainnet {
+		shieldParams, err := app.ShieldKeeper.Params.Get(ctx)
+		if err != nil {
+			return err
+		}
+		if shieldParams.ShieldPaused || !shieldParams.HasDenomination(100_000) {
+			shieldMeta, err := app.ShieldKeeper.ParamsMeta.Get(ctx)
+			if err != nil {
+				return err
+			}
+			shieldParams.ShieldPaused = false
+			if !shieldParams.HasDenomination(100_000) {
+				shieldParams.ShieldDenominations = shieldtypes.DefaultParams().ShieldDenominations
+			}
+			shieldMS := shieldkeeper.NewMsgServerImpl(app.ShieldKeeper)
+			if _, err := shieldMS.UpdateShieldParams(ctx, &shieldtypes.MsgUpdateShieldParams{
+				Authority:       app.ShieldKeeper.GetAuthority(),
+				ExpectedVersion: shieldMeta.ParamsVersion,
+				Params:          shieldParams,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := app.TaskKeeper.EnableDevnetIsolatedSessions(ctx); err != nil {
+			return err
+		}
+	}
+	if msg, broken := shieldkeeper.AllInvariants(app.ShieldKeeper)(ctx); broken {
+		return shieldtypes.ErrInvariantBroken.Wrap(msg)
+	}
+	if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
+		return err
+	}
+	return app.EnsureCrossModuleReferences(ctx)
+}
+
 // ShieldedPoolUpgradeName is the governance plan name for the in-place upgrade
 // that mounts the x/shield store key and initializes x/shield state.
 const ShieldedPoolUpgradeName = "v0.6.7-shielded-pool"
@@ -423,17 +496,25 @@ func (app *App) registerUpgrades(upgrades []upgrade) error {
 
 	// The old binary writes the plan to disk when it halts. The store key set
 	// has to change while the store is opened, which is earlier than any
-	// handler can run, so the loader is chosen from that file.
+	// handler can run, so the loader is chosen from that file, or from
+	// TRUEOPEN_SCHEDULE_UPGRADE when the old binary was stopped at H-1 without
+	// writing upgrade-info.json.
 	info, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
 	if err != nil {
 		return fmt.Errorf("read upgrade info: %w", err)
 	}
-	if info.Name == "" || app.UpgradeKeeper.IsSkipHeight(info.Height) {
+	planName := info.Name
+	planHeight := info.Height
+	if planName == "" && app.scheduledUpgrade != nil {
+		planName = app.scheduledUpgrade.name
+		planHeight = app.scheduledUpgrade.height
+	}
+	if planName == "" || app.UpgradeKeeper.IsSkipHeight(planHeight) {
 		return nil
 	}
 	for _, u := range upgrades {
-		if u.name == info.Name && u.storeUpgrades != nil {
-			app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(info.Height, u.storeUpgrades))
+		if u.name == planName && u.storeUpgrades != nil {
+			app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(planHeight, u.storeUpgrades))
 		}
 	}
 	return nil
