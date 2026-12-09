@@ -452,6 +452,26 @@ func (k Keeper) recordTaskSupportCompletion(ctx context.Context, fact types.Task
 	return nil
 }
 
+// supportP30Cutoff returns the P30 order_value cutoff that a Worker's first
+// fault-free task must reach to activate its model support, together with where
+// the cutoff comes from: the epoch of a closed reward competition, or the
+// bootstrap floor when no such epoch exists.
+//
+// The cutoff that applies is the one in force during the epoch in which the
+// task finished (settlementEpoch, derived from the task's finality height): the
+// P30 of the newest reward competition of this bucket that closed *before* that
+// epoch. RewardP30CutoffPointer names the newest closed competition overall, so
+// it is the answer whenever settlement runs in the task's own epoch.
+//
+// Settlement can also run after the task's epoch has ended: the rounds of a
+// task close near an epoch end, or a panel audit holds the settlement for
+// longer than the rest of the epoch. By then the competition of the task's own
+// epoch (or a later one) is closed and the pointer has moved to it. That is not
+// a broken state. The pointer is then too new for this task, and the cutoff is
+// read from the retained competition history instead; a competition row is kept
+// for reward_audit_retention_epochs after its epoch. Returning an error here
+// made the settlement transaction fail on every retry, since the pointer never
+// moves back, and left the task unsettled for good.
 func (k Keeper) supportP30Cutoff(
 	ctx context.Context,
 	bucket types.RewardBucket,
@@ -460,23 +480,76 @@ func (k Keeper) supportP30Cutoff(
 ) (uint64, bool, uint64, error) {
 	pointer, err := k.RewardP30CutoffPointer.Get(ctx, uint64(bucket))
 	if errors.Is(err, collections.ErrNotFound) {
-		cutoff, parseErr := shared.ParseAmount(params.P30BootstrapOrderValueFloor)
-		if parseErr != nil || cutoff == 0 {
-			return 0, false, 0, fmt.Errorf("p30 bootstrap cutoff is invalid")
-		}
-		return 0, true, cutoff, nil
+		return supportP30BootstrapCutoff(params)
 	}
 	if err != nil {
 		return 0, false, 0, err
 	}
-	if pointer.RewardBucket != bucket || pointer.CutoffEpoch >= settlementEpoch {
-		return 0, false, 0, fmt.Errorf("latest closed P30 pointer is outside the settlement history")
+	if pointer.RewardBucket != bucket {
+		return 0, false, 0, fmt.Errorf("P30 pointer key and state bucket disagree")
 	}
-	cutoff, err := shared.ParseAmount(pointer.P30Cutoff)
+	if pointer.CutoffEpoch < settlementEpoch {
+		cutoff, err := shared.ParseAmount(pointer.P30Cutoff)
+		if err != nil || cutoff == 0 {
+			return 0, false, 0, fmt.Errorf("latest closed P30 pointer cutoff is invalid")
+		}
+		return pointer.CutoffEpoch, false, cutoff, nil
+	}
+	return k.supportP30CutoffBeforeEpoch(ctx, bucket, settlementEpoch, params)
+}
+
+// supportP30CutoffBeforeEpoch answers supportP30Cutoff from the retained
+// competition history, for a task whose epoch the pointer has already reached
+// or passed: the newest closed competition of the bucket with an epoch below
+// settlementEpoch. When none is retained, the task finished before any
+// competition of its bucket had closed (or longer ago than the retention
+// window), and the bootstrap floor applies, as it does while the pointer does
+// not exist yet. The walk reads only rows of this bucket below settlementEpoch,
+// and pruning bounds how many of those exist.
+func (k Keeper) supportP30CutoffBeforeEpoch(
+	ctx context.Context,
+	bucket types.RewardBucket,
+	settlementEpoch uint64,
+	params types.RewardParamsV1,
+) (uint64, bool, uint64, error) {
+	if settlementEpoch == 0 {
+		return supportP30BootstrapCutoff(params)
+	}
+	iter, err := k.RewardCompetitionEpoch.Iterate(ctx,
+		collections.NewPrefixedPairRange[types.RewardBucketKeyPart, uint64](types.RewardBucketKeyPart(bucket)).
+			EndExclusive(settlementEpoch).Descending())
+	if err != nil {
+		return 0, false, 0, err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		competition, err := iter.Value()
+		if err != nil {
+			return 0, false, 0, err
+		}
+		if competition.RewardBucket != bucket || competition.Epoch >= settlementEpoch {
+			return 0, false, 0, fmt.Errorf("reward competition key and state disagree")
+		}
+		if !competition.RewardEpochClosed {
+			// An epoch that ended but whose close is still queued has no
+			// cutoff yet; the newest closed one below it is the answer.
+			continue
+		}
+		cutoff, err := shared.ParseAmount(competition.P30Cutoff)
+		if err != nil || cutoff == 0 {
+			return 0, false, 0, fmt.Errorf("closed reward competition has an invalid P30 cutoff")
+		}
+		return competition.Epoch, false, cutoff, nil
+	}
+	return supportP30BootstrapCutoff(params)
+}
+
+func supportP30BootstrapCutoff(params types.RewardParamsV1) (uint64, bool, uint64, error) {
+	cutoff, err := shared.ParseAmount(params.P30BootstrapOrderValueFloor)
 	if err != nil || cutoff == 0 {
-		return 0, false, 0, fmt.Errorf("latest closed P30 pointer cutoff is invalid")
+		return 0, false, 0, fmt.Errorf("p30 bootstrap cutoff is invalid")
 	}
-	return pointer.CutoffEpoch, false, cutoff, nil
+	return 0, true, cutoff, nil
 }
 
 func (k Keeper) DeactivateModelSupport(ctx context.Context, operatorAddress string, modelID []byte, reason string, height uint64) (types.ModelSupportState, error) {
