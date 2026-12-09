@@ -99,8 +99,12 @@ const (
 	// WorkerPauseReasonLateSubmission: an anchor audit of the Worker waits for
 	// its late submission.
 	WorkerPauseReasonLateSubmission = uint32(1)
-	// WorkerPauseReasonsMask covers every defined reason (late submission,
-	// unbonding, jailed).
+	// WorkerPauseReasonsMask covers the two reasons the chain sets (late
+	// submission, unbonding) and bit 4, which is reserved for a jail and set by
+	// no rule. A jail does not pause dispatch: a JAILED bond stays eligible
+	// (IsCandidateEligibleBondStatus) and the jail count lowers its dispatch
+	// weight instead (shared CandidateJailFactorPPM: 1/2 after one jail, 1/4
+	// after two, zero from three).
 	WorkerPauseReasonsMask = uint32(1 | 2 | 4)
 )
 

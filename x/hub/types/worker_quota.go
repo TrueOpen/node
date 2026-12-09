@@ -12,7 +12,8 @@ import (
 
 // WorkerPauseReasonUnbonding is the bit of ServiceBondState.pause_reasons set
 // while a service unbonding of the operator is outstanding (bit 1 is a late
-// submission, bit 4 a jail). dispatch_paused is true exactly when at least one
+// submission; bit 4 is reserved for a jail and set by no rule, see
+// WorkerPauseReasonsMask). dispatch_paused is true exactly when at least one
 // bit is set.
 const (
 	WorkerPauseReasonUnbonding = uint32(2)
