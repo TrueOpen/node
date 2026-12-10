@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 
 	"cosmossdk.io/collections"
 	"github.com/TrueOpen/wire/dispatch"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"golang.org/x/crypto/hkdf"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -509,6 +512,188 @@ func (k Keeper) AdjudicateDLEQDecryptionFault(
 	return slashed, nil
 }
 
+func verifyHeaderOnlyDLEQDecryptionFault(
+	partyIdx int,
+	recipientPubCompressed []byte,
+	ephPubCompressed []byte,
+	wrappedCEK []byte,
+	committedKCTag []byte,
+	committedCiphertextSHA256 []byte,
+	proof [dispatch.DLEQFaultProofWireSize]byte,
+) error {
+	if partyIdx < 0 || partyIdx >= dispatch.FivePartyCount {
+		return fmt.Errorf("%w: invalid party index %d", dispatch.ErrDLEQInvalid, partyIdx)
+	}
+	if len(recipientPubCompressed) != 33 || len(ephPubCompressed) != 33 || len(wrappedCEK) != 32 ||
+		len(committedKCTag) != 32 || len(committedCiphertextSHA256) != 32 {
+		return fmt.Errorf("%w: malformed committed header or key lengths", dispatch.ErrDLEQInvalid)
+	}
+	recipientPub, err := secp.ParsePubKey(recipientPubCompressed)
+	if err != nil {
+		return fmt.Errorf("%w: parse recipient pubkey: %v", dispatch.ErrDLEQInvalid, err)
+	}
+	ephPub, err := secp.ParsePubKey(ephPubCompressed)
+	if err != nil {
+		return fmt.Errorf("%w: parse ephemeral pubkey: %v", dispatch.ErrDLEQInvalid, err)
+	}
+
+	var sharedComp [33]byte
+	if (proof[32] & 0x80) != 0 {
+		sharedComp[0] = 0x03
+	} else {
+		sharedComp[0] = 0x02
+	}
+	copy(sharedComp[1:33], proof[0:32])
+	sharedPt, err := secp.ParsePubKey(sharedComp[:])
+	if err != nil {
+		return fmt.Errorf("%w: invalid shared curve point: %v", dispatch.ErrDLEQInvalid, err)
+	}
+
+	var chalBytes [32]byte
+	copy(chalBytes[:], proof[32:64])
+	chalBytes[0] &= 0x7f
+	var cScalar, zScalar secp.ModNScalar
+	if overflow := cScalar.SetByteSlice(chalBytes[:]); overflow {
+		return fmt.Errorf("%w: challenge scalar overflow", dispatch.ErrDLEQInvalid)
+	}
+	if overflow := zScalar.SetByteSlice(proof[64:96]); overflow || zScalar.IsZero() {
+		return fmt.Errorf("%w: invalid response scalar z", dispatch.ErrDLEQInvalid)
+	}
+
+	var negC secp.ModNScalar
+	negC.Set(&cScalar)
+	negC.Negate()
+
+	var zGJ, pkJ, cPKJ, a1J secp.JacobianPoint
+	secp.ScalarBaseMultNonConst(&zScalar, &zGJ)
+	recipientPub.AsJacobian(&pkJ)
+	secp.ScalarMultNonConst(&negC, &pkJ, &cPKJ)
+	secp.AddNonConst(&zGJ, &cPKJ, &a1J)
+	a1J.ToAffine()
+	if (a1J.X.IsZero() && a1J.Y.IsZero()) || a1J.Z.IsZero() {
+		return fmt.Errorf("%w: A1 at infinity", dispatch.ErrDLEQInvalid)
+	}
+	a1 := secp.NewPublicKey(&a1J.X, &a1J.Y)
+
+	var rJ, sJ, zRJ, cSJ, a2J secp.JacobianPoint
+	ephPub.AsJacobian(&rJ)
+	sharedPt.AsJacobian(&sJ)
+	secp.ScalarMultNonConst(&zScalar, &rJ, &zRJ)
+	secp.ScalarMultNonConst(&negC, &sJ, &cSJ)
+	secp.AddNonConst(&zRJ, &cSJ, &a2J)
+	a2J.ToAffine()
+	if (a2J.X.IsZero() && a2J.Y.IsZero()) || a2J.Z.IsZero() {
+		return fmt.Errorf("%w: A2 at infinity", dispatch.ErrDLEQInvalid)
+	}
+	a2 := secp.NewPublicKey(&a2J.X, &a2J.Y)
+
+	expectedChal := dispatch.HashFields(
+		dispatch.DomainDLEQProofV1,
+		recipientPub.SerializeCompressed(),
+		ephPub.SerializeCompressed(),
+		sharedPt.SerializeCompressed(),
+		a1.SerializeCompressed(),
+		a2.SerializeCompressed(),
+	)
+	expectedChal[0] &= 0x7f
+	if expectedChal != chalBytes {
+		return fmt.Errorf("%w: challenge mismatch", dispatch.ErrDLEQInvalid)
+	}
+
+	info := make([]byte, 0, len(dispatch.DomainHPKEWrapV1)+33+33+1)
+	info = append(info, []byte(dispatch.DomainHPKEWrapV1)...)
+	info = append(info, ephPubCompressed...)
+	info = append(info, recipientPubCompressed...)
+	info = append(info, byte(partyIdx))
+	pad := make([]byte, 32)
+	if _, err := io.ReadFull(hkdf.New(sha256.New, sharedPt.SerializeCompressed(), nil, info), pad); err != nil {
+		return err
+	}
+	var candidateCEK [32]byte
+	for b := 0; b < 32; b++ {
+		candidateCEK[b] = wrappedCEK[b] ^ pad[b]
+	}
+
+	kcMsg := make([]byte, 0, len(dispatch.DomainKeyCommittingTagV1)+32)
+	kcMsg = append(kcMsg, []byte(dispatch.DomainKeyCommittingTagV1)...)
+	kcMsg = append(kcMsg, committedCiphertextSHA256...)
+	expectedKCTag := dispatch.BLAKE3Keyed(candidateCEK, kcMsg)
+
+	ephPriv, ephErr := dispatch.DerivePartyEphemeralKey(candidateCEK, partyIdx)
+	if ephErr == nil &&
+		bytes.Equal(expectedKCTag[:], committedKCTag) &&
+		bytes.Equal(ephPriv.PubKey().SerializeCompressed(), ephPubCompressed) {
+		return dispatch.ErrNoDecryptionFault
+	}
+	return nil
+}
+
+// AdjudicateDLEQDecryptionFaultHeaderOnly verifies a 96-byte Chaum-Pedersen DLEQ
+// decryption fault proof purely against the on-chain committed KeyCommittingOpeningHeader
+// (used by MsgSubmitDLEQFaultProof so multi-MB opening ciphertexts never traverse L5 tx payloads).
+func (k Keeper) AdjudicateDLEQDecryptionFaultHeaderOnly(
+	ctx context.Context,
+	report types.DLEQFaultProofReportV1,
+) (slashedWorkerMicro uint64, err error) {
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(report.TaskId) != 32 || len(report.SegmentDigest) != 32 {
+		return 0, fmt.Errorf("DLEQ report requires 32-byte task_id and segment_digest")
+	}
+	if len(report.DleqProof) != dispatch.DLEQFaultProofWireSize {
+		return 0, fmt.Errorf("%w: expected 96-byte DLEQ proof, got %d", dispatch.ErrDLEQInvalid, len(report.DleqProof))
+	}
+	if report.PartyIndex >= dispatch.FivePartyCount {
+		return 0, fmt.Errorf("%w: party_index %d >= 5", dispatch.ErrDLEQInvalid, report.PartyIndex)
+	}
+
+	var tid, sd [32]byte
+	copy(tid[:], report.TaskId)
+	copy(sd[:], report.SegmentDigest)
+	view, rec, err := k.GetFivePartySegmentAudit(ctx, tid, sd)
+	if err != nil {
+		return 0, err
+	}
+	if rec.Resolved {
+		return 0, fmt.Errorf("segment audit already resolved (%s)", rec.Resolution)
+	}
+	if !rec.OpeningCommitted {
+		return 0, fmt.Errorf("opening header is not committed")
+	}
+	if report.ReporterOperatorAddress != view.PartyOperators[report.PartyIndex] {
+		return 0, fmt.Errorf("reporter %s does not match drawn party[%d] (%s)",
+			report.ReporterOperatorAddress, report.PartyIndex, view.PartyOperators[report.PartyIndex])
+	}
+
+	var proof96 [dispatch.DLEQFaultProofWireSize]byte
+	copy(proof96[:], report.DleqProof)
+	pIdx := int(report.PartyIndex)
+	if err := verifyHeaderOnlyDLEQDecryptionFault(
+		pIdx,
+		view.PartyPubKeys[pIdx],
+		rec.WrappedEphemeralPubs[pIdx],
+		rec.WrappedCeks[pIdx],
+		rec.KcTag,
+		rec.CiphertextSha256,
+		proof96,
+	); err != nil {
+		return 0, err
+	}
+
+	slashed, _, err := k.applyADR0047DeterrentSlashAndJail(ctx, view.WorkerOperator, shared.DutyWorker, "DLEQ_DECRYPTION_FAULT", proof96[:32], height)
+	if err != nil {
+		return 0, err
+	}
+	rec.Resolved = true
+	rec.Resolution = "WORKER_SLASHED_DLEQ_FAULT"
+	if err := k.FivePartySegmentAudit.Set(ctx, collections.Join(types.Hash32Key(tid[:]), types.Hash32Key(sd[:])), rec); err != nil {
+		return 0, err
+	}
+	return slashed, nil
+}
+
 // ReportMalformedOpening allows P1 or P2 to report DATA_FAULT (exit code 30) on
 // an opening whose KC_tag decrypted cleanly to malformed/corrupt payload bytes,
 // waking the staked {V1, V2, V3} Panel to run <0.5s CPU `go_verifier --check-opening-only`.
@@ -680,4 +865,117 @@ func (k Keeper) SubmitMalformedOpeningPanelVote(
 	}
 
 	return false, 0, 0, k.FivePartySegmentAudit.Set(ctx, key, rec)
+}
+
+// SubmitMalformedOpeningVoteByOperator records an on-chain tx-authenticated Panel Verifier's
+// <0.5s `--check-opening-only` verdict (used by MsgSubmitMalformedOpeningVote).
+func (k Keeper) SubmitMalformedOpeningVoteByOperator(
+	ctx context.Context,
+	verifierOperator string,
+	taskID, segmentDigest [32]byte,
+	isDataFault bool,
+) (finalized bool, confirmedMalformed bool, slashedWorkerMicro uint64, proverPaidMicro uint64, err error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return false, false, 0, 0, err
+	}
+	if _, canonicalVerifier, aErr := k.canonicalAddress("verifier_operator_address", verifierOperator); aErr != nil || canonicalVerifier != verifierOperator {
+		return false, false, 0, 0, fmt.Errorf("verifier_operator_address must be canonical")
+	}
+	view, rec, err := k.GetFivePartySegmentAudit(ctx, taskID, segmentDigest)
+	if err != nil {
+		return false, false, 0, 0, err
+	}
+	if rec.Resolved {
+		return true, rec.Resolution == "WORKER_SLASHED_MALFORMED_DATA_FAULT", 0, 0, nil
+	}
+	if !rec.MalformedReported {
+		return false, false, 0, 0, fmt.Errorf("no MalformedOpeningReport is active for segment %x", segmentDigest)
+	}
+
+	verifierIndex := -1
+	for idx := 0; idx < 3; idx++ {
+		if view.PartyOperators[dispatch.PartyIndexVerifier1+idx] == verifierOperator {
+			verifierIndex = idx
+			break
+		}
+	}
+	if verifierIndex < 0 {
+		return false, false, 0, 0, fmt.Errorf("operator %s is not a drawn H+2 panel verifier for segment %x", verifierOperator, segmentDigest)
+	}
+	vIdx := uint32(verifierIndex)
+
+	for _, existing := range rec.MalformedDataFaultVoters {
+		if existing == vIdx {
+			return false, false, 0, 0, fmt.Errorf("panel verifier %d already voted", vIdx)
+		}
+	}
+	for _, existing := range rec.MalformedValidVoters {
+		if existing == vIdx {
+			return false, false, 0, 0, fmt.Errorf("panel verifier %d already voted", vIdx)
+		}
+	}
+
+	if isDataFault {
+		rec.MalformedDataFaultVoters = append(rec.MalformedDataFaultVoters, vIdx)
+	} else {
+		rec.MalformedValidVoters = append(rec.MalformedValidVoters, vIdx)
+	}
+
+	key := collections.Join(types.Hash32Key(taskID[:]), types.Hash32Key(segmentDigest[:]))
+	if len(rec.MalformedDataFaultVoters) >= 2 {
+		digest := MalformedOpeningVoteSigningDigest(sdkCtx.ChainID(), taskID, segmentDigest, vIdx, true)
+		slashed, _, slashErr := k.applyADR0047DeterrentSlashAndJail(ctx, view.WorkerOperator, shared.DutyWorker, "MALFORMED_OPENING_DATA_FAULT", digest[:], height)
+		if slashErr != nil {
+			return false, false, 0, 0, slashErr
+		}
+		var paid uint64
+		if rec.ProverBaseFeeMicro > 0 {
+			proverAddr, aErr := k.sessionAddressFromStore("malformed_reporter", rec.MalformedReporter)
+			if aErr != nil {
+				return false, false, 0, 0, aErr
+			}
+			coins, cErr := k.sessionCoins(ctx, rec.ProverBaseFeeMicro)
+			if cErr != nil {
+				return false, false, 0, 0, cErr
+			}
+			funded := false
+			for _, srcMod := range []string{types.ChallengeEffectModuleName, shared.TaskEscrowModuleName} {
+				if err := k.bankKeeper.SendCoinsFromModuleToModule(ctx, srcMod, hubtypes.RewardsModuleName, coins); err == nil {
+					funded = true
+					break
+				}
+			}
+			if !funded {
+				return false, false, 0, 0, fmt.Errorf("insufficient escrow/holding module balance to pay ProverBaseFeeMicro %d", rec.ProverBaseFeeMicro)
+			}
+			if err := k.hubKeeper.CreditTaskSettlementEarnings(ctx, taskID[:], segmentDigest[:], []hubtypes.TaskEarningsCredit{{
+				Beneficiary: proverAddr,
+				Amount:      shared.NewAmount(rec.ProverBaseFeeMicro),
+			}}, height); err != nil {
+				return false, false, 0, 0, err
+			}
+			paid = rec.ProverBaseFeeMicro
+		}
+		rec.Resolved = true
+		rec.Resolution = "WORKER_SLASHED_MALFORMED_DATA_FAULT"
+		if err := k.FivePartySegmentAudit.Set(ctx, key, rec); err != nil {
+			return false, false, 0, 0, err
+		}
+		return true, true, slashed, paid, nil
+	}
+
+	if len(rec.MalformedValidVoters) >= 2 {
+		rec.MalformedReported = false
+		rec.MalformedReporter = nil
+		rec.MalformedDataFaultVoters = nil
+		rec.MalformedValidVoters = nil
+		if err := k.FivePartySegmentAudit.Set(ctx, key, rec); err != nil {
+			return false, false, 0, 0, err
+		}
+		return true, false, 0, 0, nil
+	}
+
+	return false, false, 0, 0, k.FivePartySegmentAudit.Set(ctx, key, rec)
 }

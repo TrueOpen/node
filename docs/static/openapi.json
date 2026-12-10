@@ -4200,7 +4200,7 @@
     },
     "shared.v1.TaskType": {
       "default": "TASK_TYPE_UNSPECIFIED",
-      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: A text profile (runtime class CAUSAL_LM_PREFILL_LOGPROBS_V1) accepts only\nTEXT_GENERATION and CHAT. A diffusion profile (runtime class\nDIFFUSION_STEP_SAMPLE_V1) accepts only IMAGE_GENERATION, VIDEO_GENERATION\nand SPEECH_GENERATION; see docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md and\ndocs/ANCHOR_SPEECH_GENERATION_V1.md. Values 3, 4, 6 and 9 are reserved:\nenabling one requires a new Wire release and a matching execution and\nverification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.\n - TASK_TYPE_VIDEO_GENERATION: TASK_TYPE_VIDEO_GENERATION accepts video generation tasks.\n - TASK_TYPE_SPEECH_GENERATION: TASK_TYPE_SPEECH_GENERATION accepts text-to-speech tasks: the Worker\ndelivers one WAV file (docs/ANCHOR_SPEECH_GENERATION_V1.md).\n - TASK_TYPE_AUDIO_GENERATION: TASK_TYPE_AUDIO_GENERATION is reserved for music and sound generation.",
+      "description": "TaskType identifies a task family accepted by a profile.\n\n - TASK_TYPE_UNSPECIFIED: TASK_TYPE_UNSPECIFIED is invalid in a registered profile.\n - TASK_TYPE_TEXT_GENERATION: TASK_TYPE_TEXT_GENERATION accepts text completion tasks.\n - TASK_TYPE_CHAT: TASK_TYPE_CHAT accepts structured conversational tasks.\n - TASK_TYPE_EMBEDDING: A text profile (runtime class CAUSAL_LM_PREFILL_LOGPROBS_V1) accepts only\nTEXT_GENERATION and CHAT. A diffusion profile (runtime class\nDIFFUSION_STEP_SAMPLE_V1) accepts only IMAGE_GENERATION, VIDEO_GENERATION\nand SPEECH_GENERATION; see docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md and\ndocs/ANCHOR_SPEECH_GENERATION_V1.md. Values 3, 4, 6 and 9 are reserved:\nenabling one requires a new Wire release and a matching execution and\nverification contract.\nTASK_TYPE_EMBEDDING accepts embedding tasks.\n - TASK_TYPE_CLASSIFICATION: TASK_TYPE_CLASSIFICATION accepts classification tasks.\n - TASK_TYPE_IMAGE_GENERATION: TASK_TYPE_IMAGE_GENERATION accepts image generation tasks.\n - TASK_TYPE_MULTIMODAL: TASK_TYPE_MULTIMODAL accepts multimodal tasks.\n - TASK_TYPE_VIDEO_GENERATION: TASK_TYPE_VIDEO_GENERATION accepts video generation tasks.\n - TASK_TYPE_SPEECH_GENERATION: TASK_TYPE_SPEECH_GENERATION accepts text-to-speech tasks: the Worker\ndelivers one WAV file (docs/ANCHOR_SPEECH_GENERATION_V1.md).\n - TASK_TYPE_AUDIO_GENERATION: TASK_TYPE_AUDIO_GENERATION is reserved for music and sound generation.\n - TASK_TYPE_SPEECH_TRANSCRIPTION: TASK_TYPE_SPEECH_TRANSCRIPTION accepts deterministic speech-to-text and translation tasks (SPEECH_TRANSCRIBE_V1).",
       "enum": [
         "TASK_TYPE_UNSPECIFIED",
         "TASK_TYPE_TEXT_GENERATION",
@@ -4211,7 +4211,8 @@
         "TASK_TYPE_MULTIMODAL",
         "TASK_TYPE_VIDEO_GENERATION",
         "TASK_TYPE_SPEECH_GENERATION",
-        "TASK_TYPE_AUDIO_GENERATION"
+        "TASK_TYPE_AUDIO_GENERATION",
+        "TASK_TYPE_SPEECH_TRANSCRIPTION"
       ],
       "type": "string"
     },

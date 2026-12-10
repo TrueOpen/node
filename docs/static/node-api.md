@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 148 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 162 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -90,6 +90,8 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Query` | [`ValidatorBridgeSigner`](#rpc-hub-validatorbridgesigner) | `/TrueOpen/hub/v1/bridge/validator_signer/{operator_address}` |
 | `hub` | `Query` | [`VrfKey`](#rpc-hub-vrfkey) | `/TrueOpen/hub/v1/vrf_key/{operator_address}` |
 | `hub` | `Query` | [`WorkerQuota`](#rpc-hub-workerquota) | `/TrueOpen/hub/v1/worker_quota/{operator_address}` |
+| `task` | `Msg` | [`AnchorGlobalMicrobatch`](#rpc-task-anchorglobalmicrobatch) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`AnchorShardMicrobatchRange`](#rpc-task-anchorshardmicrobatchrange) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`BatchSubmitVerifyCommit`](#rpc-task-batchsubmitverifycommit) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`BatchSubmitVerifyResult`](#rpc-task-batchsubmitverifyresult) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`CancelOrder`](#rpc-task-cancelorder) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
@@ -98,17 +100,23 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Msg` | [`ChallengeDispatchOmission`](#rpc-task-challengedispatchomission) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`ChallengeDispatchSkip`](#rpc-task-challengedispatchskip) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`ClaimDispatchCompensation`](#rpc-task-claimdispatchcompensation) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`ClaimPreDispatchTicket`](#rpc-task-claimpredispatchticket) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`CommitKeyCommittingOpening`](#rpc-task-commitkeycommittingopening) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`CreateIsolatedSession`](#rpc-task-createisolatedsession) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`CreateSession`](#rpc-task-createsession) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`DepositSession`](#rpc-task-depositsession) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`ExpireTaskOnChainHalt`](#rpc-task-expiretaskonchainhalt) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`OpenChallengeRound`](#rpc-task-openchallengeround) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RebutDispatchCompensation`](#rpc-task-rebutdispatchcompensation) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RecordDispatch`](#rpc-task-recorddispatch) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RegisterAnchorVoteKey`](#rpc-task-registeranchorvotekey) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`RegisterSubLeaseCert`](#rpc-task-registersubleasecert) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`ReleaseAnchorBrake`](#rpc-task-releaseanchorbrake) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`ReportDataUnavailable`](#rpc-task-reportdataunavailable) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`ReportDispatchRosterUnavailable`](#rpc-task-reportdispatchrosterunavailable) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`ReportMalformedOpening`](#rpc-task-reportmalformedopening) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RespondDispatchChallenge`](#rpc-task-responddispatchchallenge) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`SettleCumulativeVoucher`](#rpc-task-settlecumulativevoucher) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SettleTask`](#rpc-task-settletask) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitAnchorAuditResult`](#rpc-task-submitanchorauditresult) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitAnchorCommitmentList`](#rpc-task-submitanchorcommitmentlist) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
@@ -116,13 +124,19 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Msg` | [`SubmitAnchorProof`](#rpc-task-submitanchorproof) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitAnchorValidatorVote`](#rpc-task-submitanchorvalidatorvote) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitBuilderEvidence`](#rpc-task-submitbuilderevidence) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`SubmitDLEQFaultProof`](#rpc-task-submitdleqfaultproof) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`SubmitEpochWorkOffsetProof`](#rpc-task-submitepochworkoffsetproof) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitInferReceipt`](#rpc-task-submitinferreceipt) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`SubmitMalformedOpeningVote`](#rpc-task-submitmalformedopeningvote) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`SubmitOpeningDAReceipt`](#rpc-task-submitopeningdareceipt) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`SubmitProverCustodyAck`](#rpc-task-submitprovercustodyack) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitVerifierHandraises`](#rpc-task-submitverifierhandraises) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitVerifierValueEvidence`](#rpc-task-submitverifiervalueevidence) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitVerifyCommit`](#rpc-task-submitverifycommit) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitVerifyResult`](#rpc-task-submitverifyresult) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SubmitWorkerEvidence`](#rpc-task-submitworkerevidence) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`SweepDeadline`](#rpc-task-sweepdeadline) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`TriggerSubLeaseTakeover`](#rpc-task-triggersubleasetakeover) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`UpdateSessionKey`](#rpc-task-updatesessionkey) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`UpdateTaskParams`](#rpc-task-updatetaskparams) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`WithdrawSession`](#rpc-task-withdrawsession) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
@@ -2192,6 +2206,55 @@ Response fields:
 | `dispatch_paused` | `bool` | Mirrors ServiceBondState: a paused Worker gets no orders whatever is left. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `pause_reasons` | `uint32` | pause reasons; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-anchorglobalmicrobatch"></a> `task.AnchorGlobalMicrobatch`
+
+- gRPC: `/task.v1.Msg/AnchorGlobalMicrobatch`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgAnchorGlobalMicrobatch` -> `task.v1.MsgAnchorGlobalMicrobatchResponse`
+- Purpose: Performs the `AnchorGlobalMicrobatch` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `aggregator_operator_address` | `string` | aggregator operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `anchor` | `task.v1.GlobalMicrobatchAnchorV1` object | anchor; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `anchor.aggregator_operator_address` | `string` | aggregator operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `anchor.global_seq` | `uint64` / JSON decimal string | global seq; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `anchor.global_mst_root` | `task.v1.MSTNode2DV1` object | global mst root; this field is part of the protocol state or of the request. | Computed with SHA-256 / the designated hash algorithm over the canonical bytes the protocol prescribes; the original preimage must be retained for reveal and auditing. | Checked for fixed length / non-emptiness, domain separation, and agreement with the frozen on-chain commitment; recomputed and compared at reveal time. |
+| `anchor.shard_headers` | array<`task.v1.ShardMicrobatchHeaderV1` object> | shard headers list; the semantics of an element are given by its message/enum definition. | Built from a preceding Query / frozen set or from the local batch queue; deduplicate and fix the ordering before submitting. | Bounded by the on-chain maximum count and the transaction size; validated item by item, with batch endpoints failing atomically or in isolation as their implementation defines. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `anchored_shard_count` | `uint64` / JSON decimal string | anchored shard count; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-anchorshardmicrobatchrange"></a> `task.AnchorShardMicrobatchRange`
+
+- gRPC: `/task.v1.Msg/AnchorShardMicrobatchRange`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgAnchorShardMicrobatchRange` -> `task.v1.MsgAnchorShardMicrobatchRangeResponse`
+- Purpose: Performs the `AnchorShardMicrobatchRange` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `nexus_operator_address` | `string` | nexus operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `headers` | array<`task.v1.ShardMicrobatchHeaderV1` object> | headers list; the semantics of an element are given by its message/enum definition. | Built from a preceding Query / frozen set or from the local batch queue; deduplicate and fix the ordering before submitting. | Bounded by the on-chain maximum count and the transaction size; validated item by item, with batch endpoints failing atomically or in isolation as their implementation defines. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `applied_count` | `uint64` / JSON decimal string | applied count; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `final_chain_acc` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | final chain acc; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-batchsubmitverifycommit"></a> `task.BatchSubmitVerifyCommit`
 
 - gRPC: `/task.v1.Msg/BatchSubmitVerifyCommit`
@@ -2556,6 +2619,68 @@ Response fields:
 | `rebuttal_deadline_height` | `uint64` / JSON decimal string | rebuttal deadline height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-claimpredispatchticket"></a> `task.ClaimPreDispatchTicket`
+
+- gRPC: `/task.v1.Msg/ClaimPreDispatchTicket`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgClaimPreDispatchTicket` -> `task.v1.MsgClaimPreDispatchTicketResponse`
+- Purpose: Performs the `ClaimPreDispatchTicket` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `worker_operator_address` | `string` | worker operator address; this field is part of the protocol state or of the request. | Taken from the Worker identity frozen in the Assignment/InferReceipt. | Must agree with the task's accepted Worker and must satisfy the Worker duty service key signature check. |
+| `ticket` | `task.v1.PreDispatchTicketV1` object | ticket; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `ticket.chain_id` | `string` | chain id; this field is part of the protocol state or of the request. | Obtained from the successful response, the event or the corresponding Query that created the object, then persisted. | Must be non-empty, length-bounded and reference an existing object; the creation path also checks uniqueness. |
+| `ticket.session_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The global identifier of a task session. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `ticket.sub_lease_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | sub lease digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `ticket.nexus_operator_address` | `string` | nexus operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `ticket.worker_operator_address` | `string` | worker operator address; this field is part of the protocol state or of the request. | Taken from the Worker identity frozen in the Assignment/InferReceipt. | Must agree with the task's accepted Worker and must satisfy the Worker duty service key signature check. |
+| `ticket.ticket_seq` | `uint64` / JSON decimal string | ticket seq; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `ticket.max_fee_micro` | `uint64` / JSON decimal string | max fee micro; this field is part of the protocol state or of the request. | Computed from on-chain parameters, from the quote/order, or from the local balance budget; integers travel as decimal strings in JSON. | Must be a legal non-negative Coin/uint64 with a consistent denom and no overflow, and must satisfy the minimum bond, the available balance, the outstanding liabilities and the module budget limits. |
+| `ticket.max_audit_work_tokens` | `uint64` / JSON decimal string | max audit work tokens; this field is part of the protocol state or of the request. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+| `ticket.issued_height` | `uint64` / JSON decimal string | issued height; this field is part of the protocol state or of the request. | Read the frozen height from the corresponding Query/event; relative windows are computed from on-chain params and must never use local wall-clock time. | Must fall inside the window the current stage permits; too early, past the deadline, a height that moves backwards, or an overflowing computation are all rejected. |
+| `ticket.expiry_height` | `uint64` / JSON decimal string | expiry height; this field is part of the protocol state or of the request. | Read the frozen height from the corresponding Query/event; relative windows are computed from on-chain params and must never use local wall-clock time. | Must fall inside the window the current stage permits; too early, past the deadline, a height that moves backwards, or an overflowing computation are all rejected. |
+| `ticket.input_prompt_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | input prompt hash; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `ticket.nexus_signature` | `bytes` / base64 string | nexus signature; this field is part of the protocol state or of the request. | Sign the canonical, domain-separated protocol bytes with the service key authorized for the operator and material generation. | Live submission requires the current binding. Retained dispatch material selects the current or previous binding using its signed authorization nonce and material-height bounds; revoked generations, invalid domains and invalid signatures are rejected. |
+| `actual_fee_micro` | `uint64` / JSON decimal string | actual fee micro; this field is part of the protocol state or of the request. | Computed from on-chain parameters, from the quote/order, or from the local balance budget; integers travel as decimal strings in JSON. | Must be a legal non-negative Coin/uint64 with a consistent denom and no overflow, and must satisfy the minimum bond, the available balance, the outstanding liabilities and the module budget limits. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `settled_fee_micro` | `uint64` / JSON decimal string | settled fee micro; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-commitkeycommittingopening"></a> `task.CommitKeyCommittingOpening`
+
+- gRPC: `/task.v1.Msg/CommitKeyCommittingOpening`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgCommitKeyCommittingOpening` -> `task.v1.MsgCommitKeyCommittingOpeningResponse`
+- Purpose: Performs the `CommitKeyCommittingOpening` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: Stage2: inference receipt, verification commit/result/reveal.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `worker_operator_address` | `string` | worker operator address; this field is part of the protocol state or of the request. | Taken from the Worker identity frozen in the Assignment/InferReceipt. | Must agree with the task's accepted Worker and must satisfy the Worker duty service key signature check. |
+| `header` | `task.v1.KeyCommittingOpeningHeaderV1` object | header; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `header.task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `header.segment_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | segment digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `header.kc_tag` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | kc tag; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `header.ciphertext_sha256` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | ciphertext sha256; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `header.recipients` | array<`task.v1.RecipientWrappedKeyV1` object> | recipients list; the semantics of an element are given by its message/enum definition. | Built from a preceding Query / frozen set or from the local batch queue; deduplicate and fix the ordering before submitting. | Bounded by the on-chain maximum count and the transaction size; validated item by item, with batch endpoints failing atomically or in isolation as their implementation defines. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| - | empty message | no parameters | send an empty object `{}` | no business field validation |
+
 ### <a id="rpc-task-createisolatedsession"></a> `task.CreateIsolatedSession`
 
 - gRPC: `/task.v1.Msg/CreateIsolatedSession`
@@ -2650,6 +2775,28 @@ Response fields:
 | `balance` | `shared.v1.Amount` object | balance; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `balance.atomic_units` | `string` | atomic units; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-expiretaskonchainhalt"></a> `task.ExpireTaskOnChainHalt`
+
+- gRPC: `/task.v1.Msg/ExpireTaskOnChainHalt`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgExpireTaskOnChainHalt` -> `task.v1.MsgExpireTaskOnChainHaltResponse`
+- Purpose: Performs the `ExpireTaskOnChainHalt` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `submitter_address` | `string` | submitter address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `refunded_micro` | `uint64` / JSON decimal string | refunded micro; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-openchallengeround"></a> `task.OpenChallengeRound`
 
@@ -2789,6 +2936,36 @@ Response fields:
 |---|---|---|---|---|
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-registersubleasecert"></a> `task.RegisterSubLeaseCert`
+
+- gRPC: `/task.v1.Msg/RegisterSubLeaseCert`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgRegisterSubLeaseCert` -> `task.v1.MsgRegisterSubLeaseCertResponse`
+- Purpose: Performs the `RegisterSubLeaseCert` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `submitter_address` | `string` | submitter address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `cert` | `task.v1.SubLeaseCertV1` object | cert; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `cert.chain_id` | `string` | chain id; this field is part of the protocol state or of the request. | Obtained from the successful response, the event or the corresponding Query that created the object, then persisted. | Must be non-empty, length-bounded and reference an existing object; the creation path also checks uniqueness. |
+| `cert.session_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The global identifier of a task session. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `cert.nexus_operator_address` | `string` | nexus operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `cert.epoch_start` | `uint64` / JSON decimal string | epoch start; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `cert.epoch_end` | `uint64` / JSON decimal string | epoch end; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `cert.sub_lease_seq` | `uint64` / JSON decimal string | sub lease seq; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `cert.max_cap_micro` | `uint64` / JSON decimal string | max cap micro; this field is part of the protocol state or of the request. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+| `cert.session_signature` | `bytes` / base64 string | session signature; this field is part of the protocol state or of the request. | Sign the canonical, domain-separated protocol bytes with the service key authorized for the operator and material generation. | Live submission requires the current binding. Retained dispatch material selects the current or previous binding using its signed authorization nonce and material-height bounds; revoked generations, invalid domains and invalid signatures are rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `sub_lease_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | sub lease digest; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-releaseanchorbrake"></a> `task.ReleaseAnchorBrake`
 
 - gRPC: `/task.v1.Msg/ReleaseAnchorBrake`
@@ -2880,6 +3057,33 @@ Response fields:
 | `challenge.resolved_height` | `uint64` / JSON decimal string | resolved height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-reportmalformedopening"></a> `task.ReportMalformedOpening`
+
+- gRPC: `/task.v1.Msg/ReportMalformedOpening`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgReportMalformedOpening` -> `task.v1.MsgReportMalformedOpeningResponse`
+- Purpose: Performs the `ReportMalformedOpening` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `prover_operator_address` | `string` | prover operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `report` | `task.v1.MalformedOpeningReportV1` object | report; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `report.prover_operator_address` | `string` | prover operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `report.task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `report.segment_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | segment digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `report.fault_offset` | `uint64` / JSON decimal string | fault offset; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `report.fault_exit_code` | `uint32` | fault exit code; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| - | empty message | no parameters | send an empty object `{}` | no business field validation |
+
 ### <a id="rpc-task-responddispatchchallenge"></a> `task.RespondDispatchChallenge`
 
 - gRPC: `/task.v1.Msg/RespondDispatchChallenge`
@@ -2932,6 +3136,42 @@ Response fields:
 | `challenge.opened_height` | `uint64` / JSON decimal string | opened height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `challenge.resolved_height` | `uint64` / JSON decimal string | resolved height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-settlecumulativevoucher"></a> `task.SettleCumulativeVoucher`
+
+- gRPC: `/task.v1.Msg/SettleCumulativeVoucher`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgSettleCumulativeVoucher` -> `task.v1.MsgSettleCumulativeVoucherResponse`
+- Purpose: Performs the `SettleCumulativeVoucher` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: Stage3: light settlement, fund conservation and finality.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `submitter_address` | `string` | submitter address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `voucher` | `task.v1.DualSignedCumulativeVoucherV1` object | voucher; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `voucher.chain_id` | `string` | chain id; this field is part of the protocol state or of the request. | Obtained from the successful response, the event or the corresponding Query that created the object, then persisted. | Must be non-empty, length-bounded and reference an existing object; the creation path also checks uniqueness. |
+| `voucher.session_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The global identifier of a task session. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `voucher.sub_lease_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | sub lease digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `voucher.nexus_operator_address` | `string` | nexus operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `voucher.worker_operator_address` | `string` | worker operator address; this field is part of the protocol state or of the request. | Taken from the Worker identity frozen in the Assignment/InferReceipt. | Must agree with the task's accepted Worker and must satisfy the Worker duty service key signature check. |
+| `voucher.epoch` | `uint64` / JSON decimal string | epoch; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `voucher.voucher_seq` | `uint64` / JSON decimal string | voucher seq; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `voucher.cumulative_fee_micro` | `uint64` / JSON decimal string | cumulative fee micro; this field is part of the protocol state or of the request. | Computed from on-chain parameters, from the quote/order, or from the local balance budget; integers travel as decimal strings in JSON. | No item may exceed the infer/verify/tx/maintenance cap frozen at Assignment; every payout, refund and the escrow are conserved and summed safely. |
+| `voucher.cumulative_audit_work_tokens` | `uint64` / JSON decimal string | cumulative audit work tokens; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `voucher.epoch_mst_root` | `task.v1.MSTNode2DV1` object | epoch mst root; this field is part of the protocol state or of the request. | Computed with SHA-256 / the designated hash algorithm over the canonical bytes the protocol prescribes; the original preimage must be retained for reveal and auditing. | Checked for fixed length / non-emptiness, domain separation, and agreement with the frozen on-chain commitment; recomputed and compared at reveal time. |
+| `voucher.leaf_count` | `uint64` / JSON decimal string | leaf count; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `voucher.nexus_signature` | `bytes` / base64 string | nexus signature; this field is part of the protocol state or of the request. | Sign the canonical, domain-separated protocol bytes with the service key authorized for the operator and material generation. | Live submission requires the current binding. Retained dispatch material selects the current or previous binding using its signed authorization nonce and material-height bounds; revoked generations, invalid domains and invalid signatures are rejected. |
+| `voucher.worker_signature` | `bytes` / base64 string | worker signature; this field is part of the protocol state or of the request. | Sign the canonical, domain-separated protocol bytes with the service key authorized for the operator and material generation. | Live submission requires the current binding. Retained dispatch material selects the current or previous binding using its signed authorization nonce and material-height bounds; revoked generations, invalid domains and invalid signatures are rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `delta_fee_micro` | `uint64` / JSON decimal string | delta fee micro; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `delta_audit_work_tokens` | `uint64` / JSON decimal string | delta audit work tokens; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-settletask"></a> `task.SettleTask`
 
@@ -3132,6 +3372,65 @@ Response fields:
 | `fault_id` | optional `Hash32` / omitted when absent; 0x-prefixed lowercase 64-hex client value when present (raw 32-byte protobuf) | H_FIELDS_V1("TRUEOPEN_BUILDER_FAULT_V2", ...) recomputed by the Hub, raw32; absent when the accepted evidence created no fault row. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | An absent value must be omitted; a present value must satisfy the bytes encoding and width the descriptor declares, and null or empty bytes must not be used to stand in for absence. |
 | `status` | `shared.v1.MutationStatusV1` enum | APPLIED on first acceptance, NOOP on exact replay of the same ID and digest. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-submitdleqfaultproof"></a> `task.SubmitDLEQFaultProof`
+
+- gRPC: `/task.v1.Msg/SubmitDLEQFaultProof`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgSubmitDLEQFaultProof` -> `task.v1.MsgSubmitDLEQFaultProofResponse`
+- Purpose: Performs the `SubmitDLEQFaultProof` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `reporter_operator_address` | `string` | reporter operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `report` | `task.v1.DLEQFaultProofReportV1` object | report; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `report.reporter_operator_address` | `string` | reporter operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `report.task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `report.segment_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | segment digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `report.party_index` | `uint32` | party index; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `report.dleq_proof` | `bytes` / base64 string | dleq proof; this field is part of the protocol state or of the request. | Built by the component that produced the proof, following the protocol schema; a Builder selection proof comes from the frozen selection event / local selection record, and a Merkle proof comes from the evidence store. | The schema/version/domain/size are checked, and the proof is verified against the frozen on-chain root, beacon, selection or commitment; a proof inconsistent with the primary key is rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `slashed_micro` | `uint64` / JSON decimal string | slashed micro; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-submitepochworkoffsetproof"></a> `task.SubmitEpochWorkOffsetProof`
+
+- gRPC: `/task.v1.Msg/SubmitEpochWorkOffsetProof`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgSubmitEpochWorkOffsetProof` -> `task.v1.MsgSubmitEpochWorkOffsetProofResponse`
+- Purpose: Performs the `SubmitEpochWorkOffsetProof` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `worker_operator_address` | `string` | worker operator address; this field is part of the protocol state or of the request. | Taken from the Worker identity frozen in the Assignment/InferReceipt. | Must agree with the task's accepted Worker and must satisfy the Worker duty service key signature check. |
+| `epoch` | `uint64` / JSON decimal string | epoch; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `sample_index` | `uint32` | sample index; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `voucher_mst_root_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | voucher mst root hash; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `leaf_index` | `uint64` / JSON decimal string | leaf index; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `leaf_count` | `uint64` / JSON decimal string | leaf count; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `segment_chain` | array<`task.v1.SubStreamSegmentHeaderV1` object> | segment chain list; the semantics of an element are given by its message/enum definition. | Built from a preceding Query / frozen set or from the local batch queue; deduplicate and fix the ordering before submitting. | Bounded by the on-chain maximum count and the transaction size; validated item by item, with batch endpoints failing atomically or in isolation as their implementation defines. |
+| `selected_segment_pos` | `uint32` | selected segment pos; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `mst_proof` | array<`task.v1.MSTProofStep2DV1` object> | mst proof list; the semantics of an element are given by its message/enum definition. | Built by the component that produced the proof, following the protocol schema; a Builder selection proof comes from the frozen selection event / local selection record, and a Merkle proof comes from the evidence store. | The schema/version/domain/size are checked, and the proof is verified against the frozen on-chain root, beacon, selection or commitment; a proof inconsistent with the primary key is rejected. |
+| `forest_proof` | array<`task.v1.MSTProofStep2DV1` object> | forest proof list; the semantics of an element are given by its message/enum definition. | Built by the component that produced the proof, following the protocol schema; a Builder selection proof comes from the frozen selection event / local selection record, and a Merkle proof comes from the evidence store. | The schema/version/domain/size are checked, and the proof is verified against the frozen on-chain root, beacon, selection or commitment; a proof inconsistent with the primary key is rejected. |
+| `forest_index` | `uint64` / JSON decimal string | forest index; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `forest_count` | `uint64` / JSON decimal string | forest count; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `local_work_offset` | `uint64` / JSON decimal string | local work offset; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-submitinferreceipt"></a> `task.SubmitInferReceipt`
 
 - gRPC: `/task.v1.Msg/SubmitInferReceipt`
@@ -3175,6 +3474,86 @@ Response fields:
 | `infer_receipt_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | infer receipt hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `verify_open_deadline_height` | `uint64` / JSON decimal string | verify open deadline height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-submitmalformedopeningvote"></a> `task.SubmitMalformedOpeningVote`
+
+- gRPC: `/task.v1.Msg/SubmitMalformedOpeningVote`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgSubmitMalformedOpeningVote` -> `task.v1.MsgSubmitMalformedOpeningVoteResponse`
+- Purpose: Performs the `SubmitMalformedOpeningVote` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `verifier_operator_address` | `string` | verifier operator address; this field is part of the protocol state or of the request. | Taken from the frozen verifier set of VerifierAssignment/ChallengeAssignment; the submitter cannot name an arbitrary payee. | Must be a canonical Bech32 address belonging to the formal verifier set of the corresponding round; duplicate addresses are rejected. |
+| `task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `segment_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | segment digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `is_malformed` | `bool` | is malformed; this field is part of the protocol state or of the request. | Set by the caller as an explicit business choice; do not infer state from the field's default value. | Checked together with the current lifecycle and the Integration Profile; it cannot bypass permissions or frozen parameters. |
+| `fault_offset` | `uint64` / JSON decimal string | fault offset; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `finalized` | `bool` | finalized; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `confirmed_malformed` | `bool` | confirmed malformed; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-submitopeningdareceipt"></a> `task.SubmitOpeningDAReceipt`
+
+- gRPC: `/task.v1.Msg/SubmitOpeningDAReceipt`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgSubmitOpeningDAReceipt` -> `task.v1.MsgSubmitOpeningDAReceiptResponse`
+- Purpose: Performs the `SubmitOpeningDAReceipt` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `submitter_address` | `string` | submitter address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `receipt` | `task.v1.OpeningDAReceiptV1` object | receipt; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `receipt.task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `receipt.segment_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | segment digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `receipt.ciphertext_sha256` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | ciphertext sha256; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `receipt.kc_tag` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | kc tag; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `receipt.votes` | array<`task.v1.PanelCustodyVoteV1` object> | votes list; the semantics of an element are given by its message/enum definition. | Built from a preceding Query / frozen set or from the local batch queue; deduplicate and fix the ordering before submitting. | Bounded by the on-chain maximum count and the transaction size; validated item by item, with batch endpoints failing atomically or in isolation as their implementation defines. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `worker_liability_discharged` | `bool` | worker liability discharged; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-submitprovercustodyack"></a> `task.SubmitProverCustodyAck`
+
+- gRPC: `/task.v1.Msg/SubmitProverCustodyAck`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgSubmitProverCustodyAck` -> `task.v1.MsgSubmitProverCustodyAckResponse`
+- Purpose: Performs the `SubmitProverCustodyAck` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `prover_operator_address` | `string` | prover operator address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `segment_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | segment digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `ciphertext_sha256` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | ciphertext sha256; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `kc_tag` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | kc tag; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `is_backup_prover` | `bool` | is backup prover; this field is part of the protocol state or of the request. | Set by the caller as an explicit business choice; do not infer state from the field's default value. | Checked together with the current lifecycle and the Integration Profile; it cannot bypass permissions or frozen parameters. |
+| `prover_signature` | `bytes` / base64 string | prover signature; this field is part of the protocol state or of the request. | Sign the canonical, domain-separated protocol bytes with the service key authorized for the operator and material generation. | Live submission requires the current binding. Retained dispatch material selects the current or previous binding using its signed authorization nonce and material-height bounds; revoked generations, invalid domains and invalid signatures are rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| - | empty message | no parameters | send an empty object `{}` | no business field validation |
 
 ### <a id="rpc-task-submitverifierhandraises"></a> `task.SubmitVerifierHandraises`
 
@@ -3359,6 +3738,30 @@ Response fields:
 | `visited` | `uint32` | visited is the number of items this call examined. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `advanced` | `uint32` | advanced is the number of items whose state actually moved. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status is APPLIED or NOOP; rejects use gRPC errors. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-triggersubleasetakeover"></a> `task.TriggerSubLeaseTakeover`
+
+- gRPC: `/task.v1.Msg/TriggerSubLeaseTakeover`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgTriggerSubLeaseTakeover` -> `task.v1.MsgTriggerSubLeaseTakeoverResponse`
+- Purpose: Performs the `TriggerSubLeaseTakeover` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `submitter_address` | `string` | submitter address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `session_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The global identifier of a task session. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `sub_lease_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | sub lease digest; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `takeover_height` | `uint64` / JSON decimal string | takeover height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `unlock_height` | `uint64` / JSON decimal string | unlock height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-updatesessionkey"></a> `task.UpdateSessionKey`
 

@@ -277,7 +277,8 @@ func isTaskTypeV1(value shared.TaskType) bool {
 		shared.TaskType_TASK_TYPE_CHAT,
 		shared.TaskType_TASK_TYPE_IMAGE_GENERATION,
 		shared.TaskType_TASK_TYPE_VIDEO_GENERATION,
-		shared.TaskType_TASK_TYPE_SPEECH_GENERATION:
+		shared.TaskType_TASK_TYPE_SPEECH_GENERATION,
+		shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION:
 		return true
 	default:
 		return false

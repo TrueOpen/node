@@ -45,6 +45,18 @@ message VoucherChannelCursorRecord {
   uint64 last_leaf_count = 8;
 }
 
+// WorkerEpochChannelRootRecord persists the latest per-channel 2D MST root
+// for (worker_operator, epoch, sub_lease_digest) so same-epoch incremental
+// vouchers replace in-place without double-counting and multi-session roots
+// aggregate deterministically into the WorkerEpochForest MST2D.
+message WorkerEpochChannelRootRecord {
+  bytes sub_lease_digest = 1;
+  bytes mst_root_hash = 2;
+  uint64 mst_fee_micro = 3;
+  uint64 mst_audit_work_tokens = 4;
+  uint64 leaf_count = 5;
+}
+
 // WorkerEpochAuditRecord tracks pending Worker-Epoch earnings, 2D MST commitments,
 // VRF-drawn audit_work_tokens offsets, and AnchorLateWindow grace/slashing state.
 message WorkerEpochAuditRecord {
@@ -66,6 +78,15 @@ message WorkerEpochAuditRecord {
   bool finalized = 16;
   bool passed = 17;
   uint64 late_fee_deducted_micro = 18;
+  repeated WorkerEpochChannelRootRecord channel_roots = 19;
+}
+
+// BlockTimestampHorizonRecord tracks the prior and current block consensus
+// timestamps (ms) recorded at recorded_height for BFT chain-halt detection.
+message BlockTimestampHorizonRecord {
+  uint64 recorded_height = 1;
+  uint64 prev_block_unix_ms = 2;
+  uint64 cur_block_unix_ms = 3;
 }
 
 // ShardMicrobatchCursorRecord tracks monotonic gap-free mb_seq and chain_acc_k

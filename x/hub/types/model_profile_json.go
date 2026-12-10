@@ -436,6 +436,8 @@ func parseModelProfileTaskType(value string) (shared.TaskType, error) {
 		return shared.TaskType_TASK_TYPE_VIDEO_GENERATION, nil
 	case "SPEECH_GENERATION":
 		return shared.TaskType_TASK_TYPE_SPEECH_GENERATION, nil
+	case "SPEECH_TRANSCRIPTION":
+		return shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION, nil
 	default:
 		return shared.TaskType_TASK_TYPE_UNSPECIFIED, fmt.Errorf("unsupported task_type %q", value)
 	}

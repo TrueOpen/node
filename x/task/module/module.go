@@ -23,8 +23,9 @@ var (
 	_ module.AppModule        = (*AppModule)(nil)
 	_ module.HasGenesis       = (*AppModule)(nil)
 	_ module.HasInvariants    = (*AppModule)(nil)
-	_ appmodule.AppModule     = (*AppModule)(nil)
-	_ appmodule.HasEndBlocker = (*AppModule)(nil)
+	_ appmodule.AppModule       = (*AppModule)(nil)
+	_ appmodule.HasBeginBlocker = (*AppModule)(nil)
+	_ appmodule.HasEndBlocker   = (*AppModule)(nil)
 )
 
 // AppModule is the task module shell. Business Msg/Query services are added as
@@ -115,6 +116,10 @@ func (am AppModule) ExportGenesis(ctx sdk.Context, _ codec.JSONCodec) json.RawMe
 }
 
 func (AppModule) ConsensusVersion() uint64 { return 7 }
+
+func (am AppModule) BeginBlock(ctx context.Context) error {
+	return am.keeper.BeginBlocker(ctx)
+}
 
 func (am AppModule) EndBlock(ctx context.Context) error {
 	return am.keeper.EndBlocker(ctx)

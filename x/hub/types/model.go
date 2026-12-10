@@ -246,7 +246,7 @@ func (s ProfileState) validateDiffusionExecution() error {
 	}
 	for index, taskType := range s.TaskTypes {
 		if !shared.IsDiffusionTaskType(taskType) || (index > 0 && taskType <= s.TaskTypes[index-1]) {
-			return fmt.Errorf("a diffusion profile's task_types must be sorted, unique, and IMAGE_GENERATION, VIDEO_GENERATION or SPEECH_GENERATION")
+			return fmt.Errorf("a diffusion profile's task_types must be sorted, unique, and IMAGE_GENERATION, VIDEO_GENERATION, SPEECH_GENERATION or SPEECH_TRANSCRIPTION")
 		}
 	}
 	verification := s.VerificationProfile

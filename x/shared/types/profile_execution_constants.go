@@ -121,5 +121,6 @@ func IsDiffusionRuntimeClass(runtimeClass string) bool {
 func IsDiffusionTaskType(taskType TaskType) bool {
 	return taskType == TaskType_TASK_TYPE_IMAGE_GENERATION ||
 		taskType == TaskType_TASK_TYPE_VIDEO_GENERATION ||
-		taskType == TaskType_TASK_TYPE_SPEECH_GENERATION
+		taskType == TaskType_TASK_TYPE_SPEECH_GENERATION ||
+		taskType == TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION
 }

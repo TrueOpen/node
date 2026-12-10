@@ -167,6 +167,8 @@ func generationTaskTypeName(taskType shared.TaskType) (string, error) {
 		return "VIDEO_GENERATION", nil
 	case shared.TaskType_TASK_TYPE_SPEECH_GENERATION:
 		return "SPEECH_GENERATION", nil
+	case shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION:
+		return "SPEECH_TRANSCRIPTION", nil
 	default:
 		return "", fmt.Errorf("task_type %s is unsupported by GenerationParamsV1", taskType)
 	}

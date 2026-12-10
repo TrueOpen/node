@@ -164,7 +164,7 @@ func (k Keeper) AnchorGlobalMicrobatch(
 		return 0, err
 	}
 
-	shardLeaves := make([]dispatch.MSTLeaf2D, 0, len(anchor.ShardHeaders))
+	shardHeaders := make([]dispatch.ShardMicrobatchHeader, 0, len(anchor.ShardHeaders))
 	seenNexusInBatch := make(map[string]uint64, len(anchor.ShardHeaders))
 
 	for i, shProto := range anchor.ShardHeaders {
@@ -190,11 +190,7 @@ func (k Keeper) AnchorGlobalMicrobatch(
 			return 0, fmt.Errorf("shard[%d] invalid nexus signature: %w", i, sigErr)
 		}
 
-		shardLeaves = append(shardLeaves, dispatch.MSTLeaf2D{
-			PayloadHash:     hdr.ChainAcc,
-			FeeMicro:        hdr.MSTRoot.FeeMicro,
-			AuditWorkTokens: hdr.MSTRoot.AuditWorkTokens,
-		})
+		shardHeaders = append(shardHeaders, hdr)
 
 		shardCur, curErr := k.loadShardMicrobatchCursor(ctx, nexusRaw)
 		if curErr != nil {
@@ -222,7 +218,7 @@ func (k Keeper) AnchorGlobalMicrobatch(
 		appliedShards++
 	}
 
-	expectedGlobalRoot, err := dispatch.BuildMST2D(dispatch.DomainGlobalMicrobatchV1, shardLeaves)
+	expectedGlobalRoot, _, err := dispatch.BuildGlobalMicrobatchMST2D(shardHeaders)
 	if err != nil {
 		return 0, err
 	}
@@ -346,6 +342,15 @@ func (k Keeper) RecordBlockConsensusTimestampMs(ctx context.Context, curBlockUni
 	if curBlockUnixMs < 0 {
 		return 0, fmt.Errorf("negative block unix timestamp %d", curBlockUnixMs)
 	}
+	var height uint64
+	if h := sdk.UnwrapSDKContext(ctx).BlockHeight(); h > 0 {
+		height = uint64(h)
+	}
+	if height > 0 {
+		if horizon, hErr := k.BlockTimestampHorizon.Get(ctx); hErr == nil && horizon.RecordedHeight == height && horizon.CurBlockUnixMs == uint64(curBlockUnixMs) {
+			return int64(horizon.PrevBlockUnixMs), nil
+		}
+	}
 	prev, err := k.PrevBlockTimestampMs.Get(ctx)
 	if err != nil && !errors.Is(err, collections.ErrNotFound) {
 		return 0, err
@@ -353,7 +358,40 @@ func (k Keeper) RecordBlockConsensusTimestampMs(ctx context.Context, curBlockUni
 	if err := k.PrevBlockTimestampMs.Set(ctx, uint64(curBlockUnixMs)); err != nil {
 		return 0, err
 	}
+	if err := k.BlockTimestampHorizon.Set(ctx, internaltypes.BlockTimestampHorizonRecord{
+		RecordedHeight:  height,
+		PrevBlockUnixMs: prev,
+		CurBlockUnixMs:  uint64(curBlockUnixMs),
+	}); err != nil {
+		return 0, err
+	}
 	return int64(prev), nil
+}
+
+// ResolveBlockConsensusTimestampsMs returns (prevBlockUnixMs, curBlockUnixMs) for
+// the currently executing block, reading the BeginBlock-recorded horizon when present
+// or falling back to PrevBlockTimestampMs + sdkCtx.BlockTime() in direct unit tests.
+func (k Keeper) ResolveBlockConsensusTimestampsMs(ctx context.Context) (prevBlockUnixMs, curBlockUnixMs int64, err error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	curBlockUnixMs = sdkCtx.BlockTime().UnixMilli()
+	var height uint64
+	if h := sdkCtx.BlockHeight(); h > 0 {
+		height = uint64(h)
+	}
+	if height > 0 {
+		if horizon, hErr := k.BlockTimestampHorizon.Get(ctx); hErr == nil && horizon.RecordedHeight == height {
+			prevBlockUnixMs = int64(horizon.PrevBlockUnixMs)
+			if horizon.CurBlockUnixMs > 0 && curBlockUnixMs <= 0 {
+				curBlockUnixMs = int64(horizon.CurBlockUnixMs)
+			}
+			return prevBlockUnixMs, curBlockUnixMs, nil
+		}
+	}
+	prev, err := k.PrevBlockTimestampMs.Get(ctx)
+	if err != nil && !errors.Is(err, collections.ErrNotFound) {
+		return 0, 0, err
+	}
+	return int64(prev), curBlockUnixMs, nil
 }
 
 // ExpireTaskOnChainHalt enforces the ADR-0047 rule abolishing unilateral normal-block

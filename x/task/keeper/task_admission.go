@@ -222,7 +222,8 @@ func profileAllowsTaskType(runtimeClass string, allowed []shared.TaskType, taskT
 		if candidate == taskType {
 			switch runtimeClass {
 			case shared.TrackSpeechTranscribeV1:
-				return taskType == shared.TaskType_TASK_TYPE_SPEECH_GENERATION ||
+				return taskType == shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION ||
+					taskType == shared.TaskType_TASK_TYPE_SPEECH_GENERATION ||
 					taskType == shared.TaskType_TASK_TYPE_MULTIMODAL ||
 					taskType == shared.TaskType_TASK_TYPE_TEXT_GENERATION
 			case shared.TrackSLP9VL:

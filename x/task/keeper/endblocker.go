@@ -621,6 +621,19 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 		})
 }
 
+func (k Keeper) BeginBlocker(ctx context.Context) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if sdkCtx.BlockHeight() <= 0 {
+		return nil
+	}
+	if curMs := sdkCtx.BlockTime().UnixMilli(); curMs > 0 {
+		if _, err := k.RecordBlockConsensusTimestampMs(ctx, curMs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (k Keeper) EndBlocker(ctx context.Context) error {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	blockHeight := sdkCtx.BlockHeight()
@@ -629,6 +642,11 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}
 	if err := k.EnsureCurrentStoreSchema(ctx); err != nil {
 		return err
+	}
+	if curMs := sdkCtx.BlockTime().UnixMilli(); curMs > 0 {
+		if _, err := k.RecordBlockConsensusTimestampMs(ctx, curMs); err != nil {
+			return err
+		}
 	}
 	currentHeight := uint64(blockHeight)
 	params, err := k.Params.Get(ctx)
@@ -651,7 +669,10 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = k.hubKeeper.ConsumeEndBlockBudget(ctx, currentHeight, result.Total, serializedBytes)
+	if err := k.hubKeeper.ConsumeEndBlockBudget(ctx, currentHeight, result.Total, serializedBytes); err != nil {
+		return err
+	}
+	_, err = k.AdvanceDueWorkerEpochAudits(ctx, min(maxPerBlock, DefaultMaxWorkerEpochAuditsPerBlock))
 	return err
 }
 

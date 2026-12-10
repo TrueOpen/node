@@ -49,6 +49,20 @@ var msgRegistrations = []msgRegistration{
 	{&MsgOpenChallengeRound{}, "trueopen/x/task/MsgOpenChallengeRound"},
 	{&MsgSettleTask{}, "trueopen/x/task/MsgSettleTask"},
 	{&MsgSweepDeadline{}, "trueopen/x/task/MsgSweepDeadline"},
+	{&MsgRegisterSubLeaseCert{}, "trueopen/x/task/MsgRegisterSubLeaseCert"},
+	{&MsgTriggerSubLeaseTakeover{}, "trueopen/x/task/MsgTriggerSubLeaseTakeover"},
+	{&MsgClaimPreDispatchTicket{}, "trueopen/x/task/MsgClaimPreDispatchTicket"},
+	{&MsgSettleCumulativeVoucher{}, "trueopen/x/task/MsgSettleCumulativeVoucher"},
+	{&MsgSubmitEpochWorkOffsetProof{}, "trueopen/x/task/MsgSubmitEpochWorkOffsetProof"},
+	{&MsgAnchorGlobalMicrobatch{}, "trueopen/x/task/MsgAnchorGlobalMicrobatch"},
+	{&MsgAnchorShardMicrobatchRange{}, "trueopen/x/task/MsgAnchorShardMicrobatchRange"},
+	{&MsgExpireTaskOnChainHalt{}, "trueopen/x/task/MsgExpireTaskOnChainHalt"},
+	{&MsgCommitKeyCommittingOpening{}, "trueopen/x/task/MsgCommitKeyCommittingOpening"},
+	{&MsgSubmitOpeningDAReceipt{}, "trueopen/x/task/MsgSubmitOpeningDAReceipt"},
+	{&MsgSubmitProverCustodyAck{}, "trueopen/x/task/MsgSubmitProverCustodyAck"},
+	{&MsgSubmitDLEQFaultProof{}, "trueopen/x/task/MsgSubmitDLEQFaultProof"},
+	{&MsgReportMalformedOpening{}, "trueopen/x/task/MsgReportMalformedOpening"},
+	{&MsgSubmitMalformedOpeningVote{}, "trueopen/x/task/MsgSubmitMalformedOpeningVote"},
 }
 
 // RegisterInterfaces registers all Task-owned transaction messages.

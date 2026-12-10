@@ -231,10 +231,12 @@ type Keeper struct {
 	VoucherChannelCursor   collections.Map[types.VoucherChannelKey, internaltypes.VoucherChannelCursorRecord]
 	WorkerEpochAudit       collections.Map[types.WorkerEpochKey, internaltypes.WorkerEpochAuditRecord]
 	WorkerLateGraceUsed    collections.KeySet[types.WorkerEpochKey]
-	ShardMicrobatchCursor  collections.Map[types.AddrKey, internaltypes.ShardMicrobatchCursorRecord]
-	GlobalMicrobatchCursor collections.Item[internaltypes.GlobalMicrobatchCursorRecord]
-	PrevBlockTimestampMs   collections.Item[uint64]
-	FivePartySegmentAudit  collections.Map[types.SegmentAuditKey, internaltypes.FivePartySegmentAuditRecord]
+	ShardMicrobatchCursor    collections.Map[types.AddrKey, internaltypes.ShardMicrobatchCursorRecord]
+	GlobalMicrobatchCursor   collections.Item[internaltypes.GlobalMicrobatchCursorRecord]
+	PrevBlockTimestampMs     collections.Item[uint64]
+	BlockTimestampHorizon    collections.Item[internaltypes.BlockTimestampHorizonRecord]
+	WorkerEpochAuditDueIndex collections.KeySet[types.WorkerEpochDueKey]
+	FivePartySegmentAudit    collections.Map[types.SegmentAuditKey, internaltypes.FivePartySegmentAuditRecord]
 }
 
 func NewKeeper(storeService corestore.KVStoreService, transientStoreService corestore.TransientStoreService, cdc codec.Codec, addressCodec address.Codec, authority []byte, authKeeper types.AuthKeeper, bankKeeper types.BankKeeper, hubKeeper types.HubKeeper) Keeper {
@@ -442,10 +444,12 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		VoucherChannelCursor:   collections.NewMap(sb, types.VoucherChannelCursorKey, "adr0047_voucher_cursor", collections.TripleKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.VoucherChannelCursorRecord](cdc)),
 		WorkerEpochAudit:       collections.NewMap(sb, types.WorkerEpochAuditKey, "adr0047_worker_epoch_audit", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.WorkerEpochAuditRecord](cdc)),
 		WorkerLateGraceUsed:    collections.NewKeySet(sb, types.WorkerLateGraceUsedKey, "adr0047_worker_late_grace", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key)),
-		ShardMicrobatchCursor:  collections.NewMap(sb, types.ShardMicrobatchCursorKey, "adr0047_shard_mb_cursor", types.AddrKeyCodec, codec.CollValue[internaltypes.ShardMicrobatchCursorRecord](cdc)),
-		GlobalMicrobatchCursor: collections.NewItem(sb, types.GlobalMicrobatchCursorKey, "adr0047_global_mb_cursor", codec.CollValue[internaltypes.GlobalMicrobatchCursorRecord](cdc)),
-		PrevBlockTimestampMs:   collections.NewItem(sb, types.PrevBlockTimestampMsKey, "adr0047_prev_block_unix_ms", collections.Uint64Value),
-		FivePartySegmentAudit:  collections.NewMap(sb, types.FivePartySegmentAuditKey, "adr0047_five_party_audit", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.FivePartySegmentAuditRecord](cdc)),
+		ShardMicrobatchCursor:    collections.NewMap(sb, types.ShardMicrobatchCursorKey, "adr0047_shard_mb_cursor", types.AddrKeyCodec, codec.CollValue[internaltypes.ShardMicrobatchCursorRecord](cdc)),
+		GlobalMicrobatchCursor:   collections.NewItem(sb, types.GlobalMicrobatchCursorKey, "adr0047_global_mb_cursor", codec.CollValue[internaltypes.GlobalMicrobatchCursorRecord](cdc)),
+		PrevBlockTimestampMs:     collections.NewItem(sb, types.PrevBlockTimestampMsKey, "adr0047_prev_block_unix_ms", collections.Uint64Value),
+		BlockTimestampHorizon:    collections.NewItem(sb, types.BlockTimestampHorizonKey, "adr0047_block_ts_horizon", codec.CollValue[internaltypes.BlockTimestampHorizonRecord](cdc)),
+		WorkerEpochAuditDueIndex: collections.NewKeySet(sb, types.WorkerEpochAuditDueIndexKey, "adr0047_worker_epoch_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
+		FivePartySegmentAudit:    collections.NewMap(sb, types.FivePartySegmentAuditKey, "adr0047_five_party_audit", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.FivePartySegmentAuditRecord](cdc)),
 	}
 
 	schema, err := sb.Build()

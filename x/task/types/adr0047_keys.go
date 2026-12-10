@@ -14,6 +14,8 @@ var (
 	ShardMicrobatchCursorKey     = MustVersionedStorePrefix("adr0047_shard_mb_cursor", CurrentStoreSchemaVersion)
 	GlobalMicrobatchCursorKey    = MustVersionedStorePrefix("adr0047_global_mb_cursor", CurrentStoreSchemaVersion)
 	PrevBlockTimestampMsKey      = MustVersionedStorePrefix("adr0047_prev_block_unix_ms", CurrentStoreSchemaVersion)
+	BlockTimestampHorizonKey     = MustVersionedStorePrefix("adr0047_block_ts_horizon", CurrentStoreSchemaVersion)
+	WorkerEpochAuditDueIndexKey  = MustVersionedStorePrefix("adr0047_worker_epoch_due", CurrentStoreSchemaVersion)
 	FivePartySegmentAuditKey     = MustVersionedStorePrefix("adr0047_five_party_audit", CurrentStoreSchemaVersion)
 )
 
@@ -26,6 +28,8 @@ type (
 	VoucherChannelKey = collections.Triple[Hash32Key, AddrKey, uint64]
 	// WorkerEpochKey = (worker_addr, epoch).
 	WorkerEpochKey = collections.Pair[AddrKey, uint64]
+	// WorkerEpochDueKey = (due_height, worker_addr, epoch).
+	WorkerEpochDueKey = collections.Triple[uint64, AddrKey, uint64]
 	// SegmentAuditKey = (task_id, segment_digest).
 	SegmentAuditKey = collections.Pair[Hash32Key, Hash32Key]
 )
