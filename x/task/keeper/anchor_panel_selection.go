@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/TrueOpen/wire/dispatch"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -332,6 +333,9 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 			return zero, fmt.Errorf("panel member is not separate from block production")
 		}
 	}
+	if err := k.checkADR0047PanelOperatorEligibility(ctx, core, assignment, profile, operator, uint64(sdkCtx.BlockHeight())); err != nil {
+		return zero, err
+	}
 	return anchorPanelEligibilityFacts{
 		Capability: capability, Support: support, Bond: bond, MinStake: minStake,
 		PerformanceScore: uint32(scoring.PerformanceScorePpm), PerformanceVersion: uint32(scoring.PerformanceVersion),
@@ -423,6 +427,14 @@ func (k Keeper) freezeAnchorPanelSelection(
 		})
 	if err != nil || uint32(len(candidates)) < panelSize {
 		return none, false, nil
+	}
+	if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignment); reqErr != nil {
+		return none, false, nil
+	} else if enforceEnv {
+		candidates = k.filterHomogeneousWindowCandidates(ctx, candidates, requiredEnv)
+		if uint32(len(candidates)) < panelSize {
+			return none, false, nil
+		}
 	}
 	windowSize, err := verifierWindowSize(uint32(len(candidates)), params.Weights.VerifierCandidateRatioPpm,
 		params.Weights.VerifierCandidateWindowMin, params.Weights.VerifierCandidateWindowMax)
@@ -660,6 +672,17 @@ func (k Keeper) drawAnchorPanel(
 		params.Weights.MaxWeightedDrawAttemptsPerSelection == 0 {
 		return nil, nil, true, false
 	}
+	if core, err := k.TaskCore.Get(ctx, types.NewTaskKey(selection.TaskID)); err == nil {
+		assignmentState, _ := k.ReadTaskAssignment(ctx, types.NewTaskKey(selection.TaskID))
+		if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignmentState); reqErr != nil {
+			return nil, nil, true, false
+		} else if enforceEnv {
+			homogeneous := k.FilterHomogeneousPanelFacts(ctx, selection.Facts, requiredEnv)
+			if uint32(len(homogeneous)) < panelSize || len(homogeneous) != len(selection.Facts) {
+				return nil, nil, true, false
+			}
+		}
+	}
 	union := *selection.Union
 	union.Status = types.TaskCandidateStageStatusV1_TASK_CANDIDATE_STAGE_STATUS_V1_FINALIZING
 	// The assignment clock only has to be strictly increasing for the shared
@@ -692,4 +715,233 @@ func sortedAnchorPanelFacts(facts []types.TaskCandidateFactState) []types.TaskCa
 	out := append([]types.TaskCandidateFactState(nil), facts...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Slot < out[j].Slot })
 	return out
+}
+
+// taskVerifyWorkUnits returns the verification work units of taskKey (actual generated
+// work units from InferReceipt when recorded, falling back to reserved MaxOutputTokens).
+func (k Keeper) taskVerifyWorkUnits(ctx context.Context, taskKey types.TaskKey) uint64 {
+	if receipt, err := k.ReadInferReceipt(ctx, taskKey); err == nil && receipt.GeneratedTokenCount > 0 {
+		return receipt.GeneratedTokenCount
+	}
+	if budget, err := k.TaskBudget.Get(ctx, taskKey); err == nil && budget.MaxOutputTokens > 0 {
+		return budget.MaxOutputTokens
+	}
+	return 0
+}
+
+// resolveTaskADR0047PanelRequirements resolves any homogeneous env_class_id requirement
+// (from IVC_ENV_CLASS_MATCH or ProfileADR0047Gate) and baseline verification work units.
+func (k Keeper) resolveTaskADR0047PanelRequirements(
+	ctx context.Context,
+	core types.TaskCoreState,
+	assignment types.TaskAssignmentState,
+) (requiredEnvClassID string, baselineVerifyWorkUnits uint64, enforceEnvMatch bool, err error) {
+	ext, ok := k.hubKeeper.(types.ADR0047HubKeeper)
+	if !ok {
+		return "", 0, false, nil
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	workerEnv := ""
+	if assignment.WinnerWorker != "" {
+		if wCap, found, capErr := ext.GetOperatorADR0047Capability(ctx, assignment.WinnerWorker); capErr != nil {
+			return "", 0, false, capErr
+		} else if found {
+			workerEnv = wCap.EnvClassID
+		}
+	}
+	profileEnvMatch := false
+	if profile, found := k.hubKeeper.GetProfileState(sdkCtx, core.ModelId, core.ProfileVersion); found {
+		if profile.ExecutionSnapshot.VerificationProfile.JudgmentFunctionVersion == shared.EnvClassMatchSentinel {
+			profileEnvMatch = true
+		}
+	}
+	gate, hasGate, gateErr := ext.GetProfileADR0047Gate(ctx, core.ModelId, core.ProfileVersion)
+	if gateErr != nil {
+		return "", 0, false, gateErr
+	}
+	if hasGate {
+		baselineVerifyWorkUnits = gate.BaselineVerifyWorkUnits
+		switch {
+		case gate.RequiredEnvClassID == shared.EnvClassMatchSentinel:
+			enforceEnvMatch = true
+			requiredEnvClassID = workerEnv
+		case gate.RequiredEnvClassID != "":
+			enforceEnvMatch = true
+			requiredEnvClassID = gate.RequiredEnvClassID
+		case gate.RequireWorkerEnvClassMatch:
+			enforceEnvMatch = true
+			requiredEnvClassID = workerEnv
+		}
+	}
+	if profileEnvMatch && !enforceEnvMatch {
+		enforceEnvMatch = true
+		requiredEnvClassID = workerEnv
+	}
+	if enforceEnvMatch && requiredEnvClassID == "" {
+		return "", baselineVerifyWorkUnits, true, fmt.Errorf("homogeneous env_class_id required for profile %x/%d, but winner worker env_class_id is missing",
+			core.ModelId, core.ProfileVersion)
+	}
+	return requiredEnvClassID, baselineVerifyWorkUnits, enforceEnvMatch, nil
+}
+
+func (k Keeper) checkADR0047PanelOperatorEligibility(
+	ctx context.Context,
+	core types.TaskCoreState,
+	assignment types.TaskAssignmentState,
+	profile hubtypes.ProfileStateSnapshot,
+	operator string,
+	currentHeight uint64,
+) error {
+	ext, ok := k.hubKeeper.(types.ADR0047HubKeeper)
+	if !ok {
+		return nil
+	}
+	workerEnv := ""
+	if assignment.WinnerWorker != "" {
+		if wCap, found, err := ext.GetOperatorADR0047Capability(ctx, assignment.WinnerWorker); err != nil {
+			return err
+		} else if found {
+			workerEnv = wCap.EnvClassID
+		}
+	}
+	workUnits := k.taskVerifyWorkUnits(ctx, types.NewTaskKey(core.TaskId))
+	if err := ext.CheckOperatorADR0047ProfileEligibility(ctx, operator, core.ModelId, core.ProfileVersion, workerEnv, workUnits, currentHeight); err != nil {
+		return err
+	}
+	if profile.ExecutionSnapshot.VerificationProfile.JudgmentFunctionVersion == shared.EnvClassMatchSentinel {
+		if workerEnv == "" {
+			return fmt.Errorf("winner worker lacks env_class_id for IVC_ENV_CLASS_MATCH")
+		}
+		opCap, found, err := ext.GetOperatorADR0047Capability(ctx, operator)
+		if err != nil {
+			return err
+		}
+		if !found || opCap.EnvClassID != workerEnv {
+			return fmt.Errorf("verifier %s env_class_id does not match worker env_class_id %q", operator, workerEnv)
+		}
+	}
+	return nil
+}
+
+func (k Keeper) filterHomogeneousWindowCandidates(
+	ctx context.Context,
+	candidates []verifierWindowCandidate,
+	requiredEnvClassID string,
+) []verifierWindowCandidate {
+	if requiredEnvClassID == "" {
+		return candidates
+	}
+	ext, ok := k.hubKeeper.(types.ADR0047HubKeeper)
+	if !ok {
+		return candidates
+	}
+	envPool := make([]dispatch.EnvClassMember, 0, len(candidates))
+	bySlot := make(map[uint32]verifierWindowCandidate, len(candidates))
+	for _, cand := range candidates {
+		envID := ""
+		if capRec, found, err := ext.GetOperatorADR0047Capability(ctx, cand.OperatorAddress); err == nil && found {
+			envID = capRec.EnvClassID
+		}
+		envPool = append(envPool, dispatch.EnvClassMember{
+			Slot:       cand.Slot,
+			Weight:     1,
+			EnvClassID: envID,
+		})
+		bySlot[cand.Slot] = cand
+	}
+	filtered := dispatch.FilterHomogeneousPanelPool(envPool, requiredEnvClassID)
+	out := make([]verifierWindowCandidate, 0, len(filtered))
+	for _, wm := range filtered {
+		if cand, exists := bySlot[wm.Slot]; exists {
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+// FilterHomogeneousPanelFacts filters panel hand-raise candidate facts strictly to
+// members matching requiredEnvClassID via dispatch.FilterHomogeneousPanelPool.
+func (k Keeper) FilterHomogeneousPanelFacts(
+	ctx context.Context,
+	facts []types.TaskCandidateFactState,
+	requiredEnvClassID string,
+) []types.TaskCandidateFactState {
+	ext, ok := k.hubKeeper.(types.ADR0047HubKeeper)
+	if !ok {
+		return sortedAnchorPanelFacts(facts)
+	}
+	envPool := make([]dispatch.EnvClassMember, 0, len(facts))
+	bySlot := make(map[uint32]types.TaskCandidateFactState, len(facts))
+	for _, fact := range facts {
+		envID := ""
+		if capRec, found, err := ext.GetOperatorADR0047Capability(ctx, fact.OperatorAddress); err == nil && found {
+			envID = capRec.EnvClassID
+		}
+		envPool = append(envPool, dispatch.EnvClassMember{
+			Slot:       fact.Slot,
+			Weight:     uint64(fact.CandidateWeight),
+			EnvClassID: envID,
+		})
+		bySlot[fact.Slot] = fact
+	}
+	filtered := dispatch.FilterHomogeneousPanelPool(envPool, requiredEnvClassID)
+	out := make([]types.TaskCandidateFactState, 0, len(filtered))
+	for _, wm := range filtered {
+		if fact, exists := bySlot[wm.Slot]; exists {
+			out = append(out, fact)
+		}
+	}
+	return out
+}
+
+// DrawHomogeneousMultimodalPanel enforces ProfileVersion / from_height gating,
+// filters candidates to the required homogeneous env_class_id (or worker's env_class_id
+// under IVC_ENV_CLASS_MATCH) using dispatch.FilterHomogeneousPanelPool, and draws
+// panelSize unique verifiers via VRF weighted sampling without replacement.
+func (k Keeper) DrawHomogeneousMultimodalPanel(
+	ctx context.Context,
+	modelID []byte,
+	profileVersion uint32,
+	workerEnvClassID string,
+	pool []dispatch.EnvClassMember,
+	drawSeed [32]byte,
+	panelSize int,
+	currentHeight uint64,
+) ([]uint32, string, error) {
+	if panelSize <= 0 {
+		return nil, "", fmt.Errorf("panelSize must be > 0")
+	}
+	requiredEnv := workerEnvClassID
+	if ext, ok := k.hubKeeper.(types.ADR0047HubKeeper); ok {
+		if err := ext.CheckProfileADR0047Admission(ctx, modelID, profileVersion, currentHeight); err != nil {
+			return nil, "", err
+		}
+		if gate, found, err := ext.GetProfileADR0047Gate(ctx, modelID, profileVersion); err != nil {
+			return nil, "", err
+		} else if found {
+			switch {
+			case gate.RequiredEnvClassID == shared.EnvClassMatchSentinel || gate.RequireWorkerEnvClassMatch:
+				requiredEnv = workerEnvClassID
+			case gate.RequiredEnvClassID != "":
+				requiredEnv = gate.RequiredEnvClassID
+			}
+		}
+	}
+	if requiredEnv == "" {
+		return nil, "", fmt.Errorf("required homogeneous env_class_id is empty")
+	}
+	homogeneous := dispatch.FilterHomogeneousPanelPool(pool, requiredEnv)
+	if len(homogeneous) < panelSize {
+		return nil, requiredEnv, fmt.Errorf("insufficient homogeneous verifiers for env_class_id %q: have %d need %d",
+			requiredEnv, len(homogeneous), panelSize)
+	}
+	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
+	order, err := dispatch.DrawOrder(chainID, drawSeed, homogeneous, 1024)
+	if err != nil {
+		return nil, requiredEnv, err
+	}
+	if len(order) < panelSize {
+		return nil, requiredEnv, fmt.Errorf("weighted draw yielded %d < %d verifiers", len(order), panelSize)
+	}
+	return append([]uint32(nil), order[:panelSize]...), requiredEnv, nil
 }

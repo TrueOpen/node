@@ -238,6 +238,11 @@ type Keeper struct {
 	// whether a waiting node can be placed. Both are rebuilt at genesis.
 	CandidateSlotUnstakedSeqByOperator collections.Map[string, uint64]
 	CandidateSlotFreeIndex             collections.KeySet[uint32]
+
+	// ADR-0047 operator capabilities (env_class_id, tracks, quantization spheres,
+	// staked Prover pool registration, 60% verify capacity) and ProfileVersion gates.
+	OperatorADR0047Capability collections.Map[string, internaltypes.OperatorADR0047CapabilityRecord]
+	ProfileADR0047Gate        collections.Map[types.ProfileStateKeyPair, internaltypes.ProfileADR0047GateRecord]
 }
 
 func NewKeeper(
@@ -545,6 +550,9 @@ func NewKeeper(
 		UnstakedIdleIndex:                  collections.NewKeySet(sb, types.UnstakedIdleIndexKey, "unstaked_idle_index", collections.PairKeyCodec(collections.Uint64Key, addressStringKeyCodec)),
 		CandidateSlotUnstakedSeqByOperator: collections.NewMap(sb, types.CandidateSlotUnstakedSeqKey, "candidate_slot_unstaked_seq_by_operator", addressStringKeyCodec, collections.Uint64Value),
 		CandidateSlotFreeIndex:             collections.NewKeySet(sb, types.CandidateSlotFreeIndexKey, "candidate_slot_free", collections.Uint32Key),
+
+		OperatorADR0047Capability: collections.NewMap(sb, types.OperatorADR0047CapabilityKey, "adr0047_operator_capability", addressStringKeyCodec, codec.CollValue[internaltypes.OperatorADR0047CapabilityRecord](cdc)),
+		ProfileADR0047Gate:        collections.NewMap(sb, types.ProfileADR0047GateKey, "adr0047_profile_gate", profileKeyCodec, codec.CollValue[internaltypes.ProfileADR0047GateRecord](cdc)),
 	}
 
 	schema, err := sb.Build()

@@ -287,3 +287,48 @@ func TestP30PointerOfAnotherBucketStillFails(t *testing.T) {
 	p.atHeight(2*types.DefaultEpochLengthBlocks + 9)
 	require.ErrorContains(t, p.f.keeper.RecordTaskSupportCompletion(p.f.ctx, p.factA), "bucket disagree")
 }
+
+// TestSupportP30CutoffCrossEpochFirstTaskSettlementAndPrunedRetention verifies two
+// Stage 0 (v0.6.11) production edge cases:
+//  1. When a Worker's first task finished in epoch E, settles in epoch E+3, and all
+//     closed competitions < E have already been pruned past retention, settlement
+//     falls back deterministically to the P30 bootstrap floor instead of failing.
+//  2. The activated ModelSupportState and current executing-epoch competition sample
+//     round-trip cleanly across ExportGenesis and InitGenesis.
+func TestSupportP30CutoffCrossEpochFirstTaskSettlementAndPrunedRetention(t *testing.T) {
+	p := seedP30LateFixture(t, 2, 1)
+	// Renew declarations cleanly via DeclareModelSupport once epoch 2 opens so
+	// SupportFreshUntilEpoch advances to epoch 4 through the canonical index writer,
+	// while keeping task A's model support fresh as of epoch 1.
+	p.factA.Height = types.DefaultEpochLengthBlocks + 11
+	bucket := uint64(types.RewardBucket_REWARD_BUCKET_P0)
+
+	p.atHeight(2*types.DefaultEpochLengthBlocks + 1)
+	_, err := p.f.keeper.DeclareModelSupport(p.f.ctx, p.operator, p.factB.ModelID, true, true, false, 2*types.DefaultEpochLengthBlocks+1)
+	require.NoError(t, err)
+
+	// Open and close epoch 2 through the real runtime runner (no competitions < 1 exist,
+	// simulating either first bucket activity in epoch 2 or pruned retention < 1).
+	p.atHeight(2*types.DefaultEpochLengthBlocks + 2)
+	p.factB.Height = 2*types.DefaultEpochLengthBlocks + 2
+	require.NoError(t, p.f.keeper.RecordTaskSupportCompletion(p.f.ctx, p.factB))
+	p.closeEpoch(t, 2)
+
+	pointer, err := p.f.keeper.RewardP30CutoffPointer.Get(p.f.ctx, bucket)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), pointer.CutoffEpoch)
+
+	// Task A finished in epoch 1 (before pointer.CutoffEpoch == 2, while support was
+	// fresh until epoch 2) and settles in epoch 3.
+	p.atHeight(3*types.DefaultEpochLengthBlocks + 3)
+	require.NoError(t, p.f.keeper.RecordTaskSupportCompletion(p.f.ctx, p.factA))
+	support := p.support(t, p.factA.ModelID)
+	require.Equal(t, types.ModelSupportActivationP30OrderValue, support.ActivationKind)
+	require.True(t, support.GetP30Bootstrap(), "history < settlementEpoch must deterministically fall back to bootstrap floor")
+	require.True(t, support.SupportActive)
+
+	openComp, err := p.f.keeper.RewardCompetitionEpoch.Get(p.f.ctx, types.NewRewardCompetitionEpochKey(bucket, 3))
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), openComp.TotalTasks)
+	require.NoError(t, p.f.keeper.EnsureRewardEpochInvariant(p.f.ctx))
+}

@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"cosmossdk.io/collections"
+	"github.com/TrueOpen/wire/dispatch"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -130,12 +131,21 @@ func (k Keeper) clearAnchorPanelDue(ctx context.Context, taskKey types.TaskKey) 
 }
 
 func (k Keeper) setAnchorPanelMemberIndex(ctx context.Context, taskKey types.TaskKey, members []string, present bool) error {
+	ext, hasExt := k.hubKeeper.(types.ADR0047HubKeeper)
+	var workUnits uint64
+	if hasExt {
+		workUnits = k.taskVerifyWorkUnits(ctx, taskKey)
+	}
 	for _, member := range members {
 		raw, err := k.sessionAddressToStore("panel member index", member)
 		if err != nil {
 			return err
 		}
 		key := types.NewVerifierActiveJobKey(raw, taskKey)
+		alreadyPresent, hasErr := k.AnchorPanelMemberIndex.Has(ctx, key)
+		if hasErr != nil {
+			return hasErr
+		}
 		if present {
 			err = k.AnchorPanelMemberIndex.Set(ctx, key)
 		} else {
@@ -144,8 +154,42 @@ func (k Keeper) setAnchorPanelMemberIndex(ctx context.Context, taskKey types.Tas
 		if err != nil {
 			return err
 		}
+		if hasExt && workUnits > 0 && workUnits <= uint64(1<<62) {
+			if present && !alreadyPresent {
+				if adjErr := ext.AdjustVerifierInFlightWorkUnits(ctx, member, int64(workUnits)); adjErr != nil {
+					return adjErr
+				}
+			} else if !present && alreadyPresent {
+				if adjErr := ext.AdjustVerifierInFlightWorkUnits(ctx, member, -int64(workUnits)); adjErr != nil {
+					return adjErr
+				}
+			}
+		}
 	}
 	return nil
+}
+
+// ComputeTaskScaledVerifyVoteWindowBlocks computes the ADR-0047 ceil(3.5 * W)
+// scaled verification vote window for heavy multimodal tasks when a baseline
+// work-unit threshold is configured on the profile's ADR0047 gate.
+func (k Keeper) ComputeTaskScaledVerifyVoteWindowBlocks(ctx context.Context, taskKey types.TaskKey, baseWindowBlocks uint64) uint64 {
+	if baseWindowBlocks == 0 || baseWindowBlocks > uint64(^uint32(0)) {
+		return baseWindowBlocks
+	}
+	core, err := k.TaskCore.Get(ctx, taskKey)
+	if err != nil {
+		return baseWindowBlocks
+	}
+	assignment, _ := k.ReadTaskAssignment(ctx, taskKey)
+	_, baselineWorkUnits, _, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignment)
+	if reqErr != nil || baselineWorkUnits == 0 {
+		return baseWindowBlocks
+	}
+	workUnits := k.taskVerifyWorkUnits(ctx, taskKey)
+	if workUnits == 0 {
+		return baseWindowBlocks
+	}
+	return uint64(dispatch.ComputeScaledVerifyDeadlineBlocks(uint32(baseWindowBlocks), workUnits, baselineWorkUnits))
 }
 
 // retireAnchorPanelWork removes every working row and index of a task's panel
@@ -556,7 +600,8 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 				countWindow()
 			}
 		default:
-			deadline, overflow := checkedHeightAdd(height, params.Verification.AnchorPanelVoteWindowBlocks)
+			voteWindowBlocks := k.ComputeTaskScaledVerifyVoteWindowBlocks(ctx, taskKey, params.Verification.AnchorPanelVoteWindowBlocks)
+			deadline, overflow := checkedHeightAdd(height, voteWindowBlocks)
 			if overflow {
 				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
 				break

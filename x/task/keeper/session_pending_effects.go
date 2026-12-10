@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
+	"github.com/TrueOpen/wire/dispatch"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -156,8 +157,49 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 	if err != nil {
 		return false, err
 	}
-	payout := min(amount, balance-frozen)
+	lockedSubLease, err := k.SessionLockedSubLeaseCapAtHeight(ctx, stream.SessionId, height)
+	if err != nil {
+		return false, err
+	}
+	available := balance - frozen
+	if lockedSubLease >= available {
+		available = 0
+	} else {
+		available -= lockedSubLease
+	}
+	payout := min(amount, available)
 	if kind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_CLOSE {
+		if lockedSubLease != 0 {
+			// Active or 30-block DRAINING SubLeaseCert allocations remain protected until
+			// TakeoverHeight + 30 blocks; ensure any active allocation enters DRAINING now
+			// and reschedule CLOSE right after the last DRAINING window completes.
+			if height > 0 {
+				if _, err := k.TriggerSessionSubLeaseTakeover(ctx, stream.SessionId, "", "", height); err != nil {
+					return false, err
+				}
+			}
+			allocs, _, err := k.ListSessionSubLeaseAllocations(ctx, stream.SessionId)
+			if err != nil {
+				return false, err
+			}
+			nextDue := height + 1
+			for _, a := range allocs {
+				if a.TakeoverHeight > 0 {
+					unlockAt := a.TakeoverHeight + dispatch.SubLeaseDrainingBlocks
+					if unlockAt > nextDue {
+						nextDue = unlockAt
+					}
+				}
+			}
+			if err := k.removeSessionPendingIndex(ctx, sessionPendingWithdraw, row); err != nil {
+				return false, err
+			}
+			stream.PendingWithdrawEffectiveHeight = nextDue
+			if err := k.WriteStream(ctx, row.sessionID, stream); err != nil {
+				return false, err
+			}
+			return false, k.syncSessionWithdrawalIndex(ctx, stream)
+		}
 		if frozen != 0 {
 			return false, fmt.Errorf("session without in-flight tasks retains frozen funds")
 		}
@@ -346,6 +388,11 @@ func (k Keeper) applyPendingSessionTakeover(ctx context.Context, stream, previou
 	stream.XPendingTakeover = nil
 	if err := k.replaceStreamState(ctx, previous, stream); err != nil {
 		return false, err
+	}
+	if oldBuilder != "" && oldBuilder != stream.BoundBuilder && height > 0 {
+		if _, err := k.TriggerSessionSubLeaseTakeover(ctx, row.sessionID, oldBuilder, "", height); err != nil {
+			return false, err
+		}
 	}
 	if err := k.removeSessionPendingIndex(ctx, sessionPendingTakeover, row); err != nil {
 		return false, err

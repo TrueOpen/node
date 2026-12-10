@@ -222,6 +222,19 @@ type Keeper struct {
 	RoundEconomicEffectApplyIndex    collections.KeySet[types.VerifyRoundIndexKey]
 	WorkerActiveTaskIndex            collections.KeySet[types.RoleActiveTaskKey]
 	VerifierActiveJobIndex           collections.KeySet[types.RoleActiveTaskKey]
+
+	// ---- ADR-0047 v4.0 3,000-GPU scale-out collections ----
+	SubLeaseAllocation     collections.Map[types.SubLeaseAllocKey, internaltypes.SubLeaseAllocationRecord]
+	SubLeaseSeqCursor      collections.Map[types.Hash32Key, uint64]
+	PreDispatchTicketClaim collections.Map[types.Hash32Key, internaltypes.PreDispatchTicketClaimRecord]
+	PreDispatchTicketSeq   collections.KeySet[types.PreDispatchSeqKey]
+	VoucherChannelCursor   collections.Map[types.VoucherChannelKey, internaltypes.VoucherChannelCursorRecord]
+	WorkerEpochAudit       collections.Map[types.WorkerEpochKey, internaltypes.WorkerEpochAuditRecord]
+	WorkerLateGraceUsed    collections.KeySet[types.WorkerEpochKey]
+	ShardMicrobatchCursor  collections.Map[types.AddrKey, internaltypes.ShardMicrobatchCursorRecord]
+	GlobalMicrobatchCursor collections.Item[internaltypes.GlobalMicrobatchCursorRecord]
+	PrevBlockTimestampMs   collections.Item[uint64]
+	FivePartySegmentAudit  collections.Map[types.SegmentAuditKey, internaltypes.FivePartySegmentAuditRecord]
 }
 
 func NewKeeper(storeService corestore.KVStoreService, transientStoreService corestore.TransientStoreService, cdc codec.Codec, addressCodec address.Codec, authority []byte, authKeeper types.AuthKeeper, bankKeeper types.BankKeeper, hubKeeper types.HubKeeper) Keeper {
@@ -421,6 +434,18 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		RoundEconomicEffectApplyIndex:    collections.NewKeySet(sb, types.RoundEconomicEffectApplyIndexKey, "round_economic_effect_apply_index", verifyRoundIndexKeyCodec),
 		WorkerActiveTaskIndex:            collections.NewKeySet(sb, types.WorkerActiveTaskIndexKey, "worker_active_task_index", roleActiveTaskKeyCodec),
 		VerifierActiveJobIndex:           collections.NewKeySet(sb, types.VerifierActiveJobIndexKey, "verifier_active_job_index", roleActiveTaskKeyCodec),
+
+		SubLeaseAllocation:     collections.NewMap(sb, types.SubLeaseAllocationKey, "adr0047_sublease_alloc", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.SubLeaseAllocationRecord](cdc)),
+		SubLeaseSeqCursor:      collections.NewMap(sb, types.SubLeaseSeqCursorKey, "adr0047_sublease_seq", types.Hash32KeyCodec, collections.Uint64Value),
+		PreDispatchTicketClaim: collections.NewMap(sb, types.PreDispatchTicketClaimKey, "adr0047_predispatch_claim", types.Hash32KeyCodec, codec.CollValue[internaltypes.PreDispatchTicketClaimRecord](cdc)),
+		PreDispatchTicketSeq:   collections.NewKeySet(sb, types.PreDispatchTicketSeqKey, "adr0047_predispatch_seq", collections.TripleKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec, collections.Uint64Key)),
+		VoucherChannelCursor:   collections.NewMap(sb, types.VoucherChannelCursorKey, "adr0047_voucher_cursor", collections.TripleKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.VoucherChannelCursorRecord](cdc)),
+		WorkerEpochAudit:       collections.NewMap(sb, types.WorkerEpochAuditKey, "adr0047_worker_epoch_audit", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.WorkerEpochAuditRecord](cdc)),
+		WorkerLateGraceUsed:    collections.NewKeySet(sb, types.WorkerLateGraceUsedKey, "adr0047_worker_late_grace", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key)),
+		ShardMicrobatchCursor:  collections.NewMap(sb, types.ShardMicrobatchCursorKey, "adr0047_shard_mb_cursor", types.AddrKeyCodec, codec.CollValue[internaltypes.ShardMicrobatchCursorRecord](cdc)),
+		GlobalMicrobatchCursor: collections.NewItem(sb, types.GlobalMicrobatchCursorKey, "adr0047_global_mb_cursor", codec.CollValue[internaltypes.GlobalMicrobatchCursorRecord](cdc)),
+		PrevBlockTimestampMs:   collections.NewItem(sb, types.PrevBlockTimestampMsKey, "adr0047_prev_block_unix_ms", collections.Uint64Value),
+		FivePartySegmentAudit:  collections.NewMap(sb, types.FivePartySegmentAuditKey, "adr0047_five_party_audit", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.FivePartySegmentAuditRecord](cdc)),
 	}
 
 	schema, err := sb.Build()

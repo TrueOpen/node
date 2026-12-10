@@ -12,12 +12,12 @@
     "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.6.4-0.20261209143648-53cd64045a59",
-  "release_commit": "53cd64045a5937233755e2383f20bf145b1a6f5b",
+  "release_tag": "v0.6.4-0.20261210041542-dfff17fa9b5a",
+  "release_commit": "dfff17fa9b5ab320482892d468bfddaa522cf3f3",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1525388,
-    "sha256": "eb0ede57fc69cc50959905db80a717a8532130973aa89a1e284e301b6f057275"
+    "bytes": 1539917,
+    "sha256": "63a3de7f70d9a71789957c532cb61e97774bbd0653349b158e1b221f6a8be83d"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",

@@ -46,10 +46,70 @@ const (
 	RawFileCanonicalEncodingVersionV1 = "RAW_FILE_SHA256_V1"
 )
 
+// ADR-0047 v4.0 verification tracks, activation quantization spheres, and
+// homogeneous hardware/software environment class matching sentinel.
+const (
+	TrackSLP9               = "slp9"
+	TrackSLP9VL             = "slp9-vl"
+	TrackSLP9Enc            = "slp9-enc"
+	TrackIVC4DistilledVideo = "ivc4"
+	TrackSpeechTranscribeV1 = "SPEECH_TRANSCRIBE_V1"
+	QuantSphereW8A16        = "W8A16"
+	QuantSphereW8A8G128     = "W8A8_E4M3_G128"
+	EnvClassMatchSentinel   = "IVC_ENV_CLASS_MATCH"
+)
+
+// IsADR0047TextTrack reports whether track names one of the ADR-0047 Pool-A/B
+// text, VLM (E_vis), or encoder/moderation anchor verification tracks.
+func IsADR0047TextTrack(track string) bool {
+	switch track {
+	case TrackSLP9, TrackSLP9VL, TrackSLP9Enc:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsADR0047MultimodalTrack reports whether track names an ADR-0047 Pool-C/D
+// multimodal panel track (distilled video ivc4 chunked 3D-VAE or greedy ASR).
+func IsADR0047MultimodalTrack(track string) bool {
+	switch track {
+	case DiffusionJudgmentFunctionVersionV1, TrackIVC4DistilledVideo, TrackSpeechTranscribeV1:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsADR0047Track reports whether track is a recognized ADR-0047 track identifier.
+func IsADR0047Track(track string) bool {
+	return IsADR0047TextTrack(track) || IsADR0047MultimodalTrack(track)
+}
+
+// IsADR0047QuantSphere reports whether sphere is a canonical activation
+// quantization sphere (W8A16 lossless bf16-KV or W8A8_E4M3_G128 128-dim block).
+func IsADR0047QuantSphere(sphere string) bool {
+	return sphere == QuantSphereW8A16 || sphere == QuantSphereW8A8G128
+}
+
+// IsTextRuntimeClass reports whether runtimeClass executes the text/VLM/encoder
+// prefill/anchor track family.
+func IsTextRuntimeClass(runtimeClass string) bool {
+	return runtimeClass == RuntimeClassV1 || IsADR0047TextTrack(runtimeClass)
+}
+
+// IsDiffusionJudgmentFunctionVersion reports whether jf is a valid panel
+// judgment selector for image/video/speech/ASR multimodal profiles.
+func IsDiffusionJudgmentFunctionVersion(jf string) bool {
+	return IsADR0047MultimodalTrack(jf)
+}
+
 // IsDiffusionRuntimeClass reports whether a profile's runtime class is the
-// diffusion one.
+// diffusion / multimodal panel family.
 func IsDiffusionRuntimeClass(runtimeClass string) bool {
-	return runtimeClass == DiffusionRuntimeClassV1
+	return runtimeClass == DiffusionRuntimeClassV1 ||
+		runtimeClass == TrackIVC4DistilledVideo ||
+		runtimeClass == TrackSpeechTranscribeV1
 }
 
 // IsDiffusionTaskType reports whether a task type is one only a diffusion

@@ -98,3 +98,20 @@ type ShieldedSessionCreateResult struct {
 	OwnerAddress string
 	SessionNonce uint64
 }
+
+// ADR0047HubKeeper exposes optional ADR-0047 capabilities implemented by the
+// production Hub keeper (homogeneous env_class_id & track/quantization ProfileVersion
+// from_height gates, staked Pool-P Prover pool lookup, 60% in-flight verify work
+// capacity, and 25% deterrent bond slashing + jailing) without breaking legacy
+// unit-test HubKeeper stubs.
+type ADR0047HubKeeper interface {
+	GetOperatorADR0047Capability(ctx context.Context, operatorAddress string) (hubtypes.OperatorADR0047Capability, bool, error)
+	SetOperatorADR0047Capability(ctx context.Context, cap hubtypes.OperatorADR0047Capability) error
+	GetProfileADR0047Gate(ctx context.Context, modelID []byte, profileVersion uint32) (hubtypes.ProfileADR0047Gate, bool, error)
+	SetProfileADR0047Gate(ctx context.Context, gate hubtypes.ProfileADR0047Gate) error
+	CheckProfileADR0047Admission(ctx context.Context, modelID []byte, profileVersion uint32, currentHeight uint64) error
+	CheckOperatorADR0047ProfileEligibility(ctx context.Context, operatorAddress string, modelID []byte, profileVersion uint32, workerEnvClassID string, candidateVerifyWorkUnits uint64, currentHeight uint64) error
+	AdjustVerifierInFlightWorkUnits(ctx context.Context, operatorAddress string, delta int64) error
+	EligibleStakedProverPool(ctx context.Context, minBondMicro uint64) ([]hubtypes.ProverCandidateMember, error)
+	ApplyADR0047Slash(ctx context.Context, operatorAddress string, duty shared.Duty, slashBps uint32, jail bool, sourceTag string, sourceDigest []byte, height uint64) (uint64, bool, error)
+}

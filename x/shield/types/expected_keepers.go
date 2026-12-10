@@ -3,6 +3,7 @@ package types
 import (
 	"context"
 
+	"github.com/TrueOpen/wire/dispatch"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -41,4 +42,13 @@ type TaskKeeper interface {
 	CreateShieldedIsolatedSession(ctx context.Context, req ShieldedSessionCreateRequest) (ShieldedSessionCreateResult, error)
 	GetShieldedSessionForDeposit(ctx context.Context, sessionID []byte, depositAmount shared.Amount) (refundOwnerBinding []byte, err error)
 	DepositShieldedIsolatedSession(ctx context.Context, sessionID []byte, depositAmount shared.Amount) (newBalance shared.Amount, err error)
+}
+
+// ADR0047SubLeaseTaskKeeper exposes ADR-0047 rolling 120s SubLeaseCert and
+// 30-block DRAINING takeover hooks implemented by the production Task keeper
+// for privacy-isolated SHIELD_POOL sessions.
+type ADR0047SubLeaseTaskKeeper interface {
+	RegisterSubLeaseCert(ctx context.Context, certProto tasktypes.SubLeaseCertV1, sessionPubCompressed []byte) ([32]byte, dispatch.SubLeaseAllocation, error)
+	TriggerSessionSubLeaseTakeover(ctx context.Context, sessionID []byte, oldNexusOperator string, newNexusOperator string, takeoverHeight uint64) (int, error)
+	SessionLockedSubLeaseCapAtHeight(ctx context.Context, sessionID []byte, currentHeight uint64) (uint64, error)
 }

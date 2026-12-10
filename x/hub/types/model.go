@@ -189,7 +189,7 @@ func (s ProfileState) validateTextExecution() error {
 	if strings.TrimSpace(s.RuntimeClass) != s.RuntimeClass || s.RuntimeClass == "" {
 		return fmt.Errorf("profile runtime_class must be canonical and non-empty")
 	}
-	if s.RuntimeClass != shared.RuntimeClassV1 {
+	if !shared.IsTextRuntimeClass(s.RuntimeClass) {
 		return fmt.Errorf("unsupported profile runtime_class %q", s.RuntimeClass)
 	}
 	if s.RequiredTopK == 0 || s.VerificationProfile.Metrics.ComparedTopK != s.RequiredTopK {
@@ -250,14 +250,19 @@ func (s ProfileState) validateDiffusionExecution() error {
 		}
 	}
 	verification := s.VerificationProfile
-	if s.GenerationType != shared.GenerationType_GENERATION_TYPE_SAMPLED {
+	if verification.JudgmentFunctionVersion == shared.TrackSpeechTranscribeV1 {
+		if s.GenerationType != shared.GenerationType_GENERATION_TYPE_DETERMINISTIC &&
+			s.GenerationType != shared.GenerationType_GENERATION_TYPE_SAMPLED {
+			return fmt.Errorf("a speech transcription profile's generation_type must be DETERMINISTIC or SAMPLED")
+		}
+	} else if s.GenerationType != shared.GenerationType_GENERATION_TYPE_SAMPLED {
 		return fmt.Errorf("a diffusion profile's generation_type must be SAMPLED")
 	}
 	if verification.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE ||
 		s.BatchVerification != (shared.BatchVerification{}) {
 		return fmt.Errorf("only SINGLE_SAMPLE with disabled zero batch configuration is supported")
 	}
-	if verification.JudgmentFunctionVersion != shared.DiffusionJudgmentFunctionVersionV1 ||
+	if !shared.IsDiffusionJudgmentFunctionVersion(verification.JudgmentFunctionVersion) ||
 		verification.CanonicalEncodingVersion != shared.RawFileCanonicalEncodingVersionV1 ||
 		verification.MetricAggregateProofVersion != "" {
 		return fmt.Errorf("unsupported diffusion profile verification wire identifiers")

@@ -77,6 +77,11 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err := validateExecutionProfile(profile); err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_VERIFICATION_PROFILE_UNSUPPORTED, err)
 	}
+	if ext, ok := k.hubKeeper.(types.ADR0047HubKeeper); ok {
+		if err := ext.CheckProfileADR0047Admission(sdkCtx, order.ModelId, order.ProfileVersion, height); err != nil {
+			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, err)
+		}
+	}
 	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
 		// Its audit always uses the Verifier panel, so the task must be
 		// admitted only on a body that can run one, whatever the network's
@@ -210,8 +215,26 @@ func orderedTaskBuilders(set hubtypes.BuilderSetState, dispatchBuilder string) (
 // chat for a text profile, image, video and speech generation for a diffusion
 // one.
 func profileAllowsTaskType(runtimeClass string, allowed []shared.TaskType, taskType shared.TaskType) bool {
+	if taskType == shared.TaskType_TASK_TYPE_AUDIO_GENERATION || taskType == shared.TaskType_TASK_TYPE_UNSPECIFIED {
+		return false
+	}
 	for _, candidate := range allowed {
 		if candidate == taskType {
+			switch runtimeClass {
+			case shared.TrackSpeechTranscribeV1:
+				return taskType == shared.TaskType_TASK_TYPE_SPEECH_GENERATION ||
+					taskType == shared.TaskType_TASK_TYPE_MULTIMODAL ||
+					taskType == shared.TaskType_TASK_TYPE_TEXT_GENERATION
+			case shared.TrackSLP9VL:
+				return taskType == shared.TaskType_TASK_TYPE_TEXT_GENERATION ||
+					taskType == shared.TaskType_TASK_TYPE_CHAT ||
+					taskType == shared.TaskType_TASK_TYPE_MULTIMODAL
+			case shared.TrackSLP9Enc:
+				return taskType == shared.TaskType_TASK_TYPE_EMBEDDING ||
+					taskType == shared.TaskType_TASK_TYPE_CLASSIFICATION ||
+					taskType == shared.TaskType_TASK_TYPE_TEXT_GENERATION ||
+					taskType == shared.TaskType_TASK_TYPE_CHAT
+			}
 			if shared.IsDiffusionRuntimeClass(runtimeClass) {
 				return shared.IsDiffusionTaskType(taskType)
 			}
@@ -225,12 +248,12 @@ func validateExecutionProfile(profile hubtypes.ProfileStateSnapshot) error {
 	verification := profile.ExecutionSnapshot.VerificationProfile
 	batch := profile.ExecutionSnapshot.BatchVerification
 	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
-		// The Hub registered the profile under the diffusion rules; the
+		// The Hub registered the profile under the diffusion/multimodal rules; the
 		// executor checks again what it relies on: the identifiers, the one
 		// version-3 anchor requirement and no batch verification.
 		if _, ok := shared.DiffusionAnchorRequirement(verification.EvidenceSchema); !ok ||
 			len(profile.ExecutionSnapshotHash) != types.Hash32Len || len(verification.EvidenceSchemaHash) != types.Hash32Len ||
-			verification.JudgmentFunctionVersion != shared.DiffusionJudgmentFunctionVersionV1 ||
+			!shared.IsDiffusionJudgmentFunctionVersion(verification.JudgmentFunctionVersion) ||
 			verification.CanonicalEncodingVersion != shared.RawFileCanonicalEncodingVersionV1 ||
 			verification.MetricAggregateProofVersion != "" ||
 			verification.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE || batch.Enabled {
@@ -239,7 +262,7 @@ func validateExecutionProfile(profile hubtypes.ProfileStateSnapshot) error {
 		return nil
 	}
 	if len(profile.ExecutionSnapshotHash) != types.Hash32Len || len(verification.EvidenceSchemaHash) != types.Hash32Len ||
-		profile.ExecutionSnapshot.RuntimeClass != shared.RuntimeClassV1 ||
+		!shared.IsTextRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) ||
 		verification.JudgmentFunctionVersion != shared.JudgmentFunctionVersionV1 ||
 		verification.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 ||
 		verification.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 ||

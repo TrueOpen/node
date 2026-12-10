@@ -1,0 +1,123 @@
+syntax = "proto3";
+package task.internal.v1;
+
+option go_package = "github.com/TrueOpen/node/x/task/internal/types";
+
+// SubLeaseAllocationRecord tracks on-chain escrow locking and 30-block DRAINING
+// takeover state for an ADR-0047 rolling 2-Epoch SubLeaseCert.
+message SubLeaseAllocationRecord {
+  bytes session_id = 1;
+  bytes cert_digest = 2;
+  bytes nexus_operator = 3;
+  uint64 epoch_start = 4;
+  uint64 epoch_end = 5;
+  uint64 sub_lease_seq = 6;
+  uint64 max_cap_micro = 7;
+  uint64 settled_micro = 8;
+  uint64 takeover_height = 9;
+  bool authorized_by_session_key = 10;
+}
+
+// PreDispatchTicketClaimRecord records a Worker tail-order recovery claim
+// under an ACTIVE or DRAINING SubLeaseCert.
+message PreDispatchTicketClaimRecord {
+  bytes ticket_digest = 1;
+  bytes session_id = 2;
+  bytes sub_lease_digest = 3;
+  bytes nexus_operator = 4;
+  bytes worker_operator = 5;
+  uint64 ticket_seq = 6;
+  uint64 claimed_fee_micro = 7;
+  uint64 issued_height = 8;
+  uint64 claimed_height = 9;
+}
+
+// VoucherChannelCursorRecord tracks monotonic high-water cumulative voucher
+// settlement for (sub_lease_digest, worker_operator, epoch).
+message VoucherChannelCursorRecord {
+  bytes sub_lease_digest = 1;
+  bytes worker_operator = 2;
+  uint64 epoch = 3;
+  uint64 last_voucher_seq = 4;
+  uint64 settled_fee_micro = 5;
+  uint64 settled_audit_work_tokens = 6;
+  bytes last_mst_root_hash = 7;
+  uint64 last_leaf_count = 8;
+}
+
+// WorkerEpochAuditRecord tracks pending Worker-Epoch earnings, 2D MST commitments,
+// VRF-drawn audit_work_tokens offsets, and AnchorLateWindow grace/slashing state.
+message WorkerEpochAuditRecord {
+  bytes worker_operator = 1;
+  uint64 epoch = 2;
+  uint64 pending_revenue_micro = 3;
+  uint64 total_audit_work_tokens = 4;
+  bytes epoch_mst_root_hash = 5;
+  uint64 epoch_mst_fee_micro = 6;
+  uint64 leaf_count = 7;
+  uint64 audit_rate_bps = 8;
+  bool draw_evaluated = 9;
+  bool audit_triggered = 10;
+  repeated uint64 drawn_work_offsets = 11;
+  repeated bool offset_verified = 12;
+  uint64 opening_deadline_height = 13;
+  uint64 late_deadline_height = 14;
+  bool in_late_window = 15;
+  bool finalized = 16;
+  bool passed = 17;
+  uint64 late_fee_deducted_micro = 18;
+}
+
+// ShardMicrobatchCursorRecord tracks monotonic gap-free mb_seq and chain_acc_k
+// per Regional Edge Nexus shard.
+message ShardMicrobatchCursorRecord {
+  bytes nexus_operator = 1;
+  uint64 last_anchored_mb_seq = 2;
+  bytes last_chain_acc = 3;
+  uint64 last_anchored_height = 4;
+  uint64 last_window_unix_ms = 5;
+}
+
+// GlobalMicrobatchCursorRecord tracks the M=5 rotating aggregator committee
+// and global microbatch sequence.
+message GlobalMicrobatchCursorRecord {
+  uint64 last_global_seq = 1;
+  bytes last_global_mst_root_hash = 2;
+  uint64 last_anchored_height = 3;
+  repeated bytes committee_operators = 4;
+}
+
+// FivePartySegmentAuditRecord tracks the H+2 joint 5-party draw {P1, P2, V1, V2, V3},
+// KC_tag key-committing envelope header, OpeningDAReceipt quorum, ProverCustodyAck,
+// 96-byte Chaum-Pedersen DLEQ fault adjudication, and <0.5s MalformedOpening votes.
+message FivePartySegmentAuditRecord {
+  bytes task_id = 1;
+  bytes segment_digest = 2;
+  bytes worker_operator = 3;
+  uint32 primary_prover_slot = 4;
+  uint32 backup_prover_slot = 5;
+  repeated uint32 verifier_slots = 6;
+  repeated bytes party_operators = 7;
+  repeated bytes party_pub_keys = 8;
+  uint64 draw_height = 9;
+  uint64 primary_takeover_height = 10;
+  uint64 proof_deadline_height = 11;
+  bytes kc_tag = 12;
+  bytes ciphertext_sha256 = 13;
+  repeated bytes wrapped_ephemeral_pubs = 14;
+  repeated bytes wrapped_ceks = 15;
+  bool opening_committed = 16;
+  bool panel_da_quorum_met = 17;
+  bool worker_timeout_discharged = 18;
+  bool p1_custody_acked = 19;
+  bool p2_custody_acked = 20;
+  bool malformed_reported = 21;
+  bytes malformed_reporter = 22;
+  uint64 malformed_fault_offset = 23;
+  uint32 malformed_exit_code = 24;
+  repeated uint32 malformed_data_fault_voters = 25;
+  repeated uint32 malformed_valid_voters = 26;
+  uint64 prover_base_fee_micro = 27;
+  bool resolved = 28;
+  string resolution = 29;
+}
