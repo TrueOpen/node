@@ -1102,9 +1102,10 @@ func TestDustSweepFeeQuantizationPreventsAtomicFingerprints_S4(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(500), step)
 
-	// 1. While circuit is ACTIVE, unquantized atomic dust fees (e.g. 37_219, 83_501, 199_999, 1)
+	// 1. While circuit is ACTIVE, zero-change dust-sweep withdrawals (allowDustSweep=true)
+	//    with unquantized atomic dust fees (e.g. 37_219, 83_501, 199_999, 1, 750)
 	//    MUST be rejected fail-closed so unique session refund remainders cannot leak 1:1 correlation!
-	for _, unquantizedFee := range []uint64{1, 37_219, 50_001, 83_501, 149_999, 199_999} {
+	for _, unquantizedFee := range []uint64{1, 750, 37_219, 50_001, 83_501, 149_999, 199_999} {
 		_, err = ms.WithdrawShield(env.ctx, &types.MsgWithdrawShield{
 			SignerAddress:    env.relayerBech32,
 			RecipientAddress: depositorBech32,
@@ -1116,23 +1117,88 @@ func TestDustSweepFeeQuantizationPreventsAtomicFingerprints_S4(t *testing.T) {
 			WithdrawAmount:   shared.NewAmount(500_000),
 			RelayFee:         shared.NewAmount(unquantizedFee),
 		})
-		require.ErrorIs(t, err, types.ErrInvalidAmount, "expected unquantized relay_fee %d to be rejected while ACTIVE", unquantizedFee)
+		require.ErrorIs(t, err, types.ErrInvalidAmount, "expected unquantized dust-sweep relay_fee %d to be rejected while ACTIVE", unquantizedFee)
 		require.ErrorContains(t, err, "quantized to fixed bucket step 500")
 	}
 
-	// Non-withdraw spend actions also reject unquantized relay_fee while ACTIVE.
-	_, err = ms.MergeSplitShield(env.ctx, &types.MsgMergeSplitShield{
+	// 2. R2-node-02: Normal change-bearing spends (!allowDustSweep, relay_fee <= ShieldRelayFeeMax)
+	//    have an encrypted change commitment (zero dust-sweep amount fingerprint) and MUST accept
+	//    standard relayer min_relay_fee configurations like 750!
+	const standardRelayerFee = uint64(750)
+	nfM0, nfM1 := deterministicCommitment(912), deterministicCommitment(913)
+	cmM0 := deterministicCommitment(914)
+	_, bindMBytes, err := types.ShieldMergeSplitBindingV1(types.ShieldMergeSplitBindingInput{
+		ChainID:           env.ctx.ChainID(),
+		CircuitVersion:    5,
+		RelayerAddress:    env.relayerBytes,
+		RelayFee:          standardRelayerFee,
+		OutputCommitments: [][]byte{cmM0, zero32},
+	})
+	require.NoError(t, err)
+	mPub, err := types.BuildUniversalJoinSplitPublicInputs(
+		mustFrEl(t, curRoot),
+		[]fr.Element{mustFrEl(t, nfM0), mustFrEl(t, nfM1)},
+		mustFrEl(t, cmM0),
+		fr.Element{},
+		0,
+		standardRelayerFee,
+		fr.Element{},
+		types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_MERGE_SPLIT,
+		mustFrEl(t, bindMBytes),
+	)
+	require.NoError(t, err)
+	msResp, err := ms.MergeSplitShield(env.ctx, &types.MsgMergeSplitShield{
 		RelayerAddress:    env.relayerBech32,
 		CircuitVersion:    5,
-		Proof:             bytes.Repeat([]byte{0x01}, types.ProofSize),
+		Proof:             proveUniversal(mPub),
 		MerkleRoot:        curRoot,
-		Nullifiers:        [][]byte{deterministicCommitment(912), deterministicCommitment(913)},
-		OutputCommitments: [][]byte{deterministicCommitment(914), zero32},
-		RelayFee:          shared.NewAmount(10_123),
+		Nullifiers:        [][]byte{nfM0, nfM1},
+		OutputCommitments: [][]byte{cmM0, zero32},
+		RelayFee:          shared.NewAmount(standardRelayerFee),
 	})
-	require.ErrorIs(t, err, types.ErrInvalidAmount)
+	require.NoError(t, err, "normal non-dust-sweep spend with relay_fee=750 must succeed (R2-node-02)")
+	curRoot = msResp.NewRoot
 
-	// 2. Quantized dust-sweep fee on a 500-unit bucket boundary (e.g. 183_500 <= 199_999) SUCCEEDS while ACTIVE!
+	// Change-bearing withdrawal (non-zero ChangeCommitment -> !allowDustSweep) with relay_fee=750 also succeeds!
+	nfCW0, nfCW1 := deterministicCommitment(915), deterministicCommitment(916)
+	cmCWChange := deterministicCommitment(917)
+	_, bindCWBytes, err := types.ShieldWithdrawBindingV1(types.ShieldWithdrawBindingInput{
+		ChainID:          env.ctx.ChainID(),
+		CircuitVersion:   5,
+		SignerAddress:    env.relayerBytes,
+		RecipientAddress: depositorRaw,
+		WithdrawAmount:   100_000,
+		RelayFee:         standardRelayerFee,
+		ChangeCommitment: cmCWChange,
+	})
+	require.NoError(t, err)
+	cwPub, err := types.BuildUniversalJoinSplitPublicInputs(
+		mustFrEl(t, curRoot),
+		[]fr.Element{mustFrEl(t, nfCW0), mustFrEl(t, nfCW1)},
+		mustFrEl(t, cmCWChange),
+		fr.Element{},
+		100_000,
+		standardRelayerFee,
+		mustFrEl(t, recipFrBytes),
+		types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW,
+		mustFrEl(t, bindCWBytes),
+	)
+	require.NoError(t, err)
+	cwResp, err := ms.WithdrawShield(env.ctx, &types.MsgWithdrawShield{
+		SignerAddress:    env.relayerBech32,
+		RecipientAddress: depositorBech32,
+		CircuitVersion:   5,
+		Proof:            proveUniversal(cwPub),
+		MerkleRoot:       curRoot,
+		Nullifiers:       [][]byte{nfCW0, nfCW1},
+		ChangeCommitment: cmCWChange,
+		WithdrawAmount:   shared.NewAmount(100_000),
+		RelayFee:         shared.NewAmount(standardRelayerFee),
+	})
+	require.NoError(t, err, "change-bearing withdrawal with relay_fee=750 must succeed (R2-node-02)")
+	curRoot = cwResp.NewRoot
+
+	// 3. Quantized dust-sweep fee on a 500-unit bucket boundary (e.g. 183_500 <= 199_999) SUCCEEDS while ACTIVE!
 	const quantizedDustFee = uint64(183_500)
 	nfQ0, nfQ1 := deterministicCommitment(920), deterministicCommitment(921)
 	_, bindQBytes, err := types.ShieldWithdrawBindingV1(types.ShieldWithdrawBindingInput{
@@ -1140,7 +1206,7 @@ func TestDustSweepFeeQuantizationPreventsAtomicFingerprints_S4(t *testing.T) {
 		CircuitVersion:   5,
 		SignerAddress:    env.relayerBytes,
 		RecipientAddress: depositorRaw,
-		WithdrawAmount:   500_000,
+		WithdrawAmount:   100_000,
 		RelayFee:         quantizedDustFee,
 		ChangeCommitment: zero32,
 	})
@@ -1150,14 +1216,14 @@ func TestDustSweepFeeQuantizationPreventsAtomicFingerprints_S4(t *testing.T) {
 		[]fr.Element{mustFrEl(t, nfQ0), mustFrEl(t, nfQ1)},
 		fr.Element{},
 		fr.Element{},
-		500_000,
+		100_000,
 		quantizedDustFee,
 		mustFrEl(t, recipFrBytes),
 		types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW,
 		mustFrEl(t, bindQBytes),
 	)
 	require.NoError(t, err)
-	_, err = ms.WithdrawShield(env.ctx, &types.MsgWithdrawShield{
+	qResp, err := ms.WithdrawShield(env.ctx, &types.MsgWithdrawShield{
 		SignerAddress:    env.relayerBech32,
 		RecipientAddress: depositorBech32,
 		CircuitVersion:   5,
@@ -1165,10 +1231,55 @@ func TestDustSweepFeeQuantizationPreventsAtomicFingerprints_S4(t *testing.T) {
 		MerkleRoot:       curRoot,
 		Nullifiers:       [][]byte{nfQ0, nfQ1},
 		ChangeCommitment: zero32,
-		WithdrawAmount:   shared.NewAmount(500_000),
+		WithdrawAmount:   shared.NewAmount(100_000),
 		RelayFee:         shared.NewAmount(quantizedDustFee),
 	})
 	require.NoError(t, err)
+	curRoot = qResp.NewRoot
+
+	// 4. Under WITHDRAW_ONLY emergency deprecation, even unquantized dust-sweep remainder exit SUCCEEDS!
+	_, err = ms.UpdateShieldCircuitStatus(env.ctx, &types.MsgUpdateShieldCircuitStatus{
+		Authority:      env.authority,
+		CircuitVersion: 5,
+		Status:         types.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_WITHDRAW_ONLY,
+	})
+	require.NoError(t, err)
+	const emergencyDustFee = uint64(37_219)
+	nfE0, nfE1 := deterministicCommitment(930), deterministicCommitment(931)
+	_, bindEBytes, err := types.ShieldWithdrawBindingV1(types.ShieldWithdrawBindingInput{
+		ChainID:          env.ctx.ChainID(),
+		CircuitVersion:   5,
+		SignerAddress:    env.relayerBytes,
+		RecipientAddress: depositorRaw,
+		WithdrawAmount:   100_000,
+		RelayFee:         emergencyDustFee,
+		ChangeCommitment: zero32,
+	})
+	require.NoError(t, err)
+	ePub, err := types.BuildUniversalJoinSplitPublicInputs(
+		mustFrEl(t, curRoot),
+		[]fr.Element{mustFrEl(t, nfE0), mustFrEl(t, nfE1)},
+		fr.Element{},
+		fr.Element{},
+		100_000,
+		emergencyDustFee,
+		mustFrEl(t, recipFrBytes),
+		types.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW,
+		mustFrEl(t, bindEBytes),
+	)
+	require.NoError(t, err)
+	_, err = ms.WithdrawShield(env.ctx, &types.MsgWithdrawShield{
+		SignerAddress:    env.relayerBech32,
+		RecipientAddress: depositorBech32,
+		CircuitVersion:   5,
+		Proof:            proveUniversal(ePub),
+		MerkleRoot:       curRoot,
+		Nullifiers:       [][]byte{nfE0, nfE1},
+		ChangeCommitment: zero32,
+		WithdrawAmount:   shared.NewAmount(100_000),
+		RelayFee:         shared.NewAmount(emergencyDustFee),
+	})
+	require.NoError(t, err, "WITHDRAW_ONLY emergency exit must allow full unquantized dust remainder exit")
 }
 
 func BenchmarkInsertLeavesBatchVsLegacy(b *testing.B) {
