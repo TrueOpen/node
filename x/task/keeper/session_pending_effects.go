@@ -157,9 +157,12 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 	if err != nil {
 		return false, err
 	}
-	lockedSubLease, err := k.SessionLockedSubLeaseCapAtHeight(ctx, stream.SessionId, height)
-	if err != nil {
-		return false, err
+	var lockedSubLease uint64
+	if adr0047LiveHooksEnabled {
+		lockedSubLease, err = k.SessionLockedSubLeaseCapAtHeight(ctx, stream.SessionId, height)
+		if err != nil {
+			return false, err
+		}
 	}
 	available := balance - frozen
 	if lockedSubLease >= available {
@@ -169,7 +172,7 @@ func (k Keeper) applyPendingSessionWithdrawal(ctx context.Context, stream, previ
 	}
 	payout := min(amount, available)
 	if kind == types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_CLOSE {
-		if lockedSubLease != 0 {
+		if adr0047LiveHooksEnabled && lockedSubLease != 0 {
 			// Active or 30-block DRAINING SubLeaseCert allocations remain protected until
 			// TakeoverHeight + 30 blocks; ensure any active allocation enters DRAINING now
 			// and reschedule CLOSE right after the last DRAINING window completes.

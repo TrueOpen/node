@@ -102,14 +102,192 @@ func makeSegmentChain(taskTag string, fees []uint64, works []uint64) ([]dispatch
 	return segs, protos, leaves, root
 }
 
-// [P0-NODE-01] & [P0-NEXUS-02] Regression Test:
-//   - Single honest Worker serves 3 different sessions (A, B, C) in Epoch E=1:
-//     * Session A submits incremental seq=1 (fee=100, root.Fee=100) then seq=2 (fee=150, root.Fee=150) -> deltaFee=50, in-place channel root replacement (zero double-counted work tokens!);
-//     * Session B under [E=1, E+1=2] rolling SubLeaseCert (MaxCap=200) submits seq=1 (fee=150, root.Fee=150) in E=1 and seq=1 (fee=50, root.Fee=50) in E=2 -> E=2 prevEpochFee=0, deltaFee=50, SettledMicro = 150 + 50 = 200 <= MaxCap (100% zero deadlock!);
-//     * Session C submits seq=1 (fee=120, root.Fee=120) in E=1;
-//   - Triggers H+2 k=2 stratified audit draw on (Worker, E=1);
-//   - Submits two-layer WorkerEpochForest ("TRUEOPEN_WORKER_EPOCH_FOREST_V1" + "TRUEOPEN_MST_2D_V1") proofs via MsgServer.SubmitEpochWorkOffsetProof;
-//   - Advances EndBlocker (AdvanceDueWorkerEpochAudits) -> 100% PASS, unlocks 100% of Epoch E=1 earnings (420 micro) with 0 false-positive slashing!
+func snapshotKVStoreDigest(t *testing.T, f *dispatchFixture) [32]byte {
+	t.Helper()
+	store := f.keeper.storeService.OpenKVStore(f.ctx)
+	iter, err := store.Iterator(nil, nil)
+	require.NoError(t, err)
+	defer iter.Close()
+	h := sha256.New()
+	for ; iter.Valid(); iter.Next() {
+		k := iter.Key()
+		v := iter.Value()
+		_, _ = fmt.Fprintf(h, "%x=%x\n", k, v)
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	return sum
+}
+
+// TestADR0047MsgServerAll14RPCsDisabled verifies Option (a) hard-disablement of
+// all 14 unfinalized ADR-0047 MsgServer RPCs and unscheduled BeginBlocker /
+// EndBlocker ADR-0047 consensus writes.
+func TestADR0047MsgServerAll14RPCsDisabled(t *testing.T) {
+	f := newDispatchFixtureAtHeight(t, 120)
+	extHub := newADR0047TestHub(f.hub)
+	f.keeper.hubKeeper = extHub
+	srv := NewMsgServerImpl(f.keeper)
+
+	sdkCtx := sdk.UnwrapSDKContext(f.ctx).WithEventManager(sdk.NewEventManager())
+	f.ctx = sdk.WrapSDKContext(sdkCtx)
+	beforeStoreDigest := snapshotKVStoreDigest(t, f)
+
+	rpcCalls := []struct {
+		name string
+		call func() error
+	}{
+		{
+			name: "RegisterSubLeaseCert",
+			call: func() error {
+				_, err := srv.RegisterSubLeaseCert(f.ctx, &types.MsgRegisterSubLeaseCert{SubmitterAddress: f.owner})
+				return err
+			},
+		},
+		{
+			name: "TriggerSubLeaseTakeover",
+			call: func() error {
+				_, err := srv.TriggerSubLeaseTakeover(f.ctx, &types.MsgTriggerSubLeaseTakeover{
+					SubmitterAddress: f.owner,
+					SessionId:        f.sessionID,
+					SubLeaseDigest:   bytes32(0x11),
+				})
+				return err
+			},
+		},
+		{
+			name: "ClaimPreDispatchTicket",
+			call: func() error {
+				_, err := srv.ClaimPreDispatchTicket(f.ctx, &types.MsgClaimPreDispatchTicket{
+					WorkerOperatorAddress: f.worker,
+					ActualFeeMicro:        100,
+				})
+				return err
+			},
+		},
+		{
+			name: "SettleCumulativeVoucher",
+			call: func() error {
+				_, err := srv.SettleCumulativeVoucher(f.ctx, &types.MsgSettleCumulativeVoucher{
+					SubmitterAddress: f.worker,
+				})
+				return err
+			},
+		},
+		{
+			name: "SubmitEpochWorkOffsetProof",
+			call: func() error {
+				_, err := srv.SubmitEpochWorkOffsetProof(f.ctx, &types.MsgSubmitEpochWorkOffsetProof{
+					WorkerOperatorAddress: f.worker,
+					Epoch:                 1,
+				})
+				return err
+			},
+		},
+		{
+			name: "AnchorGlobalMicrobatch",
+			call: func() error {
+				_, err := srv.AnchorGlobalMicrobatch(f.ctx, &types.MsgAnchorGlobalMicrobatch{
+					AggregatorOperatorAddress: f.hub.builders[0],
+				})
+				return err
+			},
+		},
+		{
+			name: "AnchorShardMicrobatchRange",
+			call: func() error {
+				_, err := srv.AnchorShardMicrobatchRange(f.ctx, &types.MsgAnchorShardMicrobatchRange{
+					NexusOperatorAddress: f.hub.builders[0],
+				})
+				return err
+			},
+		},
+		{
+			name: "ExpireTaskOnChainHalt",
+			call: func() error {
+				_, err := srv.ExpireTaskOnChainHalt(f.ctx, &types.MsgExpireTaskOnChainHalt{
+					SubmitterAddress: f.owner,
+					TaskId:           bytes32(0x22),
+				})
+				return err
+			},
+		},
+		{
+			name: "CommitKeyCommittingOpening",
+			call: func() error {
+				_, err := srv.CommitKeyCommittingOpening(f.ctx, &types.MsgCommitKeyCommittingOpening{
+					WorkerOperatorAddress: f.worker,
+				})
+				return err
+			},
+		},
+		{
+			name: "SubmitOpeningDAReceipt",
+			call: func() error {
+				_, err := srv.SubmitOpeningDAReceipt(f.ctx, &types.MsgSubmitOpeningDAReceipt{
+					SubmitterAddress: f.worker,
+				})
+				return err
+			},
+		},
+		{
+			name: "SubmitProverCustodyAck",
+			call: func() error {
+				_, err := srv.SubmitProverCustodyAck(f.ctx, &types.MsgSubmitProverCustodyAck{
+					ProverOperatorAddress: f.worker,
+				})
+				return err
+			},
+		},
+		{
+			name: "SubmitDLEQFaultProof",
+			call: func() error {
+				_, err := srv.SubmitDLEQFaultProof(f.ctx, &types.MsgSubmitDLEQFaultProof{
+					ReporterOperatorAddress: f.worker,
+				})
+				return err
+			},
+		},
+		{
+			name: "ReportMalformedOpening",
+			call: func() error {
+				_, err := srv.ReportMalformedOpening(f.ctx, &types.MsgReportMalformedOpening{
+					ProverOperatorAddress: f.worker,
+				})
+				return err
+			},
+		},
+		{
+			name: "SubmitMalformedOpeningVote",
+			call: func() error {
+				_, err := srv.SubmitMalformedOpeningVote(f.ctx, &types.MsgSubmitMalformedOpeningVote{
+					VerifierOperatorAddress: f.worker,
+				})
+				return err
+			},
+		},
+	}
+	require.Len(t, rpcCalls, 14)
+
+	for _, tc := range rpcCalls {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call()
+			require.ErrorIs(t, err, types.ErrInvalidRequest)
+			require.ErrorContains(t, err, "ADR-0047 RPC disabled pending design finalization")
+			require.Equal(t, beforeStoreDigest, snapshotKVStoreDigest(t, f), "disabled RPC %s must not mutate store state", tc.name)
+			require.Empty(t, sdk.UnwrapSDKContext(f.ctx).EventManager().Events(), "disabled RPC %s must not emit events", tc.name)
+		})
+	}
+
+	// Verify BeginBlocker performs zero consensus timestamp writes (F-05).
+	baseTime := time.UnixMilli(1_765_000_100_000)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(121).WithBlockTime(baseTime))
+	require.NoError(t, f.keeper.BeginBlocker(f.ctx))
+	require.Equal(t, beforeStoreDigest, snapshotKVStoreDigest(t, f), "BeginBlocker must perform zero unscheduled ADR-0047 state writes")
+	hasPrevTs, err := f.keeper.PrevBlockTimestampMs.Has(f.ctx)
+	require.NoError(t, err)
+	require.False(t, hasPrevTs)
+}
+
 func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConservation(t *testing.T) {
 	f := newDispatchFixtureAtHeight(t, 120)
 	extHub := newADR0047TestHub(f.hub)
@@ -122,6 +300,7 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 	nexusPriv := f.hub.keys[nexus]
 	workerPriv := f.hub.keys[f.worker]
 	delegateAddr := shared.EVMAddressFromSecp256k1PublicKey(f.delegateKey.PubKey())
+	delegatePub := f.delegateKey.PubKey().SerializeCompressed()
 
 	// Session A = f.sessionID; create Session B and Session C via real MsgServer.CreateSession.
 	sessBRes, err := srv.CreateSession(f.ctx, &types.MsgCreateSession{
@@ -160,23 +339,26 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 			MaxCapMicro:   maxCap,
 		}
 		require.NoError(t, c.Sign(f.delegateKey))
-		res, regErr := srv.RegisterSubLeaseCert(f.ctx, &types.MsgRegisterSubLeaseCert{
+		certProto := types.SubLeaseCertV1{
+			ChainId:              c.ChainID,
+			SessionId:            sessionID,
+			NexusOperatorAddress: c.NexusOperator,
+			EpochStart:           c.EpochStart,
+			EpochEnd:             c.EpochEnd,
+			SubLeaseSeq:          c.SubLeaseSeq,
+			MaxCapMicro:          c.MaxCapMicro,
+			SessionSignature:     c.SessionSig,
+		}
+		// MsgServer entry point must reject while disabled.
+		_, msgErr := srv.RegisterSubLeaseCert(f.ctx, &types.MsgRegisterSubLeaseCert{
 			SubmitterAddress: nexus,
-			Cert: types.SubLeaseCertV1{
-				ChainId:              c.ChainID,
-				SessionId:            sessionID,
-				NexusOperatorAddress: c.NexusOperator,
-				EpochStart:           c.EpochStart,
-				EpochEnd:             c.EpochEnd,
-				SubLeaseSeq:          c.SubLeaseSeq,
-				MaxCapMicro:          c.MaxCapMicro,
-				SessionSignature:     c.SessionSig,
-			},
+			Cert:             certProto,
 		})
+		require.ErrorIs(t, msgErr, types.ErrInvalidRequest)
+
+		digest, _, regErr := f.keeper.RegisterSubLeaseCert(f.ctx, certProto, delegatePub)
 		require.NoError(t, regErr)
-		var out [32]byte
-		copy(out[:], res.SubLeaseDigest)
-		return out
+		return digest
 	}
 
 	subA := registerSubLease(f.sessionID, 500)
@@ -203,30 +385,37 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 		require.NoError(t, dErr)
 		v.NexusSig = dispatch.SignDigest(nexusPriv, d)
 		v.WorkerSig = dispatch.SignDigest(workerPriv, d)
-		res, sErr := srv.SettleCumulativeVoucher(f.ctx, &types.MsgSettleCumulativeVoucher{
-			SubmitterAddress: f.worker,
-			Voucher: types.DualSignedCumulativeVoucherV1{
-				ChainId:                   v.ChainID,
-				SessionId:                 sessionID,
-				SubLeaseDigest:            subDigest[:],
-				NexusOperatorAddress:      v.NexusOperator,
-				WorkerOperatorAddress:     v.WorkerOperator,
-				Epoch:                     v.Epoch,
-				VoucherSeq:                v.VoucherSeq,
-				CumulativeFeeMicro:        v.CumulativeFeeMicro,
-				CumulativeAuditWorkTokens: v.CumulativeAuditWorkTokens,
-				EpochMstRoot: types.MSTNode2DV1{
-					Hash:            root.Hash[:],
-					FeeMicro:        root.FeeMicro,
-					AuditWorkTokens: root.AuditWorkTokens,
-				},
-				LeafCount:       v.LeafCount,
-				NexusSignature:  v.NexusSig,
-				WorkerSignature: v.WorkerSig,
+		voucherProto := types.DualSignedCumulativeVoucherV1{
+			ChainId:                   v.ChainID,
+			SessionId:                 sessionID,
+			SubLeaseDigest:            subDigest[:],
+			NexusOperatorAddress:      v.NexusOperator,
+			WorkerOperatorAddress:     v.WorkerOperator,
+			Epoch:                     v.Epoch,
+			VoucherSeq:                v.VoucherSeq,
+			CumulativeFeeMicro:        v.CumulativeFeeMicro,
+			CumulativeAuditWorkTokens: v.CumulativeAuditWorkTokens,
+			EpochMstRoot: types.MSTNode2DV1{
+				Hash:            root.Hash[:],
+				FeeMicro:        root.FeeMicro,
+				AuditWorkTokens: root.AuditWorkTokens,
 			},
+			LeafCount:       v.LeafCount,
+			NexusSignature:  v.NexusSig,
+			WorkerSignature: v.WorkerSig,
+		}
+		_, msgErr := srv.SettleCumulativeVoucher(f.ctx, &types.MsgSettleCumulativeVoucher{
+			SubmitterAddress: f.worker,
+			Voucher:          voucherProto,
 		})
+		require.ErrorIs(t, msgErr, types.ErrInvalidRequest)
+
+		deltaFee, deltaWork, sErr := f.keeper.settleDualSignedCumulativeVoucherWithWork(f.ctx, voucherProto)
 		require.NoError(t, sErr)
-		return res
+		return &types.MsgSettleCumulativeVoucherResponse{
+			DeltaFeeMicro:        deltaFee,
+			DeltaAuditWorkTokens: deltaWork,
+		}
 	}
 
 	// Session A: seq=1 (1 segment: fee=100, work=200), then incremental seq=2 (2 segments: total fee=150, total work=320).
@@ -258,9 +447,7 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 	resC1 := settle(sessCRes.SessionId, subC, 1, 1, rootC1, 2)
 	require.Equal(t, uint64(120), resC1.DeltaFeeMicro)
 
-	// Verify exact WorkerEpochForest conservation for Epoch E=1:
-	// Total pending revenue = 150 (A) + 150 (B) + 120 (C) = 420 micro (NO double-counting of A1!).
-	// Total audit work tokens = 320 (A) + 300 (B) + 240 (C) = 860 == ForestRoot.AuditWorkTokens!
+	// Verify exact WorkerEpochForest conservation for Epoch E=1.
 	channels, forestLeaves, forestRoot, err := f.keeper.GetWorkerEpochForestLeaves(f.ctx, f.worker, 1)
 	require.NoError(t, err)
 	require.Len(t, channels, 3)
@@ -278,7 +465,6 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 		hex.EncodeToString(subC[:]): {leaves: leavesC1, segProtos: segProtosC1, root: rootC1},
 	}
 
-	// Trigger H+2 k=2 stratified audit on (Worker, E=1) at height 122 with 10-block opening window (deadline=132).
 	beacon := sha256.Sum256([]byte("multi-session-forest-h-plus-2"))
 	triggered, rateBps, offsets, err := f.keeper.EvaluateWorkerEpochStratifiedAudit(f.ctx, f.worker, 1, beacon, 10)
 	require.NoError(t, err)
@@ -286,7 +472,6 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 	require.Equal(t, uint64(10_000), rateBps)
 	require.Len(t, offsets, 2)
 
-	// Submit two-layer WorkerEpochForest + Session MST proofs via real MsgServer.SubmitEpochWorkOffsetProof!
 	for sampleIdx, targetEpochOffset := range offsets {
 		fIdx, _, fProof, subTreeOffset, fErr := dispatch.SelectMST2DByWorkOffset(DomainWorkerEpochForestV1, forestLeaves, targetEpochOffset)
 		require.NoError(t, fErr)
@@ -296,45 +481,49 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 		lIdx, _, mProof, expectedLocalOff, mErr := dispatch.SelectMST2DByWorkOffset(dispatch.DomainMST2DV1, sess.leaves, subTreeOffset)
 		require.NoError(t, mErr)
 
+		selectedHdr, hErr := segmentHeaderFromProto(sess.segProtos[lIdx])
+		require.NoError(t, hErr)
+		segLeaf := selectedHdr.ToMSTLeaf()
+
 		// Negative check: wrong forest_index must be rejected!
 		wrongForestIdx := (fIdx + 1) % uint64(len(channels))
-		_, badErr := srv.SubmitEpochWorkOffsetProof(f.ctx, &types.MsgSubmitEpochWorkOffsetProof{
-			WorkerOperatorAddress: f.worker,
-			Epoch:                 1,
-			SampleIndex:           uint32(sampleIdx),
-			VoucherMstRootHash:    sess.root.Hash[:],
-			LeafIndex:             lIdx,
-			LeafCount:             uint64(len(sess.leaves)),
-			SegmentChain:          sess.segProtos,
-			SelectedSegmentPos:    uint32(lIdx),
-			MstProof:              protoProofSteps(mProof),
-			ForestProof:           protoProofSteps(fProof),
-			ForestIndex:           wrongForestIdx,
-			ForestCount:           uint64(len(channels)),
-		})
+		_, badErr := f.keeper.SubmitWorkerEpochForestWorkOffsetProof(
+			f.ctx,
+			f.worker,
+			1,
+			sampleIdx,
+			wrongForestIdx,
+			uint64(len(channels)),
+			protoProofSteps(fProof),
+			sess.root.Hash[:],
+			segLeaf,
+			lIdx,
+			uint64(len(sess.leaves)),
+			protoProofSteps(mProof),
+			sess.segProtos,
+		)
 		require.Error(t, badErr)
 
-		// Valid two-layer proof succeeds!
-		proofRes, subErr := srv.SubmitEpochWorkOffsetProof(f.ctx, &types.MsgSubmitEpochWorkOffsetProof{
-			WorkerOperatorAddress: f.worker,
-			Epoch:                 1,
-			SampleIndex:           uint32(sampleIdx),
-			VoucherMstRootHash:    sess.root.Hash[:],
-			LeafIndex:             lIdx,
-			LeafCount:             uint64(len(sess.leaves)),
-			SegmentChain:          sess.segProtos,
-			SelectedSegmentPos:    uint32(lIdx),
-			MstProof:              protoProofSteps(mProof),
-			ForestProof:           protoProofSteps(fProof),
-			ForestIndex:           fIdx,
-			ForestCount:           uint64(len(channels)),
-		})
+		// Valid two-layer proof succeeds via internal helper!
+		localOff, subErr := f.keeper.SubmitWorkerEpochForestWorkOffsetProof(
+			f.ctx,
+			f.worker,
+			1,
+			sampleIdx,
+			fIdx,
+			uint64(len(channels)),
+			protoProofSteps(fProof),
+			sess.root.Hash[:],
+			segLeaf,
+			lIdx,
+			uint64(len(sess.leaves)),
+			protoProofSteps(mProof),
+			sess.segProtos,
+		)
 		require.NoError(t, subErr)
-		require.Equal(t, expectedLocalOff, proofRes.LocalWorkOffset)
+		require.Equal(t, expectedLocalOff, localOff)
 	}
 
-	// Advance past OpeningDeadlineHeight (132 -> 133) and run EndBlocker (AdvanceDueWorkerEpochAudits):
-	// All k=2 proofs are verified -> 100% PASS, unlocks 100% of 420 micro earnings, 0 slashes!
 	setBlockHeight(f, 133)
 	visited, err := f.keeper.AdvanceDueWorkerEpochAudits(f.ctx, 32)
 	require.NoError(t, err)
@@ -343,10 +532,8 @@ func TestADR0047MultiSessionWorkerEpochForestAndIncrementalRollingVoucherConserv
 	require.Equal(t, uint64(420), extHub.earnings[f.worker])
 }
 
-// [P0-NODE-02], [P0-NODE-03] & [P1-NODE-04] End-to-End MsgServer, Amino Codec,
-// BeginBlocker/EndBlocker, BuildGlobalMicrobatchMST2D & TASK_TYPE_SPEECH_TRANSCRIPTION Test.
 func TestADR0047All14MsgServerRPCsCodecHooksAndSpeechTranscriptionAdmission(t *testing.T) {
-	// 1. Verify Amino JSON & InterfaceRegistry registration for all 14 new ADR-0047 Msg types.
+	// 1. Verify Amino JSON & InterfaceRegistry registration for all 14 ADR-0047 Msg types.
 	amino := sdkcodec.NewLegacyAmino()
 	types.RegisterLegacyAminoCodec(amino)
 	ir := codectypes.NewInterfaceRegistry()
@@ -381,7 +568,7 @@ func TestADR0047All14MsgServerRPCsCodecHooksAndSpeechTranscriptionAdmission(t *t
 		require.NoError(t, ir.UnpackAny(anyVal, &unpacked), tc.aminoName)
 	}
 
-	// 2. [P1-NODE-04] Verify TASK_TYPE_SPEECH_TRANSCRIPTION (10) admission & Hub profile validation.
+	// 2. Verify TASK_TYPE_SPEECH_TRANSCRIPTION (10) admission & Hub profile validation.
 	require.Equal(t, int32(10), int32(shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION))
 	require.True(t, shared.IsDiffusionTaskType(shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION))
 	require.True(t, profileAllowsTaskType(
@@ -414,7 +601,6 @@ func TestADR0047All14MsgServerRPCsCodecHooksAndSpeechTranscriptionAdmission(t *t
 	)
 	require.NoError(t, err)
 
-	// Validate Hub ProfileState for DIFFUSION_STEP_SAMPLE_V1 + SPEECH_TRANSCRIBE_V1 serving TASK_TYPE_SPEECH_TRANSCRIPTION.
 	speechProfileProj := shared.ModelProfileProjection{
 		ModelId:        bytes32(0x77),
 		ProfileVersion: 1,
@@ -464,425 +650,6 @@ func TestADR0047All14MsgServerRPCsCodecHooksAndSpeechTranscriptionAdmission(t *t
 	}
 	require.NoError(t, speechProfile.Validate())
 	require.NoError(t, hubtypes.ValidateNewProfileTaskTypes(speechProfile))
-
-	// 3. Exercise remaining MsgServer RPCs + BeginBlocker BFT timestamps + EndBlocker overdue slashing.
-	f := newDispatchFixtureAtHeight(t, 120)
-	extHub := newADR0047TestHub(f.hub)
-	f.keeper.hubKeeper = extHub
-	srv := NewMsgServerImpl(f.keeper)
-	chainID := sdk.UnwrapSDKContext(f.ctx).ChainID()
-	nexusA := f.hub.builders[0]
-	nexusAPriv := f.hub.keys[nexusA]
-	nexusB := f.hub.builders[1]
-	nexusBPriv := f.hub.keys[nexusB]
-	outsider, outsiderPriv, _ := registerExtraOperator(t, f, 0x91)
-	_ = outsiderPriv
-
-	// RegisterSubLeaseCert -> TriggerSubLeaseTakeover -> ClaimPreDispatchTicket via MsgServer.
-	var sid [32]byte
-	copy(sid[:], f.sessionID)
-	cert := dispatch.SubLeaseCert{
-		ChainID:       chainID,
-		SessionID:     sid,
-		NexusOperator: nexusA,
-		EpochStart:    1,
-		EpochEnd:      2,
-		SubLeaseSeq:   1,
-		MaxCapMicro:   800_000,
-	}
-	require.NoError(t, cert.Sign(f.delegateKey))
-	regRes, err := srv.RegisterSubLeaseCert(f.ctx, &types.MsgRegisterSubLeaseCert{
-		SubmitterAddress: f.owner,
-		Cert: types.SubLeaseCertV1{
-			ChainId:              cert.ChainID,
-			SessionId:            f.sessionID,
-			NexusOperatorAddress: cert.NexusOperator,
-			EpochStart:           cert.EpochStart,
-			EpochEnd:             cert.EpochEnd,
-			SubLeaseSeq:          cert.SubLeaseSeq,
-			MaxCapMicro:          cert.MaxCapMicro,
-			SessionSignature:     cert.SessionSig,
-		},
-	})
-	require.NoError(t, err)
-
-	// Outsider without builder/owner/sessionKey authority MUST be rejected on TriggerSubLeaseTakeover.
-	setBlockHeight(f, 130)
-	_, err = srv.TriggerSubLeaseTakeover(f.ctx, &types.MsgTriggerSubLeaseTakeover{
-		SubmitterAddress: outsider,
-		SessionId:        f.sessionID,
-		SubLeaseDigest:   regRes.SubLeaseDigest,
-	})
-	require.Error(t, err)
-
-	takeRes, err := srv.TriggerSubLeaseTakeover(f.ctx, &types.MsgTriggerSubLeaseTakeover{
-		SubmitterAddress: nexusB,
-		SessionId:        f.sessionID,
-		SubLeaseDigest:   regRes.SubLeaseDigest,
-	})
-	require.NoError(t, err)
-	require.Equal(t, uint64(130), takeRes.TakeoverHeight)
-	require.Equal(t, uint64(160), takeRes.UnlockHeight)
-
-	// ClaimPreDispatchTicket during DRAINING (issued at 128 < 130) via MsgServer.
-	setBlockHeight(f, 135)
-	var subDigest [32]byte
-	copy(subDigest[:], regRes.SubLeaseDigest)
-	ticket := dispatch.PreDispatchTicket{
-		ChainID:            chainID,
-		SessionID:          sid,
-		SubLeaseDigest:     subDigest,
-		NexusOperator:      nexusA,
-		WorkerOperator:     f.worker,
-		TicketSeq:          1,
-		MaxFeeMicro:        100_000,
-		MaxAuditWorkTokens: 1_000,
-		IssuedHeight:       128,
-		ExpiryHeight:       150,
-		InputPromptHash:    sha256.Sum256([]byte("msg-server-ticket")),
-	}
-	require.NoError(t, ticket.Sign(nexusAPriv))
-	claimRes, err := srv.ClaimPreDispatchTicket(f.ctx, &types.MsgClaimPreDispatchTicket{
-		WorkerOperatorAddress: f.worker,
-		ActualFeeMicro:        80_000,
-		Ticket: types.PreDispatchTicketV1{
-			ChainId:               ticket.ChainID,
-			SessionId:             f.sessionID,
-			SubLeaseDigest:        regRes.SubLeaseDigest,
-			NexusOperatorAddress:  ticket.NexusOperator,
-			WorkerOperatorAddress: ticket.WorkerOperator,
-			TicketSeq:             ticket.TicketSeq,
-			MaxFeeMicro:           ticket.MaxFeeMicro,
-			MaxAuditWorkTokens:    ticket.MaxAuditWorkTokens,
-			IssuedHeight:          ticket.IssuedHeight,
-			ExpiryHeight:          ticket.ExpiryHeight,
-			InputPromptHash:       ticket.InputPromptHash[:],
-			NexusSignature:        ticket.NexusSig,
-		},
-	})
-	require.NoError(t, err)
-	require.Equal(t, uint64(80_000), claimRes.SettledFeeMicro)
-
-	// [P0-NODE-02] Multi-shard AnchorGlobalMicrobatch (via BuildGlobalMicrobatchMST2D) & AnchorShardMicrobatchRange via MsgServer.
-	agg4, _, _ := registerExtraOperator(t, f, 0x14)
-	agg5, _, _ := registerExtraOperator(t, f, 0x15)
-	committee := []string{f.hub.builders[0], f.hub.builders[1], f.hub.builders[2], agg4, agg5}
-	require.NoError(t, f.keeper.ConfigureRotatingAggregatorCommittee(f.ctx, committee))
-
-	buildHdr := func(op string, priv *secp.PrivateKey, seq uint64, prev [32]byte, fee, work uint64) (dispatch.ShardMicrobatchHeader, types.ShardMicrobatchHeaderV1) {
-		raw20, aErr := dispatch.AddressBytes(op)
-		require.NoError(t, aErr)
-		var addr20 [20]byte
-		copy(addr20[:], raw20)
-		mst, bErr := dispatch.BuildMST2D(dispatch.DomainMST2DV1, []dispatch.MSTLeaf2D{{
-			PayloadHash:     sha256.Sum256([]byte(fmt.Sprintf("%s-%d", op, seq))),
-			FeeMicro:        fee,
-			AuditWorkTokens: work,
-		}})
-		require.NoError(t, bErr)
-		h := dispatch.ShardMicrobatchHeader{
-			NexusAddr20:  addr20,
-			MBSeq:        seq,
-			WindowUnixMs: 1_765_000_000_000 + seq*2000,
-			MSTRoot:      mst,
-			LeafCount:    1,
-			PrevChainAcc: prev,
-		}
-		h.ChainAcc = dispatch.AdvanceChainAcc(prev, seq, mst)
-		copy(h.NexusSig[:], dispatch.SignDigest(priv, h.SigningDigest(chainID)))
-		return h, types.ShardMicrobatchHeaderV1{
-			NexusOperatorAddress: op,
-			MbSeq:                h.MBSeq,
-			WindowUnixMs:         h.WindowUnixMs,
-			MstRoot: types.MSTNode2DV1{
-				Hash:            h.MSTRoot.Hash[:],
-				FeeMicro:        h.MSTRoot.FeeMicro,
-				AuditWorkTokens: h.MSTRoot.AuditWorkTokens,
-			},
-			LeafCount:      h.LeafCount,
-			PrevChainAcc:   h.PrevChainAcc[:],
-			ChainAcc:       h.ChainAcc[:],
-			NexusSignature: h.NexusSig[:],
-		}
-	}
-
-	var zeroAcc [32]byte
-	shA1, shA1P := buildHdr(nexusA, nexusAPriv, 1, zeroAcc, 100_000, 1_000)
-	shB1, shB1P := buildHdr(nexusB, nexusBPriv, 1, zeroAcc, 200_000, 2_000)
-	globalRoot, _, err := dispatch.BuildGlobalMicrobatchMST2D([]dispatch.ShardMicrobatchHeader{shB1, shA1})
-	require.NoError(t, err)
-
-	// Height 140: (140/4) % 5 = 35 % 5 = 0 -> primary = committee[0].
-	setBlockHeight(f, 140)
-	// Deliberately pass shard headers in reverse order [shB1P, shA1P] to verify canonical sorting in BuildGlobalMicrobatchMST2D!
-	gRes, err := srv.AnchorGlobalMicrobatch(f.ctx, &types.MsgAnchorGlobalMicrobatch{
-		AggregatorOperatorAddress: committee[0],
-		Anchor: types.GlobalMicrobatchAnchorV1{
-			AggregatorOperatorAddress: committee[0],
-			GlobalSeq:                 1,
-			ShardHeaders:              []types.ShardMicrobatchHeaderV1{shB1P, shA1P},
-			GlobalMstRoot: types.MSTNode2DV1{
-				Hash:            globalRoot.Hash[:],
-				FeeMicro:        globalRoot.FeeMicro,
-				AuditWorkTokens: globalRoot.AuditWorkTokens,
-			},
-		},
-	})
-	require.NoError(t, err)
-	require.Equal(t, uint64(2), gRes.AnchoredShardCount)
-
-	_, shA2P := buildHdr(nexusA, nexusAPriv, 2, shA1.ChainAcc, 110_000, 1_100)
-	escRes, err := srv.AnchorShardMicrobatchRange(f.ctx, &types.MsgAnchorShardMicrobatchRange{
-		NexusOperatorAddress: nexusA,
-		Headers:              []types.ShardMicrobatchHeaderV1{shA1P, shA2P},
-	})
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), escRes.AppliedCount)
-
-	// BeginBlocker consensus timestamp recording + MsgExpireTaskOnChainHalt via MsgServer!
-	taskHaltID := bytes32(0xE1)
-	taskHaltKey := types.NewTaskKey(taskHaltID)
-	st, err := f.keeper.ReadStream(f.ctx, f.sessionID)
-	require.NoError(t, err)
-	prevSt := st
-	st.FrozenTotal = shared.NewAmount(250_000)
-	st.OpenPendingCount = 1
-	require.NoError(t, f.keeper.replaceStreamState(f.ctx, prevSt, st))
-	require.NoError(t, f.keeper.TaskCore.Set(f.ctx, taskHaltKey, types.TaskCoreState{
-		TaskId:         taskHaltID,
-		SessionId:      f.sessionID,
-		OrderSequence:  1,
-		UserAddress:    f.owner,
-		TaskPhase:      types.TaskPhase_TASK_PHASE_INFER_PENDING,
-		FinalityStatus: shared.TaskFinalityStatusV1_TASK_FINALITY_STATUS_V1_PENDING,
-	}))
-	require.NoError(t, f.keeper.TaskBudget.Set(f.ctx, taskHaltKey, types.TaskBudgetState{
-		TaskId:                 taskHaltID,
-		OriginalReservedAmount: shared.NewAmount(250_000),
-		ReservedAmount:         shared.NewAmount(250_000),
-		BudgetStatus:           types.TaskBudgetStatus_TASK_BUDGET_STATUS_RESERVED,
-	}))
-
-	baseTime := time.UnixMilli(1_765_000_100_000)
-	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(141).WithBlockTime(baseTime))
-	require.NoError(t, f.keeper.BeginBlocker(f.ctx))
-
-	// Block 142 after normal 1,000 ms (< 20,000 ms) -> MsgExpireTaskOnChainHalt MUST reject with ErrChainNotHalted!
-	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(142).WithBlockTime(baseTime.Add(1*time.Second)))
-	require.NoError(t, f.keeper.BeginBlocker(f.ctx))
-	_, err = srv.ExpireTaskOnChainHalt(f.ctx, &types.MsgExpireTaskOnChainHalt{
-		SubmitterAddress: f.owner,
-		TaskId:           taskHaltID,
-	})
-	require.ErrorIs(t, err, ErrChainNotHalted)
-
-	// Block 143 after true 25,000 ms (> 20,000 ms) CometBFT halt -> MsgExpireTaskOnChainHalt refunds 100%!
-	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(143).WithBlockTime(baseTime.Add(26*time.Second)))
-	require.NoError(t, f.keeper.BeginBlocker(f.ctx))
-	haltRes, err := srv.ExpireTaskOnChainHalt(f.ctx, &types.MsgExpireTaskOnChainHalt{
-		SubmitterAddress: f.owner,
-		TaskId:           taskHaltID,
-	})
-	require.NoError(t, err)
-	require.Equal(t, uint64(250_000), haltRes.RefundedMicro)
-
-	// 5-Party RPCs via MsgServer: CommitKeyCommittingOpening, SubmitOpeningDAReceipt,
-	// SubmitProverCustodyAck, SubmitDLEQFaultProof, ReportMalformedOpening, SubmitMalformedOpeningVote!
-	p1Addr, p1Priv, p1Pub := registerExtraOperator(t, f, 0x61)
-	p2Addr, p2Priv, p2Pub := registerExtraOperator(t, f, 0x62)
-	v1Addr, v1Priv, v1Pub := registerExtraOperator(t, f, 0x63)
-	v2Addr, v2Priv, v2Pub := registerExtraOperator(t, f, 0x64)
-	v3Addr, v3Priv, v3Pub := registerExtraOperator(t, f, 0x65)
-	extHub.effectiveBonds[f.worker] = 4_000_000_000
-
-	provers := []FivePartyParticipantCandidate{
-		{Slot: 11, OperatorAddress: p1Addr, Weight: 2_500_000_000, BondMicro: 2_500_000_000, PubKey33: p1Pub},
-		{Slot: 12, OperatorAddress: p2Addr, Weight: 3_000_000_000, BondMicro: 3_000_000_000, PubKey33: p2Pub},
-	}
-	verifiers := []FivePartyParticipantCandidate{
-		{Slot: 21, OperatorAddress: v1Addr, Weight: 1_000_000, BondMicro: 2_000_000_000, PubKey33: v1Pub, EnvClassID: "sm90"},
-		{Slot: 22, OperatorAddress: v2Addr, Weight: 1_000_000, BondMicro: 2_000_000_000, PubKey33: v2Pub, EnvClassID: "sm90"},
-		{Slot: 23, OperatorAddress: v3Addr, Weight: 1_000_000, BondMicro: 2_000_000_000, PubKey33: v3Pub, EnvClassID: "sm90"},
-	}
-	privByPub := map[string]*secp.PrivateKey{
-		hex.EncodeToString(p1Pub): p1Priv,
-		hex.EncodeToString(p2Pub): p2Priv,
-		hex.EncodeToString(v1Pub): v1Priv,
-		hex.EncodeToString(v2Pub): v2Priv,
-		hex.EncodeToString(v3Pub): v3Priv,
-	}
-
-	// Segment 1: CommitKeyCommittingOpening + SubmitOpeningDAReceipt + SubmitProverCustodyAck + ReportMalformedOpening + SubmitMalformedOpeningVote.
-	task5A := sha256.Sum256([]byte("msgserver-5p-malformed"))
-	seg5A := sha256.Sum256([]byte("msgserver-seg-malformed"))
-	feeCoins, err := f.keeper.sessionCoins(f.ctx, 40_000)
-	require.NoError(t, err)
-	require.NoError(t, f.bank.SendCoinsFromAccountToModule(f.ctx, sdk.AccAddress(f.ownerRaw), types.ChallengeEffectModuleName, feeCoins))
-
-	view5A, err := f.keeper.DrawJointFivePartyAtHPlus2(f.ctx, task5A, seg5A, f.worker, nil, sha256.Sum256([]byte("b5a")), provers, verifiers, "sm90", 100, 40_000)
-	require.NoError(t, err)
-	cek := sha256.Sum256([]byte("msgserver-cek"))
-	env5A, err := dispatch.SealKeyCommittingOpening(cek, seg5A, view5A.PartyPubKeys, []byte("MALFORMED_SLPOPN_BYTES"))
-	require.NoError(t, err)
-	wraps5A := make([]types.RecipientWrappedKeyV1, dispatch.FivePartyCount)
-	for i := 0; i < dispatch.FivePartyCount; i++ {
-		wraps5A[i] = types.RecipientWrappedKeyV1{
-			EphemeralPubKey: env5A.Recipients[i].EphemeralPubKey[:],
-			WrappedCek:      env5A.Recipients[i].WrappedCEK[:],
-		}
-	}
-	_, err = srv.CommitKeyCommittingOpening(f.ctx, &types.MsgCommitKeyCommittingOpening{
-		WorkerOperatorAddress: f.worker,
-		Header: types.KeyCommittingOpeningHeaderV1{
-			TaskId:           task5A[:],
-			SegmentDigest:    seg5A[:],
-			KcTag:            env5A.KCTag[:],
-			CiphertextSha256: env5A.CiphertextSHA256[:],
-			Recipients:       wraps5A,
-		},
-	})
-	require.NoError(t, err)
-
-	daObj := dispatch.OpeningDAReceipt{
-		ChainID:          chainID,
-		TaskID:           task5A,
-		SegmentDigest:    seg5A,
-		CiphertextSHA256: env5A.CiphertextSHA256,
-		KCTag:            env5A.KCTag,
-	}
-	daD := daObj.Digest()
-	daRes, err := srv.SubmitOpeningDAReceipt(f.ctx, &types.MsgSubmitOpeningDAReceipt{
-		SubmitterAddress: f.worker,
-		Receipt: types.OpeningDAReceiptV1{
-			TaskId:           task5A[:],
-			SegmentDigest:    seg5A[:],
-			CiphertextSha256: env5A.CiphertextSHA256[:],
-			KcTag:            env5A.KCTag[:],
-			Votes: []types.PanelCustodyVoteV1{
-				{VerifierIndex: 0, Signature: dispatch.SignDigest(privByPub[hex.EncodeToString(view5A.PartyPubKeys[2])], daD)},
-				{VerifierIndex: 1, Signature: dispatch.SignDigest(privByPub[hex.EncodeToString(view5A.PartyPubKeys[3])], daD)},
-			},
-		},
-	})
-	require.NoError(t, err)
-	require.True(t, daRes.WorkerLiabilityDischarged)
-
-	p1OpA := view5A.PartyOperators[dispatch.PartyIndexPrimaryProv]
-	p1KeyA := privByPub[hex.EncodeToString(view5A.PartyPubKeys[dispatch.PartyIndexPrimaryProv])]
-	ackObj := dispatch.ProverCustodyAck{
-		ChainID:          chainID,
-		TaskID:           task5A,
-		SegmentDigest:    seg5A,
-		CiphertextSHA256: env5A.CiphertextSHA256,
-		KCTag:            env5A.KCTag,
-		IsBackupProver:   false,
-	}
-	_, err = srv.SubmitProverCustodyAck(f.ctx, &types.MsgSubmitProverCustodyAck{
-		ProverOperatorAddress: p1OpA,
-		TaskId:                task5A[:],
-		SegmentDigest:         seg5A[:],
-		CiphertextSha256:      env5A.CiphertextSHA256[:],
-		KcTag:                 env5A.KCTag[:],
-		IsBackupProver:        false,
-		ProverSignature:       dispatch.SignDigest(p1KeyA, ackObj.Digest()),
-	})
-	require.NoError(t, err)
-
-	// Framing attempt via MsgSubmitDLEQFaultProof against honest encryption MUST fail with ErrNoDecryptionFault!
-	mutEnv := env5A
-	mutEnv.KCTag[0] ^= 0xff
-	fakeProof, err := dispatch.ProveDLEQDecryptionFault(mutEnv, dispatch.PartyIndexPrimaryProv, p1KeyA)
-	require.NoError(t, err)
-	_, err = srv.SubmitDLEQFaultProof(f.ctx, &types.MsgSubmitDLEQFaultProof{
-		ReporterOperatorAddress: p1OpA,
-		Report: types.DLEQFaultProofReportV1{
-			ReporterOperatorAddress: p1OpA,
-			TaskId:                  task5A[:],
-			SegmentDigest:           seg5A[:],
-			PartyIndex:              dispatch.PartyIndexPrimaryProv,
-			DleqProof:               fakeProof[:],
-		},
-	})
-	require.ErrorIs(t, err, dispatch.ErrNoDecryptionFault)
-
-	// ReportMalformedOpening + 2/3 SubmitMalformedOpeningVote via MsgServer!
-	_, err = srv.ReportMalformedOpening(f.ctx, &types.MsgReportMalformedOpening{
-		ProverOperatorAddress: p1OpA,
-		Report: types.MalformedOpeningReportV1{
-			ProverOperatorAddress: p1OpA,
-			TaskId:                task5A[:],
-			SegmentDigest:         seg5A[:],
-			FaultOffset:           8,
-			FaultExitCode:         30,
-		},
-	})
-	require.NoError(t, err)
-
-	vote1, err := srv.SubmitMalformedOpeningVote(f.ctx, &types.MsgSubmitMalformedOpeningVote{
-		VerifierOperatorAddress: view5A.PartyOperators[dispatch.PartyIndexVerifier1],
-		TaskId:                  task5A[:],
-		SegmentDigest:           seg5A[:],
-		IsMalformed:             true,
-		FaultOffset:             8,
-	})
-	require.NoError(t, err)
-	require.False(t, vote1.Finalized)
-
-	vote2, err := srv.SubmitMalformedOpeningVote(f.ctx, &types.MsgSubmitMalformedOpeningVote{
-		VerifierOperatorAddress: view5A.PartyOperators[dispatch.PartyIndexVerifier2],
-		TaskId:                  task5A[:],
-		SegmentDigest:           seg5A[:],
-		IsMalformed:             true,
-		FaultOffset:             8,
-	})
-	require.NoError(t, err)
-	require.True(t, vote2.Finalized)
-	require.True(t, vote2.ConfirmedMalformed)
-	require.Equal(t, uint64(40_000), extHub.earnings[p1OpA])
-
-	// Segment 2: Dishonest Worker fake wrapped key -> MsgSubmitDLEQFaultProof slashes Worker 25%!
-	task5B := sha256.Sum256([]byte("msgserver-5p-dleq"))
-	seg5B := sha256.Sum256([]byte("msgserver-seg-dleq"))
-	view5B, err := f.keeper.DrawJointFivePartyAtHPlus2(f.ctx, task5B, seg5B, f.worker, nil, sha256.Sum256([]byte("b5b")), provers, verifiers, "sm90", 100, 0)
-	require.NoError(t, err)
-	env5B, err := dispatch.SealKeyCommittingOpening(cek, seg5B, view5B.PartyPubKeys, []byte("HONEST_PLAINTEXT"))
-	require.NoError(t, err)
-	env5B.Recipients[dispatch.PartyIndexPrimaryProv].WrappedCEK[0] ^= 0xAA
-	wraps5B := make([]types.RecipientWrappedKeyV1, dispatch.FivePartyCount)
-	for i := 0; i < dispatch.FivePartyCount; i++ {
-		wraps5B[i] = types.RecipientWrappedKeyV1{
-			EphemeralPubKey: env5B.Recipients[i].EphemeralPubKey[:],
-			WrappedCek:      env5B.Recipients[i].WrappedCEK[:],
-		}
-	}
-	_, err = srv.CommitKeyCommittingOpening(f.ctx, &types.MsgCommitKeyCommittingOpening{
-		WorkerOperatorAddress: f.worker,
-		Header: types.KeyCommittingOpeningHeaderV1{
-			TaskId:           task5B[:],
-			SegmentDigest:    seg5B[:],
-			KcTag:            env5B.KCTag[:],
-			CiphertextSha256: env5B.CiphertextSHA256[:],
-			Recipients:       wraps5B,
-		},
-	})
-	require.NoError(t, err)
-	p1OpB := view5B.PartyOperators[dispatch.PartyIndexPrimaryProv]
-	p1KeyB := privByPub[hex.EncodeToString(view5B.PartyPubKeys[dispatch.PartyIndexPrimaryProv])]
-	dleqProof96, err := dispatch.ProveDLEQDecryptionFault(env5B, dispatch.PartyIndexPrimaryProv, p1KeyB)
-	require.NoError(t, err)
-
-	dleqRes, err := srv.SubmitDLEQFaultProof(f.ctx, &types.MsgSubmitDLEQFaultProof{
-		ReporterOperatorAddress: p1OpB,
-		Report: types.DLEQFaultProofReportV1{
-			ReporterOperatorAddress: p1OpB,
-			TaskId:                  task5B[:],
-			SegmentDigest:           seg5B[:],
-			PartyIndex:              dispatch.PartyIndexPrimaryProv,
-			DleqProof:               dleqProof96[:],
-		},
-	})
-	require.NoError(t, err)
-	require.Equal(t, uint64(750_000_000), dleqRes.SlashedMicro) // 25% of remaining $3,000 bond!
 }
 
 // Cross-language fixed byte vectors for TVP1 MediaCAS envelopes and TRUEOPEN_CAS_AUTH_V1

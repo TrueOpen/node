@@ -131,10 +131,16 @@ func (k Keeper) clearAnchorPanelDue(ctx context.Context, taskKey types.TaskKey) 
 }
 
 func (k Keeper) setAnchorPanelMemberIndex(ctx context.Context, taskKey types.TaskKey, members []string, present bool) error {
-	ext, hasExt := k.hubKeeper.(types.ADR0047HubKeeper)
-	var workUnits uint64
-	if hasExt {
-		workUnits = k.taskVerifyWorkUnits(ctx, taskKey)
+	var (
+		ext       types.ADR0047HubKeeper
+		hasExt    bool
+		workUnits uint64
+	)
+	if adr0047LiveHooksEnabled {
+		ext, hasExt = k.hubKeeper.(types.ADR0047HubKeeper)
+		if hasExt {
+			workUnits = k.taskVerifyWorkUnits(ctx, taskKey)
+		}
 	}
 	for _, member := range members {
 		raw, err := k.sessionAddressToStore("panel member index", member)
@@ -142,9 +148,13 @@ func (k Keeper) setAnchorPanelMemberIndex(ctx context.Context, taskKey types.Tas
 			return err
 		}
 		key := types.NewVerifierActiveJobKey(raw, taskKey)
-		alreadyPresent, hasErr := k.AnchorPanelMemberIndex.Has(ctx, key)
-		if hasErr != nil {
-			return hasErr
+		var alreadyPresent bool
+		if hasExt {
+			var hasErr error
+			alreadyPresent, hasErr = k.AnchorPanelMemberIndex.Has(ctx, key)
+			if hasErr != nil {
+				return hasErr
+			}
 		}
 		if present {
 			err = k.AnchorPanelMemberIndex.Set(ctx, key)
@@ -600,7 +610,10 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 				countWindow()
 			}
 		default:
-			voteWindowBlocks := k.ComputeTaskScaledVerifyVoteWindowBlocks(ctx, taskKey, params.Verification.AnchorPanelVoteWindowBlocks)
+			voteWindowBlocks := params.Verification.AnchorPanelVoteWindowBlocks
+			if adr0047LiveHooksEnabled {
+				voteWindowBlocks = k.ComputeTaskScaledVerifyVoteWindowBlocks(ctx, taskKey, voteWindowBlocks)
+			}
 			deadline, overflow := checkedHeightAdd(height, voteWindowBlocks)
 			if overflow {
 				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)

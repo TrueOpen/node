@@ -621,16 +621,9 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 		})
 }
 
-func (k Keeper) BeginBlocker(ctx context.Context) error {
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	if sdkCtx.BlockHeight() <= 0 {
-		return nil
-	}
-	if curMs := sdkCtx.BlockTime().UnixMilli(); curMs > 0 {
-		if _, err := k.RecordBlockConsensusTimestampMs(ctx, curMs); err != nil {
-			return err
-		}
-	}
+func (k Keeper) BeginBlocker(_ context.Context) error {
+	// ADR-0047 consensus timestamp tracking is disabled pending design
+	// finalization and a dedicated governance upgrade plan (F-05).
 	return nil
 }
 
@@ -642,11 +635,6 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}
 	if err := k.EnsureCurrentStoreSchema(ctx); err != nil {
 		return err
-	}
-	if curMs := sdkCtx.BlockTime().UnixMilli(); curMs > 0 {
-		if _, err := k.RecordBlockConsensusTimestampMs(ctx, curMs); err != nil {
-			return err
-		}
 	}
 	currentHeight := uint64(blockHeight)
 	params, err := k.Params.Get(ctx)
@@ -672,8 +660,7 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	if err := k.hubKeeper.ConsumeEndBlockBudget(ctx, currentHeight, result.Total, serializedBytes); err != nil {
 		return err
 	}
-	_, err = k.AdvanceDueWorkerEpochAudits(ctx, min(maxPerBlock, DefaultMaxWorkerEpochAuditsPerBlock))
-	return err
+	return nil
 }
 
 // RunEndBlockDeadlineSweeps is the fixed EndBlock schedule. `maxPerBlock` is the

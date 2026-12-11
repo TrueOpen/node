@@ -48,4 +48,5 @@ var (
 	ErrIsolatedOwnerAccountRestricted    = errors.Register(ModuleName, 1159, "ERR_ISOLATED_OWNER_ACCOUNT_RESTRICTED")
 	ErrInvalidRefundTarget               = errors.Register(ModuleName, 1160, "ERR_INVALID_REFUND_TARGET")
 	ErrInvalidAdminReserve               = errors.Register(ModuleName, 1161, "ERR_INVALID_ADMIN_RESERVE")
+	ErrInvalidRequest                    = errors.Register(ModuleName, 1162, "invalid request")
 )

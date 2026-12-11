@@ -38,15 +38,17 @@ func (k Keeper) requestSessionWithdrawal(ctx context.Context, stream *types.Stre
 		if err != nil || frozen > balance {
 			return fmt.Errorf("session reservation exceeds its balance")
 		}
-		lockedSubLease, err := k.SessionLockedSubLeaseCapAtHeight(ctx, stream.SessionId, height)
-		if err != nil {
-			return err
-		}
 		available := balance - frozen
-		if lockedSubLease >= available {
-			available = 0
-		} else {
-			available -= lockedSubLease
+		if adr0047LiveHooksEnabled {
+			lockedSubLease, err := k.SessionLockedSubLeaseCapAtHeight(ctx, stream.SessionId, height)
+			if err != nil {
+				return err
+			}
+			if lockedSubLease >= available {
+				available = 0
+			} else {
+				available -= lockedSubLease
+			}
 		}
 		if value == 0 || value > available {
 			return fmt.Errorf("withdrawal amount exceeds available session funds")
@@ -55,7 +57,7 @@ func (k Keeper) requestSessionWithdrawal(ctx context.Context, stream *types.Stre
 		if value != 0 {
 			return fmt.Errorf("CLOSE cannot carry a fixed withdrawal amount")
 		}
-		if height > 0 {
+		if adr0047LiveHooksEnabled && height > 0 {
 			if _, err := k.TriggerSessionSubLeaseTakeover(ctx, stream.SessionId, "", "", height); err != nil {
 				return err
 			}

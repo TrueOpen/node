@@ -333,8 +333,10 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 			return zero, fmt.Errorf("panel member is not separate from block production")
 		}
 	}
-	if err := k.checkADR0047PanelOperatorEligibility(ctx, core, assignment, profile, operator, uint64(sdkCtx.BlockHeight())); err != nil {
-		return zero, err
+	if adr0047LiveHooksEnabled {
+		if err := k.checkADR0047PanelOperatorEligibility(ctx, core, assignment, profile, operator, uint64(sdkCtx.BlockHeight())); err != nil {
+			return zero, err
+		}
 	}
 	return anchorPanelEligibilityFacts{
 		Capability: capability, Support: support, Bond: bond, MinStake: minStake,
@@ -428,12 +430,14 @@ func (k Keeper) freezeAnchorPanelSelection(
 	if err != nil || uint32(len(candidates)) < panelSize {
 		return none, false, nil
 	}
-	if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignment); reqErr != nil {
-		return none, false, nil
-	} else if enforceEnv {
-		candidates = k.filterHomogeneousWindowCandidates(ctx, candidates, requiredEnv)
-		if uint32(len(candidates)) < panelSize {
+	if adr0047LiveHooksEnabled {
+		if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignment); reqErr != nil {
 			return none, false, nil
+		} else if enforceEnv {
+			candidates = k.filterHomogeneousWindowCandidates(ctx, candidates, requiredEnv)
+			if uint32(len(candidates)) < panelSize {
+				return none, false, nil
+			}
 		}
 	}
 	windowSize, err := verifierWindowSize(uint32(len(candidates)), params.Weights.VerifierCandidateRatioPpm,
@@ -672,14 +676,16 @@ func (k Keeper) drawAnchorPanel(
 		params.Weights.MaxWeightedDrawAttemptsPerSelection == 0 {
 		return nil, nil, true, false
 	}
-	if core, err := k.TaskCore.Get(ctx, types.NewTaskKey(selection.TaskID)); err == nil {
-		assignmentState, _ := k.ReadTaskAssignment(ctx, types.NewTaskKey(selection.TaskID))
-		if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignmentState); reqErr != nil {
-			return nil, nil, true, false
-		} else if enforceEnv {
-			homogeneous := k.FilterHomogeneousPanelFacts(ctx, selection.Facts, requiredEnv)
-			if uint32(len(homogeneous)) < panelSize || len(homogeneous) != len(selection.Facts) {
+	if adr0047LiveHooksEnabled {
+		if core, err := k.TaskCore.Get(ctx, types.NewTaskKey(selection.TaskID)); err == nil {
+			assignmentState, _ := k.ReadTaskAssignment(ctx, types.NewTaskKey(selection.TaskID))
+			if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignmentState); reqErr != nil {
 				return nil, nil, true, false
+			} else if enforceEnv {
+				homogeneous := k.FilterHomogeneousPanelFacts(ctx, selection.Facts, requiredEnv)
+				if uint32(len(homogeneous)) < panelSize || len(homogeneous) != len(selection.Facts) {
+					return nil, nil, true, false
+				}
 			}
 		}
 	}

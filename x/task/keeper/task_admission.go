@@ -77,9 +77,11 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err := validateExecutionProfile(profile); err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_VERIFICATION_PROFILE_UNSUPPORTED, err)
 	}
-	if ext, ok := k.hubKeeper.(types.ADR0047HubKeeper); ok {
-		if err := ext.CheckProfileADR0047Admission(sdkCtx, order.ModelId, order.ProfileVersion, height); err != nil {
-			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, err)
+	if adr0047LiveHooksEnabled {
+		if ext, ok := k.hubKeeper.(types.ADR0047HubKeeper); ok {
+			if err := ext.CheckProfileADR0047Admission(sdkCtx, order.ModelId, order.ProfileVersion, height); err != nil {
+				return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, err)
+			}
 		}
 	}
 	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
