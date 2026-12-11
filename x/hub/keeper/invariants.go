@@ -1656,18 +1656,18 @@ func (k Keeper) rebuildRewardsEarningsBalance(ctx context.Context) (uint64, erro
 	return total, nil
 }
 
+// RebuildRewardsEarningsBalance deterministically recounts all Earnings rows
+// and stores the running RewardsEarningsBalance singleton (called by InitGenesis
+// and chain upgrade handlers; R2-node-06).
+func (k Keeper) RebuildRewardsEarningsBalance(ctx context.Context) (uint64, error) {
+	return k.rebuildRewardsEarningsBalance(ctx)
+}
+
 func (k Keeper) EnsureRewardsEarningsCustodyInvariant(ctx context.Context) error {
-	has, err := k.RewardsEarningsBalance.Has(ctx)
-	if err != nil {
-		return err
-	}
-	var total uint64
-	if has {
-		total, err = k.RewardsEarningsBalance.Get(ctx)
-	} else {
-		total, err = k.rebuildRewardsEarningsBalance(ctx)
-	}
-	if err != nil {
+	total, err := k.RewardsEarningsBalance.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		total = 0
+	} else if err != nil {
 		return err
 	}
 	return k.ensureInvariantModuleBalance(ctx, types.RewardsModuleName, total, "rewards earnings")
@@ -1750,18 +1750,18 @@ func (k Keeper) rebuildServiceBondCustodyBalance(ctx context.Context) (uint64, e
 	return total, nil
 }
 
+// RebuildServiceBondCustodyBalance deterministically recounts all ServiceBond
+// and Unbonding rows and stores the running ServiceBondCustodyBalance singleton
+// (called by InitGenesis and chain upgrade handlers; R2-node-06).
+func (k Keeper) RebuildServiceBondCustodyBalance(ctx context.Context) (uint64, error) {
+	return k.rebuildServiceBondCustodyBalance(ctx)
+}
+
 func (k Keeper) EnsureServiceBondCustodyInvariant(ctx context.Context) error {
-	has, err := k.ServiceBondCustodyBalance.Has(ctx)
-	if err != nil {
-		return err
-	}
-	var total uint64
-	if has {
-		total, err = k.ServiceBondCustodyBalance.Get(ctx)
-	} else {
-		total, err = k.rebuildServiceBondCustodyBalance(ctx)
-	}
-	if err != nil {
+	total, err := k.ServiceBondCustodyBalance.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		total = 0
+	} else if err != nil {
 		return err
 	}
 	return k.ensureInvariantModuleBalance(ctx, types.ServiceBondModuleName, total, "service bond")

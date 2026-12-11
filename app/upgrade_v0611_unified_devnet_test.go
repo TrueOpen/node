@@ -568,4 +568,135 @@ func TestCumulativeAndIdempotentShieldUpgradePaths(t *testing.T) {
 		require.True(t, params.ShieldPaused, "jumping from pre-shield directly to v0.6.8 must mount x/shield with shield_paused=true")
 		require.NoError(t, reopened.EnsureLoadedStoreSchemas())
 	})
+
+	t.Run("v0.6.12-multimodal-asr aligns 3-tier v0.6.7 shield denoms, resets ADR-0047 work units, and explicitly populates read-only custody counters (F-11, R2-node-03, R2-node-06)", func(t *testing.T) {
+		homeDir := t.TempDir()
+		dataDir := filepath.Join(homeDir, "data")
+		opts := smokeAppOptions()
+		opts[flags.FlagHome] = homeDir
+
+		diskDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+		require.NoError(t, err)
+		seedApp := New(log.NewNopLogger(), diskDB, nil, true, opts, baseapp.SetChainID(devnetChainID))
+		rawGenesis, valHash := buildMinimalGenesis(t, seedApp)
+
+		_, err = seedApp.InitChain(&abci.RequestInitChain{
+			ChainId:         devnetChainID,
+			Validators:      []abci.ValidatorUpdate{},
+			ConsensusParams: simtestutil.DefaultConsensusParams,
+			AppStateBytes:   rawGenesis,
+		})
+		require.NoError(t, err)
+		_, err = seedApp.FinalizeBlock(&abci.RequestFinalizeBlock{
+			Height:             1,
+			Hash:               testFinalizeBlockHash(1),
+			NextValidatorsHash: valHash,
+		})
+		require.NoError(t, err)
+
+		preCtx := seedApp.NewUncachedContext(false, cmtproto.Header{Height: 1, ChainID: devnetChainID})
+
+		// 1. Downgrade ShieldDenominations to legacy 3-tier v0.6.7 denominations (F-11).
+		legacyShieldParams, err := seedApp.ShieldKeeper.Params.Get(preCtx)
+		require.NoError(t, err)
+		legacyShieldParams.ShieldDenominations = []shared.Amount{
+			shared.NewAmount(1_000_000),
+			shared.NewAmount(10_000_000),
+			shared.NewAmount(100_000_000),
+		}
+		require.NoError(t, seedApp.ShieldKeeper.Params.Set(preCtx, legacyShieldParams))
+
+		// 2. Seed funded rewards custody in hub_rewards and remove all 3 running custody
+		//    counters to simulate a pre-P-01 database upgrading directly to v0.6.12-multimodal-asr (R2-node-06).
+		denom := hubtypes.DefaultBusinessDenom
+		sessionID := bytes.Repeat([]byte{0x61}, tasktypes.Hash32Len)
+		taskID := bytes.Repeat([]byte{0x63}, tasktypes.Hash32Len)
+		ownerAddr := sdk.AccAddress(bytes.Repeat([]byte{0x62}, 20)).String()
+		rewardCoins := sdk.NewCoins(sdk.NewCoin(denom, sdkmath.NewIntFromUint64(5_000)))
+		require.NoError(t, seedApp.BankKeeper.MintCoins(preCtx, "mint", rewardCoins))
+		require.NoError(t, seedApp.BankKeeper.SendCoinsFromModuleToModule(preCtx, "mint", hubtypes.RewardsModuleName, rewardCoins))
+		require.NoError(t, seedApp.HubKeeper.CreditTaskSettlementEarnings(
+			preCtx,
+			sessionID,
+			taskID,
+			[]hubtypes.TaskEarningsCredit{{Beneficiary: ownerAddr, Amount: shared.NewAmount(5_000)}},
+			1,
+		))
+		require.NoError(t, seedApp.TaskKeeper.EscrowBalanceTotal.Remove(preCtx))
+		require.NoError(t, seedApp.HubKeeper.RewardsEarningsBalance.Remove(preCtx))
+		require.NoError(t, seedApp.HubKeeper.ServiceBondCustodyBalance.Remove(preCtx))
+
+		// 3. Seed stale ADR-0047 InFlightVerifyWorkUnits on HubKeeper (R2-node-03).
+		require.NoError(t, seedApp.HubKeeper.SetOperatorADR0047Capability(preCtx, hubtypes.OperatorADR0047Capability{
+			OperatorAddress:             ownerAddr,
+			EnvClassID:                  "sm90-h100-cuda12.6",
+			SupportedTracks:             []string{shared.TrackSLP9VL},
+			SupportedQuantSpheres:       []string{shared.QuantSphereW8A8G128},
+			MaxEpochVerifyCapacityUnits: 100_000,
+			InFlightVerifyWorkUnits:     42_000,
+		}))
+
+		_, err = seedApp.Commit()
+		require.NoError(t, err)
+		require.NoError(t, diskDB.Close())
+
+		// 4. Schedule and execute v0.6.12-multimodal-asr at height 2!
+		t.Setenv(ScheduleUpgradeEnv, fmt.Sprintf("%s@2", MultimodalASRUpgradeName))
+		reopenedDB, err := dbm.NewPebbleDB("application", dataDir, nil)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, reopenedDB.Close()) }()
+
+		reopened := New(log.NewNopLogger(), reopenedDB, nil, true, opts, baseapp.SetChainID(devnetChainID))
+		require.NoError(t, reopened.EnsureLoadedStoreSchemas())
+		_, err = reopened.FinalizeBlock(&abci.RequestFinalizeBlock{
+			Height:             2,
+			Hash:               testFinalizeBlockHash(2),
+			NextValidatorsHash: valHash,
+		})
+		require.NoError(t, err)
+		_, err = reopened.Commit()
+		require.NoError(t, err)
+
+		afterCtx := upgradeCtxForChain(reopened, devnetChainID)
+
+		// F-11: ShieldDenominations upgraded from 3 tiers to all 7 V2 denominations!
+		afterShieldParams, err := reopened.ShieldKeeper.Params.Get(afterCtx)
+		require.NoError(t, err)
+		require.Len(t, afterShieldParams.ShieldDenominations, 7)
+		require.True(t, afterShieldParams.HasDenomination(100_000))
+
+		// R2-node-03: InFlightVerifyWorkUnits reset to 0!
+		capAfter, found, err := reopened.HubKeeper.GetOperatorADR0047Capability(afterCtx, ownerAddr)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Zero(t, capAfter.InFlightVerifyWorkUnits)
+
+		// R2-node-06: All 3 running custody counters populated in store during PreBlock upgrade,
+		// and deleting a counter key while custody holds funds fails closed instead of silently rebuilding!
+		hasEscrowCounter, err := reopened.TaskKeeper.EscrowBalanceTotal.Has(afterCtx)
+		require.NoError(t, err)
+		require.True(t, hasEscrowCounter)
+		escrowTracked, err := reopened.TaskKeeper.EscrowBalanceTotal.Get(afterCtx)
+		require.NoError(t, err)
+		require.Zero(t, escrowTracked)
+
+		rewardsTracked, err := reopened.HubKeeper.RewardsEarningsBalance.Get(afterCtx)
+		require.NoError(t, err)
+		require.Equal(t, uint64(5_000), rewardsTracked)
+
+		hasBondCounter, err := reopened.HubKeeper.ServiceBondCustodyBalance.Has(afterCtx)
+		require.NoError(t, err)
+		require.True(t, hasBondCounter)
+
+		require.NoError(t, reopened.HubKeeper.RewardsEarningsBalance.Remove(afterCtx))
+		require.ErrorIs(t, reopened.HubKeeper.EnsureRewardsEarningsCustodyInvariant(afterCtx), hubtypes.ErrInvariantBroken,
+			"read-only rewards custody invariant must detect deleted counter key instead of lazily rebuilding")
+
+		escrowCoin := sdk.NewCoins(sdk.NewCoin(denom, sdkmath.NewIntFromUint64(1)))
+		require.NoError(t, reopened.BankKeeper.MintCoins(afterCtx, "mint", escrowCoin))
+		require.NoError(t, reopened.BankKeeper.SendCoinsFromModuleToModule(afterCtx, "mint", shared.TaskEscrowModuleName, escrowCoin))
+		require.NoError(t, reopened.TaskKeeper.EscrowBalanceTotal.Remove(afterCtx))
+		require.ErrorIs(t, reopened.TaskKeeper.EnsureEscrowReservedCustodyInvariant(afterCtx), tasktypes.ErrInvariantBroken,
+			"read-only escrow custody invariant must detect deleted counter key instead of lazily rebuilding")
+	})
 }

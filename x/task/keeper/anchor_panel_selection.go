@@ -755,12 +755,7 @@ func (k Keeper) resolveTaskADR0047PanelRequirements(
 			workerEnv = wCap.EnvClassID
 		}
 	}
-	profileEnvMatch := false
-	if profile, found := k.hubKeeper.GetProfileState(sdkCtx, core.ModelId, core.ProfileVersion); found {
-		if profile.ExecutionSnapshot.VerificationProfile.JudgmentFunctionVersion == shared.EnvClassMatchSentinel {
-			profileEnvMatch = true
-		}
-	}
+	_ = sdkCtx
 	gate, hasGate, gateErr := ext.GetProfileADR0047Gate(ctx, core.ModelId, core.ProfileVersion)
 	if gateErr != nil {
 		return "", 0, false, gateErr
@@ -778,10 +773,6 @@ func (k Keeper) resolveTaskADR0047PanelRequirements(
 			enforceEnvMatch = true
 			requiredEnvClassID = workerEnv
 		}
-	}
-	if profileEnvMatch && !enforceEnvMatch {
-		enforceEnvMatch = true
-		requiredEnvClassID = workerEnv
 	}
 	if enforceEnvMatch && requiredEnvClassID == "" {
 		return "", baselineVerifyWorkUnits, true, fmt.Errorf("homogeneous env_class_id required for profile %x/%d, but winner worker env_class_id is missing",
@@ -811,22 +802,8 @@ func (k Keeper) checkADR0047PanelOperatorEligibility(
 		}
 	}
 	workUnits := k.taskVerifyWorkUnits(ctx, types.NewTaskKey(core.TaskId))
-	if err := ext.CheckOperatorADR0047ProfileEligibility(ctx, operator, core.ModelId, core.ProfileVersion, workerEnv, workUnits, currentHeight); err != nil {
-		return err
-	}
-	if profile.ExecutionSnapshot.VerificationProfile.JudgmentFunctionVersion == shared.EnvClassMatchSentinel {
-		if workerEnv == "" {
-			return fmt.Errorf("winner worker lacks env_class_id for IVC_ENV_CLASS_MATCH")
-		}
-		opCap, found, err := ext.GetOperatorADR0047Capability(ctx, operator)
-		if err != nil {
-			return err
-		}
-		if !found || opCap.EnvClassID != workerEnv {
-			return fmt.Errorf("verifier %s env_class_id does not match worker env_class_id %q", operator, workerEnv)
-		}
-	}
-	return nil
+	_ = profile
+	return ext.CheckOperatorADR0047ProfileEligibility(ctx, operator, core.ModelId, core.ProfileVersion, workerEnv, workUnits, currentHeight)
 }
 
 func (k Keeper) filterHomogeneousWindowCandidates(

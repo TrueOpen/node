@@ -114,8 +114,23 @@ func (app *App) plannedUpgrades() []upgrade {
 		},
 		// Multimodal ASR cutover (v0.6.12-multimodal-asr): fixes the coordinated
 		// activation height for TASK_TYPE_SPEECH_TRANSCRIPTION (TaskType 10)
-		// profile and order admission (F-05), with hard-disabled ADR-0047 RPCs.
-		{name: MultimodalASRUpgradeName},
+		// profile and order admission (F-05), cleans up any pre-disablement
+		// ADR-0047 state/funds (R2-node-03), explicitly populates O(1) running
+		// custody counters in PreBlock (R2-node-06), and aligns V2 7-tier shield
+		// denominations when x/shield is present (F-11).
+		//
+		// IMPORTANT — COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART):
+		// This binary includes consensus-visible state-machine updates (F-12 unbacked
+		// re-audit REJECT downgrade in settlement view, F-13 bounded jail episode
+		// lookback & recovery clear, P-01 O(1) running custody counter writes, P-02
+		// backlog panel schedule rebasing & dedicated EndBlock budget, and S-4/R2-node-02
+		// dust-sweep relay_fee bucket quantization). All validators MUST switch to
+		// this binary simultaneously at the scheduled v0.6.12-multimodal-asr upgrade
+		// height; see docs/UPGRADING_v0.6.12.md.
+		{
+			name:                    MultimodalASRUpgradeName,
+			afterMigrationsWithPlan: app.runMultimodalASRV0612Upgrade,
+		},
 	}
 }
 
@@ -357,6 +372,64 @@ func (app *App) ensureRecommendedShieldV2Denominations(ctx sdk.Context) error {
 		Params:          shieldParams,
 	})
 	return err
+}
+
+func (app *App) rebuildAllTrackedCustodyBalances(ctx sdk.Context) error {
+	if _, err := app.TaskKeeper.RebuildEscrowBalanceTotal(ctx); err != nil {
+		return fmt.Errorf("rebuild task escrow balance total: %w", err)
+	}
+	if _, err := app.HubKeeper.RebuildRewardsEarningsBalance(ctx); err != nil {
+		return fmt.Errorf("rebuild hub rewards earnings balance: %w", err)
+	}
+	if _, err := app.HubKeeper.RebuildServiceBondCustodyBalance(ctx); err != nil {
+		return fmt.Errorf("rebuild hub service bond custody balance: %w", err)
+	}
+	return nil
+}
+
+func (app *App) ensureTrackedCustodyBalancesInitialized(ctx sdk.Context) error {
+	if has, err := app.TaskKeeper.EscrowBalanceTotal.Has(ctx); err != nil {
+		return err
+	} else if !has {
+		if _, err := app.TaskKeeper.RebuildEscrowBalanceTotal(ctx); err != nil {
+			return err
+		}
+	}
+	if has, err := app.HubKeeper.RewardsEarningsBalance.Has(ctx); err != nil {
+		return err
+	} else if !has {
+		if _, err := app.HubKeeper.RebuildRewardsEarningsBalance(ctx); err != nil {
+			return err
+		}
+	}
+	if has, err := app.HubKeeper.ServiceBondCustodyBalance.Has(ctx); err != nil {
+		return err
+	} else if !has {
+		if _, err := app.HubKeeper.RebuildServiceBondCustodyBalance(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (app *App) runMultimodalASRV0612Upgrade(ctx sdk.Context, _ upgradetypes.Plan) error {
+	if err := app.TaskKeeper.CleanupDisabledADR0047State(ctx); err != nil {
+		return fmt.Errorf("cleanup disabled ADR-0047 task state: %w", err)
+	}
+	if err := app.HubKeeper.ResetDisabledADR0047InFlightWorkUnits(ctx); err != nil {
+		return fmt.Errorf("reset disabled ADR-0047 hub in-flight work units: %w", err)
+	}
+	if err := app.rebuildAllTrackedCustodyBalances(ctx); err != nil {
+		return err
+	}
+	if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
+		return err
+	} else if has {
+		if err := app.ensureRecommendedShieldV2Denominations(ctx); err != nil {
+			return fmt.Errorf("align shield V2 denominations: %w", err)
+		}
+	}
+	return nil
 }
 
 func (app *App) runShieldedPoolV2Upgrade(ctx sdk.Context, plan upgradetypes.Plan) error {
@@ -697,6 +770,9 @@ func (app *App) upgradeHandler(u upgrade) upgradetypes.UpgradeHandler {
 			if err := u.afterMigrationsWithPlan(sdkCtx, plan); err != nil {
 				return nil, fmt.Errorf("upgrade %q: post-migration step: %w", u.name, err)
 			}
+		}
+		if err := app.ensureTrackedCustodyBalancesInitialized(sdkCtx); err != nil {
+			return nil, fmt.Errorf("upgrade %q: initialize tracked custody totals: %w", u.name, err)
 		}
 		if err := app.reconcilePendingStageDuties(sdkCtx, "upgrade "+u.name); err != nil {
 			return nil, fmt.Errorf("upgrade %q: recount pending stage duties: %w", u.name, err)

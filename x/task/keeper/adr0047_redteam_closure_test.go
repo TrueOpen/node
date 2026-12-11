@@ -1,21 +1,25 @@
 package keeper
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"testing"
 	"time"
 
+	"cosmossdk.io/collections"
 	"github.com/TrueOpen/wire/dispatch"
 	sdkcodec "github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	internaltypes "github.com/TrueOpen/node/x/task/internal/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -693,4 +697,102 @@ func TestADR0047TVP1AndCASParticipantAuthGoldenVectors(t *testing.T) {
 		require.NoError(t, oErr)
 		require.Equal(t, plain, opened)
 	}
+}
+
+// TestCleanupDisabledADR0047StateRefundsStrandedRevenueAndClearsCollections_R2Node03
+// proves R2-node-03: any pre-disablement ADR-0047 WorkerEpochAudit.PendingRevenueMicro
+// stranded in task_challenge_effect is refunded back to the source Stream (keeping
+// EscrowBalanceTotal and task_escrow custody 100% consistent) and all 13 disabled
+// ADR-0047 collections are cleared idempotently.
+func TestCleanupDisabledADR0047StateRefundsStrandedRevenueAndClearsCollections_R2Node03(t *testing.T) {
+	f := initInternalFixture(t)
+	denom := f.keeper.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(f.ctx)).BusinessDenom
+
+	sessionID := bytes32(0x71)
+	certDigest := bytes32(0x72)
+	ownerAddr := sdk.AccAddress(bytes32(0x73)[:20]).String()
+	workerRaw := bytes32(0x74)[:20]
+
+	require.NoError(t, f.keeper.WriteStream(f.ctx, sessionID, types.StreamState{
+		SessionId:             sessionID,
+		OwnerUserAddress:      ownerAddr,
+		BoundBuilder:          ownerAddr,
+		Balance:               shared.NewAmount(600),
+		FrozenTotal:           shared.NewAmount(0),
+		PendingWithdrawKind:   types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_NONE,
+		PendingWithdrawAmount: shared.NewAmount(0),
+		SessionKeySpendCap:    shared.NewAmount(0),
+		SessionKeySpent:       shared.NewAmount(0),
+		Status:                types.SessionStatus_SESSION_STATUS_ACTIVE,
+		LastActiveHeight:      1,
+	}))
+	_, err := f.keeper.RebuildEscrowBalanceTotal(f.ctx)
+	require.NoError(t, err)
+
+	// Fund task_escrow with 600 and task_challenge_effect with 400 stranded ADR-0047 voucher units.
+	escrowModuleAddr := authtypes.NewModuleAddress(shared.TaskEscrowModuleName)
+	challengeModuleAddr := authtypes.NewModuleAddress(types.ChallengeEffectModuleName)
+	ledger := &challengeLedger{
+		BankKeeper: f.keeper.bankKeeper,
+		balances: map[string]int64{
+			escrowModuleAddr.String():    600,
+			challengeModuleAddr.String(): 400,
+			shared.TaskEscrowModuleName:  600,
+			types.ChallengeEffectModuleName: 400,
+		},
+	}
+	f.keeper.bankKeeper = adr0047ModuleLedger{challengeLedger: ledger}
+
+	require.NoError(t, f.keeper.SubLeaseAllocation.Set(f.ctx, collections.Join(types.Hash32Key(sessionID), types.Hash32Key(certDigest)), internaltypes.SubLeaseAllocationRecord{
+		SessionId:    sessionID,
+		CertDigest:   certDigest,
+		MaxCapMicro:  1_000,
+		SettledMicro: 400,
+	}))
+	require.NoError(t, f.keeper.VoucherChannelCursor.Set(f.ctx, collections.Join3(types.Hash32Key(certDigest), types.AddrKey(workerRaw), uint64(1)), internaltypes.VoucherChannelCursorRecord{
+		SubLeaseDigest:  certDigest,
+		WorkerOperator:  workerRaw,
+		Epoch:           1,
+		LastVoucherSeq:  1,
+		SettledFeeMicro: 400,
+	}))
+	require.NoError(t, f.keeper.WorkerEpochAudit.Set(f.ctx, collections.Join(types.AddrKey(workerRaw), uint64(1)), internaltypes.WorkerEpochAuditRecord{
+		WorkerOperator:      workerRaw,
+		Epoch:               1,
+		PendingRevenueMicro: 400,
+		Finalized:           false,
+	}))
+	require.NoError(t, f.keeper.PrevBlockTimestampMs.Set(f.ctx, 1_765_000_000_000))
+
+	require.NoError(t, f.keeper.CleanupDisabledADR0047State(f.ctx))
+
+	// Session balance and EscrowBalanceTotal must be restored to 600 + 400 = 1000!
+	stream, err := f.keeper.ReadStream(f.ctx, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, "1000", stream.Balance.AtomicUnits)
+	trackedEscrow, err := f.keeper.EscrowBalanceTotal.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1000), trackedEscrow)
+	require.Equal(t, uint64(1000), f.keeper.bankKeeper.GetBalance(f.ctx, escrowModuleAddr, denom).Amount.Uint64())
+	require.Zero(t, f.keeper.bankKeeper.GetBalance(f.ctx, challengeModuleAddr, denom).Amount.Uint64())
+
+	// All ADR-0047 collections must now be empty, and re-running cleanup is a safe no-op!
+	hasTs, err := f.keeper.PrevBlockTimestampMs.Has(f.ctx)
+	require.NoError(t, err)
+	require.False(t, hasTs)
+	hasAudit, err := f.keeper.WorkerEpochAudit.Has(f.ctx, collections.Join(types.AddrKey(workerRaw), uint64(1)))
+	require.NoError(t, err)
+	require.False(t, hasAudit)
+	require.NoError(t, f.keeper.CleanupDisabledADR0047State(f.ctx))
+}
+
+type adr0047ModuleLedger struct {
+	*challengeLedger
+}
+
+func (l adr0047ModuleLedger) SendCoinsFromModuleToModule(_ context.Context, senderModule, recipientModule string, amt sdk.Coins) error {
+	units := amt[0].Amount.Uint64()
+	l.move(senderModule, recipientModule, units)
+	l.move(authtypes.NewModuleAddress(senderModule).String(), authtypes.NewModuleAddress(recipientModule).String(), units)
+	return nil
 }

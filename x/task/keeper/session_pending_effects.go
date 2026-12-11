@@ -392,7 +392,7 @@ func (k Keeper) applyPendingSessionTakeover(ctx context.Context, stream, previou
 	if err := k.replaceStreamState(ctx, previous, stream); err != nil {
 		return false, err
 	}
-	if oldBuilder != "" && oldBuilder != stream.BoundBuilder && height > 0 {
+	if adr0047LiveHooksEnabled && oldBuilder != "" && oldBuilder != stream.BoundBuilder && height > 0 {
 		if _, err := k.TriggerSessionSubLeaseTakeover(ctx, row.sessionID, oldBuilder, "", height); err != nil {
 			return false, err
 		}

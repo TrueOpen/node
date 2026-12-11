@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"errors"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -237,6 +238,13 @@ func (k Keeper) recomputeEscrowStreamTotal(ctx context.Context) (uint64, error) 
 	return total, nil
 }
 
+// RebuildEscrowBalanceTotal deterministically recounts all Stream balances and
+// stores the running EscrowBalanceTotal singleton (called by InitGenesis and
+// chain upgrade handlers; R2-node-06).
+func (k Keeper) RebuildEscrowBalanceTotal(ctx context.Context) (uint64, error) {
+	return k.rebuildEscrowBalanceTotal(ctx)
+}
+
 func (k Keeper) rebuildEscrowBalanceTotal(ctx context.Context) (uint64, error) {
 	total, err := k.recomputeEscrowStreamTotal(ctx)
 	if err != nil {
@@ -248,15 +256,12 @@ func (k Keeper) rebuildEscrowBalanceTotal(ctx context.Context) (uint64, error) {
 	return total, nil
 }
 
-func (k Keeper) ensureEscrowBalanceTotalInitialized(ctx context.Context) (uint64, error) {
-	has, err := k.EscrowBalanceTotal.Has(ctx)
-	if err != nil {
-		return 0, err
+func (k Keeper) readEscrowBalanceTotalReadOnly(ctx context.Context) (uint64, error) {
+	total, err := k.EscrowBalanceTotal.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		return 0, nil
 	}
-	if has {
-		return k.EscrowBalanceTotal.Get(ctx)
-	}
-	return k.rebuildEscrowBalanceTotal(ctx)
+	return total, err
 }
 
 func (k Keeper) ensureEscrowBankMatchesTotal(ctx context.Context, total uint64) error {
@@ -273,8 +278,10 @@ func (k Keeper) ensureEscrowBankMatchesTotal(ctx context.Context, total uint64) 
 
 // EnsureEscrowReservedCustodyInvariant checks the escrow funding equation in O(1)
 // per block against the incrementally maintained EscrowBalanceTotal singleton.
+// It is strictly read-only (never mutates KVStore; R2-node-06): if the counter
+// key is deleted while escrow holds funds, total=0 mismatches actual>0 and fails closed.
 func (k Keeper) EnsureEscrowReservedCustodyInvariant(ctx context.Context) error {
-	total, err := k.ensureEscrowBalanceTotalInitialized(ctx)
+	total, err := k.readEscrowBalanceTotalReadOnly(ctx)
 	if err != nil {
 		return err
 	}
