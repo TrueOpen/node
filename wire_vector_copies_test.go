@@ -31,18 +31,9 @@ func pinnedWireModuleDir(t *testing.T) string {
 	modCache, err := exec.Command("go", "env", "GOMODCACHE").Output()
 	require.NoError(t, err)
 	dir := filepath.Join(strings.TrimSpace(string(modCache)), escaped+"@"+pin.ReleaseTag)
-	if _, statErr := os.Stat(dir); statErr == nil {
-		return dir
-	}
-	listDirOut, listErr := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", wireGoModulePath).Output()
-	require.NoError(t, listErr, "the pinned wire module %s must be downloaded (go mod download) or resolved via go.mod", pin.ReleaseTag)
-	resolvedDir := strings.TrimSpace(string(listDirOut))
-	require.NotEmpty(t, resolvedDir)
-	headOut, gitErr := exec.Command("git", "-C", resolvedDir, "rev-parse", "HEAD").Output()
-	require.NoError(t, gitErr, "resolved local wire module dir %s must be a git checkout matching wire/pin.json", resolvedDir)
-	require.Equal(t, pin.ReleaseCommit, strings.TrimSpace(string(headOut)),
-		"resolved local wire module dir HEAD must match wire/pin.json release_commit")
-	return resolvedDir
+	_, err = os.Stat(dir)
+	require.NoError(t, err, "the pinned wire module %s must be downloaded (go mod download)", pin.ReleaseTag)
+	return dir
 }
 
 // TestWireVectorCopiesAreReleaseBytes requires every testdata JSON file in this

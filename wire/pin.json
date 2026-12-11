@@ -1,7 +1,7 @@
 {
   "schema": "trueopen-node-wire-pin-v1",
   "notes": [
-    "Wire v0.6.3 is the immutable, reviewed release. The descriptor and domain registry below match the published release manifest.",
+    "release_tag and release_commit pin the exact published TrueOpen/wire Go module revision (tag or Go module pseudo-version and 40-hex commit SHA), while the vendored descriptor and domain registry below match the reviewed v0.6.3+ protobuf contract manifest.",
     "wire.binpb is the descriptor image built by TrueOpen/wire for this pin. Every protobuf artifact this repository generates - Go, OpenAPI, the node API document - is generated from it, so Wire is the single source of the contract and this repository holds no .proto of its own for those packages.",
     "It is vendored rather than downloaded at build time so that generation is reproducible offline and at any past commit, and so no credential sits in the path of a local `make proto-gen`. The blob itself is not reviewable, but its effect is: the regenerated .pb.go diff is what a reviewer reads.",
     "The one exception is internal/proto, which holds node-private messages that never cross a process boundary and are therefore not part of the wire contract. A separate buf invocation generates them.",
@@ -12,8 +12,8 @@
     "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.6.4-0.20261211170300-e47f86c9c783",
-  "release_commit": "e47f86c9c7835cc2b7c2e69df56922412406455e",
+  "release_tag": "v0.6.4-0.20261211185143-65c35ca07e2e",
+  "release_commit": "65c35ca07e2edfa132398cde0fe73add18c22513",
   "descriptor": {
     "path": "wire/wire.binpb",
     "bytes": 1558855,

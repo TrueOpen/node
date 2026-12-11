@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -114,19 +113,8 @@ func TestWirePinGoModuleMatchesRelease(t *testing.T) {
 	require.Equal(t, pin.ReleaseTag, version,
 		"the bus runtime helper and vendored descriptor must come from the same Wire release")
 	for _, replacement := range module.Replace {
-		if replacement.Old.Path != wireGoModulePath {
-			continue
-		}
-		// Only a pre-publication local sibling ../wire replace whose git HEAD
-		// matches pin.ReleaseCommit byte-for-byte is permitted.
-		require.Empty(t, replacement.New.Version,
-			"the pinned Wire module must not be redirected to an alternate module version")
-		require.Equal(t, "../wire", filepath.ToSlash(replacement.New.Path),
-			"a local Wire module replace may only target the sibling ../wire checkout")
-		headOut, gitErr := exec.Command("git", "-C", replacement.New.Path, "rev-parse", "HEAD").Output()
-		require.NoError(t, gitErr, "local ../wire sibling checkout must be a readable git repository")
-		require.Equal(t, pin.ReleaseCommit, strings.TrimSpace(string(headOut)),
-			"local ../wire replace HEAD must match wire/pin.json release_commit")
+		require.NotEqual(t, wireGoModulePath, replacement.Old.Path,
+			"the pinned Wire module must not be redirected by a replace directive")
 	}
 }
 
