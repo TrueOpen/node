@@ -425,6 +425,18 @@ func (m *msgServer) prepareSpendAdmissionWithDustSweep(
 	if relayFee > maxRelayFee {
 		return out, types.ErrRelayFeeExceeded.Wrapf("relay_fee %d exceeds max allowed relay_fee %d", relayFee, maxRelayFee)
 	}
+	if rec.Status == types.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_ACTIVE && relayFee > 0 {
+		quantStep, err := params.RelayFeeQuantizationStep()
+		if err != nil {
+			return out, err
+		}
+		if quantStep > 1 && relayFee%quantStep != 0 {
+			return out, types.ErrInvalidAmount.Wrapf(
+				"relay_fee %d must be quantized to fixed bucket step %d while circuit is ACTIVE (anti-fingerprinting S-4)",
+				relayFee, quantStep,
+			)
+		}
+	}
 
 	out = spendAdmission{
 		params:     params,

@@ -17,6 +17,12 @@ const (
 	DefaultMaxShieldRefundInsertsPerBlock = uint32(64)
 	DefaultProofVerifyGasCost             = uint64(100_000)
 	DefaultTreeInsertGasCost              = uint64(50_000)
+
+	// RelayFeeQuantizationBucketsPerMinDenom partitions MinDenomination() into
+	// fixed fee quantization buckets (e.g. 100,000 / 200 = 500 atomic units)
+	// while a circuit is ACTIVE so unique 1-atomic-unit session refund dust
+	// remainders cannot leak a 1-in-100,000 correlation fingerprint on exit (S-4).
+	RelayFeeQuantizationBucketsPerMinDenom = uint64(200)
 )
 
 // DefaultParams returns the canonical genesis default ShieldParamsV1.
@@ -121,6 +127,21 @@ func (p ShieldParamsV1) MinDenomination() (uint64, error) {
 		}
 	}
 	return minVal, nil
+}
+
+// RelayFeeQuantizationStep returns the required relay_fee bucket step while a
+// spend circuit is ACTIVE. For canonical denominations (minDenom = 100,000),
+// relay_fee must be an exact multiple of 500 atomic units, preventing arbitrary
+// 1-atomic-unit dust-sweep remainders from uniquely fingerprinting a session refund.
+func (p ShieldParamsV1) RelayFeeQuantizationStep() (uint64, error) {
+	minDenom, err := p.MinDenomination()
+	if err != nil {
+		return 0, err
+	}
+	if minDenom >= RelayFeeQuantizationBucketsPerMinDenom && minDenom%RelayFeeQuantizationBucketsPerMinDenom == 0 {
+		return minDenom / RelayFeeQuantizationBucketsPerMinDenom, nil
+	}
+	return 1, nil
 }
 
 func frameAmountV1(a shared.Amount) (shared.CanonicalFrameV1, error) {
