@@ -118,6 +118,7 @@ var (
 	EndBlockBudgetHeightKey         = MustVersionedStorePrefix("endblock_budget_height", CurrentStoreSchemaVersion)
 	EndBlockBudgetRemainingItemsKey = MustVersionedStorePrefix("endblock_budget_remaining_items", CurrentStoreSchemaVersion)
 	EndBlockBudgetRemainingBytesKey = MustVersionedStorePrefix("endblock_budget_remaining_bytes", CurrentStoreSchemaVersion)
+	EndBlockStepFailuresKey         = MustVersionedStorePrefix("endblock_step_failures", CurrentStoreSchemaVersion)
 
 	ModelStateKey                          = MustVersionedStorePrefix("model", CurrentStoreSchemaVersion)
 	ProfileStateKey                        = MustVersionedStorePrefix("profile", CurrentStoreSchemaVersion)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -25,7 +26,26 @@ const (
 	// so disabled ADR-0047 features perform zero state mutations and cannot
 	// lock session funds or alter pre-ADR-0047 consensus execution.
 	adr0047LiveHooksEnabled = false
+
+	// EventTypeADR0047UpgradeRefundSkipped is emitted by CleanupDisabledADR0047State
+	// whenever an unattributed, pruned, capped, or closed-shielded/isolated
+	// PendingRevenueMicro share cannot be refunded directly during upgrade cleanup
+	// (R3-node-04).
+	EventTypeADR0047UpgradeRefundSkipped = "adr0047_upgrade_refund_skipped"
 )
+
+func emitADR0047RefundSkipped(sdkCtx sdk.Context, workerHex string, epoch uint64, sessionHex string, amount uint64, reason string) {
+	sdkCtx.Logger().Warn("ADR-0047 upgrade cleanup skipped pending revenue refund",
+		"worker", workerHex, "epoch", epoch, "session_id", sessionHex, "amount", amount, "reason", reason)
+	sdkCtx.EventManager().EmitEvent(sdk.NewEvent(
+		EventTypeADR0047UpgradeRefundSkipped,
+		sdk.NewAttribute("worker", workerHex),
+		sdk.NewAttribute("epoch", strconv.FormatUint(epoch, 10)),
+		sdk.NewAttribute("session_id", sessionHex),
+		sdk.NewAttribute("amount", strconv.FormatUint(amount, 10)),
+		sdk.NewAttribute("reason", reason),
+	))
+}
 
 func errADR0047RPCDisabled() error {
 	return errorsmod.Wrap(types.ErrInvalidRequest, adr0047RPCDisabledMessage)
@@ -81,6 +101,9 @@ func (k Keeper) CleanupDisabledADR0047State(ctx context.Context) error {
 		}
 		sid, ok := digestToSession[hex.EncodeToString(rec.SubLeaseDigest)]
 		if !ok {
+			sdkCtx.Logger().Warn("ADR-0047 upgrade cleanup found voucher cursor without matching sublease allocation",
+				"worker", hex.EncodeToString(rec.WorkerOperator), "epoch", rec.Epoch,
+				"sublease_digest", hex.EncodeToString(rec.SubLeaseDigest), "settled_fee_micro", rec.SettledFeeMicro)
 			continue
 		}
 		weID := hex.EncodeToString(rec.WorkerOperator) + ":" + shared.NewAmount(rec.Epoch).AtomicUnits
@@ -93,62 +116,6 @@ func (k Keeper) CleanupDisabledADR0047State(ctx context.Context) error {
 		return err
 	}
 
-	var availablePool uint64
-	if denom != "" {
-		bal := k.bankKeeper.GetBalance(ctx, authtypes.NewModuleAddress(types.ChallengeEffectModuleName), denom).Amount
-		if bal.IsPositive() && bal.IsUint64() {
-			availablePool = bal.Uint64()
-		}
-	}
-
-	refundToSessionOrOwner := func(sessionID []byte, amount uint64) error {
-		if amount == 0 || denom == "" || availablePool == 0 {
-			return nil
-		}
-		if amount > availablePool {
-			amount = availablePool
-		}
-		stream, sErr := k.ReadStream(ctx, sessionID)
-		if sErr != nil {
-			if errors.Is(sErr, collections.ErrNotFound) {
-				return nil
-			}
-			return sErr
-		}
-		coins, cErr := k.sessionCoins(ctx, amount)
-		if cErr != nil {
-			return cErr
-		}
-		if stream.Status != types.SessionStatus_SESSION_STATUS_CLOSED {
-			curBal, pErr := shared.ParseAmount(stream.Balance)
-			if pErr != nil {
-				return pErr
-			}
-			nextBal, overflow := checkedAddUint64(curBal, amount)
-			if overflow {
-				return errorsmod.Wrap(types.ErrInvariantBroken, "session balance overflow on ADR-0047 refund")
-			}
-			stream.Balance = shared.NewAmount(nextBal)
-			if err := k.WriteStream(ctx, sessionID, stream); err != nil {
-				return err
-			}
-			if err := k.bankKeeper.SendCoinsFromModuleToModule(ctx, types.ChallengeEffectModuleName, shared.TaskEscrowModuleName, coins); err != nil {
-				return err
-			}
-			availablePool -= amount
-			return nil
-		}
-		ownerRaw, _, addrErr := k.canonicalAddress("session owner", stream.OwnerUserAddress)
-		if addrErr != nil {
-			return nil
-		}
-		if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ChallengeEffectModuleName, sdk.AccAddress(ownerRaw), coins); err != nil {
-			return err
-		}
-		availablePool -= amount
-		return nil
-	}
-
 	auditIter, err := k.WorkerEpochAudit.Iterate(ctx, nil)
 	if err != nil {
 		return err
@@ -158,6 +125,7 @@ func (k Keeper) CleanupDisabledADR0047State(ctx context.Context) error {
 		epoch  uint64
 		amount uint64
 	}
+	var totalPendingAuditMicro uint64
 	for ; auditIter.Valid(); auditIter.Next() {
 		rec, valErr := auditIter.Value()
 		if valErr != nil {
@@ -174,24 +142,141 @@ func (k Keeper) CleanupDisabledADR0047State(ctx context.Context) error {
 				epoch:  rec.Epoch,
 				amount: rec.PendingRevenueMicro,
 			})
+			totalPendingAuditMicro = shared.SaturatingAddUint64(totalPendingAuditMicro, rec.PendingRevenueMicro)
 		}
 	}
 	if err := auditIter.Close(); err != nil {
 		return err
 	}
 
+	// Strictly cap cumulative refunds by BOTH the actual task_challenge_effect
+	// module balance AND the total unfinalized ADR-0047 PendingRevenueMicro share
+	// so non-ADR-0047 challenge funds can never be touched and unexpected balance
+	// mismatches can never halt the upgrade (R3-node-04).
+	var availablePool uint64
+	if denom != "" {
+		bal := k.bankKeeper.GetBalance(ctx, authtypes.NewModuleAddress(types.ChallengeEffectModuleName), denom).Amount
+		if bal.IsPositive() {
+			if bal.IsUint64() {
+				availablePool = min(bal.Uint64(), totalPendingAuditMicro)
+			} else {
+				availablePool = totalPendingAuditMicro
+			}
+		}
+	}
+
+	refundToSessionOrOwner := func(workerHex string, epoch uint64, sessionID []byte, requested uint64) {
+		sessionHex := hex.EncodeToString(sessionID)
+		if requested == 0 {
+			return
+		}
+		if denom == "" {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, requested, "empty_business_denom")
+			return
+		}
+		if availablePool == 0 {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, requested, "challenge_effect_balance_cap_reached")
+			return
+		}
+		amount := requested
+		if amount > availablePool {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount-availablePool, "challenge_effect_balance_cap_reached")
+			amount = availablePool
+		}
+
+		refundCacheCtx, commitRefund := sdkCtx.CacheContext()
+		refundCtx := sdk.WrapSDKContext(refundCacheCtx)
+
+		stream, sErr := k.ReadStream(refundCtx, sessionID)
+		if sErr != nil {
+			if errors.Is(sErr, collections.ErrNotFound) {
+				emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "session_pruned")
+				return
+			}
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "read_stream_error")
+			return
+		}
+		coins, cErr := k.sessionCoins(refundCtx, amount)
+		if cErr != nil {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "invalid_session_coins")
+			return
+		}
+		if stream.Status != types.SessionStatus_SESSION_STATUS_CLOSED {
+			curBal, pErr := shared.ParseAmount(stream.Balance)
+			if pErr != nil {
+				emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "invalid_stream_balance")
+				return
+			}
+			nextBal, overflow := checkedAddUint64(curBal, amount)
+			if overflow {
+				emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "stream_balance_overflow")
+				return
+			}
+			stream.Balance = shared.NewAmount(nextBal)
+			if err := k.WriteStream(refundCtx, sessionID, stream); err != nil {
+				emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "write_stream_error")
+				return
+			}
+			if err := k.bankKeeper.SendCoinsFromModuleToModule(refundCtx, types.ChallengeEffectModuleName, shared.TaskEscrowModuleName, coins); err != nil {
+				emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "escrow_transfer_error")
+				return
+			}
+			commitRefund()
+			availablePool -= amount
+			return
+		}
+
+		// Session is already CLOSED: inspect RefundTarget and never send funds directly
+		// to a restricted one-time isolated session owner account (R3-node-04).
+		var targetAddress string
+		if refund := stream.GetRefundTarget(); refund != nil {
+			switch refund.Kind {
+			case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE:
+				// A closed shielded session already consumed its reserved_close_leaf_slots
+				// entry on close; leave funds intact in task_challenge_effect and emit skip event.
+				emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "closed_shielded_session")
+				return
+			case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
+				targetAddress = refund.GetAccountAddress()
+			default:
+				emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "unsupported_refund_target_kind")
+				return
+			}
+		} else {
+			targetAddress = stream.OwnerUserAddress
+		}
+
+		targetRaw, _, addrErr := k.canonicalAddress("session refund target", targetAddress)
+		if addrErr != nil {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "invalid_refund_target_address")
+			return
+		}
+		if isIso, isoErr := k.IsIsolatedOwnerAccount(refundCtx, sdk.AccAddress(targetRaw)); isoErr != nil || isIso {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "restricted_isolated_owner_account")
+			return
+		}
+		if err := k.bankKeeper.SendCoinsFromModuleToAccount(refundCtx, types.ChallengeEffectModuleName, sdk.AccAddress(targetRaw), coins); err != nil {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, epoch, sessionHex, amount, "account_transfer_error")
+			return
+		}
+		commitRefund()
+		availablePool -= amount
+	}
+
 	for _, item := range pendingAudits {
 		remaining := item.amount
-		weID := hex.EncodeToString(item.worker) + ":" + shared.NewAmount(item.epoch).AtomicUnits
+		workerHex := hex.EncodeToString(item.worker)
+		weID := workerHex + ":" + shared.NewAmount(item.epoch).AtomicUnits
 		for _, ch := range channelsByWorkerEpoch[weID] {
 			if remaining == 0 {
 				break
 			}
 			share := min(remaining, ch.settled)
-			if err := refundToSessionOrOwner(ch.sessionID, share); err != nil {
-				return err
-			}
+			refundToSessionOrOwner(workerHex, item.epoch, ch.sessionID, share)
 			remaining -= share
+		}
+		if remaining > 0 {
+			emitADR0047RefundSkipped(sdkCtx, workerHex, item.epoch, "", remaining, "unattributed_pending_revenue")
 		}
 	}
 

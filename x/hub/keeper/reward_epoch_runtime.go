@@ -60,67 +60,91 @@ func (k Keeper) ProcessDueRewardEpochs(
 		return 0, err
 	}
 
+	var firstErr error
 	for _, key := range keys {
 		if visited == visitedLimit {
 			break
 		}
 		visited++
-		epoch := key.K2()
-		if key.K3() > uint64(math.MaxInt32) {
-			return visited, fmt.Errorf("reward epoch index bucket overflows enum")
-		}
-		rewardBucket := types.RewardBucket(key.K3())
-		if !validRewardBucket(rewardBucket) {
-			return visited, fmt.Errorf("reward epoch index bucket is invalid")
-		}
-		_, epochEnd, err := epochHeightRange(epoch, normalizedEpochLengthBlocks(params))
-		if err != nil || epochEnd == math.MaxUint64 || key.K1() != epochEnd+1 {
-			return visited, fmt.Errorf("reward epoch index due height mismatch")
-		}
-
-		competition, competitionErr := k.RewardCompetitionEpoch.Get(
-			ctx, types.NewRewardCompetitionEpochKey(uint64(rewardBucket), epoch),
-		)
-		if competitionErr == nil && competition.RewardEpochClosed {
-			if err := k.requireClosedRewardEpochWithoutCursor(ctx, epoch, rewardBucket, competition, params); err != nil {
-				return visited, err
-			}
-			if err := k.RewardEpochIndex.Remove(ctx, key); err != nil {
-				return visited, err
+		remaining := visitedLimit - visited
+		rowCacheCtx, commitRow := sdkCtx.CacheContext()
+		rowVisited, stopForBudget, rowErr := k.processSingleDueRewardEpochRow(sdk.WrapSDKContext(rowCacheCtx), key, params, remaining)
+		if rowErr != nil {
+			sdkCtx.Logger().Error("reward epoch row failed; isolating row",
+				"due_height", key.K1(), "epoch", key.K2(), "bucket", key.K3(), "err", rowErr)
+			if firstErr == nil {
+				firstErr = rowErr
 			}
 			continue
 		}
-		if competitionErr != nil && !errors.Is(competitionErr, collections.ErrNotFound) {
-			return visited, competitionErr
-		}
-
-		remaining := visitedLimit - visited
-		if remaining == 0 {
+		if stopForBudget {
 			break
 		}
-		localLimit := minUint64(remaining, uint64(params.Reward.MaxRewardEpochItemsPerBlock))
-		if localLimit == 0 {
-			return visited, fmt.Errorf("reward epoch item cap is zero")
+		commitRow()
+		visited += rowVisited
+	}
+	return visited, firstErr
+}
+
+func (k Keeper) processSingleDueRewardEpochRow(
+	ctx context.Context,
+	key types.RewardEpochIndexKeyTriple,
+	params types.HubParamsV2,
+	remaining uint64,
+) (extraVisited uint64, stopForBudget bool, err error) {
+	epoch := key.K2()
+	if key.K3() > uint64(math.MaxInt32) {
+		return 0, false, fmt.Errorf("reward epoch index bucket overflows enum")
+	}
+	rewardBucket := types.RewardBucket(key.K3())
+	if !validRewardBucket(rewardBucket) {
+		return 0, false, fmt.Errorf("reward epoch index bucket is invalid")
+	}
+	_, epochEnd, err := epochHeightRange(epoch, normalizedEpochLengthBlocks(params))
+	if err != nil || epochEnd == math.MaxUint64 || key.K1() != epochEnd+1 {
+		return 0, false, fmt.Errorf("reward epoch index due height mismatch")
+	}
+
+	competition, competitionErr := k.RewardCompetitionEpoch.Get(
+		ctx, types.NewRewardCompetitionEpochKey(uint64(rewardBucket), epoch),
+	)
+	if competitionErr == nil && competition.RewardEpochClosed {
+		if err := k.requireClosedRewardEpochWithoutCursor(ctx, epoch, rewardBucket, competition, params); err != nil {
+			return 0, false, err
 		}
-		result, err := k.RunRewardEpoch(ctx, epoch, rewardBucket, uint32(localLimit))
+		if err := k.RewardEpochIndex.Remove(ctx, key); err != nil {
+			return 0, false, err
+		}
+		return 0, false, nil
+	}
+	if competitionErr != nil && !errors.Is(competitionErr, collections.ErrNotFound) {
+		return 0, false, competitionErr
+	}
+
+	if remaining == 0 {
+		return 0, true, nil
+	}
+	localLimit := minUint64(remaining, uint64(params.Reward.MaxRewardEpochItemsPerBlock))
+	if localLimit == 0 {
+		return 0, false, fmt.Errorf("reward epoch item cap is zero")
+	}
+	result, err := k.RunRewardEpoch(ctx, epoch, rewardBucket, uint32(localLimit))
+	if err != nil {
+		return 0, false, err
+	}
+	if result.Visited > remaining {
+		return 0, false, fmt.Errorf("reward epoch runner exceeded dispatcher budget")
+	}
+	if result.Phase != types.RewardEpochPhase_REWARD_EPOCH_PHASE_COMPLETE {
+		hasIndex, err := k.RewardEpochIndex.Has(ctx, key)
 		if err != nil {
-			return visited, err
+			return 0, false, err
 		}
-		if result.Visited > remaining {
-			return visited, fmt.Errorf("reward epoch runner exceeded dispatcher budget")
-		}
-		visited += result.Visited
-		if result.Phase != types.RewardEpochPhase_REWARD_EPOCH_PHASE_COMPLETE {
-			hasIndex, err := k.RewardEpochIndex.Has(ctx, key)
-			if err != nil {
-				return visited, err
-			}
-			if !hasIndex {
-				return visited, fmt.Errorf("open reward epoch lost its due index")
-			}
+		if !hasIndex {
+			return 0, false, fmt.Errorf("open reward epoch lost its due index")
 		}
 	}
-	return visited, nil
+	return result.Visited, false, nil
 }
 
 // RunRewardEpoch advances the Phase 0 non-monetary reward state machine. It

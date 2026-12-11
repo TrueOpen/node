@@ -40,6 +40,7 @@ type Keeper struct {
 	EndBlockBudgetHeight         collections.Item[uint64]
 	EndBlockBudgetRemainingItems collections.Item[uint64]
 	EndBlockBudgetRemainingBytes collections.Item[uint64]
+	EndBlockStepFailures         collections.Map[string, uint64]
 
 	Model                          collections.Map[shared.Hash32Key, types.ModelState]
 	Profile                        collections.Map[types.ProfileStateKeyPair, types.ProfileState]
@@ -404,6 +405,7 @@ func NewKeeper(
 		EndBlockBudgetHeight:         collections.NewItem(sb, types.EndBlockBudgetHeightKey, "endblock_budget_height", collections.Uint64Value),
 		EndBlockBudgetRemainingItems: collections.NewItem(sb, types.EndBlockBudgetRemainingItemsKey, "endblock_budget_remaining_items", collections.Uint64Value),
 		EndBlockBudgetRemainingBytes: collections.NewItem(sb, types.EndBlockBudgetRemainingBytesKey, "endblock_budget_remaining_bytes", collections.Uint64Value),
+		EndBlockStepFailures:         collections.NewMap(sb, types.EndBlockStepFailuresKey, "endblock_step_failures", collections.StringKey, collections.Uint64Value),
 
 		Model:                               collections.NewMap(sb, types.ModelStateKey, "model_state", shared.Hash32KeyCodec, modelValueCodec),
 		Profile:                             collections.NewMap(sb, types.ProfileStateKey, "profile_state", profileKeyCodec, profileValueCodec),

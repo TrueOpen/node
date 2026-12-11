@@ -796,3 +796,287 @@ func (l adr0047ModuleLedger) SendCoinsFromModuleToModule(_ context.Context, send
 	l.move(authtypes.NewModuleAddress(senderModule).String(), authtypes.NewModuleAddress(recipientModule).String(), units)
 	return nil
 }
+
+func (l adr0047ModuleLedger) SendCoinsFromModuleToAccount(_ context.Context, senderModule string, recipientAddr sdk.AccAddress, amt sdk.Coins) error {
+	units := amt[0].Amount.Uint64()
+	l.balances[senderModule] -= int64(units)
+	l.balances[authtypes.NewModuleAddress(senderModule).String()] -= int64(units)
+	l.balances[recipientAddr.String()] += int64(units)
+	return nil
+}
+
+// TestCleanupDisabledADR0047StateSkipsClosedIsolatedAndCapsPoolBalance_R3Node04
+// proves R3-node-04:
+//  1. Closed ACCOUNT-funded isolated sessions refund to RefundTarget.AccountAddress
+//     (the funder) and NEVER transfer coins to the restricted isolated OwnerUserAddress;
+//  2. Closed SHIELD_POOL-funded isolated sessions emit adr0047_upgrade_refund_skipped
+//     ("closed_shielded_session") and NEVER transfer coins to the restricted owner;
+//  3. Pruned sessions and unattributed pending revenue emit adr0047_upgrade_refund_skipped;
+//  4. Non-ADR-0047 challenge funds in task_challenge_effect are untouched (strict cap).
+func TestCleanupDisabledADR0047StateSkipsClosedIsolatedAndCapsPoolBalance_R3Node04(t *testing.T) {
+	f := initInternalFixture(t)
+	sdkCtx := sdk.UnwrapSDKContext(f.ctx).WithEventManager(sdk.NewEventManager())
+	f.ctx = sdk.WrapSDKContext(sdkCtx)
+	denom := f.keeper.hubKeeper.GetHubParams(sdkCtx).BusinessDenom
+
+	isoAccSessionID := bytes32(0x81)
+	isoAccCert := bytes32(0x82)
+	isoAccOwnerRaw := bytes32(0x83)[:20]
+	isoAccOwnerAddr := sdk.AccAddress(isoAccOwnerRaw).String()
+	funderRaw := bytes32(0x84)[:20]
+	funderAddr := sdk.AccAddress(funderRaw).String()
+
+	shieldSessionID := bytes32(0x85)
+	shieldCert := bytes32(0x86)
+	shieldOwnerRaw := bytes32(0x87)[:20]
+	shieldOwnerAddr := sdk.AccAddress(shieldOwnerRaw).String()
+
+	prunedSessionID := bytes32(0x88)
+	prunedCert := bytes32(0x89)
+	workerRaw := bytes32(0x8A)[:20]
+
+	// Register both one-time isolated session owners in IsolatedOwnerAccounts!
+	require.NoError(t, f.keeper.IsolatedOwnerAccounts.Set(f.ctx, types.AddrKey(isoAccOwnerRaw)))
+	require.NoError(t, f.keeper.IsolatedOwnerAccounts.Set(f.ctx, types.AddrKey(shieldOwnerRaw)))
+
+	// 1. Closed ACCOUNT-funded isolated session -> RefundTarget = ACCOUNT(funderAddr).
+	require.NoError(t, f.keeper.WriteStream(f.ctx, isoAccSessionID, types.StreamState{
+		SessionId:             isoAccSessionID,
+		OwnerUserAddress:      isoAccOwnerAddr,
+		BoundBuilder:          funderAddr,
+		Balance:               shared.NewAmount(0),
+		FrozenTotal:           shared.NewAmount(0),
+		PendingWithdrawKind:   types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_NONE,
+		PendingWithdrawAmount: shared.NewAmount(0),
+		SessionKeySpendCap:    shared.NewAmount(0),
+		SessionKeySpent:       shared.NewAmount(0),
+		Status:                types.SessionStatus_SESSION_STATUS_CLOSED,
+		ClosedHeight:          1,
+		LastActiveHeight:      1,
+		XFunder: &types.StreamState_Funder{Funder: &types.SessionFunderV1{
+			Kind:           types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT,
+			AccountAddress: funderAddr,
+		}},
+		XRefundTarget: &types.StreamState_RefundTarget{RefundTarget: &types.SessionRefundTargetV1{
+			Kind:        types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT,
+			Destination: &types.SessionRefundTargetV1_AccountAddress{AccountAddress: funderAddr},
+		}},
+	}))
+
+	// 2. Closed SHIELD_POOL-funded isolated session -> RefundTarget = SHIELD_NOTE.
+	require.NoError(t, f.keeper.WriteStream(f.ctx, shieldSessionID, types.StreamState{
+		SessionId:             shieldSessionID,
+		OwnerUserAddress:      shieldOwnerAddr,
+		BoundBuilder:          funderAddr,
+		Balance:               shared.NewAmount(0),
+		FrozenTotal:           shared.NewAmount(0),
+		PendingWithdrawKind:   types.SessionWithdrawKindV1_SESSION_WITHDRAW_KIND_V1_NONE,
+		PendingWithdrawAmount: shared.NewAmount(0),
+		SessionKeySpendCap:    shared.NewAmount(0),
+		SessionKeySpent:       shared.NewAmount(0),
+		Status:                types.SessionStatus_SESSION_STATUS_CLOSED,
+		ClosedHeight:          1,
+		LastActiveHeight:      1,
+		XFunder: &types.StreamState_Funder{Funder: &types.SessionFunderV1{
+			Kind: types.SessionFunderKindV1_SESSION_FUNDER_KIND_V1_SHIELD_POOL,
+		}},
+		XRefundTarget: &types.StreamState_RefundTarget{RefundTarget: &types.SessionRefundTargetV1{
+			Kind:        types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE,
+			Destination: &types.SessionRefundTargetV1_NoteCommitment{NoteCommitment: bytes32(0x8B)},
+		}},
+	}))
+	_, err := f.keeper.RebuildEscrowBalanceTotal(f.ctx)
+	require.NoError(t, err)
+
+	// Fund task_challenge_effect with 900 (400 ADR-0047 pending + 500 unrelated challenge funds).
+	challengeModuleAddr := authtypes.NewModuleAddress(types.ChallengeEffectModuleName)
+	ledger := &challengeLedger{
+		BankKeeper: f.keeper.bankKeeper,
+		balances: map[string]int64{
+			challengeModuleAddr.String():    900,
+			types.ChallengeEffectModuleName: 900,
+		},
+	}
+	f.keeper.bankKeeper = adr0047ModuleLedger{challengeLedger: ledger}
+
+	// Subleases & cursors: 150 (isoAcc), 100 (shield), 80 (pruned), leaving 70 unattributed out of 400!
+	for _, entry := range []struct {
+		sid, cert []byte
+		amt       uint64
+		seq       uint64
+	}{
+		{isoAccSessionID, isoAccCert, 150, 1},
+		{shieldSessionID, shieldCert, 100, 2},
+		{prunedSessionID, prunedCert, 80, 3},
+	} {
+		require.NoError(t, f.keeper.SubLeaseAllocation.Set(f.ctx, collections.Join(types.Hash32Key(entry.sid), types.Hash32Key(entry.cert)), internaltypes.SubLeaseAllocationRecord{
+			SessionId:    entry.sid,
+			CertDigest:   entry.cert,
+			MaxCapMicro:  1_000,
+			SettledMicro: entry.amt,
+		}))
+		require.NoError(t, f.keeper.VoucherChannelCursor.Set(f.ctx, collections.Join3(types.Hash32Key(entry.cert), types.AddrKey(workerRaw), entry.seq), internaltypes.VoucherChannelCursorRecord{
+			SubLeaseDigest:  entry.cert,
+			WorkerOperator:  workerRaw,
+			Epoch:           1,
+			LastVoucherSeq:  entry.seq,
+			SettledFeeMicro: entry.amt,
+		}))
+	}
+	require.NoError(t, f.keeper.WorkerEpochAudit.Set(f.ctx, collections.Join(types.AddrKey(workerRaw), uint64(1)), internaltypes.WorkerEpochAuditRecord{
+		WorkerOperator:      workerRaw,
+		Epoch:               1,
+		PendingRevenueMicro: 400,
+		Finalized:           false,
+	}))
+
+	require.NoError(t, f.keeper.CleanupDisabledADR0047State(f.ctx))
+
+	// Closed ACCOUNT-isolated session refunded 150 to funderAddr and 0 to restricted isoAccOwnerRaw!
+	require.Equal(t, uint64(150), f.keeper.bankKeeper.GetBalance(f.ctx, sdk.AccAddress(funderRaw), denom).Amount.Uint64())
+	require.Zero(t, f.keeper.bankKeeper.GetBalance(f.ctx, sdk.AccAddress(isoAccOwnerRaw), denom).Amount.Uint64())
+	require.Zero(t, f.keeper.bankKeeper.GetBalance(f.ctx, sdk.AccAddress(shieldOwnerRaw), denom).Amount.Uint64())
+	// Unrelated 500 + skipped (100 + 80 + 70 = 250) = 750 remains untouched in task_challenge_effect!
+	require.Equal(t, uint64(750), f.keeper.bankKeeper.GetBalance(f.ctx, challengeModuleAddr, denom).Amount.Uint64())
+
+	reasons := make(map[string]bool)
+	for _, ev := range sdk.UnwrapSDKContext(f.ctx).EventManager().Events() {
+		if ev.Type == EventTypeADR0047UpgradeRefundSkipped {
+			for _, attr := range ev.Attributes {
+				if attr.Key == "reason" {
+					reasons[attr.Value] = true
+				}
+			}
+		}
+	}
+	require.True(t, reasons["closed_shielded_session"], "must emit skip event for closed shielded session")
+	require.True(t, reasons["session_pruned"], "must emit skip event for pruned session")
+	require.True(t, reasons["unattributed_pending_revenue"], "must emit skip event for unattributed pending revenue")
+}
+
+// TestAdjudicateDLEQDecryptionFaultHeaderOnlyAcceptsWireV2Proof_R3CX07 proves R3-CX-07:
+// AdjudicateDLEQDecryptionFaultHeaderOnly verifies Chaum-Pedersen DLEQ fault proofs
+// under dispatch.DomainDLEQProofV2 (binding generator G, segmentDigest, and partyIdx),
+// accepting valid wire.ProveDLEQDecryptionFault V2 proofs while rejecting honest
+// envelopes (ErrNoDecryptionFault) and cross-segment/cross-party replays (ErrDLEQInvalid).
+func TestAdjudicateDLEQDecryptionFaultHeaderOnlyAcceptsWireV2Proof_R3CX07(t *testing.T) {
+	f := newDispatchFixtureAtHeight(t, 200)
+	extHub := newADR0047TestHub(f.hub)
+	f.keeper.hubKeeper = extHub
+
+	p1Addr, p1Priv, p1Pub := registerExtraOperator(t, f, 0x51)
+	p2Addr, p2Priv, p2Pub := registerExtraOperator(t, f, 0x52)
+	v1Addr, v1Priv, v1Pub := registerExtraOperator(t, f, 0x61)
+	v2Addr, v2Priv, v2Pub := registerExtraOperator(t, f, 0x62)
+	v3Addr, v3Priv, v3Pub := registerExtraOperator(t, f, 0x63)
+
+	extHub.effectiveBonds[f.worker] = 4_000_000_000
+	extHub.effectiveBonds[p1Addr] = 2_500_000_000
+
+	proverPool := []FivePartyParticipantCandidate{
+		{Slot: 11, OperatorAddress: p1Addr, Weight: 2_500_000_000, BondMicro: 2_500_000_000, PubKey33: p1Pub},
+		{Slot: 12, OperatorAddress: p2Addr, Weight: 3_000_000_000, BondMicro: 3_000_000_000, PubKey33: p2Pub},
+	}
+	verifierPool := []FivePartyParticipantCandidate{
+		{Slot: 21, OperatorAddress: v1Addr, Weight: 1_000_000, BondMicro: 2_000_000_000, PubKey33: v1Pub, EnvClassID: "sm90"},
+		{Slot: 22, OperatorAddress: v2Addr, Weight: 1_000_000, BondMicro: 2_000_000_000, PubKey33: v2Pub, EnvClassID: "sm90"},
+		{Slot: 23, OperatorAddress: v3Addr, Weight: 1_000_000, BondMicro: 2_000_000_000, PubKey33: v3Pub, EnvClassID: "sm90"},
+	}
+	privByPubHex := map[string]*secp.PrivateKey{
+		hex.EncodeToString(p1Pub): p1Priv,
+		hex.EncodeToString(p2Pub): p2Priv,
+		hex.EncodeToString(v1Pub): v1Priv,
+		hex.EncodeToString(v2Pub): v2Priv,
+		hex.EncodeToString(v3Pub): v3Priv,
+	}
+
+	beacon := sha256.Sum256([]byte("r3-cx-07-beacon"))
+	cek := sha256.Sum256([]byte("r3-cx-07-cek"))
+	plaintext := []byte("r3-cx-07-opening-payload")
+
+	// 1. Honest envelope must be rejected with ErrNoDecryptionFault by header-only adjudication!
+	taskHonest := sha256.Sum256([]byte("r3-cx-07-task-honest"))
+	segHonest := sha256.Sum256([]byte("r3-cx-07-seg-honest"))
+	viewHonest, err := f.keeper.DrawJointFivePartyAtHPlus2(
+		f.ctx, taskHonest, segHonest, f.worker, nil, beacon, proverPool, verifierPool, "sm90", 100, 50_000,
+	)
+	require.NoError(t, err)
+	envHonest, err := dispatch.SealKeyCommittingOpening(cek, segHonest, viewHonest.PartyPubKeys, plaintext)
+	require.NoError(t, err)
+	recipientsHonest := make([]types.RecipientWrappedKeyV1, dispatch.FivePartyCount)
+	for i := 0; i < dispatch.FivePartyCount; i++ {
+		recipientsHonest[i] = types.RecipientWrappedKeyV1{
+			EphemeralPubKey: envHonest.Recipients[i].EphemeralPubKey[:],
+			WrappedCek:      envHonest.Recipients[i].WrappedCEK[:],
+		}
+	}
+	require.NoError(t, f.keeper.CommitKeyCommittingOpeningHeader(f.ctx, types.KeyCommittingOpeningHeaderV1{
+		TaskId:           taskHonest[:],
+		SegmentDigest:    segHonest[:],
+		KcTag:            envHonest.KCTag[:],
+		CiphertextSha256: envHonest.CiphertextSHA256[:],
+		Recipients:       recipientsHonest,
+	}))
+	mutatedHonest := envHonest
+	mutatedHonest.KCTag[0] ^= 0x01
+	honestP1Priv := privByPubHex[hex.EncodeToString(viewHonest.PartyPubKeys[dispatch.PartyIndexPrimaryProv])]
+	craftedProof, err := dispatch.ProveDLEQDecryptionFault(mutatedHonest, dispatch.PartyIndexPrimaryProv, honestP1Priv)
+	require.NoError(t, err)
+	_, err = f.keeper.AdjudicateDLEQDecryptionFaultHeaderOnly(f.ctx, types.DLEQFaultProofReportV1{
+		TaskId:                  taskHonest[:],
+		SegmentDigest:           segHonest[:],
+		PartyIndex:              dispatch.PartyIndexPrimaryProv,
+		ReporterOperatorAddress: viewHonest.PartyOperators[dispatch.PartyIndexPrimaryProv],
+		DleqProof:               craftedProof[:],
+	})
+	require.ErrorIs(t, err, dispatch.ErrNoDecryptionFault)
+
+	// 2. Dishonest Worker corrupts WrappedCEK[0] -> wire.ProveDLEQDecryptionFault V2 proof passes header-only adjudication!
+	taskFault := sha256.Sum256([]byte("r3-cx-07-task-fault"))
+	segFault := sha256.Sum256([]byte("r3-cx-07-seg-fault"))
+	viewFault, err := f.keeper.DrawJointFivePartyAtHPlus2(
+		f.ctx, taskFault, segFault, f.worker, nil, beacon, proverPool, verifierPool, "sm90", 100, 50_000,
+	)
+	require.NoError(t, err)
+	envFault, err := dispatch.SealKeyCommittingOpening(cek, segFault, viewFault.PartyPubKeys, plaintext)
+	require.NoError(t, err)
+	envFault.Recipients[dispatch.PartyIndexPrimaryProv].WrappedCEK[0] ^= 0xFF
+	recipientsFault := make([]types.RecipientWrappedKeyV1, dispatch.FivePartyCount)
+	for i := 0; i < dispatch.FivePartyCount; i++ {
+		recipientsFault[i] = types.RecipientWrappedKeyV1{
+			EphemeralPubKey: envFault.Recipients[i].EphemeralPubKey[:],
+			WrappedCek:      envFault.Recipients[i].WrappedCEK[:],
+		}
+	}
+	require.NoError(t, f.keeper.CommitKeyCommittingOpeningHeader(f.ctx, types.KeyCommittingOpeningHeaderV1{
+		TaskId:           taskFault[:],
+		SegmentDigest:    segFault[:],
+		KcTag:            envFault.KCTag[:],
+		CiphertextSha256: envFault.CiphertextSHA256[:],
+		Recipients:       recipientsFault,
+	}))
+	faultP1Priv := privByPubHex[hex.EncodeToString(viewFault.PartyPubKeys[dispatch.PartyIndexPrimaryProv])]
+	v2Proof, err := dispatch.ProveDLEQDecryptionFault(envFault, dispatch.PartyIndexPrimaryProv, faultP1Priv)
+	require.NoError(t, err)
+
+	// Cross-party replay (submitting P1's V2 proof as P2) MUST fail with ErrDLEQInvalid!
+	_, err = f.keeper.AdjudicateDLEQDecryptionFaultHeaderOnly(f.ctx, types.DLEQFaultProofReportV1{
+		TaskId:                  taskFault[:],
+		SegmentDigest:           segFault[:],
+		PartyIndex:              dispatch.PartyIndexBackupProv,
+		ReporterOperatorAddress: viewFault.PartyOperators[dispatch.PartyIndexBackupProv],
+		DleqProof:               v2Proof[:],
+	})
+	require.ErrorIs(t, err, dispatch.ErrDLEQInvalid)
+
+	// Valid V2 proof at PartyIndexPrimaryProv passes and slashes Worker 25%!
+	slashed, err := f.keeper.AdjudicateDLEQDecryptionFaultHeaderOnly(f.ctx, types.DLEQFaultProofReportV1{
+		TaskId:                  taskFault[:],
+		SegmentDigest:           segFault[:],
+		PartyIndex:              dispatch.PartyIndexPrimaryProv,
+		ReporterOperatorAddress: viewFault.PartyOperators[dispatch.PartyIndexPrimaryProv],
+		DleqProof:               v2Proof[:],
+	})
+	require.NoError(t, err)
+	require.Equal(t, uint64(1_000_000_000), slashed)
+}

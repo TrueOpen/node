@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	"github.com/TrueOpen/wire/dispatch"
@@ -313,10 +314,16 @@ func (k Keeper) ProcessServiceKeyRotations(ctx context.Context, nextHeight uint6
 	return nil
 }
 
+// EventTypeServiceKeyRotationCancelled is emitted when a due service-key
+// rotation fails validation at the epoch boundary and is atomically cancelled
+// instead of halting consensus (R3-node-03).
+const EventTypeServiceKeyRotationCancelled = "service_key_rotation_cancelled"
+
 // processServiceKeyRotationsEndBlock isolates per-operator rotation errors
-// inside CacheContext during EndBlocker so one malformed rotation entry logs
-// and cancels/retires its stale activation index without rolling back healthy
-// operators' rotations or halting the chain (P-03).
+// inside CacheContext during EndBlocker so one malformed rotation entry logs,
+// atomically cancels its pending rotation + activation index, and emits
+// EventTypeServiceKeyRotationCancelled without rolling back healthy operators'
+// rotations or discarding store errors (P-03, R3-node-03).
 func (k Keeper) processServiceKeyRotationsEndBlock(ctx context.Context, nextHeight uint64) error {
 	length, err := k.epochLengthBlocks(ctx)
 	if err != nil {
@@ -349,15 +356,44 @@ func (k Keeper) processServiceKeyRotationsEndBlock(ctx context.Context, nextHeig
 	for _, key := range keys {
 		cacheCtx, write := sdkCtx.CacheContext()
 		cache := sdk.WrapSDKContext(cacheCtx)
-		if err := k.applySingleServiceKeyRotation(cache, key, nextHeight, length); err != nil {
-			sdkCtx.Logger().Error("service key rotation failed in EndBlocker; retiring invalid activation index row",
-				"participant_type", key.K2(), "operator", key.K3(), "effective_height", key.K1(), "err", err)
-			_ = k.cancelPendingServiceKeyRotation(ctx, shared.ParticipantType(key.K2()), key.K3())
-			_ = k.ServiceKeyRotationActivationIndex.Remove(ctx, key)
+		if rotErr := k.applySingleServiceKeyRotation(cache, key, nextHeight, length); rotErr != nil {
+			sdkCtx.Logger().Error("service key rotation failed in EndBlocker; atomically cancelling pending rotation",
+				"participant_type", key.K2(), "operator", key.K3(), "effective_height", key.K1(), "err", rotErr)
+			if cancelErr := k.cancelFailedServiceKeyRotation(ctx, key, rotErr); cancelErr != nil {
+				return cancelErr
+			}
 			continue
 		}
 		write()
 	}
+	return nil
+}
+
+func (k Keeper) cancelFailedServiceKeyRotation(ctx context.Context, key types.ServiceKeyRotationActivationKey, rotErr error) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	cancelCacheCtx, writeCancel := sdkCtx.CacheContext()
+	cancelCache := sdk.WrapSDKContext(cancelCacheCtx)
+	role, operator := shared.ParticipantType(key.K2()), key.K3()
+	if err := k.cancelPendingServiceKeyRotation(cancelCache, role, operator); err != nil {
+		return err
+	}
+	hasIndex, err := k.ServiceKeyRotationActivationIndex.Has(cancelCache, key)
+	if err != nil {
+		return err
+	}
+	if hasIndex {
+		if err := k.ServiceKeyRotationActivationIndex.Remove(cancelCache, key); err != nil {
+			return err
+		}
+	}
+	cancelCacheCtx.EventManager().EmitEvent(sdk.NewEvent(
+		EventTypeServiceKeyRotationCancelled,
+		sdk.NewAttribute("operator", operator),
+		sdk.NewAttribute("participant_type", strconv.FormatInt(int64(key.K2()), 10)),
+		sdk.NewAttribute("effective_height", strconv.FormatUint(key.K1(), 10)),
+		sdk.NewAttribute("reason", rotErr.Error()),
+	))
+	writeCancel()
 	return nil
 }
 

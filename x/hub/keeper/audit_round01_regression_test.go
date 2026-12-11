@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"testing"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
+	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	"github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -211,4 +213,223 @@ func TestDeferredHubModelSupportAndUnbondingRecoverAfterRetryWindow_R2Node04(t *
 	hasDeferredExpiry, err := f.keeper.ModelSupportExpiryIndex.Has(f.ctx, deferredExpiryKey)
 	require.NoError(t, err)
 	require.False(t, hasDeferredExpiry, "deferred expiry index key must be removed after deactivation")
+}
+
+// TestHubEndBlockRowIsolationStepErrorEventAndCircuitBreaker_R3Node02 proves R3-node-02:
+//  1. A failing row in a money/parameter queue (ProcessParameterBucketActivations)
+//     does NOT roll back healthy sibling rows due in the same block;
+//  2. EndBlocker increments EndBlockStepFailures[step] and emits
+//     EventTypeHubEndBlockStepError ("hub_endblock_step_error");
+//  3. Once the failing row is fixed/removed, EndBlocker resets the counter to 0;
+//  4. Reaching MaxConsecutiveHubEndBlockStepFailures consecutive failures halts
+//     EndBlocker loudly instead of silently freezing a subsystem forever.
+func TestHubEndBlockRowIsolationStepErrorEventAndCircuitBreaker_R3Node02(t *testing.T) {
+	f := initFixture(t)
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *types.DefaultGenesis()))
+
+	kind := shared.BucketKind_BUCKET_KIND_TIMEOUT
+	healthyKey := "r3-healthy-timeout-bucket"
+	badKey := "r3-corrupt-timeout-bucket"
+	baseSdkCtx := sdk.UnwrapSDKContext(f.ctx)
+	chainID := baseSdkCtx.ChainID()
+	entriesV1 := []types.TimeoutBucketEntryV1{{UpperWorkUnitsInclusive: math.MaxUint64, TimeoutBlocks: 20}}
+	_, encSize1, err := types.CanonicalTimeoutBucketEntries(entriesV1)
+	require.NoError(t, err)
+	v1State := types.ParameterBucketVersionState{
+		BucketKind: kind, BucketKey: healthyKey, Version: 1, SchemaVersion: types.ParameterBucketSchemaVersionV1,
+		TimeoutEntries: types.TimeoutBucketEntriesV1{Entries: entriesV1}, EntryCount: 1, EncodedSizeBytes: encSize1,
+		CreatedHeight: 1, EffectiveHeight: 1,
+	}
+	v1Hash, err := types.ParameterBucketContentHash(chainID, v1State)
+	require.NoError(t, err)
+	v1State.ContentHash = v1Hash
+
+	entriesV2 := []types.TimeoutBucketEntryV1{{UpperWorkUnitsInclusive: math.MaxUint64, TimeoutBlocks: 30}}
+	_, encSize2, err := types.CanonicalTimeoutBucketEntries(entriesV2)
+	require.NoError(t, err)
+	v2State := types.ParameterBucketVersionState{
+		BucketKind: kind, BucketKey: healthyKey, Version: 2, SchemaVersion: types.ParameterBucketSchemaVersionV1,
+		TimeoutEntries: types.TimeoutBucketEntriesV1{Entries: entriesV2}, EntryCount: 1, EncodedSizeBytes: encSize2,
+		CreatedHeight: 5, EffectiveHeight: 10,
+	}
+	v2Hash, err := types.ParameterBucketContentHash(chainID, v2State)
+	require.NoError(t, err)
+	v2State.ContentHash = v2Hash
+
+	// Seed healthy bucket v1 (active) -> v2 (pending effective at height 10).
+	require.NoError(t, f.keeper.ParameterBucketVersion.Set(f.ctx, types.NewParameterBucketVersionKey(kind, healthyKey, 1), v1State))
+	require.NoError(t, f.keeper.ParameterBucketVersion.Set(f.ctx, types.NewParameterBucketVersionKey(kind, healthyKey, 2), v2State))
+	require.NoError(t, f.keeper.ParameterBucketCurrentPointer.Set(f.ctx, types.NewParameterBucketPointerKey(kind, healthyKey), types.ParameterBucketCurrentPointerState{
+		BucketKind: kind, BucketKey: healthyKey, CurrentVersion: 1, CurrentContentHash: v1Hash,
+	}))
+	require.NoError(t, f.keeper.ParameterBucketPendingPointer.Set(f.ctx, types.NewParameterBucketPointerKey(kind, healthyKey), types.ParameterBucketPendingPointerState{
+		BucketKind: kind, BucketKey: healthyKey, PendingVersion: 2, PendingContentHash: v2Hash, EffectiveHeight: 10,
+	}))
+	healthyIdx := types.NewParameterBucketEffectiveIndexKey(10, kind, healthyKey, 2)
+	require.NoError(t, f.keeper.ParameterBucketEffectiveIndex.Set(f.ctx, healthyIdx))
+
+	// Seed a bad sibling row sorting BEFORE healthyKey ("r3-corrupt..." < "r3-healthy...")
+	// whose PendingPointer version mismatches the index key!
+	require.NoError(t, f.keeper.ParameterBucketPendingPointer.Set(f.ctx, types.NewParameterBucketPointerKey(kind, badKey), types.ParameterBucketPendingPointerState{
+		BucketKind: kind, BucketKey: badKey, PendingVersion: 99, PendingContentHash: v2Hash, EffectiveHeight: 10,
+	}))
+	badIdx := types.NewParameterBucketEffectiveIndexKey(10, kind, badKey, 2)
+	require.NoError(t, f.keeper.ParameterBucketEffectiveIndex.Set(f.ctx, badIdx))
+
+	ctx10 := baseSdkCtx.WithBlockHeight(10).WithEventManager(sdk.NewEventManager())
+	require.NoError(t, f.keeper.EndBlocker(ctx10))
+
+	// 1. Healthy sibling bucket MUST have activated to version 2 despite badKey failing ahead of it!
+	curHealthy, err := f.keeper.ParameterBucketCurrentPointer.Get(ctx10, types.NewParameterBucketPointerKey(kind, healthyKey))
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), curHealthy.CurrentVersion, "healthy sibling row must commit even when an earlier row in the same step fails")
+	hasHealthyIdx, err := f.keeper.ParameterBucketEffectiveIndex.Has(ctx10, healthyIdx)
+	require.NoError(t, err)
+	require.False(t, hasHealthyIdx)
+
+	// 2. Persisted failure counter == 1 and hub_endblock_step_error event emitted!
+	count10, err := f.keeper.GetEndBlockStepConsecutiveFailures(ctx10, "parameter_bucket_activations")
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), count10)
+
+	var foundStepEvent bool
+	for _, ev := range ctx10.EventManager().Events() {
+		if ev.Type == hubkeeper.EventTypeHubEndBlockStepError {
+			foundStepEvent = true
+			attrs := make(map[string]string, len(ev.Attributes))
+			for _, a := range ev.Attributes {
+				attrs[a.Key] = a.Value
+			}
+			require.Equal(t, "parameter_bucket_activations", attrs["step"])
+			require.Equal(t, "1", attrs["consecutive_failures"])
+			require.Equal(t, "10", attrs["height"])
+			require.NotEmpty(t, attrs["error"])
+		}
+	}
+	require.True(t, foundStepEvent, "EndBlocker must emit hub_endblock_step_error")
+
+	// 3. Remove the bad pending pointer so height 11 recovers and clears the counter to 0!
+	require.NoError(t, f.keeper.ParameterBucketPendingPointer.Remove(ctx10, types.NewParameterBucketPointerKey(kind, badKey)))
+	ctx11 := baseSdkCtx.WithBlockHeight(11).WithEventManager(sdk.NewEventManager())
+	require.NoError(t, f.keeper.EndBlocker(ctx11))
+	count11, err := f.keeper.GetEndBlockStepConsecutiveFailures(ctx11, "parameter_bucket_activations")
+	require.NoError(t, err)
+	require.Zero(t, count11, "consecutive failure counter must clear to 0 once step succeeds")
+
+	// 4. Re-introduce bad row and prove EndBlocker halts loudly on block #MaxConsecutiveHubEndBlockStepFailures!
+	require.NoError(t, f.keeper.ParameterBucketPendingPointer.Set(ctx11, types.NewParameterBucketPointerKey(kind, badKey), types.ParameterBucketPendingPointerState{
+		BucketKind: kind, BucketKey: badKey, PendingVersion: 99, PendingContentHash: v2Hash, EffectiveHeight: 12,
+	}))
+	require.NoError(t, f.keeper.ParameterBucketEffectiveIndex.Set(ctx11, types.NewParameterBucketEffectiveIndexKey(12, kind, badKey, 2)))
+
+	startH := int64(12)
+	for i := uint64(1); i < hubkeeper.MaxConsecutiveHubEndBlockStepFailures; i++ {
+		hCtx := baseSdkCtx.WithBlockHeight(startH + int64(i-1)).WithEventManager(sdk.NewEventManager())
+		require.NoError(t, f.keeper.EndBlocker(hCtx))
+		c, cErr := f.keeper.GetEndBlockStepConsecutiveFailures(hCtx, "parameter_bucket_activations")
+		require.NoError(t, cErr)
+		require.Equal(t, i, c)
+	}
+	haltHeight := startH + int64(hubkeeper.MaxConsecutiveHubEndBlockStepFailures-1)
+	haltCtx := baseSdkCtx.WithBlockHeight(haltHeight).WithEventManager(sdk.NewEventManager())
+	err = f.keeper.EndBlocker(haltCtx)
+	require.Error(t, err, "EndBlocker must fail loudly once consecutive failures reach MaxConsecutiveHubEndBlockStepFailures")
+	require.ErrorContains(t, err, "parameter_bucket_activations")
+}
+
+// TestServiceKeyRotationAndVrfActivationCancellationEventsAndAtomicity_R3Node03
+// proves R3-node-03: failed due service-key rotations and VRF key activations at
+// the epoch boundary atomically clear both their primary pending state and their
+// activation index (preserving bidirectional invariants) and emit explicit
+// cancellation events without rolling back healthy operators.
+func TestServiceKeyRotationAndVrfActivationCancellationEventsAndAtomicity_R3Node03(t *testing.T) {
+	f, healthyBuilder, healthyNext := rotationFixture(t)
+	requestBuilderRotation(t, f, healthyBuilder, healthyNext)
+
+	// Register a Cortex node, schedule a due rotation for height 240 via MsgServer,
+	// then mark its service bond EXITED before epochEnd (height 239) so rotation fails!
+	exitedOp, exitedNext := hubIdentity(t, 231), hubIdentity(t, 232)
+	registerCortexNodeIdentityForTest(t, f, exitedOp.Address, exitedOp, 2*testServiceBondMinInitial, 2, 10)
+	activateServiceBondForTest(t, f, exitedOp.Address, 10)
+	rotProof := serviceKeyRotationProofBytes(
+		sdk.UnwrapSDKContext(f.ctx).ChainID(),
+		shared.ParticipantType_PARTICIPANT_TYPE_CORTEX,
+		sdk.MustAccAddressFromBech32(exitedOp.Address).Bytes(),
+		exitedNext.PubKey,
+		1,
+		2,
+	)
+	_, err := hubkeeper.NewMsgServerImpl(f.keeper).RotateServiceKey(f.ctx, &types.MsgRotateServiceKey{
+		ParticipantType:                          shared.ParticipantType_PARTICIPANT_TYPE_CORTEX,
+		OperatorAddress:                          exitedOp.Address,
+		NewServicePubkey:                         exitedNext.PubKey,
+		ExpectedCurrentServiceAuthorizationNonce: 1,
+		NewServiceKeyProof:                       hubSign(t, exitedNext, rotProof),
+	})
+	require.NoError(t, err)
+	// Replace exitedOp's activation index height (240 -> 120) so applySingleServiceKeyRotation
+	// fails validation ("service key activation index does not match its fixed height") at epochEnd!
+	require.NoError(t, f.keeper.ServiceKeyRotationActivationIndex.Remove(f.ctx, collections.Join3(uint64(240), int32(shared.ParticipantType_PARTICIPANT_TYPE_CORTEX), exitedOp.Address)))
+	require.NoError(t, f.keeper.ServiceKeyRotationActivationIndex.Set(f.ctx, collections.Join3(uint64(120), int32(shared.ParticipantType_PARTICIPANT_TYPE_CORTEX), exitedOp.Address)))
+
+	// Also seed a due VRF key activation at nextEpoch=2 with an invalid 1-byte pending pubkey
+	// (so ValidateVrfKeyState fails on promotion), alongside a healthy VRF rotation!
+	healthyVrfOp := hubAddress(t, 0x61)
+	badVrfOp := hubAddress(t, 0x62)
+	require.NoError(t, f.keeper.StoreVrfKey(f.ctx, types.VrfKeyState{
+		ParticipantType:       validatorVrfRole,
+		OperatorAddress:       healthyVrfOp,
+		ActiveVrfPubkey:       vrfPubkey(0x11),
+		ActiveFromEpoch:       1,
+		XPendingVrfPubkey:     &types.VrfKeyState_PendingVrfPubkey{PendingVrfPubkey: vrfPubkey(0x12)},
+		XPendingFromEpoch:     &types.VrfKeyState_PendingFromEpoch{PendingFromEpoch: 2},
+		VrfAuthorizationNonce: 2,
+	}))
+	require.NoError(t, f.keeper.VrfKeyActivationIndex.Set(f.ctx, types.NewVrfKeyActivationKey(2, validatorVrfRole, healthyVrfOp)))
+
+	require.NoError(t, f.keeper.StoreVrfKey(f.ctx, types.VrfKeyState{
+		ParticipantType:       validatorVrfRole,
+		OperatorAddress:       badVrfOp,
+		ActiveVrfPubkey:       vrfPubkey(0x21),
+		ActiveFromEpoch:       1,
+		XPendingVrfPubkey:     &types.VrfKeyState_PendingVrfPubkey{PendingVrfPubkey: []byte{0x99}},
+		XPendingFromEpoch:     &types.VrfKeyState_PendingFromEpoch{PendingFromEpoch: 2},
+		VrfAuthorizationNonce: 2,
+	}))
+	require.NoError(t, f.keeper.VrfKeyActivationIndex.Set(f.ctx, types.NewVrfKeyActivationKey(2, validatorVrfRole, badVrfOp)))
+
+	epochEndCtx := sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(239).WithEventManager(sdk.NewEventManager())
+	require.NoError(t, f.keeper.EndBlocker(epochEndCtx))
+
+	// Healthy builder service key rotation AND healthy VRF key rotation MUST succeed!
+	builderAfter, err := f.keeper.GetBuilderState(epochEndCtx, healthyBuilder.Address)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), builderAfter.ServiceAuthorizationNonce)
+
+	healthyVrfAfter, err := f.keeper.GetVrfKey(epochEndCtx, validatorVrfRole, healthyVrfOp)
+	require.NoError(t, err)
+	require.Equal(t, vrfPubkey(0x12), healthyVrfAfter.ActiveVrfPubkey)
+	require.Nil(t, healthyVrfAfter.XPendingVrfPubkey)
+
+	// Failed service key rotation & VRF activation MUST be atomically cancelled,
+	// emit cancellation events, and satisfy both bidirectional index invariants!
+	require.NoError(t, f.keeper.EnsureServiceKeyRotationInvariant(epochEndCtx))
+	require.NoError(t, f.keeper.EnsureVrfKeyActivationIndexInvariant(epochEndCtx))
+
+	badVrfAfter, err := f.keeper.GetVrfKey(epochEndCtx, validatorVrfRole, badVrfOp)
+	require.NoError(t, err)
+	require.Nil(t, badVrfAfter.XPendingVrfPubkey, "cancelled VRF rotation must clear XPendingVrfPubkey so operator is not permanently wedged")
+	require.Nil(t, badVrfAfter.XPendingFromEpoch)
+
+	var sawRotCancel, sawVrfCancel bool
+	for _, ev := range epochEndCtx.EventManager().Events() {
+		switch ev.Type {
+		case hubkeeper.EventTypeServiceKeyRotationCancelled:
+			sawRotCancel = true
+		case hubkeeper.EventTypeVrfKeyActivationCancelled:
+			sawVrfCancel = true
+		}
+	}
+	require.True(t, sawRotCancel, "must emit service_key_rotation_cancelled")
+	require.True(t, sawVrfCancel, "must emit vrf_key_activation_cancelled")
 }
