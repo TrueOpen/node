@@ -308,7 +308,12 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 	return []InvariantCheck{
 		{
 			Name:        "pool-balance-conservation",
-			Description: "pool_balance_total equals shield_pool module account balance",
+			Description: "pool_balance_total equals shield_pool module account balance and covers tracked pending refunds in O(1)",
+			Check:       k.checkPoolBalanceCustodyInvariant,
+		},
+		{
+			Name:        "pool-balance-pending-ledger",
+			Description: "tracked pending_refund_amount_total equals sum of PendingRefunds rows",
 			Check:       k.checkPoolBalanceInvariant,
 		},
 		{
@@ -334,7 +339,37 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 	}
 }
 
-func (k Keeper) checkPoolBalanceInvariant(ctx context.Context) error {
+func (k Keeper) recomputePendingRefundAmountSum(ctx context.Context) (uint64, error) {
+	var pendingSum uint64
+	iter, err := k.PendingRefunds.Iterate(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	for ; iter.Valid(); iter.Next() {
+		item, err := iter.Value()
+		if err != nil {
+			_ = iter.Close()
+			return 0, err
+		}
+		amt, err := shared.ParseAmount(item.Amount)
+		if err != nil || amt == 0 {
+			_ = iter.Close()
+			return 0, fmt.Errorf("pending refund queue_id %d has invalid amount", item.QueueId)
+		}
+		var overflow bool
+		pendingSum, overflow = shared.CheckedAddUint64(pendingSum, amt)
+		if overflow {
+			_ = iter.Close()
+			return 0, fmt.Errorf("pending refunds amount sum overflow")
+		}
+	}
+	if err := iter.Close(); err != nil {
+		return 0, err
+	}
+	return pendingSum, nil
+}
+
+func (k Keeper) checkPoolBalanceCustodyInvariant(ctx context.Context) error {
 	expected, err := k.getPoolBalanceTotal(ctx)
 	if err != nil {
 		return err
@@ -351,30 +386,19 @@ func (k Keeper) checkPoolBalanceInvariant(ctx context.Context) error {
 	if !actual.Amount.IsUint64() || actual.Amount.Uint64() != expected {
 		return fmt.Errorf("shield_pool bank balance %s disagrees with pool_balance_total %d", actual.Amount.String(), expected)
 	}
-	var pendingSum uint64
-	iter, err := k.PendingRefunds.Iterate(ctx, nil)
+	return nil
+}
+
+func (k Keeper) checkPoolBalanceInvariant(ctx context.Context) error {
+	if err := k.checkPoolBalanceCustodyInvariant(ctx); err != nil {
+		return err
+	}
+	expected, err := k.getPoolBalanceTotal(ctx)
 	if err != nil {
 		return err
 	}
-	for ; iter.Valid(); iter.Next() {
-		item, err := iter.Value()
-		if err != nil {
-			_ = iter.Close()
-			return err
-		}
-		amt, err := shared.ParseAmount(item.Amount)
-		if err != nil || amt == 0 {
-			_ = iter.Close()
-			return fmt.Errorf("pending refund queue_id %d has invalid amount", item.QueueId)
-		}
-		var overflow bool
-		pendingSum, overflow = shared.CheckedAddUint64(pendingSum, amt)
-		if overflow {
-			_ = iter.Close()
-			return fmt.Errorf("pending refunds amount sum overflow")
-		}
-	}
-	if err := iter.Close(); err != nil {
+	pendingSum, err := k.recomputePendingRefundAmountSum(ctx)
+	if err != nil {
 		return err
 	}
 	if expected < pendingSum {

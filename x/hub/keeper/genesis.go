@@ -480,6 +480,12 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	if err := k.initDispatchWeightGenesis(ctx, genState, sdkContextHeight(sdk.UnwrapSDKContext(ctx))); err != nil {
 		return fmt.Errorf("dispatch weight genesis: %w", err)
 	}
+	if _, err := k.rebuildRewardsEarningsBalance(ctx); err != nil {
+		return fmt.Errorf("rewards earnings balance total: %w", err)
+	}
+	if _, err := k.rebuildServiceBondCustodyBalance(ctx); err != nil {
+		return fmt.Errorf("service bond custody balance total: %w", err)
+	}
 	return nil
 }
 

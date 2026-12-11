@@ -38,8 +38,11 @@ const (
 	InvariantBuilderFaultPrune         = "builder_fault_prune"
 	InvariantBridgeSupply              = "bridge_supply"
 	InvariantParameterBucket           = "parameter_bucket"
-	InvariantTreasurySpendReceipt      = "treasury_spend_receipt"
-	InvariantRewardEpoch               = "reward_epoch"
+	InvariantTreasurySpendReceipt       = "treasury_spend_receipt"
+	InvariantTreasurySpendReceiptLedger = "treasury_spend_receipt_ledger"
+	InvariantRewardsEarningsLedger      = "rewards_earnings_ledger"
+	InvariantServiceBondLedger          = "service_bond_ledger"
+	InvariantRewardEpoch                = "reward_epoch"
 	InvariantServiceKeyRotations       = "service_key_rotations"
 	InvariantBuilderCompensation       = "builder_compensation"
 	InvariantBuilderCompensationLedger = "builder_compensation_ledger"
@@ -75,8 +78,10 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 		{InvariantBuilderCompensationLedger, "compensation aggregate matches all account balances", k.EnsureBuilderCompensationLedgerInvariant},
 		{InvariantDispatchFaultPrune, "dispatch faults and prune schedules agree in both directions", k.EnsureDispatchFaultPruneInvariant},
 		{InvariantBuilderCompensation, "Builder compensation custody equals all account balances", k.EnsureBuilderCompensationInvariant},
-		{InvariantRewardsEarnings, "rewards balance equals claimable plus pending earnings", k.EnsureRewardsEarningsInvariant},
-		{InvariantServiceBond, "service bond balance equals active bonds plus unwithdrawn unbondings", k.EnsureServiceBondInvariant},
+		{InvariantRewardsEarnings, "rewards balance equals tracked claimable plus pending earnings custody", k.EnsureRewardsEarningsCustodyInvariant},
+		{InvariantRewardsEarningsLedger, "rewards balance and tracked total equal a full recount of earnings rows", k.EnsureRewardsEarningsInvariant},
+		{InvariantServiceBond, "service bond balance equals tracked active bonds plus unwithdrawn unbondings custody", k.EnsureServiceBondCustodyInvariant},
+		{InvariantServiceBondLedger, "service bond balance and tracked total equal a full recount of bonds and unbondings", k.EnsureServiceBondInvariant},
 		{InvariantSupportAggregates, "profile support aggregates equal the sum of their support rows", k.EnsureSupportAggregateInvariant},
 		{InvariantSupportLifecycle, "support, capability, and operator/profile indexes agree in both directions", k.EnsureSupportLifecycleInvariant},
 		{InvariantTaskLiabilityIndexes, "reserved task liabilities and both active indexes agree in both directions", k.EnsureTaskLiabilityIndexInvariant},
@@ -100,7 +105,8 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 		// not surface until the next export.
 		{InvariantBridgeSupply, "bank business_denom supply equals genesis_allocated + bridge minted - burned (I-BRIDGE-2/3)", k.EnsureBridgeSupplyInvariant},
 		{InvariantParameterBucket, "every parameter bucket pointer and version agree with their retained bodies", k.EnsureParameterBucketInvariant},
-		{InvariantTreasurySpendReceipt, "every treasury spend receipt agrees with its accepted governance item", k.EnsureTreasurySpendReceiptInvariant},
+		{InvariantTreasurySpendReceipt, "treasury logical balance equals hub_treasury module account balance", k.EnsureTreasuryCustodyInvariant},
+		{InvariantTreasurySpendReceiptLedger, "every treasury spend receipt agrees with its accepted governance item", k.EnsureTreasurySpendReceiptInvariant},
 		{InvariantRewardEpoch, "reward competition, due/prune drivers, P30 pointers and audit receipts agree", k.EnsureRewardEpochInvariant},
 	}
 }
@@ -1541,57 +1547,146 @@ func (k Keeper) EnsureCurrentServiceAddressIndexInvariant(ctx context.Context) e
 // sub-ledger and is gone from the V1 wire, so the identity check below sums
 // three claimable ledgers rather than four. If the infrastructure
 // reward back it must be added to BOTH the claimable identity and the total.
-func (k Keeper) EnsureRewardsEarningsInvariant(ctx context.Context) error {
+func (k Keeper) adjustRewardsEarningsBalanceIfTracked(ctx context.Context, oldAmt, newAmt uint64) error {
+	if oldAmt == newAmt {
+		return nil
+	}
+	has, err := k.RewardsEarningsBalance.Has(ctx)
+	if err != nil || !has {
+		return err
+	}
+	cur, err := k.RewardsEarningsBalance.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if cur < oldAmt {
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "rewards_earnings_balance %d underflows old amount %d", cur, oldAmt)
+	}
+	next, err := checkedAdd(cur-oldAmt, newAmt)
+	if err != nil {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "rewards_earnings_balance overflow")
+	}
+	return k.RewardsEarningsBalance.Set(ctx, next)
+}
+
+func (k Keeper) adjustServiceBondCustodyBalanceIfTracked(ctx context.Context, oldAmt, newAmt uint64) error {
+	if oldAmt == newAmt {
+		return nil
+	}
+	has, err := k.ServiceBondCustodyBalance.Has(ctx)
+	if err != nil || !has {
+		return err
+	}
+	cur, err := k.ServiceBondCustodyBalance.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if cur < oldAmt {
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "service_bond_custody_balance %d underflows old amount %d", cur, oldAmt)
+	}
+	next, err := checkedAdd(cur-oldAmt, newAmt)
+	if err != nil {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "service_bond_custody_balance overflow")
+	}
+	return k.ServiceBondCustodyBalance.Set(ctx, next)
+}
+
+func (k Keeper) recomputeRewardsEarningsTotal(ctx context.Context) (uint64, error) {
 	total := uint64(0)
 	iter, err := k.Earnings.Iterate(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer iter.Close()
 	for ; iter.Valid(); iter.Next() {
 		key, err := iter.Key()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		stored, err := iter.Value()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		state, err := k.earningsStorePublicProjection(stored)
 		if err != nil {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "earnings projection: %s", err)
+			return 0, errorsmod.Wrapf(types.ErrInvariantBroken, "earnings projection: %s", err)
 		}
 		if key != state.Address {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "earnings key/address mismatch")
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "earnings key/address mismatch")
 		}
 		taskFee, err := shared.ParseAmount(state.ClaimableTaskFee)
 		if err != nil {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_task_fee: %s", state.Address, err)
+			return 0, errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_task_fee: %s", state.Address, err)
 		}
 		serviceReward, err := shared.ParseAmount(state.ClaimableServiceReward)
 		if err != nil {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_service_reward: %s", state.Address, err)
+			return 0, errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_service_reward: %s", state.Address, err)
 		}
 		builderReward, err := shared.ParseAmount(state.ClaimableBuilderReward)
 		if err != nil {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_builder_reward: %s", state.Address, err)
+			return 0, errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_builder_reward: %s", state.Address, err)
 		}
 		claimable, err := shared.ParseAmount(state.ClaimableAmount)
 		if err != nil {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_amount: %s", state.Address, err)
+			return 0, errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable_amount: %s", state.Address, err)
 		}
 		subLedgerSum, err := checkedSum3(taskFee, serviceReward, builderReward)
 		if err != nil {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable sub-ledger overflow", state.Address)
+			return 0, errorsmod.Wrapf(types.ErrInvariantBroken, "earnings %s claimable sub-ledger overflow", state.Address)
 		}
 		if claimable != subLedgerSum {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "earnings subaccounts mismatch for %s", state.Address)
+			return 0, errorsmod.Wrapf(types.ErrInvariantBroken, "earnings subaccounts mismatch for %s", state.Address)
 		}
-		// Both the three-way claimable total and the fourth (pending) sub-ledger
-		// enter the module balance.
 		total, err = checkedAdd(total, claimable)
 		if err != nil {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "earnings total overflow")
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "earnings total overflow")
+		}
+	}
+	return total, nil
+}
+
+func (k Keeper) rebuildRewardsEarningsBalance(ctx context.Context) (uint64, error) {
+	total, err := k.recomputeRewardsEarningsTotal(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if err := k.RewardsEarningsBalance.Set(ctx, total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func (k Keeper) EnsureRewardsEarningsCustodyInvariant(ctx context.Context) error {
+	has, err := k.RewardsEarningsBalance.Has(ctx)
+	if err != nil {
+		return err
+	}
+	var total uint64
+	if has {
+		total, err = k.RewardsEarningsBalance.Get(ctx)
+	} else {
+		total, err = k.rebuildRewardsEarningsBalance(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	return k.ensureInvariantModuleBalance(ctx, types.RewardsModuleName, total, "rewards earnings")
+}
+
+func (k Keeper) EnsureRewardsEarningsInvariant(ctx context.Context) error {
+	total, err := k.recomputeRewardsEarningsTotal(ctx)
+	if err != nil {
+		return err
+	}
+	if has, err := k.RewardsEarningsBalance.Has(ctx); err != nil {
+		return err
+	} else if has {
+		tracked, err := k.RewardsEarningsBalance.Get(ctx)
+		if err != nil {
+			return err
+		}
+		if tracked != total {
+			return errorsmod.Wrapf(types.ErrInvariantBroken, "tracked rewards_earnings_balance %d disagrees with Earnings sum %d", tracked, total)
 		}
 	}
 	return k.ensureInvariantModuleBalance(ctx, types.RewardsModuleName, total, "rewards earnings")
@@ -1603,6 +1698,73 @@ func checkedSum3(a, b, c uint64) (uint64, error) {
 		return 0, err
 	}
 	return checkedAdd(sum, c)
+}
+
+func (k Keeper) recomputeServiceBondCustodyOnly(ctx context.Context) (uint64, error) {
+	total := uint64(0)
+	iter, err := k.ServiceBond.Iterate(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		stored, err := iter.Value()
+		if err != nil {
+			return 0, err
+		}
+		if total > ^uint64(0)-stored.ActiveBond {
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "service bond total overflow")
+		}
+		total += stored.ActiveBond
+	}
+	unbondings, err := k.Unbonding.Iterate(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer unbondings.Close()
+	for ; unbondings.Valid(); unbondings.Next() {
+		stored, err := unbondings.Value()
+		if err != nil {
+			return 0, err
+		}
+		if stored.SlashAppliedAmount > stored.Amount {
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "service unbonding slash exceeds amount")
+		}
+		remaining := stored.Amount - stored.SlashAppliedAmount
+		if total > ^uint64(0)-remaining {
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "service bond total overflow")
+		}
+		total += remaining
+	}
+	return total, nil
+}
+
+func (k Keeper) rebuildServiceBondCustodyBalance(ctx context.Context) (uint64, error) {
+	total, err := k.recomputeServiceBondCustodyOnly(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if err := k.ServiceBondCustodyBalance.Set(ctx, total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func (k Keeper) EnsureServiceBondCustodyInvariant(ctx context.Context) error {
+	has, err := k.ServiceBondCustodyBalance.Has(ctx)
+	if err != nil {
+		return err
+	}
+	var total uint64
+	if has {
+		total, err = k.ServiceBondCustodyBalance.Get(ctx)
+	} else {
+		total, err = k.rebuildServiceBondCustodyBalance(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	return k.ensureInvariantModuleBalance(ctx, types.ServiceBondModuleName, total, "service bond")
 }
 
 func (k Keeper) EnsureServiceBondInvariant(ctx context.Context) error {
@@ -1688,6 +1850,17 @@ func (k Keeper) EnsureServiceBondInvariant(ctx context.Context) error {
 		}
 		if bond.ReservedLiability != reserved[operator] {
 			return errorsmod.Wrapf(types.ErrInvariantBroken, "service bond reserved liability mismatch for %s", operator)
+		}
+	}
+	if has, err := k.ServiceBondCustodyBalance.Has(ctx); err != nil {
+		return err
+	} else if has {
+		tracked, err := k.ServiceBondCustodyBalance.Get(ctx)
+		if err != nil {
+			return err
+		}
+		if tracked != total {
+			return errorsmod.Wrapf(types.ErrInvariantBroken, "tracked service_bond_custody_balance %d disagrees with bond+unbonding sum %d", tracked, total)
 		}
 	}
 	return k.ensureInvariantModuleBalance(ctx, types.ServiceBondModuleName, total, "service bond")

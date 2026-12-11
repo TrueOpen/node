@@ -685,8 +685,28 @@ func (k Keeper) processTreasurySpendCleanupCursorStep(
 	return k.storeTreasuryCleanupCursor(ctx, cursor)
 }
 
+// EnsureTreasuryCustodyInvariant checks in O(1) per block that the logical
+// TreasuryState.Balance singleton equals the hub_treasury bank module balance.
+func (k Keeper) EnsureTreasuryCustodyInvariant(ctx context.Context) error {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	treasury, err := k.Treasury.Get(ctx)
+	if err != nil {
+		return err
+	}
+	bankBalance := k.bankKeeper.GetBalance(ctx, authtypes.NewModuleAddress(types.TreasuryModuleName), params.Phase0.BusinessDenom)
+	logicalBalance, err := shared.ParseAmount(treasury.Balance)
+	if err != nil || bankBalance.Denom != params.Phase0.BusinessDenom || !bankBalance.Amount.IsUint64() ||
+		bankBalance.Amount.Uint64() != logicalBalance {
+		return fmt.Errorf("treasury logical balance does not match its module account")
+	}
+	return nil
+}
+
 // EnsureTreasurySpendReceiptInvariant checks both directions of the derived
-// prune index. It is used by Genesis export and can be called by app audits.
+// prune index. It is used by Genesis export and diagnostic audits.
 func (k Keeper) EnsureTreasurySpendReceiptInvariant(ctx context.Context) error {
 	params, err := k.Params.Get(ctx)
 	if err != nil {

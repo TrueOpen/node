@@ -948,3 +948,8 @@ func NewVrfKeyPruneKey(pruneEpoch uint64, role shared.ParticipantType, operatorA
 
 // CandidatePoolProfileAdditionKey normalizes profiles added to an unsealed pool.
 var CandidatePoolProfileAdditionKey = MustVersionedStorePrefix("candidate_pool_profile_addition", CurrentStoreSchemaVersion)
+
+var (
+	RewardsEarningsBalanceKey    = MustVersionedStorePrefix("rewards_earnings_balance", CurrentStoreSchemaVersion)
+	ServiceBondCustodyBalanceKey = MustVersionedStorePrefix("service_bond_custody_balance", CurrentStoreSchemaVersion)
+)

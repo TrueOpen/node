@@ -68,17 +68,35 @@ func (r *runtimeInvariantRegistry) runChecks(ctx sdk.Context, scope invariantSco
 	return r.runChecksWithOptions(ctx, scope, nil, false)
 }
 
+func isBlockCustodyRoute(moduleName, routeName string) bool {
+	switch moduleName {
+	case tasktypes.ModuleName:
+		return routeName == taskkeeper.InvariantEscrowReserved
+	case hubtypes.ModuleName:
+		switch routeName {
+		case hubkeeper.InvariantBuilderCompensation,
+			hubkeeper.InvariantRewardsEarnings,
+			hubkeeper.InvariantServiceBond,
+			hubkeeper.InvariantBridgeSupply,
+			hubkeeper.InvariantTreasurySpendReceipt:
+			return true
+		}
+	case shieldtypes.ModuleName:
+		return routeName == "pool-balance-conservation"
+	}
+	return false
+}
+
 func (r *runtimeInvariantRegistry) runChecksWithOptions(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error, skipShield bool) error {
 	for _, route := range r.routes {
 		if skipShield && route.moduleName == shieldtypes.ModuleName {
 			continue
 		}
-		// These structural diagnostics rebuild retained history. Run them at
-		// import, startup and export, rather than adding full scans to every
-		// block. Custody checks, including compensation, remain mandatory.
-		diagnostic := route.moduleName == tasktypes.ModuleName &&
-			(route.name == taskkeeper.InvariantParameterVersions || route.name == taskkeeper.InvariantValueEvidence || route.name == taskkeeper.InvariantDispatchIndexes) ||
-			route.moduleName == hubtypes.ModuleName && (route.name == hubkeeper.InvariantServiceKeyRotations || route.name == hubkeeper.InvariantBuilderCompensationLedger || route.name == hubkeeper.InvariantDispatchFaultPrune)
+		// Per-block EndBlock checks run ONLY O(1) custody and supply balance
+		// equations against incrementally maintained running totals (P-01).
+		// All O(N) full-table Iterate structural, index, and ledger recount
+		// diagnostics run at import, startup, export, and diagnostic audits.
+		diagnostic := !isBlockCustodyRoute(route.moduleName, route.name)
 		if scope == invariantBlockChecks && diagnostic || scope == invariantDiagnosticChecks && !diagnostic {
 			continue
 		}

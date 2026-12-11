@@ -65,6 +65,8 @@ type Keeper struct {
 	ServiceKeyRotationActivationIndex   collections.KeySet[types.ServiceKeyRotationActivationKey]
 	PendingServiceAddressIndex          collections.Map[string, internaltypes.PendingServiceAddressStoreState]
 	BuilderCompensationBalance          collections.Item[uint64]
+	RewardsEarningsBalance              collections.Item[uint64]
+	ServiceBondCustodyBalance           collections.Item[uint64]
 	BuilderCompensationAccount          collections.Map[string, internaltypes.BuilderCompensationAccountStoreState]
 	DispatchFault                       collections.Map[types.DispatchFaultKeyPair, internaltypes.DispatchFaultStoreState]
 	DispatchFaultPruneIndex             collections.KeySet[types.DispatchFaultPruneKeyTriple]
@@ -553,6 +555,9 @@ func NewKeeper(
 
 		OperatorADR0047Capability: collections.NewMap(sb, types.OperatorADR0047CapabilityKey, "adr0047_operator_capability", addressStringKeyCodec, codec.CollValue[internaltypes.OperatorADR0047CapabilityRecord](cdc)),
 		ProfileADR0047Gate:        collections.NewMap(sb, types.ProfileADR0047GateKey, "adr0047_profile_gate", profileKeyCodec, codec.CollValue[internaltypes.ProfileADR0047GateRecord](cdc)),
+
+		RewardsEarningsBalance:    collections.NewItem(sb, types.RewardsEarningsBalanceKey, "rewards_earnings_balance", collections.Uint64Value),
+		ServiceBondCustodyBalance: collections.NewItem(sb, types.ServiceBondCustodyBalanceKey, "service_bond_custody_balance", collections.Uint64Value),
 	}
 
 	schema, err := sb.Build()

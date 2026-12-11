@@ -17,8 +17,11 @@ const (
 	InvariantParameterVersions = "parameter_versions"
 	InvariantValueEvidence     = "value_evidence"
 	InvariantDispatchIndexes   = "dispatch_indexes"
-	// InvariantEscrowReserved checks escrow custody against funded Session balances.
+	// InvariantEscrowReserved checks escrow custody against funded Session balances in O(1).
 	InvariantEscrowReserved = "escrow_reserved"
+	// InvariantEscrowReservedLedger reconstructs the running escrow balance total
+	// from all Stream primaries during diagnostic checks (genesis, startup, export).
+	InvariantEscrowReservedLedger = "escrow_reserved_ledger"
 
 	// InvariantSessionOpenPending is the second one:
 	//
@@ -49,7 +52,8 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 		{InvariantParameterVersions, "fixed object versions, history and derived counts/time indexes agree", k.EnsureParamsVersionInvariant},
 		{InvariantValueEvidence, "compact value receipts and window indexes agree with accepted task authority", k.EnsureValueEvidenceInvariant},
 		{InvariantDispatchIndexes, "dispatch primaries, open indexes, replay scopes and retention are bidirectional", k.EnsureDispatchInvariant},
-		{InvariantEscrowReserved, "task escrow balance equals the sum of Session balances", k.EnsureEscrowReservedInvariant},
+		{InvariantEscrowReserved, "task escrow balance equals the tracked running sum of Session balances", k.EnsureEscrowReservedCustodyInvariant},
+		{InvariantEscrowReservedLedger, "tracked escrow balance total equals a full recount of Session balances", k.EnsureEscrowReservedInvariant},
 		{InvariantSessionOpenPending, "every stream open_pending_count equals its RESERVED task budget count", k.EnsureSessionOpenPendingInvariant},
 		{InvariantDeadlineIndexNonZeroHeight, "no deadline index row sits at height 0", k.EnsureDeadlineIndexNonZeroHeightInvariant},
 	}
@@ -182,33 +186,80 @@ func (k Keeper) reservedTaskBudgetTotals(ctx context.Context) (uint64, map[strin
 	return total, perSession, nil
 }
 
-// EnsureEscrowReservedInvariant checks the escrow funding equation above.
-func (k Keeper) EnsureEscrowReservedInvariant(ctx context.Context) error {
+func (k Keeper) adjustEscrowBalanceTotalIfTracked(ctx context.Context, oldBalance, newBalance uint64) error {
+	if oldBalance == newBalance {
+		return nil
+	}
+	has, err := k.EscrowBalanceTotal.Has(ctx)
+	if err != nil || !has {
+		return err
+	}
+	cur, err := k.EscrowBalanceTotal.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if cur < oldBalance {
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "escrow_balance_total %d underflows old stream balance %d", cur, oldBalance)
+	}
+	next, overflow := checkedAddUint64(cur-oldBalance, newBalance)
+	if overflow {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "escrow_balance_total overflows")
+	}
+	return k.EscrowBalanceTotal.Set(ctx, next)
+}
+
+func (k Keeper) recomputeEscrowStreamTotal(ctx context.Context) (uint64, error) {
 	var total uint64
 	iter, err := k.Stream.Iterate(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer iter.Close()
 	for ; iter.Valid(); iter.Next() {
 		stored, err := iter.Value()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		stream, err := k.ProjectStreamStore(stored)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		balance, err := shared.ParseAmount(stream.Balance)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		next, overflow := checkedAddUint64(total, balance)
 		if overflow {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "Session balance total overflows")
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "Session balance total overflows")
 		}
 		total = next
 	}
+	return total, nil
+}
+
+func (k Keeper) rebuildEscrowBalanceTotal(ctx context.Context) (uint64, error) {
+	total, err := k.recomputeEscrowStreamTotal(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if err := k.EscrowBalanceTotal.Set(ctx, total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func (k Keeper) ensureEscrowBalanceTotalInitialized(ctx context.Context) (uint64, error) {
+	has, err := k.EscrowBalanceTotal.Has(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if has {
+		return k.EscrowBalanceTotal.Get(ctx)
+	}
+	return k.rebuildEscrowBalanceTotal(ctx)
+}
+
+func (k Keeper) ensureEscrowBankMatchesTotal(ctx context.Context, total uint64) error {
 	denom := k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).BusinessDenom
 	if denom == "" {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "business denom is unavailable")
@@ -218,6 +269,38 @@ func (k Keeper) EnsureEscrowReservedInvariant(ctx context.Context) error {
 		return errorsmod.Wrapf(types.ErrInvariantBroken, "task escrow balance %s does not match the RESERVED task budget total %d", actual, total)
 	}
 	return nil
+}
+
+// EnsureEscrowReservedCustodyInvariant checks the escrow funding equation in O(1)
+// per block against the incrementally maintained EscrowBalanceTotal singleton.
+func (k Keeper) EnsureEscrowReservedCustodyInvariant(ctx context.Context) error {
+	total, err := k.ensureEscrowBalanceTotalInitialized(ctx)
+	if err != nil {
+		return err
+	}
+	return k.ensureEscrowBankMatchesTotal(ctx, total)
+}
+
+// EnsureEscrowReservedInvariant recounts all Stream balances (for diagnostic,
+// startup, import/export, and direct unit-test checks) and verifies agreement
+// with both EscrowBalanceTotal (when initialized) and the task_escrow module account.
+func (k Keeper) EnsureEscrowReservedInvariant(ctx context.Context) error {
+	total, err := k.recomputeEscrowStreamTotal(ctx)
+	if err != nil {
+		return err
+	}
+	if has, err := k.EscrowBalanceTotal.Has(ctx); err != nil {
+		return err
+	} else if has {
+		tracked, err := k.EscrowBalanceTotal.Get(ctx)
+		if err != nil {
+			return err
+		}
+		if tracked != total {
+			return errorsmod.Wrapf(types.ErrInvariantBroken, "tracked escrow_balance_total %d disagrees with Stream balance sum %d", tracked, total)
+		}
+	}
+	return k.ensureEscrowBankMatchesTotal(ctx, total)
 }
 
 // EnsureSessionOpenPendingInvariant checks the session open-pending equation. It is bidirectional: a

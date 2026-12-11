@@ -70,6 +70,7 @@ type Keeper struct {
 	// SessionNonce is keyed by the owner's canonical address bytes.
 	SessionNonce                     collections.Map[types.AddrKey, internaltypes.SessionNonceStoreState]
 	Stream                           collections.Map[types.SessionStoreKey, internaltypes.StreamStoreState]
+	EscrowBalanceTotal               collections.Item[uint64]
 	SessionByOwnerIndex              collections.KeySet[types.SessionByOwnerKey]
 	SessionByFunderIndex             collections.KeySet[types.SessionByFunderKey]
 	IsolatedOwnerAccounts            collections.KeySet[types.AddrKey]
@@ -318,6 +319,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 
 		SessionNonce:                     collections.NewMap(sb, types.SessionNonceKey, "session_nonce", types.AddrKeyCodec, codec.CollValue[internaltypes.SessionNonceStoreState](cdc)),
 		Stream:                           collections.NewMap(sb, types.StreamStateKey, "stream_state", types.Hash32KeyCodec, codec.CollValue[internaltypes.StreamStoreState](cdc)),
+		EscrowBalanceTotal:               collections.NewItem(sb, types.EscrowBalanceTotalKey, "escrow_balance_total", collections.Uint64Value),
 		SessionByOwnerIndex:              collections.NewKeySet(sb, types.SessionByOwnerIndexKey, "session_by_owner_index", sessionOwnerKeyCodec),
 		SessionByFunderIndex:             collections.NewKeySet(sb, types.SessionByFunderIndexKey, "session_by_funder_index", sessionOwnerKeyCodec),
 		IsolatedOwnerAccounts:            collections.NewKeySet(sb, types.IsolatedOwnerAccountsKey, "isolated_owner_accounts", types.AddrKeyCodec),

@@ -95,6 +95,9 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.EnsureParamsVersionInvariant(cache); err != nil {
 		return err
 	}
+	if _, err := k.rebuildEscrowBalanceTotal(cache); err != nil {
+		return err
+	}
 	write()
 	return nil
 }
