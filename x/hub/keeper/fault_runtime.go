@@ -601,6 +601,11 @@ func (k Keeper) advanceJailClearCounter(ctx context.Context, operatorAddress str
 	if err := k.WriteServiceBondValue(ctx, types.NewServiceBondKey(operatorAddress), bond); err != nil {
 		return ServiceJailSnapshot{}, err
 	}
+	if bond.JailCount == 0 {
+		if err := k.JailEscalationHeight.Remove(ctx, operatorAddress); err != nil && !errors.Is(err, collections.ErrNotFound) {
+			return ServiceJailSnapshot{}, err
+		}
+	}
 	// The bond write above is what makes SupportVoteWeight eligible again, so the
 	// suspended snapshots have to be recomputed against it — in this transaction,
 	// or the operator's exported genesis no longer re-imports. See
@@ -799,6 +804,13 @@ func (k Keeper) jailEpisodeCovers(ctx context.Context, operatorAddress, faultTyp
 	if !isDutyMissFault(faultType) || dutyAssignedHeight == 0 {
 		return false, nil
 	}
+	bond, exists, err := k.loadServiceBond(ctx, operatorAddress)
+	if err != nil {
+		return false, err
+	}
+	if !exists || bond.JailCount == 0 {
+		return false, nil
+	}
 	escalated, err := k.JailEscalationHeight.Get(ctx, operatorAddress)
 	if errors.Is(err, collections.ErrNotFound) {
 		return false, nil
@@ -806,7 +818,15 @@ func (k Keeper) jailEpisodeCovers(ctx context.Context, operatorAddress, faultTyp
 	if err != nil {
 		return false, err
 	}
-	return dutyAssignedHeight <= escalated, nil
+	if dutyAssignedHeight > escalated {
+		return false, nil
+	}
+	if params, paramsErr := k.Params.Get(ctx); paramsErr == nil && params.Service.RecordRetentionBlocks > 0 {
+		if escalated > params.Service.RecordRetentionBlocks && dutyAssignedHeight < escalated-params.Service.RecordRetentionBlocks {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func shouldTombstoneForFault(faultType string) bool {

@@ -247,3 +247,53 @@ func TestPreBlockerInnerFailureSkipsBeaconWrite(t *testing.T) {
 	require.ErrorIs(t, err, innerErr)
 	require.Nil(t, keeper.placeholderPersisted)
 }
+
+type recordedDuplicateKeeper struct {
+	persistingKeeper
+	stored hubtypes.BeaconState
+}
+
+func (r *recordedDuplicateKeeper) GetBeaconAtHeight(_ sdk.Context, height uint64) (hubtypes.BeaconState, error) {
+	if r.stored.Height != height {
+		return hubtypes.BeaconState{}, hubtypes.ErrBeaconNotFound
+	}
+	return r.stored, nil
+}
+
+func TestPreBlockerTreatsDuplicateBeaconErrorAsIdempotentReplay(t *testing.T) {
+	input := []byte("in")
+	sentinel, pubkey := makeSentinelWithSigner(t, 42, input)
+	carrier, err := DecodeBeaconSentinel(sentinel)
+	require.NoError(t, err)
+
+	keeper := &recordedDuplicateKeeper{
+		persistingKeeper: persistingKeeper{
+			realCryptoKeeper: realCryptoKeeper{input: input, required: true, vrfPubkey: pubkey},
+			persistErr:       hubtypes.ErrDuplicateBeaconHeight.Wrap("duplicate beacon at height 42"),
+		},
+		stored: hubtypes.BeaconState{
+			Height:        42,
+			RandomnessHex: carrier.RandomnessHex,
+			SourceTag:     carrier.SourceTag,
+			Verified:      true,
+		},
+	}
+	handler := newBeaconPreBlocker(
+		keeper,
+		&fakeOperatorLookup{operator: proposalTestOperator},
+		nodeante.NewVRFVerifier(),
+		nil,
+	)
+
+	_, err = handler(preBlockerCtx(), &abci.RequestFinalizeBlock{
+		Height: 42, Txs: [][]byte{sentinel}, ProposerAddress: proposalTestProposer,
+	})
+	require.NoError(t, err, "matching duplicate beacon error on replay must be treated as idempotent success")
+
+	// Conflicting randomness at the same height must NOT be swallowed!
+	keeper.stored.RandomnessHex = "0000000000000000000000000000000000000000000000000000000000000000"
+	_, err = handler(preBlockerCtx(), &abci.RequestFinalizeBlock{
+		Height: 42, Txs: [][]byte{sentinel}, ProposerAddress: proposalTestProposer,
+	})
+	require.Error(t, err, "mismatched duplicate beacon at same height must surface as an error")
+}

@@ -198,8 +198,9 @@ func (k Keeper) anchorSettlementView(ctx context.Context, taskKey types.TaskKey,
 				return nil, errorsmod.Wrapf(types.ErrInvalidTaskStatus, "anchor challenge is pending until after height %d", closeHeight)
 			}
 			// A delayed sweep cannot bypass the challenge or its locked funds.
-			// Settlement will close it with the same result from accepted reveals.
-			state.TaskVerdict, _, state.ResultSource = anchorReauditOutcome(state.ProvisionalVerdict, anchorPanelRevealedResult(round))
+			// Settlement will close it with the same result from accepted reveals,
+			// including the minimum-stake backing requirement for REJECT (F-12).
+			state.TaskVerdict, _, state.ResultSource = anchorReauditOutcome(state.ProvisionalVerdict, anchorPanelEffectiveRevealedResult(round))
 			return &state, nil
 		}
 		// A published verdict whose publication window has ended is final even

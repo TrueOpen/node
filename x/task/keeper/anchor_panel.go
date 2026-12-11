@@ -579,6 +579,35 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			case !ready:
 				err = k.setAnchorPanelDue(ctx, taskKey, height+1)
 			default:
+				if height > window.WindowRandomnessHeight {
+					// P-02: Under EndBlock backlog, measure the hand-raise window and draw
+					// retry deadline from the actual materialization visit height rather
+					// than the original enqueue height so Builders/Verifiers still get a
+					// full hand-raise window and draw beacon deadline.
+					handraiseClose, o1 := checkedHeightAdd(height, params.Challenge.HandraiseWindowBlocks)
+					selectionHeight, o2 := checkedHeightAdd(handraiseClose, params.Challenge.AssignmentDelayBlocks)
+					assignmentDeadline, o3 := checkedHeightAdd(selectionHeight, params.Challenge.AssignmentDelayBlocks)
+					if o1 || o2 || o3 {
+						err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+						break
+					}
+					oldSelectionHeight := selection.Window.SelectionRandomnessHeight
+					if selectionHeight != oldSelectionHeight {
+						consumer := fmt.Sprintf("%x", []byte(taskKey))
+						if err = k.hubKeeper.AcquireBeaconConsumerRef(ctx, selectionHeight,
+							hubtypes.BeaconConsumerKindVerifierSelection, consumer); err != nil {
+							break
+						}
+						if err = k.hubKeeper.ReleaseBeaconConsumerRef(ctx, oldSelectionHeight,
+							hubtypes.BeaconConsumerKindVerifierSelection, consumer); err != nil {
+							break
+						}
+					}
+					selection.Window.HandraiseCloseHeight = handraiseClose
+					selection.Window.BuilderProposalCloseHeight = handraiseClose
+					selection.Window.SelectionRandomnessHeight = selectionHeight
+					selection.Window.AssignmentDeadlineHeight = assignmentDeadline
+				}
 				if err = k.saveAnchorPanelSelection(ctx, taskKey, selection); err == nil {
 					err = k.setAnchorPanelDue(ctx, taskKey, selection.Window.SelectionRandomnessHeight)
 				}

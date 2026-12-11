@@ -110,6 +110,10 @@ func (a beaconKeeperAdapter) WriteBlockBeacon(ctx sdk.Context, height uint64, bl
 	return a.inner.WriteBlockBeacon(ctx, height, blockHash, sourceTag)
 }
 
+func (a beaconKeeperAdapter) GetBeaconAtHeight(ctx sdk.Context, height uint64) (hubtypes.BeaconState, error) {
+	return a.inner.GetBeaconAtHeight(ctx, height)
+}
+
 func (a beaconKeeperAdapter) BeaconSentinelRequiredAtHeight(ctx sdk.Context, height uint64) (bool, error) {
 	return a.inner.BeaconSentinelRequiredAtHeight(ctx, height)
 }

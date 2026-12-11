@@ -28,6 +28,7 @@ package app
 //     to cover that height.
 
 import (
+	"errors"
 	"fmt"
 
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -135,10 +136,10 @@ func writeVerifiedBeacon(
 
 	if _, err := keeper.ValidateAndWriteVerifiedBeacon(ctx, *carrier, req.ProposerAddress, operator, verifier); err != nil {
 		// ValidateBeaconCarrier already succeeded in ProcessProposal, so
-		// the only way to fail here is a duplicate-height write (state
-		// sync replay), which we treat as a soft error and return silently
-		// rather than panic. Other errors bubble up.
-		if isBeaconAlreadyRecorded(carrier, keeper, ctx) {
+		// the only legitimate soft failure here is an identical duplicate-height
+		// write (state sync / replay), which returns ErrDuplicateBeaconHeight.
+		// Other errors (including mismatched duplicate randomness) bubble up.
+		if isBeaconAlreadyRecorded(err, carrier, keeper, ctx) {
 			return nil
 		}
 		return fmt.Errorf("persist verified beacon: %w", err)
@@ -146,17 +147,28 @@ func writeVerifiedBeacon(
 	return nil
 }
 
+type recordedBeaconReader interface {
+	GetBeaconAtHeight(ctx sdk.Context, height uint64) (hubtypes.BeaconState, error)
+}
+
 // isBeaconAlreadyRecorded is a soft-error helper: state-sync catch-up may
-// replay a block whose beacon we already have. Distinguish that from real
-// corruption by peeking at BeaconState[carrier.Height].
-func isBeaconAlreadyRecorded(carrier *hubtypes.BeaconCarrier, keeper beaconKeeperReader, ctx sdk.Context) bool {
-	// beaconKeeperReader intentionally does not expose GetBeacon so tests
-	// don't need to stub it; ValidateAndWriteVerifiedBeacon already surfaces
-	// the duplicate-height error and we treat it uniformly at the caller.
-	// This helper keeps a hook for future refinement (e.g., asserting the
-	// stored randomness matches the sentinel).
-	_ = carrier
-	_ = keeper
-	_ = ctx
-	return false
+// replay a block whose verified beacon is already persisted. It matches ONLY
+// hubtypes.ErrDuplicateBeaconHeight and, when the keeper exposes
+// GetBeaconAtHeight, confirms the stored randomness and source tag match the
+// replayed sentinel carrier.
+func isBeaconAlreadyRecorded(err error, carrier *hubtypes.BeaconCarrier, keeper beaconKeeperReader, ctx sdk.Context) bool {
+	if err == nil || carrier == nil || !errors.Is(err, hubtypes.ErrDuplicateBeaconHeight) {
+		return false
+	}
+	if reader, ok := keeper.(recordedBeaconReader); ok {
+		existing, getErr := reader.GetBeaconAtHeight(ctx, carrier.Height)
+		if getErr != nil {
+			return false
+		}
+		return existing.Height == carrier.Height &&
+			existing.Verified &&
+			existing.SourceTag == carrier.SourceTag &&
+			existing.RandomnessHex == carrier.RandomnessHex
+	}
+	return true
 }

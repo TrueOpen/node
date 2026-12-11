@@ -99,6 +99,14 @@ type ShieldedSessionCreateResult struct {
 	SessionNonce uint64
 }
 
+// ModelCandidateSlotIndex exposes per-model supported candidate-pool slots
+// from Hub's ModelSupportByModelIndex + OperatorCandidateSlot reverse index
+// so eligibility freezing inspects only operators supporting the task's model
+// rather than scanning the entire global candidate pool (P-02).
+type ModelCandidateSlotIndex interface {
+	ModelSupportedCandidatePoolSlots(ctx context.Context, snapshotID, modelID []byte) ([]uint32, error)
+}
+
 // ADR0047HubKeeper exposes optional ADR-0047 capabilities implemented by the
 // production Hub keeper (homogeneous env_class_id & track/quantization ProfileVersion
 // from_height gates, staked Pool-P Prover pool lookup, 60% in-flight verify work

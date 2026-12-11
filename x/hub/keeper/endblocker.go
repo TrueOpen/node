@@ -436,8 +436,15 @@ func (k Keeper) ProcessExpiredModelSupports(ctx context.Context, currentEpoch, c
 		}
 		updated, err := k.DeactivateModelSupport(cache, operator, modelID, types.ModelSupportDeactivateExpired, currentHeight)
 		if err != nil {
-			visited, consumed := budget.result()
-			return visited, consumed, err
+			// Drop cacheCtx and defer the failing expiry row so a single corrupt row
+			// cannot halt EndBlocker or starve subsequent rows.
+			sdkCtx.Logger().Error("expired model support deactivation failed; deferring row",
+				"operator", operator, "err", err)
+			retryEpoch := saturatingAdd(currentEpoch, 1)
+			_ = k.ModelSupportExpiryIndex.Remove(ctx, key)
+			_ = k.ModelSupportExpiryIndex.Set(ctx, types.NewModelSupportExpiryIndexKey(retryEpoch, operator, modelID))
+			budget.charge(rowBytes)
+			continue
 		}
 		write()
 		budget.charge(max(rowBytes, updated.Size()))
@@ -446,52 +453,80 @@ func (k Keeper) ProcessExpiredModelSupports(ctx context.Context, currentEpoch, c
 	return visited, consumed, nil
 }
 
+const unbondingMaturityFailureRetryBlocksV1 = uint64(7200)
+
 func (k Keeper) ProcessUnbondingMaturities(ctx context.Context, currentHeight, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
 	budget := newEndblockBudget(visitedLimit, bytesLimit)
 	keys, err := dueTripleKeys(ctx, k.UnbondingMaturityIndex, currentHeight, visitedLimit)
 	if err != nil {
 		return 0, 0, err
 	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	for _, key := range keys {
 		if budget.exhausted() {
 			break
 		}
+		cacheCtx, write := sdkCtx.CacheContext()
+		cache := sdk.WrapSDKContext(cacheCtx)
 		matureHeight, operator, id := key.K1(), key.K2(), key.K3()
 		stateKey := types.NewUnbondingKey(operator, id)
-		state, err := k.ReadUnbondingValue(ctx, stateKey)
+		state, err := k.ReadUnbondingValue(cache, stateKey)
 		if err != nil {
-			visited, consumed := budget.result()
-			return visited, consumed, errorsmod.Wrap(types.ErrInvariantBroken, "unbonding maturity index references missing primary")
+			sdkCtx.Logger().Error("unbonding maturity index references unreadable/missing primary; retiring dangling index row",
+				"operator", operator, "mature_height", matureHeight, "err", err)
+			_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+			budget.charge(0)
+			continue
 		}
 		rowBytes := state.Size()
 		if state.MatureHeight != matureHeight || state.OperatorAddress != operator || !bytes.Equal(state.UnbondingId, id) {
-			visited, consumed := budget.result()
-			return visited, consumed, errorsmod.Wrap(types.ErrInvariantBroken, "unbonding maturity index identity mismatch")
+			sdkCtx.Logger().Error("unbonding maturity index identity mismatch; retiring mismatched index row",
+				"operator", operator, "mature_height", matureHeight)
+			_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+			budget.charge(rowBytes)
+			continue
 		}
 		if state.Status == types.UnbondingStatusOpen {
 			oldStatusKey := types.NewUnbondingByOperatorStatusKey(operator, state.Status, state.MatureHeight, id)
 			state.Status = types.UnbondingStatusMature
-			if err := k.WriteUnbondingValue(ctx, stateKey, state); err != nil {
-				visited, consumed := budget.result()
-				return visited, consumed, err
+			if err := k.WriteUnbondingValue(cache, stateKey, state); err != nil {
+				sdkCtx.Logger().Error("unbonding maturity transition write failed; deferring row",
+					"operator", operator, "mature_height", matureHeight, "err", err)
+				_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+				_ = k.UnbondingMaturityIndex.Set(ctx, collections.Join3(saturatingAdd(currentHeight, unbondingMaturityFailureRetryBlocksV1), operator, id))
+				budget.charge(rowBytes)
+				continue
 			}
 			rowBytes = max(rowBytes, state.Size())
-			if err := k.UnbondingByOperatorStatusIndex.Remove(ctx, oldStatusKey); err != nil {
-				visited, consumed := budget.result()
-				return visited, consumed, err
+			if err := k.UnbondingByOperatorStatusIndex.Remove(cache, oldStatusKey); err != nil {
+				sdkCtx.Logger().Error("unbonding status index remove failed; deferring row",
+					"operator", operator, "err", err)
+				_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+				_ = k.UnbondingMaturityIndex.Set(ctx, collections.Join3(saturatingAdd(currentHeight, unbondingMaturityFailureRetryBlocksV1), operator, id))
+				budget.charge(rowBytes)
+				continue
 			}
-			if err := k.UnbondingByOperatorStatusIndex.Set(ctx, types.NewUnbondingByOperatorStatusKey(operator, state.Status, state.MatureHeight, id)); err != nil {
-				visited, consumed := budget.result()
-				return visited, consumed, err
+			if err := k.UnbondingByOperatorStatusIndex.Set(cache, types.NewUnbondingByOperatorStatusKey(operator, state.Status, state.MatureHeight, id)); err != nil {
+				sdkCtx.Logger().Error("unbonding status index set failed; deferring row",
+					"operator", operator, "err", err)
+				_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+				_ = k.UnbondingMaturityIndex.Set(ctx, collections.Join3(saturatingAdd(currentHeight, unbondingMaturityFailureRetryBlocksV1), operator, id))
+				budget.charge(rowBytes)
+				continue
 			}
 		} else if state.Status != types.UnbondingStatusMature {
-			visited, consumed := budget.result()
-			return visited, consumed, errorsmod.Wrap(types.ErrInvariantBroken, "unbonding maturity index references invalid status")
+			sdkCtx.Logger().Error("unbonding maturity index references non-open status; retiring stale index row",
+				"operator", operator, "status", state.Status)
+			_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+			budget.charge(rowBytes)
+			continue
 		}
-		if err := k.UnbondingMaturityIndex.Remove(ctx, key); err != nil {
-			visited, consumed := budget.result()
-			return visited, consumed, err
+		if err := k.UnbondingMaturityIndex.Remove(cache, key); err != nil {
+			sdkCtx.Logger().Error("unbonding maturity index remove failed", "operator", operator, "err", err)
+			budget.charge(rowBytes)
+			continue
 		}
+		write()
 		budget.charge(rowBytes)
 	}
 	visited, consumed := budget.result()

@@ -145,6 +145,17 @@ func anchorPanelRejectBacked(round types.AnchorPanelRoundState) bool {
 	return backed >= anchorPanelRejectBackers
 }
 
+// anchorPanelEffectiveRevealedResult returns the round's revealed result after
+// applying the minimum-stake backing rule for REJECT convictions, matching
+// closeAnchorPanelRound (F-12).
+func anchorPanelEffectiveRevealedResult(round types.AnchorPanelRoundState) types.AnchorVerdictV1 {
+	result := anchorPanelRevealedResult(round)
+	if result == types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT && !anchorPanelRejectBacked(round) {
+		return types.AnchorVerdictV1_ANCHOR_VERDICT_V1_NO_VERDICT
+	}
+	return result
+}
+
 // anchorPanelMinStakeMet lists, in member order, whether each drawn member's
 // frozen effective bond reached the task's minimum stake.
 func anchorPanelMinStakeMet(members []string, facts []types.TaskCandidateFactState) ([]bool, error) {
