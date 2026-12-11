@@ -130,7 +130,7 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	rowBytes := maxEndblockRowBytes(params)
 	remaining := uint64(params.QueryEvent.MaxEndblockVisitedItemsTotal)
 	remainingBytes := saturatingMul(remaining, rowBytes)
-	run := func(local uint32, processor func(visitedLimit, bytesLimit uint64) (uint64, uint64, error)) error {
+	run := func(local uint32, processor func(ctx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error)) error {
 		limit := min(uint64(local), remaining)
 		if limit == 0 {
 			return nil
@@ -139,9 +139,22 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 		if bytesLimit == 0 {
 			return nil
 		}
-		visited, consumed, err := processor(limit, bytesLimit)
+		cacheCtx, write := sdkCtx.CacheContext()
+		visited, consumed, err := processor(sdk.WrapSDKContext(cacheCtx), limit, bytesLimit)
 		if err != nil {
-			return err
+			// P-03: Isolate unexpected sweep processor errors inside CacheContext so a
+			// corrupt row or transient sweep failure logs and drops only that sweep's
+			// uncommitted writes instead of halting the chain.
+			sdkCtx.Logger().Error("hub endblock sweep failed; isolating failed sweep step", "height", height, "err", err)
+			charged := min(max(visited, 1), limit)
+			remaining -= charged
+			chargedBytes := saturatingMul(charged, rowBytes)
+			if chargedBytes >= remainingBytes {
+				remainingBytes = 0
+			} else {
+				remainingBytes -= chargedBytes
+			}
+			return nil
 		}
 		if visited > limit {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "endblock processor exceeded its visited-item budget")
@@ -152,6 +165,7 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 		if consumed > saturatingAdd(bytesLimit, rowBytes) {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "endblock processor exceeded its serialized-bytes budget")
 		}
+		write()
 		remaining -= visited
 		if consumed >= remainingBytes {
 			remainingBytes = 0
@@ -166,14 +180,14 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	// The budget here is the general EndBlock allowance, not the prune allowance:
 	// activating a due limit and opening the usage window are correctness steps
 	// that must happen even on a chain that prunes nothing per block.
-	if err := run(params.QueryEvent.MaxEndblockVisitedItemsTotal, func(visitedLimit, _ uint64) (uint64, uint64, error) {
-		visited, err := k.ProcessBridgeEpochBoundary(ctx, epoch, visitedLimit)
+	if err := run(params.QueryEvent.MaxEndblockVisitedItemsTotal, func(stepCtx context.Context, visitedLimit, _ uint64) (uint64, uint64, error) {
+		visited, err := k.ProcessBridgeEpochBoundary(stepCtx, epoch, visitedLimit)
 		return visited, 0, err
 	}); err != nil {
 		return err
 	}
-	if err := run(params.QueryEvent.MaxEndblockVisitedItemsTotal, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessParameterBucketActivations(ctx, height, visitedLimit, bytesLimit)
+	if err := run(params.QueryEvent.MaxEndblockVisitedItemsTotal, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessParameterBucketActivations(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
@@ -194,169 +208,169 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := k.ProcessServiceKeyRotations(ctx, nextHeight); err != nil {
+		if err := k.processServiceKeyRotationsEndBlock(ctx, nextHeight); err != nil {
 			return err
 		}
-		if err := k.ActivateDueVrfKeys(ctx, nextEpoch); err != nil {
+		if err := k.activateDueVrfKeysEndBlock(ctx, nextEpoch); err != nil {
 			return err
 		}
 	}
-	if err := run(params.QueryEvent.MaxEndblockVisitedItemsTotal, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessVrfKeyHistoryPrunes(ctx, epoch, visitedLimit, bytesLimit)
+	if err := run(params.QueryEvent.MaxEndblockVisitedItemsTotal, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessVrfKeyHistoryPrunes(stepCtx, epoch, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Service.MaxServiceBondEffectiveItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessServiceBondEffectiveActivations(ctx, height, limit)
+	if err := run(params.Service.MaxServiceBondEffectiveItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessServiceBondEffectiveActivations(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Beacon.MaxBeaconPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessBeaconPrunes(ctx, height, limit)
+	if err := run(params.Beacon.MaxBeaconPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessBeaconPrunes(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Bucket.MaxParameterBucketPruneItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessParameterBucketPrunes(ctx, height, visitedLimit, bytesLimit)
+	if err := run(params.Bucket.MaxParameterBucketPruneItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessParameterBucketPrunes(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Reward.MaxRewardEpochItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		visited, err := k.ProcessDueRewardEpochs(ctx, height, limit)
+	if err := run(params.Reward.MaxRewardEpochItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		visited, err := k.ProcessDueRewardEpochs(stepCtx, height, limit)
 		if err != nil || visited == limit {
 			return visited, err
 		}
-		pruned, err := k.ProcessDueRewardEpochPrunes(ctx, epoch, height, limit-visited)
+		pruned, err := k.ProcessDueRewardEpochPrunes(stepCtx, epoch, height, limit-visited)
 		return visited + pruned, err
 	})); err != nil {
 		return err
 	}
 	// Epoch/recipient cleanup must precede receipt pruning at the same height:
 	// retained receipts are the reconstruction authority until cleanup completes.
-	if err := run(params.Treasury.MaxTreasurySpendReceiptPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		visited, err := k.ProcessTreasurySpendEpochCleanups(ctx, height, limit)
+	if err := run(params.Treasury.MaxTreasurySpendReceiptPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		visited, err := k.ProcessTreasurySpendEpochCleanups(stepCtx, height, limit)
 		if err != nil || visited == limit {
 			return visited, err
 		}
-		pruned, err := k.ProcessTreasurySpendReceiptPrunes(ctx, height, limit-visited)
+		pruned, err := k.ProcessTreasurySpendReceiptPrunes(stepCtx, height, limit-visited)
 		return visited + pruned, err
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Builder.MaxBuilderSetPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessBuilderSetPrunes(ctx, height, limit)
+	if err := run(params.Builder.MaxBuilderSetPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessBuilderSetPrunes(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Builder.MaxBuilderFaultPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessBuilderFaultPrunes(ctx, height, limit)
+	if err := run(params.Builder.MaxBuilderFaultPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessBuilderFaultPrunes(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.CandidatePool.MaxCandidatePoolPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessCandidatePoolExpiries(ctx, height, limit)
+	if err := run(params.CandidatePool.MaxCandidatePoolPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessCandidatePoolExpiries(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Freeze.MaxFreezeSignalScheduleItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessFreezeRiskWindowSchedules(ctx, height, limit)
+	if err := run(params.Freeze.MaxFreezeSignalScheduleItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessFreezeRiskWindowSchedules(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Freeze.MaxFreezeSignalBuildItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessFreezeSignalBuilds(ctx, height, limit)
+	if err := run(params.Freeze.MaxFreezeSignalBuildItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessFreezeSignalBuilds(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Freeze.MaxFreezeSignalScheduleItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.CloseExpiredFreezeSignals(ctx, height, limit)
+	if err := run(params.Freeze.MaxFreezeSignalScheduleItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.CloseExpiredFreezeSignals(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Freeze.MaxFreezeSignalPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessFreezeSignalPrunes(ctx, height, limit)
+	if err := run(params.Freeze.MaxFreezeSignalPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessFreezeSignalPrunes(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Support.MaxSupportExpiryItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessExpiredModelSupports(ctx, epoch, height, visitedLimit, bytesLimit)
+	if err := run(params.Support.MaxSupportExpiryItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessExpiredModelSupports(stepCtx, epoch, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Support.MaxModelSupportDeactivateItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessModelSupportDeactivations(ctx, height, visitedLimit, bytesLimit)
+	if err := run(params.Support.MaxModelSupportDeactivateItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessModelSupportDeactivations(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Support.MaxModelSupportRecheckItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessModelSupportRechecks(ctx, height, visitedLimit, bytesLimit)
+	if err := run(params.Support.MaxModelSupportRecheckItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessModelSupportRechecks(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Service.MaxUnbondingMaturityItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessUnbondingMaturities(ctx, height, visitedLimit, bytesLimit)
+	if err := run(params.Service.MaxUnbondingMaturityItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessUnbondingMaturities(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Support.MaxModelSupportPruneItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessModelSupportPrunes(ctx, epoch, visitedLimit, bytesLimit)
+	if err := run(params.Support.MaxModelSupportPruneItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessModelSupportPrunes(stepCtx, epoch, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Support.MaxModelSupportPruneItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessDailySupportExpiries(ctx, epoch, visitedLimit, bytesLimit)
+	if err := run(params.Support.MaxModelSupportPruneItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessDailySupportExpiries(stepCtx, epoch, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Service.MaxUnbondingReceiptPruneItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessUnbondingReceiptPrunes(ctx, height, visitedLimit, bytesLimit)
+	if err := run(params.Service.MaxUnbondingReceiptPruneItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessUnbondingReceiptPrunes(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
-	if err := run(params.Service.MaxRoleFaultPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessRoleFaultPrunes(ctx, height, limit)
+	if err := run(params.Service.MaxRoleFaultPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessRoleFaultPrunes(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.Service.MaxRoleFaultPruneItemsPerBlock, func(visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
-		return k.ProcessDispatchFaultPrunes(ctx, height, visitedLimit, bytesLimit)
+	if err := run(params.Service.MaxRoleFaultPruneItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
+		return k.ProcessDispatchFaultPrunes(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
 		return err
 	}
 	// Dispatch weight upkeep runs before the pool build so a slot it frees or
 	// fills is seen by this block's build step.
-	if err := run(params.DispatchWeight.MaxJailMigrationItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessJailMigration(ctx, height, limit)
+	if err := run(params.DispatchWeight.MaxJailMigrationItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessJailMigration(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessCandidateSlotWaitlist(ctx, height, limit)
+	if err := run(params.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessCandidateSlotWaitlist(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessIdleSlotReplacement(ctx, height, limit)
+	if err := run(params.DispatchWeight.MaxCandidateSlotWaitlistScanPerRelease, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessIdleSlotReplacement(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.DispatchWeight.MaxIdleExitItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessUnstakedIdleExits(ctx, height, limit)
+	if err := run(params.DispatchWeight.MaxIdleExitItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessUnstakedIdleExits(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.CandidatePool.MaxCandidatePoolPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.PrunePerformanceBuildBuckets(ctx, epoch, limit)
+	if err := run(params.CandidatePool.MaxCandidatePoolPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.PrunePerformanceBuildBuckets(stepCtx, epoch, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.CandidatePool.MaxCandidatePoolBuildMembersPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessDirtyCandidatePools(ctx, height, limit)
+	if err := run(params.CandidatePool.MaxCandidatePoolBuildMembersPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessDirtyCandidatePools(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
-	if err := run(params.CandidatePool.MaxCandidatePoolPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessCandidateSnapshotPrunes(ctx, height, limit)
+	if err := run(params.CandidatePool.MaxCandidatePoolPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessCandidateSnapshotPrunes(stepCtx, height, limit)
 	})); err != nil {
 		return err
 	}
@@ -365,25 +379,17 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	// binding/index.
 	// Without this the released bindings and their prune index rows grow without
 	// bound: the processor existed but had no EndBlock caller.
-	if err := run(params.CandidatePool.MaxCandidateSlotBindingPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(limit uint64) (uint64, error) {
-		return k.ProcessCandidateSlotBindingPrunes(ctx, epoch, limit)
+	if err := run(params.CandidatePool.MaxCandidateSlotBindingPruneItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+		return k.ProcessCandidateSlotBindingPrunes(stepCtx, epoch, limit)
 	})); err != nil {
 		return err
 	}
 	return k.setEndBlockBudget(ctx, height, remaining, remainingBytes)
 }
 
-// visitedOnlyProcessor adapts an EndBlock processor that does not report
-// serialized bytes yet. It charges the derived worst-case row size for every
-// visited item, which is deliberately conservative: because the per-processor
-// bytes ceiling is itself visitedLimit * maxEndblockRowBytes, such a processor's
-// bytes charge can never bind before its visited charge does, and the shared
-// invariant remainingBytes >= remaining * maxEndblockRowBytes is preserved. The
-// Remaining processors use this conservative adapter until their exact row-size
-// accounting is folded into their own bounded executor.
-func visitedOnlyProcessor(rowBytes uint64, processor func(uint64) (uint64, error)) func(uint64, uint64) (uint64, uint64, error) {
-	return func(visitedLimit, _ uint64) (uint64, uint64, error) {
-		visited, err := processor(visitedLimit)
+func visitedOnlyProcessor(rowBytes uint64, processor func(context.Context, uint64) (uint64, error)) func(context.Context, uint64, uint64) (uint64, uint64, error) {
+	return func(stepCtx context.Context, visitedLimit, _ uint64) (uint64, uint64, error) {
+		visited, err := processor(stepCtx, visitedLimit)
 		return visited, saturatingMul(visited, rowBytes), err
 	}
 }
@@ -421,12 +427,30 @@ func (k Keeper) ProcessExpiredModelSupports(ctx context.Context, currentEpoch, c
 				budget.charge(0)
 				continue
 			}
-			visited, consumed := budget.result()
-			return visited, consumed, err
+			// Unexpected store decode/read error: defer by one epoch rather than
+			// deleting the index row or halting EndBlocker (R2-node-04).
+			sdkCtx.Logger().Error("expired model support primary read failed; deferring row",
+				"operator", operator, "err", err)
+			retryEpoch := saturatingAdd(currentEpoch, 1)
+			if rmErr := k.ModelSupportExpiryIndex.Remove(ctx, key); rmErr != nil && !errors.Is(rmErr, collections.ErrNotFound) {
+				visited, consumed := budget.result()
+				return visited, consumed, rmErr
+			}
+			if setErr := k.ModelSupportExpiryIndex.Set(ctx, types.NewModelSupportExpiryIndexKey(retryEpoch, operator, modelID)); setErr != nil {
+				visited, consumed := budget.result()
+				return visited, consumed, setErr
+			}
+			budget.charge(0)
+			continue
 		}
 		rowBytes := state.Size()
-		if !state.DeclaredSupport || state.SupportFreshUntilEpoch != expiresEpoch {
-			if err := k.ModelSupportExpiryIndex.Remove(cache, key); err != nil {
+		// Accept expiresEpoch >= state.SupportFreshUntilEpoch when the support is
+		// already due (state.SupportFreshUntilEpoch <= currentEpoch) so a deferred
+		// expiry row actually deactivates expired support instead of being discarded
+		// as mismatched (R2-node-04).
+		if !state.DeclaredSupport || state.SupportFreshUntilEpoch == 0 ||
+			expiresEpoch < state.SupportFreshUntilEpoch || state.SupportFreshUntilEpoch > currentEpoch {
+			if err := k.ModelSupportExpiryIndex.Remove(cache, key); err != nil && !errors.Is(err, collections.ErrNotFound) {
 				visited, consumed := budget.result()
 				return visited, consumed, err
 			}
@@ -441,10 +465,22 @@ func (k Keeper) ProcessExpiredModelSupports(ctx context.Context, currentEpoch, c
 			sdkCtx.Logger().Error("expired model support deactivation failed; deferring row",
 				"operator", operator, "err", err)
 			retryEpoch := saturatingAdd(currentEpoch, 1)
-			_ = k.ModelSupportExpiryIndex.Remove(ctx, key)
-			_ = k.ModelSupportExpiryIndex.Set(ctx, types.NewModelSupportExpiryIndexKey(retryEpoch, operator, modelID))
+			if rmErr := k.ModelSupportExpiryIndex.Remove(ctx, key); rmErr != nil && !errors.Is(rmErr, collections.ErrNotFound) {
+				visited, consumed := budget.result()
+				return visited, consumed, rmErr
+			}
+			if setErr := k.ModelSupportExpiryIndex.Set(ctx, types.NewModelSupportExpiryIndexKey(retryEpoch, operator, modelID)); setErr != nil {
+				visited, consumed := budget.result()
+				return visited, consumed, setErr
+			}
 			budget.charge(rowBytes)
 			continue
+		}
+		// Ensure any deferred index key (expiresEpoch > SupportFreshUntilEpoch) is
+		// also removed alongside the canonical expiry key removed by DeactivateModelSupport.
+		if err := k.ModelSupportExpiryIndex.Remove(cache, key); err != nil && !errors.Is(err, collections.ErrNotFound) {
+			visited, consumed := budget.result()
+			return visited, consumed, err
 		}
 		write()
 		budget.charge(max(rowBytes, updated.Size()))
@@ -454,6 +490,19 @@ func (k Keeper) ProcessExpiredModelSupports(ctx context.Context, currentEpoch, c
 }
 
 const unbondingMaturityFailureRetryBlocksV1 = uint64(7200)
+
+func (k Keeper) deferUnbondingMaturityRow(
+	ctx context.Context,
+	key types.UnbondingMaturityIndexKeyTriple,
+	currentHeight uint64,
+	operator string,
+	id []byte,
+) error {
+	if err := k.UnbondingMaturityIndex.Remove(ctx, key); err != nil && !errors.Is(err, collections.ErrNotFound) {
+		return err
+	}
+	return k.UnbondingMaturityIndex.Set(ctx, collections.Join3(saturatingAdd(currentHeight, unbondingMaturityFailureRetryBlocksV1), operator, id))
+}
 
 func (k Keeper) ProcessUnbondingMaturities(ctx context.Context, currentHeight, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
 	budget := newEndblockBudget(visitedLimit, bytesLimit)
@@ -472,17 +521,37 @@ func (k Keeper) ProcessUnbondingMaturities(ctx context.Context, currentHeight, v
 		stateKey := types.NewUnbondingKey(operator, id)
 		state, err := k.ReadUnbondingValue(cache, stateKey)
 		if err != nil {
-			sdkCtx.Logger().Error("unbonding maturity index references unreadable/missing primary; retiring dangling index row",
+			if errors.Is(err, collections.ErrNotFound) {
+				sdkCtx.Logger().Error("unbonding maturity index references missing primary; retiring dangling index row",
+					"operator", operator, "mature_height", matureHeight)
+				if rmErr := k.UnbondingMaturityIndex.Remove(ctx, key); rmErr != nil && !errors.Is(rmErr, collections.ErrNotFound) {
+					visited, consumed := budget.result()
+					return visited, consumed, rmErr
+				}
+				budget.charge(0)
+				continue
+			}
+			sdkCtx.Logger().Error("unbonding maturity primary read failed; deferring row",
 				"operator", operator, "mature_height", matureHeight, "err", err)
-			_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+			if defErr := k.deferUnbondingMaturityRow(ctx, key, currentHeight, operator, id); defErr != nil {
+				visited, consumed := budget.result()
+				return visited, consumed, defErr
+			}
 			budget.charge(0)
 			continue
 		}
 		rowBytes := state.Size()
-		if state.MatureHeight != matureHeight || state.OperatorAddress != operator || !bytes.Equal(state.UnbondingId, id) {
+		// Accept matureHeight >= state.MatureHeight when state.MatureHeight <= currentHeight
+		// so a row deferred to height + 7200 transitions cleanly instead of being
+		// retired as misaligned (R2-node-04).
+		if state.OperatorAddress != operator || !bytes.Equal(state.UnbondingId, id) ||
+			state.MatureHeight == 0 || matureHeight < state.MatureHeight || state.MatureHeight > currentHeight {
 			sdkCtx.Logger().Error("unbonding maturity index identity mismatch; retiring mismatched index row",
-				"operator", operator, "mature_height", matureHeight)
-			_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+				"operator", operator, "mature_height", matureHeight, "state_mature_height", state.MatureHeight)
+			if rmErr := k.UnbondingMaturityIndex.Remove(ctx, key); rmErr != nil && !errors.Is(rmErr, collections.ErrNotFound) {
+				visited, consumed := budget.result()
+				return visited, consumed, rmErr
+			}
 			budget.charge(rowBytes)
 			continue
 		}
@@ -492,37 +561,50 @@ func (k Keeper) ProcessUnbondingMaturities(ctx context.Context, currentHeight, v
 			if err := k.WriteUnbondingValue(cache, stateKey, state); err != nil {
 				sdkCtx.Logger().Error("unbonding maturity transition write failed; deferring row",
 					"operator", operator, "mature_height", matureHeight, "err", err)
-				_ = k.UnbondingMaturityIndex.Remove(ctx, key)
-				_ = k.UnbondingMaturityIndex.Set(ctx, collections.Join3(saturatingAdd(currentHeight, unbondingMaturityFailureRetryBlocksV1), operator, id))
+				if defErr := k.deferUnbondingMaturityRow(ctx, key, currentHeight, operator, id); defErr != nil {
+					visited, consumed := budget.result()
+					return visited, consumed, defErr
+				}
 				budget.charge(rowBytes)
 				continue
 			}
 			rowBytes = max(rowBytes, state.Size())
-			if err := k.UnbondingByOperatorStatusIndex.Remove(cache, oldStatusKey); err != nil {
+			if err := k.UnbondingByOperatorStatusIndex.Remove(cache, oldStatusKey); err != nil && !errors.Is(err, collections.ErrNotFound) {
 				sdkCtx.Logger().Error("unbonding status index remove failed; deferring row",
 					"operator", operator, "err", err)
-				_ = k.UnbondingMaturityIndex.Remove(ctx, key)
-				_ = k.UnbondingMaturityIndex.Set(ctx, collections.Join3(saturatingAdd(currentHeight, unbondingMaturityFailureRetryBlocksV1), operator, id))
+				if defErr := k.deferUnbondingMaturityRow(ctx, key, currentHeight, operator, id); defErr != nil {
+					visited, consumed := budget.result()
+					return visited, consumed, defErr
+				}
 				budget.charge(rowBytes)
 				continue
 			}
 			if err := k.UnbondingByOperatorStatusIndex.Set(cache, types.NewUnbondingByOperatorStatusKey(operator, state.Status, state.MatureHeight, id)); err != nil {
 				sdkCtx.Logger().Error("unbonding status index set failed; deferring row",
 					"operator", operator, "err", err)
-				_ = k.UnbondingMaturityIndex.Remove(ctx, key)
-				_ = k.UnbondingMaturityIndex.Set(ctx, collections.Join3(saturatingAdd(currentHeight, unbondingMaturityFailureRetryBlocksV1), operator, id))
+				if defErr := k.deferUnbondingMaturityRow(ctx, key, currentHeight, operator, id); defErr != nil {
+					visited, consumed := budget.result()
+					return visited, consumed, defErr
+				}
 				budget.charge(rowBytes)
 				continue
 			}
 		} else if state.Status != types.UnbondingStatusMature {
 			sdkCtx.Logger().Error("unbonding maturity index references non-open status; retiring stale index row",
 				"operator", operator, "status", state.Status)
-			_ = k.UnbondingMaturityIndex.Remove(ctx, key)
+			if rmErr := k.UnbondingMaturityIndex.Remove(ctx, key); rmErr != nil && !errors.Is(rmErr, collections.ErrNotFound) {
+				visited, consumed := budget.result()
+				return visited, consumed, rmErr
+			}
 			budget.charge(rowBytes)
 			continue
 		}
-		if err := k.UnbondingMaturityIndex.Remove(cache, key); err != nil {
-			sdkCtx.Logger().Error("unbonding maturity index remove failed", "operator", operator, "err", err)
+		if err := k.UnbondingMaturityIndex.Remove(cache, key); err != nil && !errors.Is(err, collections.ErrNotFound) {
+			sdkCtx.Logger().Error("unbonding maturity index remove failed; deferring row", "operator", operator, "err", err)
+			if defErr := k.deferUnbondingMaturityRow(ctx, key, currentHeight, operator, id); defErr != nil {
+				visited, consumed := budget.result()
+				return visited, consumed, defErr
+			}
 			budget.charge(rowBytes)
 			continue
 		}

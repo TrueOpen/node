@@ -226,11 +226,14 @@ func (k Keeper) sweepExpiredVerifyRoundIndexWithBudget(
 			return usage, err
 		}
 		switch outcome {
-		case deadlineSweepStale:
+		case deadlineSweepStale, deadlineSweepAdvanced:
+			// Also remove row.height on deadlineSweepAdvanced so a deferred index
+			// key (row.height > original state height) is never left behind after
+			// advancing (R2-node-01). No handler re-inserts the same due height <= currentHeight.
 			if err := set.Remove(cache, types.NewVerifyRoundIndexKey(row.height, row.taskID, row.round)); err != nil {
 				return usage, err
 			}
-		case deadlineSweepAdvanced, deadlineSweepPending:
+		case deadlineSweepPending:
 		default:
 			return usage, errorsmod.Wrap(types.ErrInvariantBroken, "unknown verifier round sweep outcome")
 		}
@@ -297,13 +300,13 @@ func (k Keeper) processVerifierWindowBuildIndexWithBudget(ctx context.Context, c
 			if err != nil || !found {
 				return deadlineSweepStale, rowBytes, err
 			}
-			if window.WindowRandomnessHeight != height {
+			if window.WindowRandomnessHeight == 0 || height < window.WindowRandomnessHeight || currentHeight < height {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier window build height mismatch")
 			}
 			switch window.Status {
 			case types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_READY:
 				if len(window.GetWindowRandomnessBeacon()) != types.Hash32Len ||
-					len(window.GetVerifierWindowHash()) != types.Hash32Len || window.WindowSize == 0 || window.GeneratedHeight < height {
+					len(window.GetVerifierWindowHash()) != types.Hash32Len || window.WindowSize == 0 || window.GeneratedHeight < window.WindowRandomnessHeight {
 					return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "READY verifier window body is incomplete")
 				}
 				return deadlineSweepStale, rowBytes, nil
@@ -332,7 +335,7 @@ func (k Keeper) processVerifierWindowBuildIndexWithBudget(ctx context.Context, c
 					// there is no later terminal key left to check.
 					return deadlineSweepStale, rowBytes, nil
 				}
-				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.WindowRandomnessHeight, rowBytes)
 			default:
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "invalid verifier window status")
 			}
@@ -412,7 +415,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 			if err != nil || !found {
 				return deadlineSweepStale, rowBytes, err
 			}
-			if window.HandraiseCloseHeight != height {
+			if window.HandraiseCloseHeight == 0 || height < window.HandraiseCloseHeight || currentHeight < height {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier handraise close height mismatch")
 			}
 			if window.Status == types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_PRUNED {
@@ -424,12 +427,19 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 				return deadlineSweepStale, rowBytes, nil
 			}
 			if window.Status == types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_SOURCE_FROZEN {
+				if window.AssignmentDeadlineHeight <= currentHeight {
+					if retired, retErr := k.verifierRowTaskRetired(ctx, taskID); retErr != nil {
+						return deadlineSweepPending, rowBytes, retErr
+					} else if retired {
+						return deadlineSweepStale, rowBytes, nil
+					}
+				}
 				fallbackKey := types.NewDeadlineIndexKey(window.AssignmentDeadlineHeight, taskID)
 				scheduled, err := k.VerifyOpenDeadlineIndex.Has(ctx, fallbackKey)
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
 				}
-				if window.AssignmentDeadlineHeight <= height || !scheduled {
+				if window.AssignmentDeadlineHeight <= window.HandraiseCloseHeight || !scheduled {
 					return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "unready verifier window has no later verify-open deadline")
 				}
 				// No candidate window can open after handraises close. Drop this old
@@ -444,12 +454,19 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 			union, err := k.TaskStageHandraiseUnion.Get(ctx, unionKey)
 			if err != nil {
 				if errIsNotFound(err) {
+					if window.AssignmentDeadlineHeight <= currentHeight {
+						if retired, retErr := k.verifierRowTaskRetired(ctx, taskID); retErr != nil {
+							return deadlineSweepPending, rowBytes, retErr
+						} else if retired {
+							return deadlineSweepStale, rowBytes, nil
+						}
+					}
 					fallbackKey := types.NewDeadlineIndexKey(window.AssignmentDeadlineHeight, taskID)
 					scheduled, fallbackErr := k.VerifyOpenDeadlineIndex.Has(ctx, fallbackKey)
 					if fallbackErr != nil {
 						return deadlineSweepPending, rowBytes, fallbackErr
 					}
-					if window.AssignmentDeadlineHeight <= height || !scheduled {
+					if window.AssignmentDeadlineHeight <= window.HandraiseCloseHeight || !scheduled {
 						return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "empty verifier union has no later verify-open deadline")
 					}
 					// Nobody entered the frozen window. The union cannot become
@@ -463,7 +480,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 			if err := validateOpenVerifyUnionIndexScope(union, taskID); err != nil {
 				return deadlineSweepPending, rowBytes, err
 			}
-			if union.WindowCloseHeight != height || union.GetSelectionRandomnessHeight() != window.SelectionRandomnessHeight {
+			if union.WindowCloseHeight != window.HandraiseCloseHeight || union.GetSelectionRandomnessHeight() != window.SelectionRandomnessHeight {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier union/index scope mismatch")
 			}
 			if union.Status == types.TaskCandidateStageStatusV1_TASK_CANDIDATE_STAGE_STATUS_V1_OPEN {
@@ -477,7 +494,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 				)
 				rowBytes += applyBytes
 				if errors.Is(err, ErrInsufficientVerifierHandraises) {
-					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.HandraiseCloseHeight, rowBytes)
 				}
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
@@ -509,7 +526,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 				)
 				rowBytes += applyBytes
 				if errors.Is(err, ErrInsufficientVerifierHandraises) {
-					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.HandraiseCloseHeight, rowBytes)
 				}
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
@@ -554,7 +571,7 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 			if err != nil || !found {
 				return deadlineSweepStale, rowBytes, err
 			}
-			if window.SelectionRandomnessHeight != height {
+			if window.SelectionRandomnessHeight == 0 || height < window.SelectionRandomnessHeight || currentHeight < height {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier selection height mismatch")
 			}
 			if window.Status == types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_PRUNED {
@@ -572,7 +589,7 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 					// The sampling beacon never became available, or the audit
 					// could not be written: the round is not closed, and the
 					// verify-open deadline retires the task (refund, no fault).
-					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.SelectionRandomnessHeight, rowBytes)
 				}
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
@@ -599,9 +616,9 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 				return deadlineSweepPending, rowBytes, err
 			}
 			if union.Status != types.TaskCandidateStageStatusV1_TASK_CANDIDATE_STAGE_STATUS_V1_FINALIZING ||
-				union.WindowCloseHeight != window.HandraiseCloseHeight || union.GetSelectionRandomnessHeight() != height ||
+				union.WindowCloseHeight != window.HandraiseCloseHeight || union.GetSelectionRandomnessHeight() != window.SelectionRandomnessHeight ||
 				cursor.Status != types.FinalizeCursorStatusV1_FINALIZE_CURSOR_STATUS_V1_WAITING_RANDOMNESS ||
-				cursor.GetRandomnessHeight() != height {
+				cursor.GetRandomnessHeight() != window.SelectionRandomnessHeight {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier selection frozen state is non-canonical")
 			}
 			advanced, applyBytes, err := k.finalizeVerifierAssignmentAtHeight(ctx, taskID, window, union, cursor, currentHeight)
@@ -610,7 +627,7 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 				// A selected verifier lost its live backing after the legal set
 				// froze. There is no redraw, so retire this row like a short
 				// window and let the verify-open deadline fail the task.
-				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.SelectionRandomnessHeight, rowBytes)
 			}
 			if err != nil {
 				return deadlineSweepPending, rowBytes, err

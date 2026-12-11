@@ -159,3 +159,56 @@ func TestModelSupportedCandidatePoolSlotsReturnsOnlyTargetModelSlots_P02(t *test
 	require.NoError(t, err)
 	require.Equal(t, []uint32{expectedSlot.Slot}, slots)
 }
+
+// TestDeferredHubModelSupportAndUnbondingRecoverAfterRetryWindow_R2Node04 proves R2-node-04:
+//  1. An UnbondingMaturityIndex row deferred to MatureHeight + 7200 transitions
+//     the bond to MATURE when visited at MatureHeight + 7200 instead of being
+//     deleted as misaligned.
+//  2. A ModelSupportExpiryIndex row deferred to SupportFreshUntilEpoch + 1
+//     actually deactivates the expired model support when visited in that later
+//     epoch instead of being deleted as mismatched.
+func TestDeferredHubModelSupportAndUnbondingRecoverAfterRetryWindow_R2Node04(t *testing.T) {
+	f, identity, request := seedJailAdmissionLiabilityFixture(t, 19)
+	operator := identity.Address
+
+	// 1. Deferred UnbondingMaturityIndex row (MatureHeight + 7200 > MatureHeight) matures cleanly!
+	_, unbonding, err := f.keeper.BeginServiceUnstake(f.ctx, operator, 50_000, 10)
+	require.NoError(t, err)
+	origKey := collections.Join3(unbonding.MatureHeight, operator, unbonding.UnbondingId)
+	deferredHeight := unbonding.MatureHeight + 7200
+	deferredKey := collections.Join3(deferredHeight, operator, unbonding.UnbondingId)
+	require.NoError(t, f.keeper.UnbondingMaturityIndex.Remove(f.ctx, origKey))
+	require.NoError(t, f.keeper.UnbondingMaturityIndex.Set(f.ctx, deferredKey))
+
+	visited, _, err := f.keeper.ProcessUnbondingMaturities(f.ctx, deferredHeight, 10, 1<<20)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), visited)
+	matured, err := f.keeper.ReadUnbondingValue(f.ctx, types.NewUnbondingKey(operator, unbonding.UnbondingId))
+	require.NoError(t, err)
+	require.Equal(t, types.UnbondingStatusMature, matured.Status, "deferred unbonding row must transition to MATURE")
+	stillIndexed, err := f.keeper.UnbondingMaturityIndex.Has(f.ctx, deferredKey)
+	require.NoError(t, err)
+	require.False(t, stillIndexed)
+
+	// 2. Deferred ModelSupportExpiryIndex row (SupportFreshUntilEpoch + 1 > SupportFreshUntilEpoch) deactivates support!
+	supportKey := types.NewModelSupportKey(operator, request.ModelID)
+	support, err := f.keeper.ModelSupport.Get(f.ctx, supportKey)
+	require.NoError(t, err)
+	require.True(t, support.DeclaredSupport)
+	origExpiryKey := types.NewModelSupportExpiryIndexKey(support.SupportFreshUntilEpoch, operator, request.ModelID)
+	deferredEpoch := support.SupportFreshUntilEpoch + 1
+	deferredExpiryKey := types.NewModelSupportExpiryIndexKey(deferredEpoch, operator, request.ModelID)
+	_ = f.keeper.ModelSupportExpiryIndex.Remove(f.ctx, origExpiryKey)
+	require.NoError(t, f.keeper.ModelSupportExpiryIndex.Set(f.ctx, deferredExpiryKey))
+
+	visitedExp, _, err := f.keeper.ProcessExpiredModelSupports(f.ctx, deferredEpoch, deferredHeight, 10, 1<<20)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), visitedExp)
+
+	afterSupport, err := f.keeper.ModelSupport.Get(f.ctx, supportKey)
+	require.NoError(t, err)
+	require.False(t, afterSupport.DeclaredSupport, "deferred expiry row must deactivate expired model support")
+	hasDeferredExpiry, err := f.keeper.ModelSupportExpiryIndex.Has(f.ctx, deferredExpiryKey)
+	require.NoError(t, err)
+	require.False(t, hasDeferredExpiry, "deferred expiry index key must be removed after deactivation")
+}

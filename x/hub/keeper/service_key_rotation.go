@@ -312,3 +312,100 @@ func (k Keeper) ProcessServiceKeyRotations(ctx context.Context, nextHeight uint6
 	commit()
 	return nil
 }
+
+// processServiceKeyRotationsEndBlock isolates per-operator rotation errors
+// inside CacheContext during EndBlocker so one malformed rotation entry logs
+// and cancels/retires its stale activation index without rolling back healthy
+// operators' rotations or halting the chain (P-03).
+func (k Keeper) processServiceKeyRotationsEndBlock(ctx context.Context, nextHeight uint64) error {
+	length, err := k.epochLengthBlocks(ctx)
+	if err != nil {
+		return err
+	}
+	start, _, err := epochHeightRange(epochForHeight(nextHeight, length), length)
+	if err != nil || start != nextHeight {
+		return err
+	}
+	iter, err := k.ServiceKeyRotationActivationIndex.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	keys := make([]types.ServiceKeyRotationActivationKey, 0)
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			_ = iter.Close()
+			return err
+		}
+		if key.K1() > nextHeight {
+			break
+		}
+		keys = append(keys, key)
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range keys {
+		cacheCtx, write := sdkCtx.CacheContext()
+		cache := sdk.WrapSDKContext(cacheCtx)
+		if err := k.applySingleServiceKeyRotation(cache, key, nextHeight, length); err != nil {
+			sdkCtx.Logger().Error("service key rotation failed in EndBlocker; retiring invalid activation index row",
+				"participant_type", key.K2(), "operator", key.K3(), "effective_height", key.K1(), "err", err)
+			_ = k.cancelPendingServiceKeyRotation(ctx, shared.ParticipantType(key.K2()), key.K3())
+			_ = k.ServiceKeyRotationActivationIndex.Remove(ctx, key)
+			continue
+		}
+		write()
+	}
+	return nil
+}
+
+func (k Keeper) applySingleServiceKeyRotation(
+	cache context.Context,
+	key types.ServiceKeyRotationActivationKey,
+	nextHeight, length uint64,
+) error {
+	pending, err := k.ReadPendingServiceKeyRotation(cache, shared.ParticipantType(key.K2()), key.K3())
+	if err != nil {
+		return err
+	}
+	if pending.EffectiveHeight != key.K1() || key.K1() > nextHeight {
+		return fmt.Errorf("service key activation index does not match its fixed height")
+	}
+	identity, err := k.loadParticipantIdentity(cache, pending.ParticipantType, pending.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	if err := pending.Validate(length, identity.AuthorizationNonce, identity.ServiceAddress); err != nil {
+		return err
+	}
+	oldAddress, oldNonce := identity.ServiceAddress, identity.AuthorizationNonce
+	identity.PreviousServicePubkey = bytes.Clone(identity.ServicePubkey)
+	identity.PreviousAuthorizationNonce = oldNonce
+	identity.PreviousRetiredHeight = nextHeight
+	if identity.RevokedHeight != 0 {
+		identity.PreviousRetiredHeight = min(nextHeight, identity.RevokedHeight)
+	}
+	identity.RevokedHeight = 0
+	identity.ServiceAddress, err = k.pendingServiceAddress(pending)
+	if err != nil {
+		return err
+	}
+	identity.ServicePubkey = bytes.Clone(pending.NewServicePubkey)
+	identity.AuthorizationNonce = pending.NextServiceAuthorizationNonce
+	identity.ServiceKeyStatus = types.ServiceKeyStatusActive
+	identity.UpdatedHeight = nextHeight
+	if err := k.cancelPendingServiceKeyRotation(cache, pending.ParticipantType, pending.OperatorAddress); err != nil {
+		return err
+	}
+	if err := k.persistParticipantIdentity(cache, identity, oldAddress, oldNonce); err != nil {
+		return err
+	}
+	mustEmitHubEvent(cache, &types.EventServiceKeyRotated{
+		ParticipantType: identity.ParticipantType, Operator: identity.OperatorAddress,
+		OldServiceAddress: oldAddress, NewServiceAddress: identity.ServiceAddress,
+		AuthorizationNonce: identity.AuthorizationNonce,
+	})
+	return nil
+}

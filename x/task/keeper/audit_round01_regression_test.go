@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -216,4 +218,178 @@ func TestEndBlockIsolatesCorruptVerifyRoundIndexRowAndAdvancesHealthyRow_P03(t *
 	healthyStillPresent, err := f.keeper.VerifierWindowBuildIndex.Has(f.ctx, types.NewVerifyRoundIndexKey(6, healthyKey, types.VerifyRoundV1))
 	require.NoError(t, err)
 	require.False(t, healthyStillPresent, "healthy row behind corrupt row must still advance in the same block")
+}
+
+type roundEffectRecoveryHubStub struct {
+	types.HubKeeper
+	ledger        *challengeLedger
+	failTemporary bool
+}
+
+func (s *roundEffectRecoveryHubStub) ApplyRoundEconomicEffect(_ context.Context, req hubtypes.RoundEconomicEffectApplyRequest) (hubtypes.RoundEconomicEffectApplyReceipt, error) {
+	if s.failTemporary {
+		return hubtypes.RoundEconomicEffectApplyReceipt{}, errors.New("transient hub economic effect failure")
+	}
+	requested, _ := shared.ParseAmount(req.Effect.RequestedAmount)
+	pool, _ := shared.ParseAmount(req.EffectPoolBalance)
+	applied := min(requested, pool)
+	pool -= applied
+	s.ledger.move(shared.TaskChallengeEffectModuleName, hubtypes.TreasuryModuleName, applied)
+	return hubtypes.RoundEconomicEffectApplyReceipt{
+		EffectIndex:       req.Effect.EffectIndex,
+		EffectKind:        req.Effect.EffectKind,
+		RequestedAmount:   req.Effect.RequestedAmount,
+		AppliedAmount:     shared.NewAmount(applied),
+		UnfilledAmount:    shared.NewAmount(requested - applied),
+		EffectPoolBalance: shared.NewAmount(pool),
+	}, nil
+}
+
+// TestDeferredVerifyRoundRowAndRoundEconomicEffectsRecoverAfterRetryWindow_R2Node01
+// proves R2-node-01:
+//  1. A VerifierWindowBuildIndex row deferred to origHeight + 7200 succeeds when
+//     revisited at origHeight + 7200 once its transient state error is resolved,
+//     and removes the deferred index key cleanly.
+//  2. A RoundEconomicEffectApplyIndex row deferred to origHeight + 7200 actually
+//     executes applyRoundEconomicEffects at origHeight + 7200, disburses the
+//     locked funds from task_challenge_effect, retires the cursor, and removes
+//     the deferred index key instead of re-failing on cursor.NextApplyHeight != deadline.
+func TestDeferredVerifyRoundRowAndRoundEconomicEffectsRecoverAfterRetryWindow_R2Node01(t *testing.T) {
+	t.Run("VerifierWindowBuildIndex recovers after 7200-block deferral", func(t *testing.T) {
+		f := initInternalFixture(t)
+		taskID := bytes.Repeat([]byte{0xd4}, types.Hash32Len)
+		taskKey := types.NewTaskKey(taskID)
+
+		// First visit at height 10 fails because WindowRandomnessHeight (99) > due height (5).
+		win := verifierWindowForDeadlineTest(taskID, types.VerifyRoundV1, types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_READY)
+		win.WindowRandomnessHeight = 99
+		require.NoError(t, f.keeper.VerifierCandidateWindow.Set(f.ctx, types.NewVerifyRoundKey(taskKey, types.VerifyRoundV1), win))
+		require.NoError(t, f.keeper.VerifierWindowBuildIndex.Set(f.ctx, types.NewVerifyRoundIndexKey(5, taskKey, types.VerifyRoundV1)))
+
+		_, err := f.keeper.RunEndBlockDeadlineSweeps(f.ctx, 10, 10)
+		require.NoError(t, err)
+
+		deferredHeight := uint64(10 + deadlineSweepFailureRetryBlocksV1)
+		hasDeferred, err := f.keeper.VerifierWindowBuildIndex.Has(f.ctx, types.NewVerifyRoundIndexKey(deferredHeight, taskKey, types.VerifyRoundV1))
+		require.NoError(t, err)
+		require.True(t, hasDeferred)
+
+		// Repair the window's stored WindowRandomnessHeight to its true original height (5),
+		// while the index key sits at deferredHeight (7210 > 5).
+		win.WindowRandomnessHeight = 5
+		win.GeneratedHeight = 5
+		require.NoError(t, f.keeper.VerifierCandidateWindow.Set(f.ctx, types.NewVerifyRoundKey(taskKey, types.VerifyRoundV1), win))
+
+		res, err := f.keeper.RunEndBlockDeadlineSweeps(f.ctx, deferredHeight, 10)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), res.VerifierWindowBuild)
+
+		stillDeferred, err := f.keeper.VerifierWindowBuildIndex.Has(f.ctx, types.NewVerifyRoundIndexKey(deferredHeight, taskKey, types.VerifyRoundV1))
+		require.NoError(t, err)
+		require.False(t, stillDeferred, "deferred VerifierWindowBuildIndex key must be retired on recovery")
+		redeferred, err := f.keeper.VerifierWindowBuildIndex.Has(f.ctx, types.NewVerifyRoundIndexKey(deferredHeight+deadlineSweepFailureRetryBlocksV1, taskKey, types.VerifyRoundV1))
+		require.NoError(t, err)
+		require.False(t, redeferred, "recovered row must NOT be re-deferred")
+	})
+
+	t.Run("RoundEconomicEffectApplyIndex executes payouts and slashes after 7200-block deferral", func(t *testing.T) {
+		f, _, _ := valueEvidenceFixture(t, true)
+		taskKey := types.NewTaskKey(f.taskID)
+		roundKey := types.NewVerifyRoundKey(taskKey, types.ChallengeVerifyRoundV1)
+
+		// Clear unrelated earlier deadline rows from valueEvidenceFixture so we isolate RoundEconomicEffectApplyIndex.
+		require.NoError(t, f.keeper.ValueEvidenceWindowCloseIndex.Clear(f.ctx, nil))
+
+		zero := shared.NewAmount(0)
+		funding := types.RoundFundingState{
+			TaskId:                  f.taskID,
+			VerifyRound:             types.ChallengeVerifyRoundV1,
+			OpenerAddress:           f.operators[2],
+			ChallengeOpenBond:       shared.NewAmount(100),
+			ChallengeSlotFee:        shared.NewAmount(10),
+			ChallengeVerifierCount:  1,
+			VerifierBudget:          shared.NewAmount(10),
+			TotalLock:               shared.NewAmount(110),
+			BondLockedAmount:        shared.NewAmount(100),
+			VerifierBudgetRemaining: shared.NewAmount(10),
+			VerifierPaid:            zero,
+			BondRefund:              zero,
+			BondSlash:               zero,
+			OpenerRecovery:          zero,
+			TreasuryResidual:        zero,
+			FundingLockHash:         bytes32(0x91),
+		}
+		require.NoError(t, f.keeper.WriteRoundFunding(f.ctx, roundKey, funding))
+
+		round2 := types.VerificationRoundState{
+			TaskId:         f.taskID,
+			VerifyRound:    types.ChallengeVerifyRoundV1,
+			RoundId:        bytes32(0x92),
+			XClosedHeight:  &types.VerificationRoundState_ClosedHeight{ClosedHeight: 100},
+			XRoundOutcome:  &types.VerificationRoundState_RoundOutcome{RoundOutcome: shared.RoundOutcomeV1_ROUND_OUTCOME_V1_CONCURRED},
+			XVerdict:       &types.VerificationRoundState_Verdict{Verdict: types.TaskVerdict_TASK_VERDICT_PASS},
+			XRoundFactsHash: &types.VerificationRoundState_RoundFactsHash{RoundFactsHash: bytes32(0x93)},
+		}
+		ctx200 := sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(200))
+		require.NoError(t, f.keeper.freezeRoundEconomicEffects(
+			ctx200,
+			taskKey,
+			round2,
+			roundCloseResult{Samples: []types.VerifierSampleV1{{VerifierOperatorAddress: f.operators[0]}}},
+			shared.RoundOutcomeV1_ROUND_OUTCOME_V1_CONCURRED,
+			200,
+		))
+
+		ledger := &challengeLedger{
+			BankKeeper: f.keeper.bankKeeper,
+			balances:   map[string]int64{shared.TaskChallengeEffectModuleName: 110},
+		}
+		hubStub := &roundEffectRecoveryHubStub{
+			HubKeeper:     f.keeper.hubKeeper,
+			ledger:        ledger,
+			failTemporary: true,
+		}
+		f.keeper.bankKeeper = ledger
+		f.keeper.hubKeeper = hubStub
+
+		res200, err := f.keeper.RunEndBlockDeadlineSweeps(ctx200, 200, 10)
+		require.NoError(t, err, "transient failure in applyRoundEconomicEffects must be isolated and deferred")
+		require.Equal(t, uint64(1), res200.RoundEconomicEffect)
+
+		deferredHeight := uint64(200 + deadlineSweepFailureRetryBlocksV1)
+		hasDeferred, err := f.keeper.RoundEconomicEffectApplyIndex.Has(ctx200, types.NewVerifyRoundIndexKey(deferredHeight, taskKey, types.ChallengeVerifyRoundV1))
+		require.NoError(t, err)
+		require.True(t, hasDeferred, "row must be deferred to 200 + 7200")
+		cursor, err := f.keeper.RoundEconomicEffectApplyCursor.Get(ctx200, roundKey)
+		require.NoError(t, err)
+		require.Equal(t, uint64(200), cursor.NextApplyHeight, "cursor still records original NextApplyHeight=200")
+		effect0AfterDefer, err := f.keeper.RoundEconomicEffect.Get(ctx200, types.NewRoundEconomicEffectKey(taskKey, types.ChallengeVerifyRoundV1, 0))
+		require.NoError(t, err)
+		require.Equal(t, shared.RoundEconomicEffectStatusV1_ROUND_ECONOMIC_EFFECT_STATUS_V1_PENDING, effect0AfterDefer.Effect.Status,
+			"rolled-back CacheContext must keep effect 0 PENDING in KVStore on deferred attempt")
+
+		// Reset non-KV in-memory mock ledger to match rolled-back KVStore, clear transient failure, and advance to deferredHeight (7400).
+		ledger.balances = map[string]int64{shared.TaskChallengeEffectModuleName: 110}
+		hubStub.failTemporary = false
+		ctx7400 := sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(deferredHeight)))
+		res7400, err := f.keeper.RunEndBlockDeadlineSweeps(ctx7400, deferredHeight, 10)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), res7400.RoundEconomicEffect)
+
+		// Cursor must now be retired, deferred index key removed, and ALL 110 units disbursed!
+		hasCursor, err := f.keeper.RoundEconomicEffectApplyCursor.Has(ctx7400, roundKey)
+		require.NoError(t, err)
+		require.False(t, hasCursor, "RoundEconomicEffectApplyCursor must finish and be removed after retry window")
+
+		stillDeferred, err := f.keeper.RoundEconomicEffectApplyIndex.Has(ctx7400, types.NewVerifyRoundIndexKey(deferredHeight, taskKey, types.ChallengeVerifyRoundV1))
+		require.NoError(t, err)
+		require.False(t, stillDeferred, "deferred RoundEconomicEffectApplyIndex key must be removed")
+
+		redeferred, err := f.keeper.RoundEconomicEffectApplyIndex.Has(ctx7400, types.NewVerifyRoundIndexKey(deferredHeight+deadlineSweepFailureRetryBlocksV1, taskKey, types.ChallengeVerifyRoundV1))
+		require.NoError(t, err)
+		require.False(t, redeferred, "recovered RoundEconomicEffectApplyIndex row must NOT loop into another 7200-block deferral")
+
+		require.Zero(t, ledger.balances[shared.TaskChallengeEffectModuleName], "all 110 locked units in task_challenge_effect must be disbursed")
+		require.Equal(t, int64(10), ledger.balances[f.operators[0]], "challenge verifier must receive its 10-unit slot fee after retry window")
+	})
 }
