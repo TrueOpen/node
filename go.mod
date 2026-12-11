@@ -3,6 +3,8 @@ module github.com/TrueOpen/node
 go 1.25.10
 
 replace (
+	// local sibling audit-fix/round-01 checkout until wire@e47f86c9c783 is published
+	github.com/TrueOpen/wire => ../wire
 	// support for go 1.26 (remove when cosmossdk.io/log is updated)
 	github.com/bytedance/sonic => github.com/bytedance/sonic v1.15.0
 	// fix upstream GHSA-h395-qcrw-5vmq vulnerability.
@@ -27,7 +29,7 @@ require (
 	cosmossdk.io/x/feegrant v0.2.0
 	cosmossdk.io/x/tx v0.14.0
 	cosmossdk.io/x/upgrade v0.2.0
-	github.com/TrueOpen/wire v0.6.4-0.20261210073641-df59314b7844
+	github.com/TrueOpen/wire v0.6.4-0.20261211170300-e47f86c9c783
 	github.com/bcp-innovations/hyperlane-cosmos v1.1.0
 	github.com/bufbuild/buf v1.71.0
 	github.com/cometbft/cometbft v0.38.21
