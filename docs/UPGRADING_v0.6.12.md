@@ -14,10 +14,14 @@
    - `AnchorPanelDueIndex` runs under its own dedicated per-block budget before shared task expiry queues, rebases delayed window materialization deadlines from the visit height, and isolates/recovers deferred `VerifyRoundIndexKey` and Hub maturity/expiry rows.
 5. **`S-4` / `R2-node-02` (Zero-Change Dust-Sweep `relay_fee` Quantization)**:
    - Zero-change relayed dust-sweep withdrawals (`allowDustSweep == true`) on `ACTIVE` shield circuits require `relay_fee` quantized to `minDenomination / 200` (`500` atomic units for `100,000` min denomination), while normal change-bearing spends continue accepting standard relayer fees (`<= ShieldRelayFeeMax`).
-6. **`P-03` / `R3-node-02` / `R3-node-03` / `R4-node-01` (`x/hub` `EndBlock` Row Isolation, Observable Failure Counter/Events & 100-Execution Per-Step Circuit Breaker)**:
+6. **`P-03` / `R3-node-02` / `R3-node-03` / `R4-node-01` / `R5-node-01` (`x/hub` `EndBlock` Row Isolation, Observable Failure Counter/Events & 100-Execution Per-Step Circuit Breaker)**:
    - Isolates individual rows in `ProcessParameterBucketActivations`, `ProcessServiceBondEffectiveActivations`, and `ProcessDueRewardEpochs` so a single failing row does not roll back healthy sibling rows.
-   - For per-block `EndBlock` sweep steps, tracks consecutive step failures in `EndBlockStepFailures` (raw KVStore prefix `hub/endblock_step_failures/v1`; `Keeper.GetEndBlockStepConsecutiveFailures` is an internal Go `Keeper` helper, not a gRPC/CLI query), emits `hub_endblock_step_error` (`step`, `consecutive_failures`, `height`, `error`), clears the counter on recovery, and halts `EndBlock` loudly once `consecutive_failures >= MaxConsecutiveHubEndBlockStepFailures` (`100` consecutive step executions, i.e., `100` blocks for per-block sweeps).
-   - For epoch-end `processServiceKeyRotationsEndBlock` and `activateDueVrfKeysEndBlock`, failed due rows are atomically cancelled (emitting `service_key_rotation_cancelled` / `vrf_key_activation_cancelled`); if cancellation itself also fails due to inconsistent state, only the corrupt activation index entry is dropped (emitting `service_key_rotation_index_dropped` / `vrf_key_activation_index_dropped`) and the loop continues so sibling operators' rotations are never blocked, while raw KVStore failures propagate immediately from `EndBlocker`.
+   - For per-block `EndBlock` sweep steps, tracks consecutive step failures in `EndBlockStepFailures` (raw KVStore prefix `hub/endblock_step_failures/v1`; `Keeper.GetEndBlockStepConsecutiveFailures` is an internal Go `Keeper` helper, not a gRPC/CLI query), emits `hub_endblock_step_error` (`step`, `consecutive_failures`, `height`, `error`), clears the counter on recovery, and halts `EndBlock` loudly once `consecutive_failures >= MaxConsecutiveHubEndBlockStepFailures` (`100` consecutive step executions, i.e., `100` blocks for per-block sweeps), while raw KVStore read/decode/delete failures halt `EndBlocker` immediately.
+   - For epoch-end `processServiceKeyRotationsEndBlock` and `activateDueVrfKeysEndBlock`, failed due rows are atomically cancelled (emitting `service_key_rotation_cancelled` / `vrf_key_activation_cancelled`); if cancellation itself also fails due to inconsistent state, only the corrupt activation index entry is dropped (emitting `service_key_rotation_index_dropped` / `vrf_key_activation_index_dropped`) and the loop continues so sibling operators' rotations are never blocked, while raw KVStore read/iterator/key-decode/delete failures propagate immediately from `EndBlocker`.
+   - **Operational Action Required on `*_index_dropped` (`R5-node-01`)**: Emitting `service_key_rotation_index_dropped` or `vrf_key_activation_index_dropped` means that specific operator's pending rotation/activation state was already corrupt on disk:
+     1. That operator remains permanently stuck in pending state (it cannot `RotateServiceKey` or `RevokeServiceKey` on chain, and if it is a Cortex operator, `removeCortexIdentityOnTerminalBond` on terminal bond exit/tombstone will also fail until repaired).
+     2. Chain state now violates `EnsureServiceKeyRotationInvariant` (`InvariantServiceKeyRotations`, enforced at node startup and during `noded export`). **Any node restart or genesis export while this condition persists will fail with `"refusing to load inconsistent TrueOpen state"`**.
+     3. Therefore, upon observing `service_key_rotation_index_dropped` or `vrf_key_activation_index_dropped` in block events, operators **MUST immediately schedule a coordinated state-repair upgrade** to repair that operator's `PendingServiceKeyRotation` / address-reservation (or pending VRF) state, and **validators MUST NOT restart their `noded` processes prior to that coordinated repair upgrade**.
 
 > **Note on `github.com/TrueOpen/wire` (`R2-NW-02`, `R3-CX-07`, `R3-node-05`)**: All `wire/dispatch` changes (`ComputeScaledVerifyDeadlineBlocks` where `baseBlocks == 0` floors to `1`, `DomainDLEQProofV2` header-only adjudication in `AdjudicateDLEQDecryptionFaultHeaderOnly`, and `DomainKCAEADKeyV2`) sit strictly behind disabled ADR-0047 entrypoints (`adr0047LiveHooksEnabled == false`) and do **not** alter active consensus execution.
 
@@ -34,8 +38,16 @@ The 13 disabled ADR-0047 `x/task` collections store node-private `internaltypes`
 To inspect whether a live devnet holds any legacy `f5da1e7` records prior to scheduling `v0.6.12-multimodal-asr`, query the raw `task` KVStore directly via CometBFT `abci_query` (or offline PebbleDB prefix scan) rather than `noded export`, and inspect block events at the upgrade height for any `adr0047_upgrade_refund_skipped` events:
 
 ```bash
-# Probe exact key or inspect raw task KVStore via CometBFT RPC abci_query (/store/task/key):
-curl -s "http://127.0.0.1:26657/abci_query?path=%22/store/task/key%22&data=0x7461736b2f616472303034375f676c6f62616c5f6d625f637572736f722f7631"
+# Prefix-scan the three Map collections in the raw task KVStore via CometBFT RPC abci_query (/store/task/subspace):
+#   task/adr0047_sublease_alloc/v1    -> 0x7461736b2f616472303034375f7375626c656173655f616c6c6f632f7631
+#   task/adr0047_voucher_cursor/v1    -> 0x7461736b2f616472303034375f766f75636865725f637572736f722f7631
+#   task/adr0047_worker_epoch_audit/v1 -> 0x7461736b2f616472303034375f776f726b65725f65706f63685f61756469742f7631
+for prefix_hex in \
+  0x7461736b2f616472303034375f7375626c656173655f616c6c6f632f7631 \
+  0x7461736b2f616472303034375f766f75636865725f637572736f722f7631 \
+  0x7461736b2f616472303034375f776f726b65725f65706f63685f61756469742f7631; do
+  curl -s "http://127.0.0.1:26657/abci_query?path=%22/store/task/subspace%22&data=${prefix_hex}"
+done
 ```
 
 - On standard devnets where ADR-0047 RPCs were never exercised against live chain state, all 13 `task/adr0047_*/v1` prefixes are empty and `CleanupDisabledADR0047State` is a deterministic no-op.
