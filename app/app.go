@@ -425,7 +425,7 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err != nil {
 		return fmt.Errorf("read the pending shield store upgrade for startup checks: %w", err)
 	}
-	if err := app.trueopenInvariants.runChecksWithOptions(sdkCtx, invariantDiagnosticChecks, taskParamsCheck, pendingShieldUpgrade); err != nil {
+	if err := app.trueopenInvariants.runChecksWithOptions(sdkCtx, invariantStartupChecks, taskParamsCheck, pendingShieldUpgrade); err != nil {
 		return fmt.Errorf("refusing to load inconsistent TrueOpen state: %w", err)
 	}
 	return nil

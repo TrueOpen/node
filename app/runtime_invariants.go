@@ -24,6 +24,7 @@ type invariantScope uint8
 
 const (
 	invariantBlockChecks invariantScope = iota
+	invariantStartupChecks
 	invariantDiagnosticChecks
 )
 
@@ -87,6 +88,13 @@ func isBlockCustodyRoute(moduleName, routeName string) bool {
 	return false
 }
 
+func isStartupHistoryRoute(moduleName, routeName string) bool {
+	return moduleName == tasktypes.ModuleName &&
+		(routeName == taskkeeper.InvariantParameterVersions || routeName == taskkeeper.InvariantValueEvidence || routeName == taskkeeper.InvariantDispatchIndexes) ||
+		moduleName == hubtypes.ModuleName &&
+			(routeName == hubkeeper.InvariantServiceKeyRotations || routeName == hubkeeper.InvariantBuilderCompensationLedger || routeName == hubkeeper.InvariantDispatchFaultPrune)
+}
+
 func (r *runtimeInvariantRegistry) runChecksWithOptions(ctx sdk.Context, scope invariantScope, taskParamsCheck func(context.Context) error, skipShield bool) error {
 	for _, route := range r.routes {
 		if skipShield && route.moduleName == shieldtypes.ModuleName {
@@ -95,10 +103,23 @@ func (r *runtimeInvariantRegistry) runChecksWithOptions(ctx sdk.Context, scope i
 		// Per-block EndBlock checks run ONLY O(1) custody and supply balance
 		// equations against incrementally maintained running totals (P-01).
 		// All O(N) full-table Iterate structural, index, and ledger recount
-		// diagnostics run at import, startup, export, and diagnostic audits.
-		diagnostic := !isBlockCustodyRoute(route.moduleName, route.name)
-		if scope == invariantBlockChecks && diagnostic || scope == invariantDiagnosticChecks && !diagnostic {
-			continue
+		// diagnostics run at import, export, and diagnostic audits, while
+		// node startup (EnsureLoadedStoreSchemas) runs the retained history
+		// schema checks alongside EnsureCrossModuleReferences.
+		isCustody := isBlockCustodyRoute(route.moduleName, route.name)
+		switch scope {
+		case invariantBlockChecks:
+			if !isCustody {
+				continue
+			}
+		case invariantStartupChecks:
+			if !isStartupHistoryRoute(route.moduleName, route.name) {
+				continue
+			}
+		case invariantDiagnosticChecks:
+			if isCustody {
+				continue
+			}
 		}
 		if taskParamsCheck != nil && route.moduleName == tasktypes.ModuleName && route.name == taskkeeper.InvariantParameterVersions {
 			if err := taskParamsCheck(ctx); err != nil {
