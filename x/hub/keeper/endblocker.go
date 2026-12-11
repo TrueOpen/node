@@ -271,19 +271,17 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// Per-operator business and state inconsistencies are isolated inside
+		// processServiceKeyRotationsEndBlock and activateDueVrfKeysEndBlock
+		// (cancelling or dropping only the corrupt row's activation index and
+		// continuing; R3-node-03, R4-node-01). Any error returned here is a raw
+		// KVStore / parameter read-or-delete failure and must halt immediately
+		// rather than waiting 100 epochs.
 		if err := k.processServiceKeyRotationsEndBlock(ctx, nextHeight); err != nil {
-			if recErr := k.recordEndBlockStepFailure(ctx, "service_key_rotations", height, err); recErr != nil {
-				return recErr
-			}
-		} else if clrErr := k.clearEndBlockStepFailure(ctx, "service_key_rotations"); clrErr != nil {
-			return clrErr
+			return err
 		}
 		if err := k.activateDueVrfKeysEndBlock(ctx, nextEpoch); err != nil {
-			if recErr := k.recordEndBlockStepFailure(ctx, "vrf_key_activations", height, err); recErr != nil {
-				return recErr
-			}
-		} else if clrErr := k.clearEndBlockStepFailure(ctx, "vrf_key_activations"); clrErr != nil {
-			return clrErr
+			return err
 		}
 	}
 	if err := run("vrf_key_history_prunes", params.QueryEvent.MaxEndblockVisitedItemsTotal, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {

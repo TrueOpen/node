@@ -433,3 +433,108 @@ func TestServiceKeyRotationAndVrfActivationCancellationEventsAndAtomicity_R3Node
 	require.True(t, sawRotCancel, "must emit service_key_rotation_cancelled")
 	require.True(t, sawVrfCancel, "must emit vrf_key_activation_cancelled")
 }
+
+// TestServiceKeyRotationDoubleFailureDropsCorruptIndexAndAdvancesSiblingOperators_R4Node01
+// proves R4-node-01: when an inconsistent pending service-key rotation (or VRF
+// key activation) causes BOTH activation and pending-state cancellation to fail,
+// EndBlocker drops only that operator's due activation index entry inside a
+// dedicated CacheContext, emits EventTypeServiceKeyRotationIndexDropped /
+// EventTypeVrfKeyActivationIndexDropped, and continues so every healthy sibling
+// operator queued behind it activates cleanly in the same EndBlock.
+func TestServiceKeyRotationDoubleFailureDropsCorruptIndexAndAdvancesSiblingOperators_R4Node01(t *testing.T) {
+	f, firstBuilder, firstNext := rotationFixture(t)
+	secondBuilder, secondNext := hubIdentity(t, 235), hubIdentity(t, 236)
+	registerBuilderIdentityForTest(t, f, secondBuilder, 10)
+
+	// Order opA < opB by raw address bytes so opA is guaranteed to be visited
+	// BEFORE opB in ServiceKeyRotationActivationIndex at EffectiveHeight=240.
+	opA, opANext := firstBuilder, firstNext
+	opB, opBNext := secondBuilder, secondNext
+	if bytes.Compare(
+		sdk.MustAccAddressFromBech32(opA.Address).Bytes(),
+		sdk.MustAccAddressFromBech32(opB.Address).Bytes(),
+	) > 0 {
+		opA, opANext, opB, opBNext = opB, opBNext, opA, opANext
+	}
+
+	requestBuilderRotation(t, f, opA, opANext)
+	requestBuilderRotation(t, f, opB, opBNext)
+
+	// Corrupt opA's PendingServiceAddressIndex so BOTH applySingleServiceKeyRotation
+	// and cancelFailedServiceKeyRotation fail on opA!
+	require.NoError(t, f.keeper.PendingServiceAddressIndex.Remove(f.ctx, opANext.Address))
+
+	// Also seed vrfA < vrfB at epoch=2 where vrfA fails BOTH activation and cancellation!
+	vrfA := sdk.AccAddress(bytes.Repeat([]byte{0x01}, 20)).String()
+	vrfB := sdk.AccAddress(bytes.Repeat([]byte{0x7f}, 20)).String()
+	require.NoError(t, f.keeper.StoreVrfKey(f.ctx, types.VrfKeyState{
+		ParticipantType:       validatorVrfRole,
+		OperatorAddress:       vrfA,
+		ActiveVrfPubkey:       []byte{0xaa}, // invalid active key makes ValidateVrfKeyState fail during cancel too!
+		ActiveFromEpoch:       1,
+		XPendingVrfPubkey:     &types.VrfKeyState_PendingVrfPubkey{PendingVrfPubkey: []byte{0xbb}},
+		XPendingFromEpoch:     &types.VrfKeyState_PendingFromEpoch{PendingFromEpoch: 2},
+		VrfAuthorizationNonce: 2,
+	}))
+	require.NoError(t, f.keeper.VrfKeyActivationIndex.Set(f.ctx, types.NewVrfKeyActivationKey(2, validatorVrfRole, vrfA)))
+
+	require.NoError(t, f.keeper.StoreVrfKey(f.ctx, types.VrfKeyState{
+		ParticipantType:       validatorVrfRole,
+		OperatorAddress:       vrfB,
+		ActiveVrfPubkey:       vrfPubkey(0x31),
+		ActiveFromEpoch:       1,
+		XPendingVrfPubkey:     &types.VrfKeyState_PendingVrfPubkey{PendingVrfPubkey: vrfPubkey(0x32)},
+		XPendingFromEpoch:     &types.VrfKeyState_PendingFromEpoch{PendingFromEpoch: 2},
+		VrfAuthorizationNonce: 2,
+	}))
+	require.NoError(t, f.keeper.VrfKeyActivationIndex.Set(f.ctx, types.NewVrfKeyActivationKey(2, validatorVrfRole, vrfB)))
+
+	epochEndCtx := sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(239).WithEventManager(sdk.NewEventManager())
+	require.NoError(t, f.keeper.EndBlocker(epochEndCtx))
+
+	// 1. opA's corrupt due activation index row is dropped, while opB behind opA activated cleanly!
+	hasOpAIdx, err := f.keeper.ServiceKeyRotationActivationIndex.Has(
+		epochEndCtx,
+		collections.Join3(uint64(240), int32(shared.ParticipantType_PARTICIPANT_TYPE_BUILDER), opA.Address),
+	)
+	require.NoError(t, err)
+	require.False(t, hasOpAIdx, "double-failing rotation row must drop its activation index entry")
+
+	opBAfter, err := f.keeper.GetBuilderState(epochEndCtx, opB.Address)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), opBAfter.ServiceAuthorizationNonce, "sibling operator behind double-failing row must still rotate")
+	require.Equal(t, opBNext.PubKey, opBAfter.CurrentServicePubkey)
+
+	// 2. vrfA's corrupt due activation index row is dropped, while vrfB behind vrfA activated cleanly!
+	hasVrfAIdx, err := f.keeper.VrfKeyActivationIndex.Has(epochEndCtx, types.NewVrfKeyActivationKey(2, validatorVrfRole, vrfA))
+	require.NoError(t, err)
+	require.False(t, hasVrfAIdx, "double-failing VRF row must drop its activation index entry")
+
+	vrfBAfter, err := f.keeper.GetVrfKey(epochEndCtx, validatorVrfRole, vrfB)
+	require.NoError(t, err)
+	require.Equal(t, vrfPubkey(0x32), vrfBAfter.ActiveVrfPubkey, "sibling VRF operator behind double-failing row must still activate")
+	require.Nil(t, vrfBAfter.XPendingVrfPubkey)
+
+	// 3. Both operator-scoped index-dropped events were emitted with activation_error and cancel_error!
+	var sawRotDrop, sawVrfDrop bool
+	for _, ev := range epochEndCtx.EventManager().Events() {
+		attrs := make(map[string]string, len(ev.Attributes))
+		for _, a := range ev.Attributes {
+			attrs[a.Key] = a.Value
+		}
+		switch ev.Type {
+		case hubkeeper.EventTypeServiceKeyRotationIndexDropped:
+			require.Equal(t, opA.Address, attrs["operator"])
+			require.NotEmpty(t, attrs["activation_error"])
+			require.NotEmpty(t, attrs["cancel_error"])
+			sawRotDrop = true
+		case hubkeeper.EventTypeVrfKeyActivationIndexDropped:
+			require.Equal(t, vrfA, attrs["operator"])
+			require.NotEmpty(t, attrs["activation_error"])
+			require.NotEmpty(t, attrs["cancel_error"])
+			sawVrfDrop = true
+		}
+	}
+	require.True(t, sawRotDrop, "must emit service_key_rotation_index_dropped")
+	require.True(t, sawVrfDrop, "must emit vrf_key_activation_index_dropped")
+}

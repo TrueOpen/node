@@ -14,24 +14,31 @@
    - `AnchorPanelDueIndex` runs under its own dedicated per-block budget before shared task expiry queues, rebases delayed window materialization deadlines from the visit height, and isolates/recovers deferred `VerifyRoundIndexKey` and Hub maturity/expiry rows.
 5. **`S-4` / `R2-node-02` (Zero-Change Dust-Sweep `relay_fee` Quantization)**:
    - Zero-change relayed dust-sweep withdrawals (`allowDustSweep == true`) on `ACTIVE` shield circuits require `relay_fee` quantized to `minDenomination / 200` (`500` atomic units for `100,000` min denomination), while normal change-bearing spends continue accepting standard relayer fees (`<= ShieldRelayFeeMax`).
-6. **`P-03` / `R3-node-02` / `R3-node-03` (`x/hub` `EndBlock` Row Isolation, Observable Failure Counter/Events & 100-Block Circuit Breaker)**:
-   - Isolates individual rows in `ProcessParameterBucketActivations`, `ProcessServiceBondEffectiveActivations`, `ProcessDueRewardEpochs`, `processServiceKeyRotationsEndBlock` (emitting `service_key_rotation_cancelled`), and `activateDueVrfKeysEndBlock` (emitting `vrf_key_activation_cancelled`) so a single failing row does not roll back healthy sibling rows.
-   - Tracks consecutive step errors in `EndBlockStepFailures` (`hub/endblock_step_failures/v1`), emits `hub_endblock_step_error` (`step`, `consecutive_failures`, `height`, `error`), clears the counter on recovery, and halts `EndBlock` loudly once `consecutive_failures >= MaxConsecutiveHubEndBlockStepFailures` (`100`).
+6. **`P-03` / `R3-node-02` / `R3-node-03` / `R4-node-01` (`x/hub` `EndBlock` Row Isolation, Observable Failure Counter/Events & 100-Execution Per-Step Circuit Breaker)**:
+   - Isolates individual rows in `ProcessParameterBucketActivations`, `ProcessServiceBondEffectiveActivations`, and `ProcessDueRewardEpochs` so a single failing row does not roll back healthy sibling rows.
+   - For per-block `EndBlock` sweep steps, tracks consecutive step failures in `EndBlockStepFailures` (raw KVStore prefix `hub/endblock_step_failures/v1`; `Keeper.GetEndBlockStepConsecutiveFailures` is an internal Go `Keeper` helper, not a gRPC/CLI query), emits `hub_endblock_step_error` (`step`, `consecutive_failures`, `height`, `error`), clears the counter on recovery, and halts `EndBlock` loudly once `consecutive_failures >= MaxConsecutiveHubEndBlockStepFailures` (`100` consecutive step executions, i.e., `100` blocks for per-block sweeps).
+   - For epoch-end `processServiceKeyRotationsEndBlock` and `activateDueVrfKeysEndBlock`, failed due rows are atomically cancelled (emitting `service_key_rotation_cancelled` / `vrf_key_activation_cancelled`); if cancellation itself also fails due to inconsistent state, only the corrupt activation index entry is dropped (emitting `service_key_rotation_index_dropped` / `vrf_key_activation_index_dropped`) and the loop continues so sibling operators' rotations are never blocked, while raw KVStore failures propagate immediately from `EndBlocker`.
 
 > **Note on `github.com/TrueOpen/wire` (`R2-NW-02`, `R3-CX-07`, `R3-node-05`)**: All `wire/dispatch` changes (`ComputeScaledVerifyDeadlineBlocks` where `baseBlocks == 0` floors to `1`, `DomainDLEQProofV2` header-only adjudication in `AdjudicateDLEQDecryptionFaultHeaderOnly`, and `DomainKCAEADKeyV2`) sit strictly behind disabled ADR-0047 entrypoints (`adr0047LiveHooksEnabled == false`) and do **not** alter active consensus execution.
 
 > **WARNING**: Do **NOT** perform a rolling validator restart prior to the scheduled upgrade height, and do **NOT** replay pre-upgrade historical blocks from genesis using this binary without the historical binaries up to the upgrade height.
 
-## Pre-Upgrade Verification Checklist (`R3-node-04`)
+## Pre-Upgrade Store Inspection Note (`R3-node-04` / `R4-node-02`)
 
-Before scheduling `v0.6.12-multimodal-asr` on an existing devnet, operators should confirm whether any legacy `f5da1e7` ADR-0047 store prefixes hold unfinalized records in the exported genesis / raw KVStore (`task/sublease_alloc/v1`, `task/voucher_chan_cur/v1`, `task/worker_epoch_audit/v1`):
+The 13 disabled ADR-0047 `x/task` collections store node-private `internaltypes` records and are **excluded from `noded export` genesis JSON** (`noded export` will never display them). In the raw `task` module KVStore (`x/task/types/adr0047_keys.go`), the three revenue/attribution collections use these exact prefixes:
+
+- `task/adr0047_sublease_alloc/v1` (`SubLeaseAllocationKey`)
+- `task/adr0047_voucher_cursor/v1` (`VoucherChannelCursorKey`)
+- `task/adr0047_worker_epoch_audit/v1` (`WorkerEpochAuditKey`)
+
+To inspect whether a live devnet holds any legacy `f5da1e7` records prior to scheduling `v0.6.12-multimodal-asr`, query the raw `task` KVStore directly via CometBFT `abci_query` (or offline PebbleDB prefix scan) rather than `noded export`, and inspect block events at the upgrade height for any `adr0047_upgrade_refund_skipped` events:
 
 ```bash
-# Inspect exported state or raw task KVStore before upgrade height for any legacy ADR-0047 entries:
-noded export --height <pre_upgrade_height> | jq '.app_state.task'
+# Probe exact key or inspect raw task KVStore via CometBFT RPC abci_query (/store/task/key):
+curl -s "http://127.0.0.1:26657/abci_query?path=%22/store/task/key%22&data=0x7461736b2f616472303034375f676c6f62616c5f6d625f637572736f722f7631"
 ```
 
-- On standard devnets where ADR-0047 RPCs were never exercised against live chain state, these collections are empty and `CleanupDisabledADR0047State` is a deterministic no-op.
+- On standard devnets where ADR-0047 RPCs were never exercised against live chain state, all 13 `task/adr0047_*/v1` prefixes are empty and `CleanupDisabledADR0047State` is a deterministic no-op.
 - If any legacy unfinalized `WorkerEpochAudit.PendingRevenueMicro` rows exist, `CleanupDisabledADR0047State` caps cumulative refunds strictly by `min(totalPendingAuditMicro, balance(task_challenge_effect))`, refunds active sessions into `task_escrow`, refunds closed `ACCOUNT`-isolated sessions to `RefundTarget.AccountAddress` (never to a restricted `IsIsolatedOwnerAccount` address), and logs + emits `adr0047_upgrade_refund_skipped` (`worker`, `epoch`, `session_id`, `amount`, `reason`) for any unattributed, pruned, capped, or already-closed shielded session row without halting the upgrade.
 
 ## What `v0.6.12-multimodal-asr` Executes at Upgrade Height
