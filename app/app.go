@@ -399,14 +399,22 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 		return fmt.Errorf("refusing to load inconsistent TrueOpen cross-module state: %w", err)
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if err := app.validateScheduledUpgradeState(sdkCtx); err != nil {
+		return fmt.Errorf("invalid %s configuration: %w", ScheduleUpgradeEnv, err)
+	}
 	// Every upgrade recounts the stage duties before its block uses them, so
 	// at the height before one the counts may still be those an earlier
 	// binary leaked.
-	if _, due, err := app.upgradeDueAtNextBlock(sdkCtx); err != nil {
+	if duePlan, due, err := app.upgradeDueAtNextBlock(sdkCtx); err != nil {
 		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
 	} else if !due {
 		if err := app.ensurePendingStageDutyCounts(sdkCtx); err != nil {
 			return fmt.Errorf("refusing to load inconsistent TrueOpen stage duties: %w", err)
+		}
+	} else if (duePlan.Name == ShieldedPoolV2UpgradeName || duePlan.Name == UnifiedDevnetV0611UpgradeName) &&
+		(IsMainnetChainID(chainID) || len(app.shieldV2UpgradeVK) > 0) {
+		if _, _, vkErr := app.resolveShieldV2UpgradeVK(chainID, duePlan.Info); vkErr != nil {
+			return fmt.Errorf("pending upgrade %q V2 verifying key check failed at startup: %w", duePlan.Name, vkErr)
 		}
 	}
 	taskParamsCheck, err := app.loadedTaskParamsCheck(sdkCtx)

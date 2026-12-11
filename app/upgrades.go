@@ -9,8 +9,10 @@ import (
 	"os"
 	"strings"
 
+	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
+	"github.com/cosmos/cosmos-sdk/baseapp"
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
@@ -18,6 +20,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
+	shieldmodule "github.com/TrueOpen/node/x/shield/module"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -29,57 +32,43 @@ import (
 type upgrade struct {
 	name string
 	// storeUpgrades lists store keys added, renamed or deleted by this upgrade,
-	// and is nil when no store key changes. A new key prefix inside an existing
-	// module store does not need an entry.
+	// and is nil when no store key changes. Dynamic store inspection at startup
+	// ensures Added keys are only applied when not already present on disk.
 	storeUpgrades *storetypes.StoreUpgrades
 	// afterMigrations runs once the module migrations have succeeded, for work
 	// that is not a per-module migration (for example writing the default of a
 	// parameter added by this upgrade). It may be nil.
-	afterMigrations func(ctx sdk.Context) error
+	afterMigrations         func(ctx sdk.Context) error
+	afterMigrationsWithPlan func(ctx sdk.Context, plan upgradetypes.Plan) error
 }
 
-// plannedUpgrades is the upgrade registry of this binary. It is empty until the
-// first post-genesis change: a state-breaking change must add its entry here,
-// bump the ConsensusVersion of every module it touches and register the
-// matching module migration.
+// plannedUpgrades is the upgrade registry of this binary.
 func (app *App) plannedUpgrades() []upgrade {
 	return []upgrade{
 		// ADR-0040 anchor audit: task 3 -> 4 (anchor params initialized),
 		// hub 2 -> 3. New task store prefixes live inside the existing store.
 		{name: AnchorAuditUpgradeName},
 		// Verifier-panel audit and two-step anchor sampling, one upgrade:
-		// task 4 -> 5 and hub 3 -> 4. Both migrations commit the parameter
-		// bodies again, because the commitments frame the new fields. New
-		// store prefixes live inside the existing stores.
+		// task 4 -> 5 and hub 3 -> 4.
 		{name: TwoStepSamplingUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
 		}},
-		// Fee rule 3 and dispatch weight, one upgrade: task 5 -> 6 and hub
-		// 4 -> 5. A chain still at task 4 and hub 3 runs task 4 -> 5 -> 6 and
-		// hub 3 -> 4 -> 5 in the same handler; loadedTaskParamsCheck reads its
-		// loaded state with the previous format. A fee rule 2 parameter body
-		// keeps its commitment under the new framing, so a chain at task 5
-		// needs no previous-format check. Both dispatch weight switches start
-		// off.
+		// Fee rule 3 and dispatch weight, one upgrade: task 5 -> 6 and hub 4 -> 5.
 		{name: RevenueSplitUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.EnsureParamsVersionInvariant(ctx)
 		}},
-		// Local devnet plan: no migration. The devnet already ran the plan
-		// above; this one only runs the stage duty recount every upgrade does.
+		// Local devnet plan: no migration.
 		{name: "devnet-stage-duty-recount"},
-		// Isolated session base: task 6 -> 7 backfills the derived
-		// GasReimbursementByFeePayerIndex from retained reimbursement rows.
-		// Isolated sessions remain disabled until governance upgrades task
-		// params to schema_version 2 and enables isolated_session_enabled.
+		// Isolated session base: task 6 -> 7 backfills GasReimbursementByFeePayerIndex.
 		{name: IsolatedSessionBaseUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
 				return err
 			}
 			return app.EnsureCrossModuleReferences(ctx)
 		}},
-		// Shielded pool: mounts the new x/shield store key and initializes default
-		// x/shield genesis state paused (shield_paused=true) until audited circuits
-		// are registered and governance explicitly unpauses deposits.
+		// Shielded pool: mounts the new x/shield store key (if absent) and
+		// initializes default x/shield genesis state paused (shield_paused=true)
+		// until audited circuits are registered and governance explicitly unpauses.
 		{
 			name: ShieldedPoolUpgradeName,
 			storeUpgrades: &storetypes.StoreUpgrades{
@@ -89,70 +78,50 @@ func (app *App) plannedUpgrades() []upgrade {
 				if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
 					return err
 				}
-				if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
+				if err := app.ensureShieldInitializedAndPaused(ctx); err != nil {
 					return err
-				} else if !has {
-					gs := shieldtypes.DefaultGenesis()
-					gs.Params.ShieldPaused = true
-					if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
-						return err
-					}
 				}
 				return app.EnsureCrossModuleReferences(ctx)
 			},
 		},
 		// Speech generation: a diffusion-class profile may declare
 		// SPEECH_GENERATION and an order may name it. No module version, store
-		// key or parameter changes; the plan only fixes the height at which
-		// every node switches to the binary that admits the task type.
+		// key or parameter changes of its own; cumulative store loader still
+		// mounts x/shield automatically if jumping straight from pre-v0.6.7.
 		{name: SpeechGenerationUpgradeName},
-		// Worker bond against the order: hub 5 -> 6 writes Service field 29,
-		// worker_bond_order_value_multiple = 400, recommits the Hub
-		// parameters and starts the jail episode of every jailed operator at
-		// the upgrade height. The same binary limits jail escalation to one
-		// per overload, lets a first panel round wait for its panel, and pays
-		// an unjudged delivery. No store key changes (one new Hub prefix
-		// inside the existing store).
+		// Worker bond against the order: hub 5 -> 6.
 		{name: WorkerBondMultipleUpgradeName},
-		// Third audit fixes: hub 6 -> 7 fills in the miss episode start of
-		// every operator with jails that has none (UNBONDING ones included).
-		// The same binary refuses an under-bonded winner without a fault,
-		// pays a Worker only on a revealed PASS (a lone PASS is published for
-		// a re-audit, silence and abstentions refund), starts a miss episode
-		// at the missed deadline, counts a panel window once and excludes a
-		// member that fails its own reservation from the redraw. No parameter
-		// or store key changes (one new Task prefix inside the existing
-		// store).
+		// Third audit fixes: hub 6 -> 7.
 		{name: Audit3UpgradeName},
 		// Shielded pool V2: installs the universal 2-in/2-out BN254 Groth16
-		// JoinSplit circuit (circuit_version = 5) with mainnet dev-VK protection
-		// and verifies all x/shield invariants fail-closed.
+		// JoinSplit circuit (circuit_version = 5) idempotently with mainnet
+		// dev-VK protection + canonical SHA-256 pinning and verifies all
+		// x/shield invariants fail-closed.
 		{
-			name:            ShieldedPoolV2UpgradeName,
-			afterMigrations: app.runShieldedPoolV2Upgrade,
+			name:                    ShieldedPoolV2UpgradeName,
+			afterMigrationsWithPlan: app.runShieldedPoolV2Upgrade,
 		},
-		// First-task settlement fix: a Worker's first task on a model settles
-		// after its epoch has closed (the P30 cutoff is read from the retained
-		// competition history when the pointer has moved on). No module
-		// version, store key or parameter changes; the plan only fixes the
-		// height at which every node switches to the binary with the fix,
-		// because a MsgSettle the old binary fails succeeds on the new one.
+		// First-task settlement fix.
 		{name: FirstTaskSettlementUpgradeName},
-		// Unified devnet cutover (v0.6.11-unified-devnet): mounts x/shield on a
-		// chain upgrading from v0.6.10-audit3 (hub 7, task 6 -> 7, shield -> 1),
-		// initializes x/shield genesis and installs JoinSplit V2 circuit 5, and
-		// on non-mainnet chains unpauses x/shield with V2 fine denominations and
-		// upgrades TaskParams in place to enable isolated sessions for both
-		// ACCOUNT and SHIELD_POOL funders.
+		// Unified devnet cutover (v0.6.11-unified-devnet): cumulative and
+		// idempotent whether x/shield or circuit 5 was already installed or not.
 		{
 			name: UnifiedDevnetV0611UpgradeName,
 			storeUpgrades: &storetypes.StoreUpgrades{
 				Added: []string{shieldtypes.StoreKey},
 			},
-			afterMigrations: app.runUnifiedDevnetV0611Upgrade,
+			afterMigrationsWithPlan: app.runUnifiedDevnetV0611Upgrade,
 		},
+		// Multimodal ASR cutover (v0.6.12-multimodal-asr): fixes the coordinated
+		// activation height for TASK_TYPE_SPEECH_TRANSCRIPTION (TaskType 10)
+		// profile and order admission (F-05), with hard-disabled ADR-0047 RPCs.
+		{name: MultimodalASRUpgradeName},
 	}
 }
+
+// MultimodalASRUpgradeName is the governance plan name fixing the coordinated
+// consensus cutover height for multimodal speech transcription (TaskType 10).
+const MultimodalASRUpgradeName = "v0.6.12-multimodal-asr"
 
 // UnifiedDevnetV0611UpgradeName is the plan name for the unified devnet upgrade
 // bringing a chain from devnet v0.6.10-audit3 (hub 7, task 6, no x/shield store)
@@ -199,7 +168,8 @@ const (
 // verifying key SHA-256 blocklist enforced on mainnet chain IDs.
 var KnownDevShieldVKHashes = shieldtypes.KnownDevShieldVKHashes
 
-// IsMainnetChainID reports whether chainID identifies a TrueOpen mainnet chain.
+// IsMainnetChainID reports whether chainID is treated as a production/mainnet
+// chain (strictly everything outside the explicit devnet/localnet/test allowlist).
 func IsMainnetChainID(chainID string) bool {
 	return shieldtypes.IsMainnetChainID(chainID)
 }
@@ -240,28 +210,53 @@ func (app *App) SetShieldV2UpgradeVK(vkBytes []byte) {
 	app.shieldV2UpgradeVK = bytes.Clone(vkBytes)
 }
 
-func (app *App) resolveShieldV2UpgradeVK(chainID string) ([]byte, error) {
+func (app *App) resolveShieldV2UpgradeVK(chainID, planInfo string) ([]byte, string, error) {
+	expectedHashHex, err := shieldtypes.ParseShieldV2VKSHA256FromPlanInfo(planInfo)
+	if err != nil {
+		return nil, "", err
+	}
 	if len(app.shieldV2UpgradeVK) > 0 {
-		return bytes.Clone(app.shieldV2UpgradeVK), nil
+		vkBytes := bytes.Clone(app.shieldV2UpgradeVK)
+		if err := shieldtypes.ValidateMainnetPinnedShieldV2VK(chainID, vkBytes, expectedHashHex); err != nil {
+			return nil, "", err
+		}
+		return vkBytes, expectedHashHex, nil
 	}
 	if IsMainnetChainID(chainID) {
-		return nil, shieldtypes.ErrInvalidVerifyingKey.Wrapf(
-			"upgrade %q on mainnet chain %q requires an audited V2 verifying key via %s (embedded dev/testnet fallback is forbidden on mainnet)",
+		return nil, "", shieldtypes.ErrInvalidVerifyingKey.Wrapf(
+			"upgrade %q on mainnet chain %q requires an audited V2 verifying key via %s with a canonical SHA-256 pin (embedded dev/testnet fallback is forbidden on mainnet)",
 			ShieldedPoolV2UpgradeName, chainID, ShieldV2VKPathOption,
 		)
 	}
-	return shieldtypes.DevShieldJoinSplitV2VKBytes(), nil
+	vkBytes := shieldtypes.DevShieldJoinSplitV2VKBytes()
+	if err := shieldtypes.ValidateMainnetPinnedShieldV2VK(chainID, vkBytes, expectedHashHex); err != nil {
+		return nil, "", err
+	}
+	return vkBytes, expectedHashHex, nil
 }
 
 // InstallShieldV2Circuit validates and registers the universal 2-in/2-out
 // shield_joinsplit_v2_bn254 circuit (circuit_version = 5) in x/shield,
-// enforcing the Mainnet Dev-VK Guard, gnark curve/subgroup deserialization,
+// enforcing the Mainnet Dev-VK Guard, canonical mainnet SHA-256 pinning,
+// gnark curve/subgroup deserialization, idempotent circuit-5 registration,
 // and fail-closed x/shield invariants.
 func InstallShieldV2Circuit(sdkCtx sdk.Context, sk shieldkeeper.Keeper, vkBytes []byte) error {
+	return InstallShieldV2CircuitWithExpectedSHA256(sdkCtx, sk, vkBytes, "")
+}
+
+// InstallShieldV2CircuitWithExpectedSHA256 installs circuit_version = 5
+// idempotently while enforcing expectedSHA256Hex (and/or compiled-in
+// PinnedMainnetShieldV2VKSHA256Hex) on mainnet chain IDs.
+func InstallShieldV2CircuitWithExpectedSHA256(
+	sdkCtx sdk.Context,
+	sk shieldkeeper.Keeper,
+	vkBytes []byte,
+	expectedSHA256Hex string,
+) error {
 	if sdkCtx.BlockHeight() < 0 {
 		return shieldtypes.ErrInvariantBroken.Wrap("negative block height during shield V2 circuit install")
 	}
-	if err := shieldtypes.ValidateShieldVKForChain(sdkCtx.ChainID(), vkBytes); err != nil {
+	if err := shieldtypes.ValidateMainnetPinnedShieldV2VK(sdkCtx.ChainID(), vkBytes, expectedSHA256Hex); err != nil {
 		return err
 	}
 	rec, err := shieldtypes.BuildShieldV2CircuitRecord(uint64(sdkCtx.BlockHeight()), vkBytes)
@@ -275,33 +270,114 @@ func InstallShieldV2Circuit(sdkCtx sdk.Context, sk shieldkeeper.Keeper, vkBytes 
 	if err := vk.Precompute(); err != nil {
 		return shieldtypes.ErrInvalidVerifyingKey.Wrapf("precompute V2 verifying key: %v", err)
 	}
-	if err := sk.RegisterCircuit(sdkCtx, rec); err != nil {
-		return err
+
+	existing, getErr := sk.Circuits.Get(sdkCtx, shieldtypes.ShieldJoinSplitV2CircuitVersion)
+	switch {
+	case errors.Is(getErr, collections.ErrNotFound):
+		if err := sk.RegisterCircuit(sdkCtx, rec); err != nil {
+			return err
+		}
+	case getErr != nil:
+		return getErr
+	default:
+		if _, err := shieldtypes.ValidateCircuitRecordForChain(sdkCtx.ChainID(), existing); err != nil {
+			return err
+		}
+		if existing.Kind != rec.Kind ||
+			existing.ProofSystem != rec.ProofSystem ||
+			existing.InputCount != rec.InputCount ||
+			existing.OutputCount != rec.OutputCount ||
+			existing.PublicInputCount != rec.PublicInputCount ||
+			!bytes.Equal(existing.VerifyingKey, rec.VerifyingKey) ||
+			!bytes.Equal(existing.VerifyingKeyHash, rec.VerifyingKeyHash) {
+			return shieldtypes.ErrInvalidCircuit.Wrapf(
+				"circuit_version %d already registered with a conflicting verifying key or metadata",
+				rec.CircuitVersion,
+			)
+		}
 	}
+
 	if msg, broken := shieldkeeper.AllInvariants(sk)(sdkCtx); broken {
 		return shieldtypes.ErrInvariantBroken.Wrap(msg)
 	}
 	return nil
 }
 
-func (app *App) runShieldedPoolV2Upgrade(ctx sdk.Context) error {
+// ensureShieldInitializedAndPaused guarantees x/shield genesis state exists and
+// enforces shield_paused = true after RunMigrations whenever x/shield was newly
+// added or migrated from < ConsensusVersion() (F-08).
+func (app *App) ensureShieldInitializedAndPaused(ctx sdk.Context) error {
+	has, err := app.ShieldKeeper.Params.Has(ctx)
+	if err != nil {
+		return err
+	}
+	if !has {
+		gs := shieldtypes.DefaultGenesis()
+		gs.Params.ShieldPaused = true
+		return app.ShieldKeeper.InitGenesis(ctx, *gs)
+	}
+	params, err := app.ShieldKeeper.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if params.ShieldPaused {
+		return nil
+	}
+	meta, err := app.ShieldKeeper.ParamsMeta.Get(ctx)
+	if err != nil {
+		return err
+	}
+	params.ShieldPaused = true
+	shieldMS := shieldkeeper.NewMsgServerImpl(app.ShieldKeeper)
+	_, err = shieldMS.UpdateShieldParams(ctx, &shieldtypes.MsgUpdateShieldParams{
+		Authority:       app.ShieldKeeper.GetAuthority(),
+		ExpectedVersion: meta.ParamsVersion,
+		Params:          params,
+	})
+	return err
+}
+
+func (app *App) ensureRecommendedShieldV2Denominations(ctx sdk.Context) error {
+	shieldParams, err := app.ShieldKeeper.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if shieldParams.HasDenomination(100_000) {
+		return nil
+	}
+	shieldMeta, err := app.ShieldKeeper.ParamsMeta.Get(ctx)
+	if err != nil {
+		return err
+	}
+	shieldParams.ShieldDenominations = shieldtypes.DefaultParams().ShieldDenominations
+	shieldMS := shieldkeeper.NewMsgServerImpl(app.ShieldKeeper)
+	_, err = shieldMS.UpdateShieldParams(ctx, &shieldtypes.MsgUpdateShieldParams{
+		Authority:       app.ShieldKeeper.GetAuthority(),
+		ExpectedVersion: shieldMeta.ParamsVersion,
+		Params:          shieldParams,
+	})
+	return err
+}
+
+func (app *App) runShieldedPoolV2Upgrade(ctx sdk.Context, plan upgradetypes.Plan) error {
 	if err := app.TaskKeeper.EnsureParamsVersionInvariant(ctx); err != nil {
 		return err
 	}
 	if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
 		return err
 	} else if !has {
-		gs := shieldtypes.DefaultGenesis()
-		gs.Params.ShieldPaused = true
-		if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
+		if err := app.ensureShieldInitializedAndPaused(ctx); err != nil {
 			return err
 		}
 	}
-	vkBytes, err := app.resolveShieldV2UpgradeVK(ctx.ChainID())
+	if err := app.ensureRecommendedShieldV2Denominations(ctx); err != nil {
+		return err
+	}
+	vkBytes, expectedHashHex, err := app.resolveShieldV2UpgradeVK(ctx.ChainID(), plan.Info)
 	if err != nil {
 		return err
 	}
-	if err := InstallShieldV2Circuit(ctx, app.ShieldKeeper, vkBytes); err != nil {
+	if err := InstallShieldV2CircuitWithExpectedSHA256(ctx, app.ShieldKeeper, vkBytes, expectedHashHex); err != nil {
 		return err
 	}
 	if msg, broken := shieldkeeper.AllInvariants(app.ShieldKeeper)(ctx); broken {
@@ -310,22 +386,23 @@ func (app *App) runShieldedPoolV2Upgrade(ctx sdk.Context) error {
 	return app.EnsureCrossModuleReferences(ctx)
 }
 
-func (app *App) runUnifiedDevnetV0611Upgrade(ctx sdk.Context) error {
+func (app *App) runUnifiedDevnetV0611Upgrade(ctx sdk.Context, plan upgradetypes.Plan) error {
 	isMainnet := IsMainnetChainID(ctx.ChainID())
 	if has, err := app.ShieldKeeper.Params.Has(ctx); err != nil {
 		return err
 	} else if !has {
-		gs := shieldtypes.DefaultGenesis()
-		gs.Params.ShieldPaused = isMainnet
-		if err := app.ShieldKeeper.InitGenesis(ctx, *gs); err != nil {
+		if err := app.ensureShieldInitializedAndPaused(ctx); err != nil {
 			return err
 		}
 	}
-	vkBytes, err := app.resolveShieldV2UpgradeVK(ctx.ChainID())
+	vkBytes, expectedHashHex, err := app.resolveShieldV2UpgradeVK(ctx.ChainID(), plan.Info)
 	if err != nil {
 		return err
 	}
-	if err := InstallShieldV2Circuit(ctx, app.ShieldKeeper, vkBytes); err != nil {
+	if err := InstallShieldV2CircuitWithExpectedSHA256(ctx, app.ShieldKeeper, vkBytes, expectedHashHex); err != nil {
+		return err
+	}
+	if err := app.ensureRecommendedShieldV2Denominations(ctx); err != nil {
 		return err
 	}
 	if !isMainnet {
@@ -333,15 +410,12 @@ func (app *App) runUnifiedDevnetV0611Upgrade(ctx sdk.Context) error {
 		if err != nil {
 			return err
 		}
-		if shieldParams.ShieldPaused || !shieldParams.HasDenomination(100_000) {
+		if shieldParams.ShieldPaused {
 			shieldMeta, err := app.ShieldKeeper.ParamsMeta.Get(ctx)
 			if err != nil {
 				return err
 			}
 			shieldParams.ShieldPaused = false
-			if !shieldParams.HasDenomination(100_000) {
-				shieldParams.ShieldDenominations = shieldtypes.DefaultParams().ShieldDenominations
-			}
 			shieldMS := shieldkeeper.NewMsgServerImpl(app.ShieldKeeper)
 			if _, err := shieldMS.UpdateShieldParams(ctx, &shieldtypes.MsgUpdateShieldParams{
 				Authority:       app.ShieldKeeper.GetAuthority(),
@@ -410,22 +484,14 @@ func (app *App) pendingGasReimbursementIndexBackfill(ctx sdk.Context) (bool, err
 }
 
 // RevenueSplitUpgradeName is the governance plan name of the upgrade to the
-// binary that carries fee rule 3 and the dispatch weight contract. Both new
-// rates start at zero and both weight switches start off, so no amount, weight
-// or admission rule changes until governance sets them.
+// binary that carries fee rule 3 and the dispatch weight contract.
 const RevenueSplitUpgradeName = "v0.6.5-revenue-split"
 
 // TwoStepSamplingUpgradeName is the governance plan name of the upgrade to the
 // binary that carries the Verifier-panel audit and two-step anchor sampling.
-// Nothing switches on at the upgrade: every new parameter stays zero until
-// governance sets it, and two-step sampling starts only when its two
-// parameters are set, the VRF beacon is required and a version-2 Profile is
-// registered.
 const TwoStepSamplingUpgradeName = "v0.6.4-two-step-sampling"
 
-// upgradeDueAtNextBlock returns the plan this binary runs in the next block:
-// the stored plan for that height, when the height is not skipped and this
-// binary has the handler.
+// upgradeDueAtNextBlock returns the plan this binary runs in the next block.
 func (app *App) upgradeDueAtNextBlock(ctx sdk.Context) (upgradetypes.Plan, bool, error) {
 	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
 	if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
@@ -445,9 +511,7 @@ func (app *App) upgradeDueAtNextBlock(ctx sdk.Context) (upgradetypes.Plan, bool,
 
 // loadedTaskParamsCheck selects the version-4 commitment check only at the
 // state boundary where a scheduled migration has yet to run on a chain still
-// at task 4 and hub 3. The module versions decide, not the plan name: such a
-// chain may be upgraded by any plan of this binary that migrates past them,
-// and its loaded commitments are in the previous format until it does.
+// at task 4 and hub 3.
 func (app *App) loadedTaskParamsCheck(ctx sdk.Context) (func(context.Context) error, error) {
 	if _, due, err := app.upgradeDueAtNextBlock(ctx); err != nil || !due {
 		return nil, err
@@ -463,8 +527,7 @@ func (app *App) loadedTaskParamsCheck(ctx sdk.Context) (func(context.Context) er
 }
 
 // AnchorAuditUpgradeName is the governance plan name that activates the
-// ADR-0040 anchor audit. Nodes replaying earlier blocks run the previous binary
-// up to the plan height.
+// ADR-0040 anchor audit.
 const AnchorAuditUpgradeName = "v0.6.0-anchor-audit"
 
 // validateUpgrades rejects registry entries that would make two plans
@@ -483,9 +546,101 @@ func validateUpgrades(upgrades []upgrade) error {
 	return nil
 }
 
-// registerUpgrades installs the handler and, when the upgrade adds store keys,
-// the store loader for every entry of upgrades. It must run before the latest
-// version is loaded, because the store loader is consulted by that load.
+// cumulativeCandidateAddedStores returns the deduplicated list of store keys
+// that may need to be added when upgrading into planName. Because x/shield is
+// mounted in AppConfig of this binary, any chain jumping from pre-v0.6.7 into
+// any plan at or after ShieldedPoolUpgradeName needs x/shield added if and only
+// if x/shield does not yet exist in on-disk CommitInfo.
+func cumulativeCandidateAddedStores(upgrades []upgrade, planName string) *storetypes.StoreUpgrades {
+	var merged storetypes.StoreUpgrades
+	seenAdded := make(map[string]struct{})
+	addCandidate := func(key string) {
+		if key == "" {
+			return
+		}
+		if _, ok := seenAdded[key]; !ok {
+			seenAdded[key] = struct{}{}
+			merged.Added = append(merged.Added, key)
+		}
+	}
+
+	reachedShieldEpoch := false
+	matched := false
+	for _, u := range upgrades {
+		if u.name == ShieldedPoolUpgradeName {
+			reachedShieldEpoch = true
+		}
+		if u.name == planName {
+			matched = true
+			if reachedShieldEpoch {
+				addCandidate(shieldtypes.StoreKey)
+			}
+			if u.storeUpgrades != nil {
+				for _, a := range u.storeUpgrades.Added {
+					addCandidate(a)
+				}
+				merged.Renamed = append(merged.Renamed, u.storeUpgrades.Renamed...)
+				merged.Deleted = append(merged.Deleted, u.storeUpgrades.Deleted...)
+			}
+			break
+		}
+	}
+	if !matched || (len(merged.Added) == 0 && len(merged.Renamed) == 0 && len(merged.Deleted) == 0) {
+		return nil
+	}
+	return &merged
+}
+
+type commitInfoReader interface {
+	GetCommitInfo(ver int64) (*storetypes.CommitInfo, error)
+}
+
+// dynamicCumulativeStoreLoader filters candidate.Added against the stores
+// already committed at height latest (planHeight - 1) on disk so that:
+//   - if x/shield already exists on disk (e.g. v0.6.7 already ran), it is NOT
+//     re-added (preventing double-add IAVL panics/resets);
+//   - if x/shield does not yet exist on disk (e.g. jumping straight from v0.6.6
+//     or pre-shield devnet to v0.6.8 / v0.6.10-shield-v2 / v0.6.11-unified /
+//     v0.6.12-multimodal-asr), it IS added cleanly at planHeight.
+func dynamicCumulativeStoreLoader(planHeight int64, candidate *storetypes.StoreUpgrades) baseapp.StoreLoader {
+	return func(ms storetypes.CommitMultiStore) error {
+		if candidate == nil {
+			return baseapp.DefaultStoreLoader(ms)
+		}
+		latest := ms.LatestVersion()
+		if planHeight != latest+1 {
+			return baseapp.DefaultStoreLoader(ms)
+		}
+		existing := make(map[string]struct{})
+		if latest > 0 {
+			if reader, ok := ms.(commitInfoReader); ok {
+				cInfo, err := reader.GetCommitInfo(latest)
+				if err != nil {
+					return fmt.Errorf("read commit info at height %d for cumulative store loader: %w", latest, err)
+				}
+				for _, si := range cInfo.StoreInfos {
+					existing[si.Name] = struct{}{}
+				}
+			}
+		}
+		effective := storetypes.StoreUpgrades{
+			Renamed: append([]storetypes.StoreRename(nil), candidate.Renamed...),
+			Deleted: append([]string(nil), candidate.Deleted...),
+		}
+		for _, storeName := range candidate.Added {
+			if _, exists := existing[storeName]; !exists {
+				effective.Added = append(effective.Added, storeName)
+			}
+		}
+		if len(effective.Added) == 0 && len(effective.Renamed) == 0 && len(effective.Deleted) == 0 {
+			return baseapp.DefaultStoreLoader(ms)
+		}
+		return upgradetypes.UpgradeStoreLoader(planHeight, &effective)(ms)
+	}
+}
+
+// registerUpgrades installs the handler and dynamic cumulative store loader for
+// every entry of upgrades. It must run before the latest version is loaded.
 func (app *App) registerUpgrades(upgrades []upgrade) error {
 	if err := validateUpgrades(upgrades); err != nil {
 		return err
@@ -494,15 +649,14 @@ func (app *App) registerUpgrades(upgrades []upgrade) error {
 		app.UpgradeKeeper.SetUpgradeHandler(u.name, app.upgradeHandler(u))
 	}
 
-	// The old binary writes the plan to disk when it halts. The store key set
-	// has to change while the store is opened, which is earlier than any
-	// handler can run, so the loader is chosen from that file, or from
-	// TRUEOPEN_SCHEDULE_UPGRADE when the old binary was stopped at H-1 without
-	// writing upgrade-info.json.
 	info, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
 	if err != nil {
 		return fmt.Errorf("read upgrade info: %w", err)
 	}
+	if err := app.validateScheduledUpgradeStartup(app.BaseApp.ChainID(), info); err != nil {
+		return err
+	}
+
 	planName := info.Name
 	planHeight := info.Height
 	if planName == "" && app.scheduledUpgrade != nil {
@@ -512,30 +666,39 @@ func (app *App) registerUpgrades(upgrades []upgrade) error {
 	if planName == "" || app.UpgradeKeeper.IsSkipHeight(planHeight) {
 		return nil
 	}
-	for _, u := range upgrades {
-		if u.name == planName && u.storeUpgrades != nil {
-			app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(planHeight, u.storeUpgrades))
-		}
+	if candidate := cumulativeCandidateAddedStores(upgrades, planName); candidate != nil {
+		app.SetStoreLoader(dynamicCumulativeStoreLoader(planHeight, candidate))
 	}
 	return nil
 }
 
 func (app *App) upgradeHandler(u upgrade) upgradetypes.UpgradeHandler {
-	return func(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
+	return func(ctx context.Context, plan upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
+		shieldPrevVer, hadShield := fromVM[shieldtypes.ModuleName]
+		shieldTargetVer := (shieldmodule.AppModule{}).ConsensusVersion()
+		enforcePostMigrationPause := !hadShield || shieldPrevVer < shieldTargetVer
+
 		toVM, err := app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
 		if err != nil {
 			return nil, fmt.Errorf("upgrade %q: run module migrations: %w", u.name, err)
 		}
+		sdkCtx := sdk.UnwrapSDKContext(ctx)
+		if enforcePostMigrationPause {
+			if err := app.ensureShieldInitializedAndPaused(sdkCtx); err != nil {
+				return nil, fmt.Errorf("upgrade %q: enforce post-migration shield_paused: %w", u.name, err)
+			}
+		}
 		if u.afterMigrations != nil {
-			if err := u.afterMigrations(sdk.UnwrapSDKContext(ctx)); err != nil {
+			if err := u.afterMigrations(sdkCtx); err != nil {
 				return nil, fmt.Errorf("upgrade %q: post-migration step: %w", u.name, err)
 			}
 		}
-		// Earlier binaries never released the stage duties of hand-raises
-		// whose stage ended without an assignment, and this binary refuses to
-		// start on counts that disagree with Task. Every upgrade into it
-		// recounts them.
-		if err := app.reconcilePendingStageDuties(sdk.UnwrapSDKContext(ctx), "upgrade "+u.name); err != nil {
+		if u.afterMigrationsWithPlan != nil {
+			if err := u.afterMigrationsWithPlan(sdkCtx, plan); err != nil {
+				return nil, fmt.Errorf("upgrade %q: post-migration step: %w", u.name, err)
+			}
+		}
+		if err := app.reconcilePendingStageDuties(sdkCtx, "upgrade "+u.name); err != nil {
 			return nil, fmt.Errorf("upgrade %q: recount pending stage duties: %w", u.name, err)
 		}
 		return toVM, nil

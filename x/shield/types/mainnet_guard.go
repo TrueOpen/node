@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -19,9 +21,17 @@ const (
 	// the deterministic Circom 2.2.3 dev Phase 2 setup over PPoT pot16.
 	DevShieldJoinSplitV2VKSHA256Hex = "8632551aa30d00b7e708fdd2b5ab74cb9bd112233abb0d581a23d8d37533c2ee"
 
+	// PinnedMainnetShieldV2VKSHA256Hex holds the canonical release-pinned SHA-256
+	// digest (64 lowercase hex characters) of the multi-party Phase-2 ceremony V2
+	// verifying key once finalized. While empty (pre-ceremony), mainnet upgrades
+	// require an explicit governance-committed shield_v2_vk_sha256 pin in plan.Info
+	// so unpinned or divergent local validator VK files are always rejected fail-closed.
+	PinnedMainnetShieldV2VKSHA256Hex = ""
+
 	// devShieldJoinSplitV2VKHex is the deterministic dev/testnet V2 gnark VK bytes
 	// (1,156 bytes; 10 public inputs -> 11 IC G1 points). Permitted ONLY on
-	// non-mainnet chain IDs; blocked fail-closed on mainnet via KnownDevShieldVKHashes.
+	// explicitly allowlisted devnet/localnet/test chain IDs; blocked fail-closed
+	// on all other chain IDs.
 	devShieldJoinSplitV2VKHex = "245229d9b076b3c0e8a4d70bde8c1cccffa08a9fae7557b165b3b0dbd653e2c7253ec85988dbb84e46e94b5efa3373b47a000b4ac6c86b2d4b798d274a18230207090a82e8fabbd39299be24705b92cf208ee8b3487f6f2b39ff27978a29a1db2424bcc1f60a5472685fd50705b2809626e170120acaf441e133a2bd5e61d2440ae1135cffdaf227c5dc266740607aa930bc3bd92ddc2b135086d9da2dfd3e2a2b86859fd3d55c9d150fb3f0aeba798826493dd73d357ab0f9fdaced9fc81829198e9393920d483a7260bfb731fb5d25f1aa493335a9e71297e485b7aef312c21800deef121f1e76426a00665e5c4479674322d4f75edadd46debd5cd992f6ed090689d0585ff075ec9e99ad690c3395bc4b313370b38ef355acdadcd122975b12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa060acc4141c5491d319fff27452bf6b41509638c1085f0013b68455e93ef1479109d13d6dec0a1a584a6be3252c039db1e51dd9a48786034cdf8eee5b2cf6c8c13c58fa1d33778059432e3636d45fa65626a999ec3773bd3838f41d78d83ebaa19ebcbfbb7080146981d9d60225f6199f55fdce4fd523cabf2dba1f2e9b66ab30000000b23ef1bf5d9511fc82deda434414a2f4270ec20db9681bc98c015eb8d9e8d007518843520b0d07a50f4a12a062c328fb196b4adcb5c56a764c57c782340741ef00adcbbe6162a2e8a23c516f0c5a28002ca27f1828e7d2be27e01efbe21d20d670f625b8a29586b8de36e9987c5e6ed57389bebe00f92eed13df298cc10d046f61453bc9aa11da0235ee43fe760bbf772bede3ff15eac63ecbf2e1999142323861df09eb845e4bc06403403d7251f61594f191665869bf706be42f9e3f2bfc1f403efdbb224645f95ef3e38d2f9ff4f5f51f97edec869ee06e86862e7666e03dc1882e1359ee2380456dfe49461e0929f625f908d11bcb812270e46e5767413bc102cd6f8cec6fdf9cc223ca582d9ab0c92f98493729a1a8d3ff5c1feaffa6be1122b57b7fe84eb38d90a60966e3c8ce3d64b5eca015d00e7e72456d083e9be0f24ca177f9bf0556a1a77d16080387fb10d7d319f198dfb93e9f980b1c80e8ce824c6640ceffba0d4d570a16dc53cf8a1c4f4ba4d9c69cd409a27bf0f1c053e700925c564834902f6cbc764b7adf5d614cec3a82636c57335493b32df7140174720c1d166315cade741df931785dc2185b0f587f202df703761d0b0d561c478b220db280217c93bd6d7537e49198aee4dd945a28dfc02b5112e31878e4cf56a5d22b654cf38ff809615353e187148daa4347a27d6a98ab05d493621bdb8cf660c1692d87c948cb9546d3034b9dc9a09ce1aef4f34e97abf205a1d21422cfb1ec71b34d8af81d7284f73e140fe5e263de8643cdedb46ce0587b635dd7428f97330274b826c0d3c1b64935529eed6b28f0a2519261c825555f5eb1897b8a2432cde233e421236a2ff38926c8cca3dd779c66c8a9281763241ecb843a6c1c2bf7fae2da1a31a225fcc7437b2de83d9315f9a9aa6fec8ab6f9039168f58666ba986170354ea3068468b2032c4ff086dd17c0b43b6ee22c0c450d42d418bd20104947f"
 )
 
@@ -47,8 +57,23 @@ var KnownDevShieldVKHashes = map[string]string{
 	"898cdf6a6598c8aaa7219d6f7a5f206eb86458b94c2a3cb88a7e1f2f13edbc34": "withdraw_v1.vk.bin (circom-2.2.3)",
 }
 
+var (
+	explicitNonMainnetExactChainIDs = map[string]struct{}{
+		"testing":     {},
+		"localnet":    {},
+		"devnet":      {},
+		"node-simapp": {},
+	}
+	explicitNonMainnetChainIDPrefixes = []string{
+		"trueopen-devnet-",
+		"trueopen-localnet-",
+		"trueopen-e2e-",
+		"trueopen-test-",
+	}
+)
+
 // DevShieldJoinSplitV2VKBytes returns a fresh copy of the deterministic V2
-// development verifying key bytes (for non-mainnet devnet/testnet fallback only).
+// development verifying key bytes (for allowlisted devnet/localnet/test fallback only).
 func DevShieldJoinSplitV2VKBytes() []byte {
 	bz, err := hex.DecodeString(devShieldJoinSplitV2VKHex)
 	if err != nil {
@@ -57,34 +82,173 @@ func DevShieldJoinSplitV2VKBytes() []byte {
 	return bz
 }
 
-// IsMainnetChainID reports whether chainID identifies a TrueOpen mainnet chain
-// (such as "trueopen-1", "trueopen-2", "trueopen", or "trueopen-mainnet*").
-// Test/dev/simulation chain IDs (e.g. "trueopen-localnet-1", "trueopen-testnet-1",
-// "trueopen-devnet-1", "trueopen-golden-1", "node-simapp") return false.
+// IsMainnetChainID enforces a strict fail-closed allowlist for non-production
+// chain IDs. ONLY exact/explicitly-prefixed test chain IDs
+// ("trueopen-devnet-*", "trueopen-localnet-*", "trueopen-e2e-*", "trueopen-test-*",
+// "testing", "localnet", "devnet", "node-simapp") with zero whitespace and
+// canonical lowercase suffixes are treated as non-mainnet; EVERY other ChainID
+// (including empty strings, whitespace, "cosmos-1", "trueopen_1", "mainnet",
+// "trueopen-testnet-1", "trueopen-golden-1", and custom names) returns true.
 func IsMainnetChainID(chainID string) bool {
-	id := strings.ToLower(strings.TrimSpace(chainID))
-	if id == "trueopen" || id == "trueopen-1" || strings.HasPrefix(id, "trueopen-mainnet") {
+	if chainID == "" || strings.TrimSpace(chainID) != chainID {
 		return true
 	}
-	if strings.HasPrefix(id, "trueopen-") {
-		suffix := strings.TrimPrefix(id, "trueopen-")
-		if isPositiveDecimalDigits(suffix) {
+	for i := 0; i < len(chainID); i++ {
+		c := chainID[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
 			return true
 		}
 	}
-	return false
-}
-
-func isPositiveDecimalDigits(s string) bool {
-	if len(s) == 0 || s[0] < '1' || s[0] > '9' {
+	if _, ok := explicitNonMainnetExactChainIDs[chainID]; ok {
 		return false
 	}
-	for i := 1; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
+	for _, prefix := range explicitNonMainnetChainIDPrefixes {
+		if strings.HasPrefix(chainID, prefix) {
+			suffix := strings.TrimPrefix(chainID, prefix)
+			if isCanonicalTestChainIDSuffix(suffix) {
+				return false
+			}
+			return true
+		}
+	}
+	return true
+}
+
+func isCanonicalTestChainIDSuffix(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isLowerAlpha := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		isSep := c == '-' || c == '_' || c == '.'
+		if !isLowerAlpha && !isDigit && !isSep {
 			return false
 		}
 	}
 	return true
+}
+
+// ParseShieldV2VKSHA256FromPlanInfo extracts an optional governance-pinned
+// shield_v2_vk_sha256 digest from upgradetypes.Plan.Info (JSON object with
+// "shield_v2_vk_sha256" or "expected_vk_sha256", or key=value lines).
+func ParseShieldV2VKSHA256FromPlanInfo(planInfo string) (string, error) {
+	trimmed := strings.TrimSpace(planInfo)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var payload struct {
+			ShieldV2VKSHA256 string `json:"shield_v2_vk_sha256"`
+			ExpectedVKSHA256 string `json:"expected_vk_sha256"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+			return "", ErrInvalidVerifyingKey.Wrapf("invalid JSON in upgrade plan.Info: %v", err)
+		}
+		candidate := strings.TrimSpace(payload.ShieldV2VKSHA256)
+		if candidate == "" {
+			candidate = strings.TrimSpace(payload.ExpectedVKSHA256)
+		}
+		if candidate == "" {
+			return "", nil
+		}
+		return normalizeSHA256Hex("plan.Info shield_v2_vk_sha256", candidate)
+	}
+	for _, token := range strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == '\n' || r == ';' || r == ','
+	}) {
+		k, v, ok := strings.Cut(strings.TrimSpace(token), "=")
+		if !ok {
+			continue
+		}
+		key := strings.TrimSpace(k)
+		if key == "shield_v2_vk_sha256" || key == "expected_vk_sha256" {
+			return normalizeSHA256Hex("plan.Info "+key, strings.TrimSpace(v))
+		}
+	}
+	return "", nil
+}
+
+func normalizeSHA256Hex(label, raw string) (string, error) {
+	cleaned := strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(raw), "0x"), "0X"))
+	if len(cleaned) != 64 {
+		return "", ErrInvalidVerifyingKey.Wrapf("%s must be a 64-character hex SHA-256 digest, got length %d", label, len(cleaned))
+	}
+	if _, err := hex.DecodeString(cleaned); err != nil {
+		return "", ErrInvalidVerifyingKey.Wrapf("%s is not valid hex: %v", label, err)
+	}
+	return cleaned, nil
+}
+
+// ValidateMainnetPinnedShieldV2VK verifies vkBytes against both the Mainnet
+// Dev-VK Guard and a canonical pinned SHA-256 digest. On mainnet chain IDs, an
+// expected SHA-256 pin (from compiled-in PinnedMainnetShieldV2VKSHA256Hex or
+// governance-committed planExpectedSHA256Hex) is mandatory and must match
+// sha256(vkBytes) byte-for-byte so divergent or rogue validator local VK files
+// fail closed.
+func ValidateMainnetPinnedShieldV2VK(chainID string, vkBytes []byte, planExpectedSHA256Hex string) error {
+	if len(vkBytes) == 0 {
+		return ErrInvalidVerifyingKey.Wrap("verifying key bytes must not be empty")
+	}
+	if err := ValidateShieldVKForChain(chainID, vkBytes); err != nil {
+		return err
+	}
+
+	var compiledPin string
+	if strings.TrimSpace(PinnedMainnetShieldV2VKSHA256Hex) != "" {
+		var err error
+		compiledPin, err = normalizeSHA256Hex("PinnedMainnetShieldV2VKSHA256Hex", PinnedMainnetShieldV2VKSHA256Hex)
+		if err != nil {
+			return err
+		}
+	}
+	var planPin string
+	if strings.TrimSpace(planExpectedSHA256Hex) != "" {
+		var err error
+		planPin, err = normalizeSHA256Hex("expected_vk_sha256", planExpectedSHA256Hex)
+		if err != nil {
+			return err
+		}
+	}
+	if compiledPin != "" && planPin != "" && compiledPin != planPin {
+		return ErrInvalidVerifyingKey.Wrapf(
+			"conflicting V2 VK SHA-256 pins: compiled-in %s != plan %s",
+			compiledPin, planPin,
+		)
+	}
+	effectivePin := compiledPin
+	if effectivePin == "" {
+		effectivePin = planPin
+	}
+
+	isMainnet := IsMainnetChainID(chainID)
+	if isMainnet {
+		if effectivePin == "" {
+			return ErrInvalidVerifyingKey.Wrapf(
+				"mainnet chain %q requires a canonical pinned V2 VK SHA-256 (compiled-in PinnedMainnetShieldV2VKSHA256Hex or governance plan.Info shield_v2_vk_sha256)",
+				chainID,
+			)
+		}
+		if devName, isDev := KnownDevShieldVKHashes[effectivePin]; isDev {
+			return ErrInvalidVerifyingKey.Wrapf(
+				"mainnet dev-VK guard: refusing pinned development verifying key hash %q (sha256=%s) on mainnet chain %q",
+				devName, effectivePin, chainID,
+			)
+		}
+	}
+
+	if effectivePin != "" {
+		sum := sha256.Sum256(vkBytes)
+		actualHex := hex.EncodeToString(sum[:])
+		if actualHex != effectivePin {
+			return ErrInvalidVerifyingKey.Wrapf(
+				"V2 verifying key SHA-256 mismatch on chain %q: local VK sha256=%s != pinned expected_vk_sha256=%s",
+				fmt.Sprintf("%s", chainID), actualHex, effectivePin,
+			)
+		}
+	}
+	return nil
 }
 
 // IsKnownDevShieldVK checks whether vkBytes matches any known deterministic

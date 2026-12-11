@@ -99,12 +99,17 @@ func upgradeCtxForChain(app *App, chainID string) sdk.Context {
 	})
 }
 
-func scheduleUpgradeOnChain(t *testing.T, app *App, chainID, name string, height int64) {
+func scheduleUpgradePlanOnChain(t *testing.T, app *App, chainID string, plan upgradetypes.Plan) {
 	t.Helper()
 	require.NoError(t, app.UpgradeKeeper.ScheduleUpgrade(
 		upgradeCtxForChain(app, chainID),
-		upgradetypes.Plan{Name: name, Height: height},
+		plan,
 	))
+}
+
+func scheduleUpgradeOnChain(t *testing.T, app *App, chainID, name string, height int64) {
+	t.Helper()
+	scheduleUpgradePlanOnChain(t, app, chainID, upgradetypes.Plan{Name: name, Height: height})
 }
 
 // buildSyntheticNonDevShieldV2VK constructs a distinct, valid uncompressed BN254
@@ -144,17 +149,53 @@ func buildSyntheticNonDevShieldV2VK(t *testing.T, seed uint64) []byte {
 }
 
 func TestIsMainnetChainIDAndKnownDevShieldVKHashes(t *testing.T) {
-	require.True(t, IsMainnetChainID("trueopen-1"))
-	require.True(t, IsMainnetChainID("trueopen-2"))
-	require.True(t, IsMainnetChainID("trueopen"))
-	require.True(t, IsMainnetChainID("trueopen-mainnet"))
-	require.True(t, IsMainnetChainID("trueopen-mainnet-1"))
+	// Mainnet / fail-closed cases (every chain ID outside the strict allowlist).
+	for _, mainnetID := range []string{
+		"",
+		" ",
+		"   ",
+		" localnet",
+		"localnet ",
+		"trueopen-localnet-1 ",
+		"trueopen-1",
+		"trueopen-2",
+		"trueopen-01",
+		"trueopen",
+		"trueopen_1",
+		"trueopen_9000-1",
+		"trueopen-mainnet",
+		"trueopen-mainnet-1",
+		"trueopen-main-1",
+		"trueopen-prod-1",
+		"trueopen-testnet-1",
+		"trueopen-golden-1",
+		"cosmos-1",
+		"mainnet",
+		"custom-chain",
+		"trueopen-devnet-",
+		"trueopen-localnet-",
+		"trueopen-e2e-",
+		"trueopen-test-",
+		"trueopen-devnet-UPPER",
+		"LOCALNET",
+	} {
+		require.True(t, IsMainnetChainID(mainnetID), "expected IsMainnetChainID(%q) == true", mainnetID)
+	}
 
-	require.False(t, IsMainnetChainID("trueopen-localnet-1"))
-	require.False(t, IsMainnetChainID("trueopen-devnet-1"))
-	require.False(t, IsMainnetChainID("trueopen-testnet-1"))
-	require.False(t, IsMainnetChainID("trueopen-golden-1"))
-	require.False(t, IsMainnetChainID(SimAppChainID))
+	// Strictly allowlisted non-mainnet devnet/localnet/test chain IDs.
+	for _, nonMainnetID := range []string{
+		"trueopen-localnet-1",
+		"trueopen-devnet-1",
+		"trueopen-devnet-alpha_2",
+		"trueopen-e2e-1",
+		"trueopen-test-1",
+		"testing",
+		"localnet",
+		"devnet",
+		SimAppChainID,
+	} {
+		require.False(t, IsMainnetChainID(nonMainnetID), "expected IsMainnetChainID(%q) == false", nonMainnetID)
+	}
 
 	// Verify embedded dev V2 VK matches testdata/real_groth16_v2_vectors.json and KnownDevShieldVKHashes.
 	rawV2, err := os.ReadFile(filepath.Join("..", "x", "shield", "types", "testdata", "real_groth16_v2_vectors.json"))
@@ -319,8 +360,51 @@ func TestShieldedPoolV2UpgradeHandler_MainnetRejectsDevVKAndAcceptsAuditedVK(t *
 		require.Equal(t, beforeHeight, app.LastBlockHeight())
 	})
 
-	t.Run("mainnet accepts distinct valid non-dev gnark VerifyingKey", func(t *testing.T) {
+	t.Run("mainnet rejects unpinned local VK fail-closed", func(t *testing.T) {
+		auditedVKBytes := buildSyntheticNonDevShieldV2VK(t, 71)
+		auditedVKPath := filepath.Join(t.TempDir(), "unpinned_shield_joinsplit_v2.vk.bin")
+		require.NoError(t, os.WriteFile(auditedVKPath, auditedVKBytes, 0o600))
+
+		app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, func(opts simtestutil.AppOptionsMap) {
+			opts[ShieldV2VKPathOption] = auditedVKPath
+		})
+		beforeHeight := app.LastBlockHeight()
+		// No shield_v2_vk_sha256 in plan.Info and PinnedMainnetShieldV2VKSHA256Hex is empty -> must fail closed!
+		scheduleUpgradeOnChain(t, app, mainnetChainID, ShieldedPoolV2UpgradeName, beforeHeight+1)
+		err := finalizeNext(app, valHash)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "canonical pinned V2 VK SHA-256")
+		require.Equal(t, beforeHeight, app.LastBlockHeight())
+	})
+
+	t.Run("mainnet rejects divergent validator local VK file against pinned SHA-256", func(t *testing.T) {
+		canonicalVKBytes := buildSyntheticNonDevShieldV2VK(t, 77)
+		canonicalSum := sha256.Sum256(canonicalVKBytes)
+		canonicalHashHex := hex.EncodeToString(canonicalSum[:])
+
+		divergentVKBytes := buildSyntheticNonDevShieldV2VK(t, 78)
+		divergentVKPath := filepath.Join(t.TempDir(), "divergent_shield_joinsplit_v2.vk.bin")
+		require.NoError(t, os.WriteFile(divergentVKPath, divergentVKBytes, 0o600))
+
+		app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, func(opts simtestutil.AppOptionsMap) {
+			opts[ShieldV2VKPathOption] = divergentVKPath
+		})
+		beforeHeight := app.LastBlockHeight()
+		scheduleUpgradePlanOnChain(t, app, mainnetChainID, upgradetypes.Plan{
+			Name:   ShieldedPoolV2UpgradeName,
+			Height: beforeHeight + 1,
+			Info:   `{"shield_v2_vk_sha256":"` + canonicalHashHex + `"}`,
+		})
+		err := finalizeNext(app, valHash)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "SHA-256 mismatch")
+		require.Equal(t, beforeHeight, app.LastBlockHeight())
+	})
+
+	t.Run("mainnet accepts distinct valid non-dev gnark VerifyingKey matching canonical SHA-256 pin", func(t *testing.T) {
 		auditedVKBytes := buildSyntheticNonDevShieldV2VK(t, 77)
+		auditedSum := sha256.Sum256(auditedVKBytes)
+		auditedHashHex := hex.EncodeToString(auditedSum[:])
 		auditedVKPath := filepath.Join(t.TempDir(), "audited_shield_joinsplit_v2.vk.bin")
 		require.NoError(t, os.WriteFile(auditedVKPath, auditedVKBytes, 0o600))
 
@@ -328,7 +412,11 @@ func TestShieldedPoolV2UpgradeHandler_MainnetRejectsDevVKAndAcceptsAuditedVK(t *
 			opts[ShieldV2VKPathOption] = auditedVKPath
 		})
 		upgradeHeight := app.LastBlockHeight() + 1
-		scheduleUpgradeOnChain(t, app, mainnetChainID, ShieldedPoolV2UpgradeName, upgradeHeight)
+		scheduleUpgradePlanOnChain(t, app, mainnetChainID, upgradetypes.Plan{
+			Name:   ShieldedPoolV2UpgradeName,
+			Height: upgradeHeight,
+			Info:   `{"shield_v2_vk_sha256":"` + auditedHashHex + `"}`,
+		})
 		require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
 
 		postCtx := upgradeCtxForChain(app, mainnetChainID)
@@ -336,8 +424,7 @@ func TestShieldedPoolV2UpgradeHandler_MainnetRejectsDevVKAndAcceptsAuditedVK(t *
 		require.NoError(t, err)
 		require.True(t, bytes.Equal(auditedVKBytes, rec.VerifyingKey))
 		require.Equal(t, shieldtypes.ShieldCircuitStatusV1_SHIELD_CIRCUIT_STATUS_V1_ACTIVE, rec.Status)
-		sum := sha256.Sum256(auditedVKBytes)
-		require.Equal(t, sum[:], rec.VerifyingKeyHash)
+		require.Equal(t, auditedSum[:], rec.VerifyingKeyHash)
 
 		msg, broken := shieldkeeper.AllInvariants(app.ShieldKeeper)(postCtx)
 		require.False(t, broken, "AllInvariants broke on mainnet upgrade: %s", msg)
@@ -353,5 +440,73 @@ func TestShieldedPoolV2UpgradeHandler_MainnetRejectsDevVKAndAcceptsAuditedVK(t *
 		err := InstallShieldV2Circuit(ctx, app.ShieldKeeper, auditedVKBytes)
 		require.ErrorIs(t, err, shieldtypes.ErrInvariantBroken)
 		require.ErrorContains(t, err, "pool-balance-conservation")
+	})
+}
+
+// TestPostMigrationShieldPausedWhenAbsentFromVersionMap reproduces F-08:
+// when "shield" is completely absent from x/upgrade's VersionMap (not merely set
+// to 0), Cosmos SDK ModuleManager.RunMigrations runs DefaultGenesis() with
+// ShieldPaused=false before afterMigrations runs. The post-migration guard must
+// inspect fromVM before RunMigrations mutates it and enforce shield_paused=true!
+func TestPostMigrationShieldPausedWhenAbsentFromVersionMap(t *testing.T) {
+	t.Run("v0.6.7-shielded-pool enforces shield_paused=true after RunMigrations", func(t *testing.T) {
+		app, valHash, _ := bootUpgradeAppWithChainID(t, "trueopen-localnet-1", nil)
+		ctx := upgradeCtxForChain(app, "trueopen-localnet-1")
+
+		// Completely delete "shield" from x/upgrade VersionMap store + clear Params
+		// so RunMigrations sees _, exists := fromVM["shield"]; !exists and runs DefaultGenesis().
+		require.NoError(t, app.ShieldKeeper.Params.Remove(ctx))
+		upgradeStore := ctx.KVStore(app.GetKey(upgradetypes.StoreKey))
+		upgradeStore.Delete(append([]byte{upgradetypes.VersionMapByte}, []byte(shieldtypes.ModuleName)...))
+
+		vmBefore, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
+		require.NoError(t, err)
+		_, exists := vmBefore[shieldtypes.ModuleName]
+		require.False(t, exists, "shield must be absent from pre-upgrade VersionMap")
+
+		upgradeHeight := app.LastBlockHeight() + 1
+		scheduleUpgradeOnChain(t, app, "trueopen-localnet-1", ShieldedPoolUpgradeName, upgradeHeight)
+		require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+		postCtx := upgradeCtxForChain(app, "trueopen-localnet-1")
+		paramsAfter, err := app.ShieldKeeper.Params.Get(postCtx)
+		require.NoError(t, err)
+		require.True(t, paramsAfter.ShieldPaused, "shield_paused must be true after RunMigrations initializes x/shield")
+
+		msg, broken := shieldkeeper.AllInvariants(app.ShieldKeeper)(postCtx)
+		require.False(t, broken, msg)
+	})
+
+	t.Run("mainnet v0.6.11-unified-devnet enforces shield_paused=true after RunMigrations", func(t *testing.T) {
+		const mainnetChainID = "trueopen-1"
+		auditedVKBytes := buildSyntheticNonDevShieldV2VK(t, 88)
+		auditedSum := sha256.Sum256(auditedVKBytes)
+		auditedHashHex := hex.EncodeToString(auditedSum[:])
+		auditedVKPath := filepath.Join(t.TempDir(), "mainnet_unified_v2.vk.bin")
+		require.NoError(t, os.WriteFile(auditedVKPath, auditedVKBytes, 0o600))
+
+		app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, func(opts simtestutil.AppOptionsMap) {
+			opts[ShieldV2VKPathOption] = auditedVKPath
+		})
+		ctx := upgradeCtxForChain(app, mainnetChainID)
+		require.NoError(t, app.ShieldKeeper.Params.Remove(ctx))
+		upgradeStore := ctx.KVStore(app.GetKey(upgradetypes.StoreKey))
+		upgradeStore.Delete(append([]byte{upgradetypes.VersionMapByte}, []byte(shieldtypes.ModuleName)...))
+
+		upgradeHeight := app.LastBlockHeight() + 1
+		scheduleUpgradePlanOnChain(t, app, mainnetChainID, upgradetypes.Plan{
+			Name:   UnifiedDevnetV0611UpgradeName,
+			Height: upgradeHeight,
+			Info:   `{"shield_v2_vk_sha256":"` + auditedHashHex + `"}`,
+		})
+		require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+		postCtx := upgradeCtxForChain(app, mainnetChainID)
+		paramsAfter, err := app.ShieldKeeper.Params.Get(postCtx)
+		require.NoError(t, err)
+		require.True(t, paramsAfter.ShieldPaused, "mainnet unified upgrade must leave shield_paused == true")
+
+		msg, broken := shieldkeeper.AllInvariants(app.ShieldKeeper)(postCtx)
+		require.False(t, broken, msg)
 	})
 }

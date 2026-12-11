@@ -291,7 +291,7 @@ func newShieldTestEnv(tb testing.TB) *shieldTestEnv {
 	authorityBytes := authtypes.NewModuleAddress(types.GovModuleName)
 	k := NewKeeper(counterSvc, encCfg.Codec, addrCodec, authorityBytes, mockShieldAuthKeeper{}, bank, hub, task)
 
-	ctx := sdk.NewContext(cms, cmtproto.Header{ChainID: "shield-opt-v2-test", Height: 10}, false, log.NewNopLogger())
+	ctx := sdk.NewContext(cms, cmtproto.Header{ChainID: "trueopen-test-shield-opt-v2", Height: 10}, false, log.NewNopLogger())
 	require.NoError(tb, k.InitGenesis(ctx, *types.DefaultGenesis()))
 	counterSvc.ResetCounts()
 
