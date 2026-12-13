@@ -130,5 +130,11 @@ func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress st
 		return false, err
 	}
 	unsettled := batches.Valid()
-	return unsettled, batches.Close()
+	if err := batches.Close(); err != nil || unsettled {
+		return unsettled, err
+	}
+	// V1 protocol (C2): a pending cheat effect, an active escalation, a gray
+	// review whose gate is not released, or a V1 late submission keeps the bond
+	// in. All of these stores are empty without the V1 protocol.
+	return k.v1WorkerHasOpenObligations(ctx, worker)
 }

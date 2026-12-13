@@ -3536,21 +3536,24 @@
     },
     "hub.v1.SlashDestination": {
       "default": "SLASH_DESTINATION_UNSPECIFIED",
-      "description": "SlashDestination is the custody account that receives every layer debit.\nKeeper code maps this enum to a module account; callers cannot supply an\narbitrary module name.\nSlashDestination defines the SlashDestination wire type.\n\n - SLASH_DESTINATION_UNSPECIFIED: Never written.\nSLASH_DESTINATION_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_DESTINATION_TREASURY: Treasury custody; the only destination allowed for a role-fault slash.\nSLASH_DESTINATION_TREASURY identifies the corresponding protocol value.\n - SLASH_DESTINATION_CHALLENGE_EFFECT_POOL: Challenge effect pool custody; the only destination allowed for a challenge\neffect slash.\nSLASH_DESTINATION_CHALLENGE_EFFECT_POOL identifies the corresponding protocol value.",
+      "description": "SlashDestination is the custody account that receives every layer debit.\nKeeper code maps this enum to a module account; callers cannot supply an\narbitrary module name.\nSlashDestination defines the SlashDestination wire type.\n\n - SLASH_DESTINATION_UNSPECIFIED: Never written.\nSLASH_DESTINATION_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_DESTINATION_TREASURY: Treasury custody; the only destination allowed for a role-fault slash.\nSLASH_DESTINATION_TREASURY identifies the corresponding protocol value.\n - SLASH_DESTINATION_CHALLENGE_EFFECT_POOL: Challenge effect pool custody; the only destination allowed for a challenge\neffect slash.\nSLASH_DESTINATION_CHALLENGE_EFFECT_POOL identifies the corresponding protocol value.\n - SLASH_DESTINATION_SECURITY_FUND: V1 protocol: the security fund (hub_security_fund); a paid batch taken\nback after a confirmed cheat.\n - SLASH_DESTINATION_V1_CHEAT_WATERFALL: V1 protocol: the proportional slash of a confirmed cheat. It is paid out\nin priority order: the unpaid routing fee and gas of the refunded task,\nthe audit pool's unreimbursed subsidy of the period, then the security\nfund.",
       "enum": [
         "SLASH_DESTINATION_UNSPECIFIED",
         "SLASH_DESTINATION_TREASURY",
-        "SLASH_DESTINATION_CHALLENGE_EFFECT_POOL"
+        "SLASH_DESTINATION_CHALLENGE_EFFECT_POOL",
+        "SLASH_DESTINATION_SECURITY_FUND",
+        "SLASH_DESTINATION_V1_CHEAT_WATERFALL"
       ],
       "type": "string"
     },
     "hub.v1.SlashSourceKind": {
       "default": "SLASH_SOURCE_KIND_UNSPECIFIED",
-      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.",
+      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_V1_PENALTY: V1 protocol (C2): a V1 penalty (confirmed cheat, undelivered material,\nlate submission); source_id is the Hash32 the Task module derives for the\npenalty step and effect_index is always 0. No role fault row exists; the\nTask module schedules the summary's removal.",
       "enum": [
         "SLASH_SOURCE_KIND_UNSPECIFIED",
         "SLASH_SOURCE_KIND_ROLE_FAULT",
-        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT"
+        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT",
+        "SLASH_SOURCE_KIND_V1_PENALTY"
       ],
       "type": "string"
     },
@@ -8811,7 +8814,7 @@
       "description": "TaskCleanupParamsV1 bounds terminal Task cleanup and summary retention.",
       "properties": {
         "max_arrears_payouts_per_block": {
-          "description": "Fields 9-11 are assigned to C2 in the tag registry.\nVerifier arrears EndBlock pays per block.",
+          "description": "Verifier arrears EndBlock pays per block.",
           "format": "int64",
           "type": "integer"
         },
@@ -8832,6 +8835,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_probe_root_prune_per_block": {
+          "description": "V1 protocol, C2; framed only when TaskParamsV1.schema_version \u003e= 3.\nProbe roots EndBlock removes per block.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_task_cleanup_items_per_block": {
           "format": "int64",
           "type": "integer"
@@ -8841,6 +8849,16 @@
           "type": "integer"
         },
         "max_task_terminal_summary_prune_items_per_block": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_v1_fault_ledger_prune_per_block": {
+          "description": "Expired Worker fault ledger entries EndBlock removes per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_worker_batch_prune_per_block": {
+          "description": "Ended Worker batches and audit subsidy rows EndBlock removes per block.",
           "format": "int64",
           "type": "integer"
         },
@@ -10118,6 +10136,11 @@
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Treasury balance the automatic audit pool top-up never draws below."
         },
+        "batch_publication_window_blocks": {
+          "description": "Publication window after a V1 batch closes.",
+          "format": "uint64",
+          "type": "string"
+        },
         "batch_settlement_max_workers_per_block": {
           "format": "int64",
           "type": "integer"
@@ -10146,12 +10169,96 @@
           "format": "uint64",
           "type": "string"
         },
+        "cheat_review_authority": {
+          "description": "V1 protocol, C2.\nSecurity review multisig that may CANCEL or HOLD a pending cheat effect\n(never APPLY); empty leaves the decision to x/gov alone.",
+          "type": "string"
+        },
+        "cheat_rolling_window_blocks": {
+          "description": "Rolling window of the transition ladder and of the sporadic hits.",
+          "format": "uint64",
+          "type": "string"
+        },
         "default_floor_tier_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Floor tier threshold of a model without its own override."
         },
+        "default_gray_probe_trigger_count": {
+          "description": "A gray review with more bad probes than this records a sporadic hit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_gray_rate_honest_bps": {
+          "description": "Honest gray rate of a model without its own value.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_gray_watch_trigger_count": {
+          "description": "A gray watch batch with more bad probes than this records a sporadic hit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_gray_window_trigger_count": {
+          "description": "A gray window with more GRAY audits than this opens a gray review.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "escalation_orders": {
+          "description": "Orders audited after a hard reject.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "escalation_supplement_blocks": {
+          "description": "Phase SUPPLEMENT of an escalation.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "escalation_window_blocks": {
+          "description": "Phase NATURAL of an escalation.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gray_probe_orders": {
+          "description": "Probe orders of one gray review, and of one gray watch batch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gray_review_max_blocks": {
+          "description": "Deadline of a gray review; it only releases the unbonding gate.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gray_watch_blocks": {
+          "description": "Length of the gray watch.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gray_watch_max_batches": {
+          "description": "Most probe batches one gray watch can run.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gray_watch_probe_rate_bps": {
+          "description": "Share of the Worker's traffic the Task Builder probes during the watch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gray_window_size": {
+          "description": "Randomly drawn audits per gray window of one Worker and model.",
+          "format": "int64",
+          "type": "integer"
+        },
         "input_token_tolerance": {
           "description": "Tolerance of the signed input token count: a receipt whose prompt token\ncount is below the attested count minus this value is refused. Zero means\nthe attestation is ignored.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_unsubmitted_slash_tier1_bps": {
+          "description": "Slash of the first undelivered material inside the 30-day window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_window_blocks": {
+          "description": "Rolling window of the undelivered materials.",
           "format": "uint64",
           "type": "string"
         },
@@ -10164,8 +10271,18 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_audit_lifecycle_blocks": {
+          "description": "Hard cap on the life of one audit, counted from its draw height.",
+          "format": "uint64",
+          "type": "string"
+        },
         "max_draws_per_block": {
           "description": "Draws EndBlock performs per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_gray_false_trigger_ppm": {
+          "description": "Bound on the false trigger probability of one gray window, in ppm.",
           "format": "int64",
           "type": "integer"
         },
@@ -10189,6 +10306,26 @@
           "format": "uint64",
           "type": "string"
         },
+        "probe_refusal_threshold": {
+          "description": "Probe refusals inside the window that count as one late submission.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "probe_refusal_window_blocks": {
+          "description": "Rolling window of the probe refusals.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "probe_root_cadence_blocks": {
+          "description": "Cadence of the probe commitment roots.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "probe_root_ttl_blocks": {
+          "description": "Validity of a probe commitment root.",
+          "format": "uint64",
+          "type": "string"
+        },
         "result_reveal_missing_slash_bps": {
           "format": "int64",
           "type": "integer"
@@ -10198,6 +10335,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "sporadic_hit_cheat_threshold": {
+          "description": "Sporadic hits inside cheat_rolling_window_blocks that confirm a cheat.",
+          "format": "int64",
+          "type": "integer"
+        },
         "tier2_audit_rate_bps": {
           "description": "Audit rate before the Worker's period revenue reaches its floor tier.",
           "format": "int64",
@@ -10205,6 +10347,28 @@
         },
         "tier3_audit_rate_bps": {
           "description": "Steady-state audit rate.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "transition_cheat_jail_tier1_blocks": {
+          "description": "Transition ladder: stop after the first and the second confirmed cheat,\ncounted from the confirmation height.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "transition_cheat_jail_tier2_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "transition_cheat_slash_tier1_bps": {
+          "description": "Transition ladder: slash of the first, second and third confirmed cheat.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "transition_cheat_slash_tier2_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "transition_cheat_slash_tier3_bps": {
           "format": "int64",
           "type": "integer"
         },
@@ -10757,8 +10921,12 @@
           "format": "int64",
           "type": "integer"
         },
+        "clawback_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Amount taken back after a paid batch was found cheating; unset until then."
+        },
         "close_height": {
-          "description": "Fields 13-17 are assigned to C2 in the tag registry.\nV1 protocol: height the batch's settlement period closes at, fixed when\nthe batch is created from the settlement period schedule. Zero on a batch\ncreated before the schedule existed, whose close is period * length + length.",
+          "description": "V1 protocol: height the batch's settlement period closes at, fixed when\nthe batch is created from the settlement period schedule. Zero on a batch\ncreated before the schedule existed, whose close is period * length + length.",
           "format": "uint64",
           "type": "string"
         },
@@ -10782,7 +10950,21 @@
         "operator_address": {
           "type": "string"
         },
+        "paid_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "V1 protocol, C2. What a V1 batch paid the Worker; unset until a V1 batch\nis SETTLED. Nullable so that a batch outside the V1 protocol encodes\nexactly as before."
+        },
+        "pending_cheat_hold_count": {
+          "description": "Field 16 (close_height in the C2 design) is not used: C1 stores the close\nheight in field 18.\nPending cheat effects that hold this batch; while non-zero the batch is\nnever queued for payment.",
+          "format": "int64",
+          "type": "integer"
+        },
         "period": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "publication_end_height": {
+          "description": "End of the publication window of a V1 batch; zero otherwise.",
           "format": "uint64",
           "type": "string"
         },
@@ -10810,7 +10992,7 @@
     },
     "task.v1.WorkerBatchStatusV1": {
       "default": "WORKER_BATCH_STATUS_V1_UNSPECIFIED",
-      "description": "WorkerBatchStatusV1 is the life cycle of one Worker's batch of one\nsettlement period.\n\n - WORKER_BATCH_STATUS_V1_UNSPECIFIED: WORKER_BATCH_STATUS_V1_UNSPECIFIED identifies the corresponding protocol value.\n - WORKER_BATCH_STATUS_V1_OPEN: The period is current; tasks are still being added.\n - WORKER_BATCH_STATUS_V1_CLOSING: The period ended; some member task has no final verdict yet.\n - WORKER_BATCH_STATUS_V1_SUSPENDED: A member task awaits a late submission.\n - WORKER_BATCH_STATUS_V1_QUEUED: Every member task is final; the batch waits in the settlement queue.\n - WORKER_BATCH_STATUS_V1_SETTLED: worker_due was paid.\n - WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT: A member task ended with a final REJECT; the Worker is paid nothing for\nthe period.\n - WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT: A member task ended LATE_EXPIRED; the Worker is paid nothing for the period.",
+      "description": "WorkerBatchStatusV1 is the life cycle of one Worker's batch of one\nsettlement period.\n\n - WORKER_BATCH_STATUS_V1_UNSPECIFIED: WORKER_BATCH_STATUS_V1_UNSPECIFIED identifies the corresponding protocol value.\n - WORKER_BATCH_STATUS_V1_OPEN: The period is current; tasks are still being added.\n - WORKER_BATCH_STATUS_V1_CLOSING: The period ended; some member task has no final verdict yet.\n - WORKER_BATCH_STATUS_V1_SUSPENDED: A member task awaits a late submission.\n - WORKER_BATCH_STATUS_V1_QUEUED: Every member task is final; the batch waits in the settlement queue.\n - WORKER_BATCH_STATUS_V1_SETTLED: worker_due was paid.\n - WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT: A member task ended with a final REJECT; the Worker is paid nothing for\nthe period.\n - WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT: A member task ended LATE_EXPIRED; the Worker is paid nothing for the period.\n - WORKER_BATCH_STATUS_V1_PUBLISHING: V1 protocol: the period ended; the batch is in its 24-hour publication\nwindow before it can be queued.",
       "enum": [
         "WORKER_BATCH_STATUS_V1_UNSPECIFIED",
         "WORKER_BATCH_STATUS_V1_OPEN",
@@ -10819,7 +11001,8 @@
         "WORKER_BATCH_STATUS_V1_QUEUED",
         "WORKER_BATCH_STATUS_V1_SETTLED",
         "WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT",
-        "WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT"
+        "WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT",
+        "WORKER_BATCH_STATUS_V1_PUBLISHING"
       ],
       "type": "string"
     },

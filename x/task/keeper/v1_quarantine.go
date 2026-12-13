@@ -54,12 +54,12 @@ func v1ResetQueueProgress(meta *types.TaskAuditMetaState) {
 // v1TaskQuarantineRetryHeight is the height a task quarantined at height is
 // next looked at: its backoff, but no later than the end of its lifecycle,
 // and always a later block.
-func v1TaskQuarantineRetryHeight(meta types.TaskAuditMetaState, height uint64) uint64 {
+func v1TaskQuarantineRetryHeight(meta types.TaskAuditMetaState, height, lifecycle uint64) uint64 {
 	retry, overflow := checkedHeightAdd(height, types.V1QuarantineBackoff(meta.QuarantineCount))
 	if overflow {
 		retry = ^uint64(0)
 	}
-	if end, overflow := checkedHeightAdd(meta.FirstQuarantinedHeight, types.V1QuarantineLifecycleBlocks); !overflow {
+	if end, overflow := checkedHeightAdd(meta.FirstQuarantinedHeight, lifecycle); !overflow {
 		retry = min(retry, end)
 	}
 	if retry <= height {
@@ -102,7 +102,7 @@ func (k Keeper) v1NoteTaskQueueFailure(ctx context.Context, queue types.V1QueueK
 	if meta.FirstQuarantinedHeight == 0 {
 		meta.FirstQuarantinedHeight = height
 	}
-	meta.QuarantineRetryHeight = v1TaskQuarantineRetryHeight(meta, height)
+	meta.QuarantineRetryHeight = v1TaskQuarantineRetryHeight(meta, height, k.v1QuarantineLifecycle(ctx, taskKey))
 	if err := set.Remove(ctx, key); err != nil {
 		return err
 	}
@@ -409,7 +409,7 @@ func (k Keeper) v1QuarantinedTaskDue(ctx context.Context, key collections.Triple
 		// A stale entry: the task left the quarantine some other way.
 		return k.V1.Quarantine.Remove(ctx, key)
 	}
-	if end, overflow := checkedHeightAdd(meta.FirstQuarantinedHeight, types.V1QuarantineLifecycleBlocks); !overflow && height >= end {
+	if end, overflow := checkedHeightAdd(meta.FirstQuarantinedHeight, k.v1QuarantineLifecycle(ctx, taskKey)); !overflow && height >= end {
 		return k.v1CloseQuarantinedTask(ctx, taskKey, meta, height)
 	}
 	return k.v1RequeueQuarantinedTask(ctx, taskKey, meta, height, true)
@@ -433,7 +433,7 @@ func (k Keeper) v1PostponeQuarantinedTask(ctx context.Context, key collections.T
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "quarantine retry height overflows")
 	}
-	if end, overflow := checkedHeightAdd(meta.FirstQuarantinedHeight, types.V1QuarantineLifecycleBlocks); !overflow && end > height {
+	if end, overflow := checkedHeightAdd(meta.FirstQuarantinedHeight, k.v1QuarantineLifecycle(ctx, key.K3())); !overflow && end > height {
 		retry = min(retry, end)
 	}
 	meta.QuarantineRetryHeight = retry
@@ -524,6 +524,10 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return err
 	}
+	// C2: the closed audit leaves the Worker's open list with its material.
+	if err := k.v1ForgetAuditOfTask(ctx, taskKey); err != nil {
+		return err
+	}
 	if err := emitTypedEvent(ctx, &types.EventV1QuarantinedTaskClosed{
 		Queue: queue, TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker,
 		FirstQuarantinedHeight: first, Height: height, Refunded: refunded,
@@ -567,4 +571,15 @@ func v1AmountOrZero(amount shared.Amount) shared.Amount {
 		return shared.NewAmount(0)
 	}
 	return amount
+}
+
+// v1QuarantineLifecycle is how long after its first quarantine a task that
+// still fails is closed: the task's max_audit_lifecycle_blocks (C2), or
+// V1QuarantineLifecycleBlocks for a body that does not set it.
+func (k Keeper) v1QuarantineLifecycle(ctx context.Context, taskKey types.TaskKey) uint64 {
+	params, err := k.ParamsForTask(ctx, taskKey)
+	if err != nil || params.Verification.MaxAuditLifecycleBlocks == 0 {
+		return types.V1QuarantineLifecycleBlocks
+	}
+	return params.Verification.MaxAuditLifecycleBlocks
 }

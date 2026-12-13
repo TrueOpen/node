@@ -148,7 +148,8 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 		genesis.WorkerPeriodPruneDues = append(genesis.WorkerPeriodPruneDues, types.WorkerPeriodPruneDueState{
 			DueHeight: key.K1(), Worker: address, Period: key.K3(), Builder: builder})
 	}
-	return nil
+	// C2: consequences and the Worker-side state machine.
+	return k.exportV1C2Genesis(ctx, genesis)
 }
 
 func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) error {
@@ -320,7 +321,8 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 			return err
 		}
 	}
-	return nil
+	// C2: consequences and the Worker-side state machine.
+	return k.initV1C2Genesis(ctx, genesis)
 }
 
 // EnsureAuditPoolCustodyInvariant checks that the audit pool ledger equals the

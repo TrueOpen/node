@@ -66,6 +66,17 @@ func taskSafetyWindowsFromParams(params types.TaskParamsV1) (hubtypes.TaskSafety
 		MinimumBuilderSetLeadBlocks:  notice,
 		V1ProtocolEnabled:            v1TaskEnabled(params),
 		V1MaxVrfWaitBlocks:           params.Verification.MaxVrfWaitBlocks,
+		// C2.
+		V1BatchSettlementPeriodBlocks:  params.Verification.BatchSettlementPeriodBlocks,
+		V1BatchPublicationWindowBlocks: params.Verification.BatchPublicationWindowBlocks,
+		V1GrayWindowSize:               params.Verification.GrayWindowSize,
+		V1GrayProbeOrders:              params.Verification.GrayProbeOrders,
+		V1GrayWatchMaxBatches:          params.Verification.GrayWatchMaxBatches,
+		V1MaxGrayFalseTriggerPpm:       params.Verification.MaxGrayFalseTriggerPpm,
+		V1DefaultGrayRateHonestBps:     params.Verification.DefaultGrayRateHonestBps,
+		V1DefaultGrayWindowTrigger:     params.Verification.DefaultGrayWindowTriggerCount,
+		V1DefaultGrayProbeTrigger:      params.Verification.DefaultGrayProbeTriggerCount,
+		V1DefaultGrayWatchTrigger:      params.Verification.DefaultGrayWatchTriggerCount,
 	}, nil
 }
 

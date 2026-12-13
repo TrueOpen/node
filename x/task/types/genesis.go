@@ -59,6 +59,11 @@ func (gs GenesisState) Validate() error {
 	if err := validateDispatchGenesisRows(gs); err != nil {
 		return err
 	}
+	if gs.V1Consequences != nil {
+		if err := ValidateV1C2Genesis(*gs.V1Consequences); err != nil {
+			return err
+		}
+	}
 	if err := ValidateV1Genesis(gs); err != nil {
 		return err
 	}

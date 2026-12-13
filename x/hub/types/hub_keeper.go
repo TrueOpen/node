@@ -99,9 +99,13 @@ const (
 	// WorkerPauseReasonLateSubmission: an anchor audit of the Worker waits for
 	// its late submission.
 	WorkerPauseReasonLateSubmission = uint32(1)
+	// WorkerPauseReasonPendingCheat (V1 protocol, C2): a confirmed cheat or an
+	// undelivered audit material of the Worker waits for its publication
+	// window, or the stop it was charged with has not run out.
+	WorkerPauseReasonPendingCheat = uint32(8)
 	// WorkerPauseReasonsMask covers every defined reason (late submission,
-	// unbonding, jailed).
-	WorkerPauseReasonsMask = uint32(1 | 2 | 4)
+	// unbonding, jailed, pending cheat).
+	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8)
 )
 
 type ServiceBondSnapshot struct {

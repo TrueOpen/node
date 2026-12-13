@@ -193,6 +193,15 @@ func (m msgServer) ReleaseAnchorBrake(ctx context.Context, req *types.MsgRelease
 	if err != nil {
 		return nil, err
 	}
+	if room := maxAnchorBrakeEffectsPerRelease - int(resolved); room > 0 {
+		// V1 protocol (C2): the pending cheat effects of the model and period
+		// follow the same decision. Empty without V1 effects.
+		v1Resolved, err := m.k.v1ResolveBrakeEffects(ctx, req.ModelId, req.Period, req.Apply, height, room)
+		if err != nil {
+			return nil, err
+		}
+		resolved += v1Resolved
+	}
 	if row.Released && resolved == 0 {
 		return &types.MsgReleaseAnchorBrakeResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP}, nil
 	}

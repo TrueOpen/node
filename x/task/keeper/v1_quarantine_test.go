@@ -506,6 +506,12 @@ func (f *v1Fixture) batchWithOtherIncome(t *testing.T, income int64, height uint
 	require.NoError(t, err)
 	batch, err = f.keeper.WorkerBatch.Get(f.ctx, key)
 	require.NoError(t, err)
+	// C2: a V1 batch first spends its publication window in PUBLISHING; when
+	// the window ends with a task still open it waits in CLOSING, as before.
+	require.Equal(t, batchPublishing, batch.Status, "the period is over; the batch is published")
+	require.NoError(t, f.keeper.v1ProcessBatchPublications(f.at(int64(batch.PublicationEndHeight)), batch.PublicationEndHeight, 16))
+	batch, err = f.keeper.WorkerBatch.Get(f.ctx, key)
+	require.NoError(t, err)
 	require.Equal(t, batchClosing, batch.Status, "the period is over; the batch waits for the quarantined task")
 	return key
 }
