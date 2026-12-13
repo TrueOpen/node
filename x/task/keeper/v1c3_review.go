@@ -111,7 +111,11 @@ func (k Keeper) v1HoldVerifierPenalty(ctx context.Context, penalty types.V1Verif
 // v1CancelVerifierPenalty withdraws a pending penalty: the penalty goes, so
 // does the fault ledger entry it was queued for (the finding no longer
 // counts toward a later tier), and the Verifier's automatic suspension is
-// shortened to what its remaining findings impose.
+// shortened to what its remaining findings impose. A ledger entry is a whole
+// period's finding: cancelling the penalty of a period's first wrong vote
+// also forgives the wrong votes of that period that were merged into it, and
+// they are not charged again (L6). The review authority cancels knowing
+// this; to keep the period charged it holds instead.
 func (k Keeper) v1CancelVerifierPenalty(ctx context.Context, penalty types.V1VerifierPendingPenaltyState, height uint64) error {
 	if err := k.v1DropPenalty(ctx, penalty); err != nil {
 		return err

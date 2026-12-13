@@ -356,7 +356,7 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 			continue
 		}
 		if !vote.IsReference && cfg.V1ReferenceWrongVote(v1SampleOf(vote), sample) {
-			if err := m.k.v1FaultWrongVote(ctx, vote.Verifier, panel.TaskId, vote.RevealHeight, params, height); err != nil {
+			if err := m.k.v1FaultWrongVote(ctx, vote.Verifier, panel.TaskId, vote.CommitHeight, params, height); err != nil {
 				return nil, err
 			}
 			continue

@@ -44,13 +44,14 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	}
 	// S1: the environment class frozen when the dispatch record was admitted;
 	// a later declaration of the Worker does not move the task to another
-	// pool.
-	env := ""
-	if frozen, err := k.V1C3.TaskEnv.Get(ctx, taskKey); err == nil {
-		env = frozen.EnvClassId
-	} else if !errIsNotFound(err) {
+	// pool. A missing record is an invariant breach (L4): the panel waits in
+	// the assignment queue, whose draw fails and retries until C2's life cap
+	// closes the audit; it never falls back to an empty class.
+	frozen, hasFrozen, err := k.v1FrozenTaskEnv(ctx, taskKey)
+	if err != nil {
 		return err
 	}
+	env := frozen.EnvClassId
 	judge, err := k.v1JudgeSnapshot(ctx, core.ModelId)
 	if err != nil {
 		return err
@@ -72,7 +73,7 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	if err := k.v1SetBacklog(ctx, backlog); err != nil {
 		return err
 	}
-	if meta.ForcedNoBeacon {
+	if meta.ForcedNoBeacon && hasFrozen {
 		if err := k.v1PanelToReference(ctx, &panel, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY, params, height); err != nil {
 			return err
 		}
@@ -85,6 +86,16 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 		return err
 	}
 	return k.v1SavePanel(ctx, panel, 0)
+}
+
+// v1FrozenTaskEnv reads the environment class and Worker addresses frozen on
+// a task at dispatch.
+func (k Keeper) v1FrozenTaskEnv(ctx context.Context, taskKey types.TaskKey) (types.V1TaskEnvClassState, bool, error) {
+	frozen, err := k.V1C3.TaskEnv.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return types.V1TaskEnvClassState{}, false, nil
+	}
+	return frozen, err == nil, err
 }
 
 // v1SavePanel stores the panel and moves its due index from oldDue to the
@@ -212,8 +223,12 @@ func (k Keeper) v1VerifierEligible(ctx context.Context, hub V1PanelHubKeeper, op
 }
 
 // v1ServiceIdentityClear checks that the operator has an active service key
-// and that neither the operator, its service address nor its service key is
-// a consensus identity; it returns the service address.
+// and that neither the operator, its service address nor its service key
+// belongs to a bonded validator (operator account or consensus key); it
+// returns the service address. Registered audit vote addresses are not
+// consulted (N1): any validator can point its vote address at any account
+// without proof of holding it, so counting them would let an outsider drop
+// an honest Verifier from the snapshot or the draw.
 func (k Keeper) v1ServiceIdentityClear(ctx context.Context, operator string) (string, bool) {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	raw, err := k.addressCodec.StringToBytes(operator)
@@ -238,7 +253,7 @@ func (k Keeper) v1ServiceIdentityClear(ctx context.Context, operator string) (st
 	if err != nil {
 		return "", false
 	}
-	overlaps, err := k.IsConsensusIdentity(ctx, sdk.AccAddress(raw), service, pubkey)
+	overlaps, _, err := k.isBondedConsensusIdentity(ctx, sdk.AccAddress(raw), service, pubkey)
 	if err != nil || overlaps {
 		return "", false
 	}
@@ -824,13 +839,24 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 panel without an audit record")
 	}
-	var workerAddresses []string
-	if frozen, err := k.V1C3.TaskEnv.Get(ctx, taskKey); err == nil {
-		workerAddresses = frozen.WorkerAddresses
-	} else if !errIsNotFound(err) {
+	frozen, hasFrozen, err := k.v1FrozenTaskEnv(ctx, taskKey)
+	if err != nil {
 		return err
 	}
-	pool, found, err := k.v1BuildPool(ctx, panel, meta.AnchorHeight, workerAddresses, params)
+	if !hasFrozen {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 panel without the environment class frozen at dispatch")
+	}
+	if meta.ForcedNoBeacon {
+		if err := k.v1PanelToReference(ctx, &panel, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY, params, height); err != nil {
+			return err
+		}
+		if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker,
+			EnvClassId: panel.RequiredEnvClassId, ReferenceOnly: true}); err != nil {
+			return err
+		}
+		return k.v1SavePanel(ctx, panel, 0)
+	}
+	pool, found, err := k.v1BuildPool(ctx, panel, meta.AnchorHeight, frozen.WorkerAddresses, params)
 	if err != nil {
 		return err
 	}

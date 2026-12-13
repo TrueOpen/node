@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -69,11 +70,25 @@ func TestV1C3FixChangingTheClassCannotDodgeTheAudit(t *testing.T) {
 // ---- H1 -----------------------------------------------------------------------
 
 // A Verifier that reports 0 measured units cannot make the honest Worker
-// bill 0: on the reference-majority panel the reference units are billed and
-// the independent member is a wrong voter.
+// bill 0 (L5: on a billing-pending task, where the audit's units are what
+// the Worker is paid for): on the reference-majority panel the reference
+// units are billed and the independent member is a wrong voter.
 func TestV1C3FixOneVerifierReportingZeroUnitsCannotZeroTheWorker(t *testing.T) {
 	f := newV1C3Fixture(t)
-	primaries := refPanel(t, f)
+	f.addVerifier(t, c3Addr(0xb1))
+	f.addReference(t, c3Addr(0xe1))
+	f.addReference(t, c3Addr(0xe2))
+	f.addReference(t, c3Addr(0xe3))
+	f.dispatch(t, 5)
+	result := f.fastReceipt(t, 10, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, false, 0)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status)
+	f.drawWith(t, 10, types.BasisPointsMaximum, true)
+	require.True(t, f.meta(t).Sampled)
+	require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, f.meta(t).BillingStatus)
+	f.compareLogprob()
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
+	primaries := f.panel(t).PrimaryVerifiers
+	require.Equal(t, []bool{true, true, false}, f.panel(t).PrimaryIsReference)
 	zero := c3Pass()
 	zero.units = 0
 	results := []c3Result{c3Pass(), c3Pass(), zero}
@@ -85,7 +100,7 @@ func TestV1C3FixOneVerifierReportingZeroUnitsCannotZeroTheWorker(t *testing.T) {
 	}
 	meta := f.meta(t)
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, meta.Conclusion)
-	require.Equal(t, uint64(anchorOnlyGenerated), meta.SettledUnits, "the reference units are billed")
+	require.Equal(t, uint64(anchorOnlyGenerated), meta.SettledUnits, "the billing-pending task bills the reference units, not 0")
 	penalties := f.penalties(t)
 	require.Len(t, penalties, 1)
 	require.Equal(t, primaries[2], penalties[0].Verifier, "a units figure off by more than the tolerance is a wrong vote")
@@ -231,8 +246,9 @@ func TestV1C3FixPoolSnapshotsRefreshAndPrune(t *testing.T) {
 
 // ---- H3 -----------------------------------------------------------------------
 
-// The second tier counts only a wrong vote revealed after an earlier finding
-// was judged; findings in one period merge into one.
+// The second tier counts only a wrong vote committed after an earlier
+// finding was judged (N2: the value is fixed at the commit); findings in one
+// period merge into one.
 func TestV1C3FixTheSecondTierNeedsARevealAfterTheFirstFinding(t *testing.T) {
 	f := newV1C3Fixture(t)
 	verifier := c3Addr(0xb1)
@@ -243,15 +259,15 @@ func TestV1C3FixTheSecondTierNeedsARevealAfterTheFirstFinding(t *testing.T) {
 	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(first)), verifier, f.taskID, 900, params, first))
 	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(first+1)), verifier, f.taskID, 901, params, first+1))
 	require.Len(t, f.penalties(t), 1)
-	// A vote revealed before the first finding, judged in a later period: the
-	// first tier again, no tombstone.
+	// A vote committed before the first finding (and revealed after it),
+	// judged in a later period: the first tier again, no tombstone.
 	second := first + v1PeriodBlocks
 	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(second)), verifier, f.taskID, first-1, params, second))
 	for _, penalty := range f.penalties(t) {
 		require.False(t, penalty.Tombstone)
 		require.Equal(t, types.RecommendedVerifierWrongVoteSlashTier1Bps, penalty.SlashBps)
 	}
-	// A vote revealed after the first finding: 100% and a tombstone.
+	// A vote committed after the first finding: 100% and a tombstone.
 	third := second + v1PeriodBlocks
 	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(third)), verifier, f.taskID, first+1, params, third))
 	last := f.penalties(t)
@@ -530,4 +546,80 @@ func TestV1C3FixTheDerivedPanelFeeRatioIsCapped(t *testing.T) {
 	capped, ok := mulDivFloorRound(gross, uint64(hubtypes.ModelAuditPanelVerifyRatioMaxBps), uint64(types.BasisPointsMaximum))
 	require.True(t, ok)
 	require.Equal(t, capped/types.V1PanelPrimarySeats, slot, fmt.Sprintf("gross %d", gross))
+}
+
+// ---- round 2 ------------------------------------------------------------------
+
+// N1: an outsider validator that points its audit vote address at an honest
+// Verifier cannot drop it from the snapshot or the draw.
+func TestV1C3FixAForeignVoteAddressCannotDropAnHonestVerifier(t *testing.T) {
+	f := newV1C3Fixture(t)
+	honest := c3Addr(0xb1)
+	f.addVerifier(t, honest)
+	f.addReference(t, c3Addr(0xe1))
+	f.addReference(t, c3Addr(0xe2))
+	f.addReference(t, c3Addr(0xe3))
+	require.NoError(t, f.keeper.AnchorVoteKey.Set(f.ctx, bytes20(0x99), types.AnchorVoteKeyState{
+		ValidatorOperatorAddress: "trueopenvaloper1outsider", VoteAddress: honest, Height: 1,
+	}))
+	raw, err := f.keeper.addressCodec.StringToBytes(honest)
+	require.NoError(t, err)
+	identity, err := f.keeper.IsConsensusIdentity(f.ctx, raw, nil, nil)
+	require.NoError(t, err)
+	require.True(t, identity, "the vote address registry names the honest Verifier")
+	f.sampleAndLock(t)
+	panel := f.panel(t)
+	require.Equal(t, []bool{true, true, false}, panel.PrimaryIsReference)
+	require.Equal(t, honest, panel.PrimaryVerifiers[2], "the panel does not count vote addresses")
+}
+
+// N2: a wrong vote committed before the first finding but revealed after it
+// stays in the first tier.
+func TestV1C3FixTheSecondTierUsesTheCommitHeight(t *testing.T) {
+	f := newV1C3Fixture(t)
+	f.allowPurePanels(t)
+	outlier := c3Pass()
+	outlier.mean = 400_000
+	results := [3]c3Result{c3Pass(), c3Pass(), outlier}
+	primaries := threePanel(t, f, results) // commits at 20-22
+	wrong := primaries[2]
+	// A finding judged at 25, after the commit (22) and before the reveal.
+	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(25), wrong, bytes32(0x77), 24, f.v1Params, 25))
+	require.Len(t, f.penalties(t), 1)
+	later := 25 + v1PeriodBlocks
+	for i, verifier := range primaries {
+		require.NoError(t, f.reveal(t, verifier, results[i], later-10+uint64(i)))
+	}
+	_, err := f.server.SubmitReferenceVerdict(f.at(int64(later)), &types.MsgSubmitReferenceVerdict{
+		TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: c3Pass().summary(),
+		BillingCheckVerdict: c3Pass().billing, VerifiedBillingUnits: c3Pass().units,
+	})
+	require.NoError(t, err)
+	penalties := f.penalties(t)
+	require.Len(t, penalties, 2)
+	require.False(t, penalties[1].Tombstone, "committed before the first finding: the first tier")
+	require.Equal(t, types.RecommendedVerifierWrongVoteSlashTier1Bps, penalties[1].SlashBps)
+}
+
+// L4: a task without its frozen class is not drawn for an empty class; the
+// draw fails as an invariant breach and stays queued.
+func TestV1C3FixAMissingFrozenClassIsAnInvariantBreach(t *testing.T) {
+	f := newV1C3Fixture(t)
+	f.addVerifier(t, c3Addr(0xb1))
+	f.addReference(t, c3Addr(0xe1))
+	f.addReference(t, c3Addr(0xe2))
+	f.dispatch(t, 5)
+	require.NoError(t, f.keeper.V1C3.TaskEnv.Remove(f.ctx, f.taskKey))
+	f.sample(t)
+	panel := f.panel(t)
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT, panel.Stage)
+	require.Greater(t, panel.SampledHeight, uint64(13), "the failed draw of the sampling block was pushed back")
+	queued, err := f.keeper.V1C3.AssignQueue.Has(f.ctx, types.NewDeadlineIndexKey(panel.SampledHeight, f.taskKey))
+	require.NoError(t, err)
+	require.True(t, queued, "the failed draw is retried from the queue")
+	cache, _ := sdk.UnwrapSDKContext(f.at(14)).CacheContext()
+	require.ErrorIs(t, f.keeper.v1PanelAssign(cache, f.taskKey, 14), types.ErrInvariantBroken)
+	f.compareLogprob()
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false), "the material lock is not blocked")
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT, f.panel(t).Stage, "never the reference group of an empty class")
 }

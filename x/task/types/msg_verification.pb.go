@@ -3822,7 +3822,11 @@ var xxx_messageInfo_MsgDeclareOperatorEnvClassResponse proto.InternalMessageInfo
 // publication window (C3, LEAD_DECISIONS 7): x/gov may CANCEL, HOLD or
 // APPLY; the cheat review authority (verification.cheat_review_authority)
 // may only CANCEL or HOLD. CANCEL removes the penalty and the fault ledger
-// entry it belongs to and lifts the Verifier's automatic suspension.
+// entry it belongs to and shortens the Verifier's automatic suspension to
+// what its remaining findings impose. A ledger entry is a whole settlement
+// period's finding: cancelling the penalty of a period's first wrong vote
+// also forgives the wrong votes of that period merged into it, which are not
+// charged again; to keep the period charged, HOLD instead.
 type MsgResolveVerifierPenalty struct {
 	PenaltyIds []uint64                       `protobuf:"varint,1,rep,packed,name=penalty_ids,json=penaltyIds,proto3" json:"penalty_ids,omitempty"`
 	Action     PendingCheatResolutionActionV1 `protobuf:"varint,2,opt,name=action,proto3,enum=task.v1.PendingCheatResolutionActionV1" json:"action,omitempty"`
