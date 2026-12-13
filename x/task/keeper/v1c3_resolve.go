@@ -7,22 +7,32 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
 // V1 protocol, C3: deadlines, the two-thirds aggregation, the reference
 // arbitration and the verification fees of a panel.
 
-// v1PanelJudgeConfig derives the judge of a task: its model's audit
-// configuration and the frozen profile's metric specification.
-func (k Keeper) v1PanelJudgeConfig(ctx context.Context, panel types.V1PanelAssignmentState) (types.V1JudgeConfig, error) {
+// v1JudgeSnapshot freezes the judge configuration of a model (M1).
+func (k Keeper) v1JudgeSnapshot(ctx context.Context, modelID []byte) (types.V1JudgeSnapshotV1, error) {
 	hub, ok := k.v1Hub()
 	if !ok {
-		return types.V1JudgeConfig{}, fmt.Errorf("the Hub keeper does not support the V1 audit")
+		return types.V1JudgeSnapshotV1{}, fmt.Errorf("the Hub keeper does not support the V1 audit")
 	}
-	config, _, err := hub.GetModelAuditConfig(ctx, panel.ModelId)
+	config, found, err := hub.GetModelAuditConfig(ctx, modelID)
 	if err != nil {
-		return types.V1JudgeConfig{}, err
+		return types.V1JudgeSnapshotV1{}, err
+	}
+	return types.V1JudgeSnapshotOf(config, found), nil
+}
+
+// v1PanelJudgeConfig derives the judge of a task: the judge configuration
+// frozen on its panel when the task was sampled (M1) and the frozen
+// profile's metric specification.
+func (k Keeper) v1PanelJudgeConfig(ctx context.Context, panel types.V1PanelAssignmentState) (types.V1JudgeConfig, error) {
+	if panel.Judge == nil {
+		return types.V1JudgeConfig{}, errorsmod.Wrap(types.ErrInvariantBroken, "V1 panel without a frozen judge configuration")
 	}
 	core, err := k.TaskCore.Get(ctx, types.NewTaskKey(panel.TaskId))
 	if err != nil {
@@ -33,14 +43,14 @@ func (k Keeper) v1PanelJudgeConfig(ctx context.Context, panel types.V1PanelAssig
 		return types.V1JudgeConfig{}, fmt.Errorf("frozen profile is unavailable")
 	}
 	snapshot := profile.ExecutionSnapshot
-	return types.V1JudgeConfigFor(config, snapshot.VerificationProfile.Metrics, snapshot.VerificationThresholds), nil
+	return types.V1JudgeConfigFromSnapshot(*panel.Judge, snapshot.VerificationProfile.Metrics, snapshot.VerificationThresholds), nil
 }
 
 func v1SampleOf(vote types.V1PanelVoteState) types.V1Sample {
 	return types.V1Sample{
 		MetricSummary: vote.MetricSummary, PrimaryMetrics: vote.PrimaryMetricsFp_1E6,
 		IsolatedPositionBreach: vote.IsolatedPositionBreach, BillingCheckVerdict: vote.BillingCheckVerdict,
-		IsReference: vote.IsReference,
+		VerifiedBillingUnits: vote.VerifiedBillingUnits, IsReference: vote.IsReference,
 	}
 }
 
@@ -111,8 +121,7 @@ func (k Keeper) v1PanelDue(ctx context.Context, taskKey types.TaskKey, dueHeight
 			panel.NextDueHeight = panel.BackupCommitDeadlineHeight
 			return k.v1SavePanel(ctx, panel, oldDue)
 		}
-		panel.EarlyRevealOpen, panel.NextDueHeight = true, panel.VerifyDeadlineHeight
-		if err := emitTypedEvent(ctx, &types.EventV1PanelRevealOpened{TaskId: v1CloneBytes(panel.TaskId)}); err != nil {
+		if err := k.v1OpenReveals(ctx, &panel, height); err != nil {
 			return err
 		}
 		if err := k.v1SavePanel(ctx, panel, oldDue); err != nil {
@@ -201,8 +210,11 @@ func (k Keeper) v1PanelMaybeResolve(ctx context.Context, taskKey types.TaskKey, 
 	if err != nil {
 		return err
 	}
+	// H4: a commit that never had a block to reveal in is no fault.
+	noRevealWindow := panel.RevealOpenHeight >= panel.VerifyDeadlineHeight
 	// R3-01 (a)-(d) with R4-1: an unrevealed commit is escalated only when
-	// the other reveals deviate or disagree; too few reveals alone is a miss.
+	// the other reveals deviate or their billing checks disagree; too few
+	// reveals alone, or a tier split alone, is a miss.
 	for _, vote := range unrevealed {
 		vote.Missed = true
 		if err := k.v1ReleaseSeat(ctx, &vote); err != nil {
@@ -211,7 +223,7 @@ func (k Keeper) v1PanelMaybeResolve(ctx context.Context, taskKey types.TaskKey, 
 		if err := k.v1SetVote(ctx, vote); err != nil {
 			return err
 		}
-		if excused || vote.IsReference {
+		if excused || vote.IsReference || noRevealWindow {
 			continue
 		}
 		if err := k.v1FaultUnrevealed(ctx, vote.Verifier, panel.TaskId, agg.Disagree, params, height); err != nil {
@@ -231,7 +243,7 @@ func (k Keeper) v1PanelMaybeResolve(ctx context.Context, taskKey types.TaskKey, 
 		if revealed[index].IsReference {
 			continue
 		}
-		if err := k.v1FaultWrongVote(ctx, revealed[index].Verifier, panel.TaskId, params, height); err != nil {
+		if err := k.v1FaultWrongVote(ctx, revealed[index].Verifier, panel.TaskId, revealed[index].RevealHeight, params, height); err != nil {
 			return err
 		}
 	}
@@ -241,17 +253,10 @@ func (k Keeper) v1PanelMaybeResolve(ctx context.Context, taskKey types.TaskKey, 
 			paid = append(paid, vote)
 		}
 	}
-	return k.v1PanelConclude(ctx, panel, types.V1ConclusionOf(agg.Verdict), paid, "", v1MinUnits(paid))
-}
-
-func v1MinUnits(votes []types.V1PanelVoteState) uint64 {
-	units := uint64(0)
-	for i, vote := range votes {
-		if i == 0 || vote.VerifiedBillingUnits < units {
-			units = vote.VerifiedBillingUnits
-		}
-	}
-	return units
+	// H1: the units the agreeing reveals measured (the reference reveals' on
+	// a reference-majority panel); a reveal off by more than the tolerance
+	// sent the task to the reference group or was a wrong vote.
+	return k.v1PanelConclude(ctx, panel, types.V1ConclusionOf(agg.Verdict), paid, "", agg.Units)
 }
 
 // v1PanelConcludeUnverified closes a task as UNVERIFIED_TIMEOUT: the
@@ -334,7 +339,8 @@ func (k Keeper) v1VerifierFee(ctx context.Context, operator string, gross uint64
 //	V_ref  = floor(3 * S_slot * reference_arb_fee_bps_of_panel / 10000)
 //
 // eff_panel_verify_ratio_bps is the model's panel_verify_ratio_bps, or
-// floor(verify_ratio_bps * 10000 / tier3_audit_rate_bps) when it is 0.
+// floor(verify_ratio_bps * 10000 / tier3_audit_rate_bps) when it is 0, at
+// most ModelAuditPanelVerifyRatioMaxBps (50,000) either way (L2).
 func (k Keeper) v1PanelFees(ctx context.Context, panel types.V1PanelAssignmentState) (slot, reference uint64, err error) {
 	taskKey := types.NewTaskKey(panel.TaskId)
 	params, _, err := k.v1C3TaskParams(ctx, taskKey)
@@ -364,6 +370,7 @@ func (k Keeper) v1PanelFees(ctx context.Context, panel types.V1PanelAssignmentSt
 	if ratio == 0 && params.Verification.Tier3AuditRateBps != 0 {
 		ratio = uint64(budget.VerifyRatioBpsSnapshot) * uint64(types.BasisPointsMaximum) / uint64(params.Verification.Tier3AuditRateBps)
 	}
+	ratio = min(ratio, uint64(hubtypes.ModelAuditPanelVerifyRatioMaxBps))
 	panelFee, ok := mulDivFloorRound(gross, ratio, uint64(types.BasisPointsMaximum))
 	if !ok {
 		return 0, 0, errorsmod.Wrap(types.ErrInvariantBroken, "panel fee overflows")

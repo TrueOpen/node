@@ -98,6 +98,9 @@ func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte,
 		entry := types.V1MissedPeriodEntryV1{Period: period, Height: height, TrueMiss: trueMiss}
 		if uint32(len(standing.MissedPeriods_30D)) >= v.VerifierMissFreePeriods {
 			entry.SlashedBps, charged = v.VerifierMissSlashBps, v.VerifierMissSlashBps
+			if entry.PenaltyId, err = k.v1QueuePenalty(ctx, verifier, taskID, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS, charged, false, params, height); err != nil {
+				return 0, err
+			}
 		}
 		standing.MissedPeriods_30D = v1CapMissed(append(standing.MissedPeriods_30D, entry))
 	}
@@ -109,11 +112,6 @@ func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte,
 	}
 	if err := k.V1C3.Standing.Set(ctx, raw, standing); err != nil {
 		return 0, err
-	}
-	if charged != 0 {
-		if err := k.v1QueuePenalty(ctx, verifier, taskID, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS, charged, false, params, height); err != nil {
-			return 0, err
-		}
 	}
 	kind := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS
 	if !trueMiss {
@@ -188,11 +186,22 @@ func (k Keeper) v1FaultUnrevealed(ctx context.Context, verifier string, taskID [
 			}
 		}
 		standing.MissedPeriods_30D = missed
-		return k.v1EscalateUnrevealed(ctx, raw, standing, verifier, taskID, diff, params, height, period)
+		id, err := k.v1EscalateUnrevealed(ctx, verifier, taskID, diff, params, height, period)
+		if err != nil {
+			return err
+		}
+		if id != 0 {
+			entry.PenaltyId = id
+		}
+		return k.V1C3.Standing.Set(ctx, raw, standing)
 	case escalate:
+		id, err := k.v1EscalateUnrevealed(ctx, verifier, taskID, tier1, params, height, period)
+		if err != nil {
+			return err
+		}
 		standing.UnrevealedCommitPeriods_90D = v1CapUnrevealed(append(standing.UnrevealedCommitPeriods_90D,
-			types.V1UnrevealedPeriodEntryV1{Period: period, Height: height, Level: asWrong, SlashedBps: tier1}))
-		return k.v1EscalateUnrevealed(ctx, raw, standing, verifier, taskID, tier1, params, height, period)
+			types.V1UnrevealedPeriodEntryV1{Period: period, Height: height, Level: asWrong, SlashedBps: tier1, PenaltyId: id}))
+		return k.V1C3.Standing.Set(ctx, raw, standing)
 	}
 	// (c) A miss, with the miss ledger's free periods.
 	if err := k.V1C3.Standing.Set(ctx, raw, standing); err != nil {
@@ -219,34 +228,44 @@ func v1CapUnrevealed(entries []types.V1UnrevealedPeriodEntryV1) []types.V1Unreve
 }
 
 // v1EscalateUnrevealed charges an escalated unrevealed commit: bps (never a
-// tombstone, R3-01 (d)) and the wrong-vote suspension.
-func (k Keeper) v1EscalateUnrevealed(ctx context.Context, raw types.AddrKey, standing types.V1VerifierStandingState, verifier string,
+// tombstone, R3-01 (d)) and the wrong-vote suspension. It returns the queued
+// penalty, 0 when bps is 0.
+func (k Keeper) v1EscalateUnrevealed(ctx context.Context, verifier string,
 	taskID []byte, bps uint32, params types.TaskParamsV1, height, period uint64,
-) error {
-	if err := k.V1C3.Standing.Set(ctx, raw, standing); err != nil {
-		return err
-	}
+) (uint64, error) {
 	until, err := k.v1Suspend(ctx, verifier, height, params.Verification.VerifierWrongVoteSuspendBlocks)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	id := uint64(0)
 	if bps != 0 {
-		if err := k.v1QueuePenalty(ctx, verifier, taskID, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG, bps, false, params, height); err != nil {
-			return err
+		if id, err = k.v1QueuePenalty(ctx, verifier, taskID, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG, bps, false, params, height); err != nil {
+			return 0, err
 		}
 	}
-	return emitTypedEvent(ctx, &types.EventV1VerifierFault{
+	return id, emitTypedEvent(ctx, &types.EventV1VerifierFault{
 		Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG,
 		SlashBps: bps, SuspendedUntilHeight: until, Period: period,
 	})
 }
 
-// v1FaultWrongVote records a revealed wrong vote: the first inside the
-// window costs the first tier and a suspension, a second 100% and a
-// tombstone.
-func (k Keeper) v1FaultWrongVote(ctx context.Context, verifier string, taskID []byte, params types.TaskParamsV1, height uint64) error {
+// v1FaultWrongVote records a revealed wrong vote judged at height (H3):
+//
+//   - wrong votes judged in one settlement period are one finding: only the
+//     first is charged (the same rule as R3-01 (a));
+//   - a finding costs 100% and a tombstone only when the vote was revealed
+//     after an earlier finding inside the wrong-vote window was judged (the
+//     Verifier was told and voted wrong again); otherwise it costs the first
+//     tier and a suspension.
+//
+// A finding whose penalty was cancelled is removed from the ledger.
+func (k Keeper) v1FaultWrongVote(ctx context.Context, verifier string, taskID []byte, revealHeight uint64, params types.TaskParamsV1, height uint64) error {
 	v := params.Verification
 	raw, err := k.v1C3AddrKey("verifier", verifier)
+	if err != nil {
+		return err
+	}
+	period, err := k.v1FaultPeriod(ctx, height, params)
 	if err != nil {
 		return err
 	}
@@ -255,33 +274,42 @@ func (k Keeper) v1FaultWrongVote(ctx context.Context, verifier string, taskID []
 		return err
 	}
 	start := v1WindowStart(height, v.VerifierWrongVoteWindowBlocks)
-	kept := standing.WrongVoteHeights_90D[:0]
-	for _, at := range standing.WrongVoteHeights_90D {
-		if at >= start {
-			kept = append(kept, at)
+	kept := standing.WrongVotes_90D[:0]
+	for _, entry := range standing.WrongVotes_90D {
+		if entry.JudgedHeight >= start {
+			kept = append(kept, entry)
 		}
 	}
-	prior := len(kept)
-	kept = append(kept, height)
-	if len(kept) > types.V1VerifierLedgerEntriesMax {
-		kept = kept[len(kept)-types.V1VerifierLedgerEntriesMax:]
-	}
-	standing.WrongVoteHeights_90D = kept
-	if err := k.V1C3.Standing.Set(ctx, raw, standing); err != nil {
-		return err
+	standing.WrongVotes_90D = kept
+	second := false
+	for _, entry := range kept {
+		if entry.Period == period {
+			// Merged into the period's finding.
+			return k.V1C3.Standing.Set(ctx, raw, standing)
+		}
+		if entry.JudgedHeight < revealHeight {
+			second = true
+		}
 	}
 	bps, tombstone, suspend := v.VerifierWrongVoteSlashTier1Bps, false, v.VerifierWrongVoteSuspendBlocks
-	if prior >= 1 {
+	if second {
 		bps, tombstone, suspend = types.BasisPointsMaximum, true, v.VerifierWrongVoteWindowBlocks
+	}
+	id, err := k.v1QueuePenalty(ctx, verifier, taskID, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE, bps, tombstone, params, height)
+	if err != nil {
+		return err
+	}
+	standing.WrongVotes_90D = append(standing.WrongVotes_90D, types.V1WrongVoteEntryV1{Period: period, JudgedHeight: height, PenaltyId: id, Tombstone: tombstone})
+	if len(standing.WrongVotes_90D) > types.V1VerifierLedgerEntriesMax {
+		standing.WrongVotes_90D = standing.WrongVotes_90D[len(standing.WrongVotes_90D)-types.V1VerifierLedgerEntriesMax:]
+	}
+	if err := k.V1C3.Standing.Set(ctx, raw, standing); err != nil {
+		return err
 	}
 	until, err := k.v1Suspend(ctx, verifier, height, suspend)
 	if err != nil {
 		return err
 	}
-	if err := k.v1QueuePenalty(ctx, verifier, taskID, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE, bps, tombstone, params, height); err != nil {
-		return err
-	}
-	period, _, _ := k.periodOf(ctx, height, params)
 	return emitTypedEvent(ctx, &types.EventV1VerifierFault{
 		Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE,
 		SlashBps: bps, SuspendedUntilHeight: until, Tombstone: tombstone, Period: period,
@@ -306,14 +334,14 @@ func (k Keeper) v1Suspend(ctx context.Context, verifier string, height, blocks u
 // window.
 func (k Keeper) v1QueuePenalty(ctx context.Context, verifier string, taskID []byte, kind types.V1VerifierFaultKindV1, bps uint32,
 	tombstone bool, params types.TaskParamsV1, height uint64,
-) error {
+) (uint64, error) {
 	raw, err := k.v1C3AddrKey("verifier", verifier)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	seq, err := k.V1C3.Seq.Get(ctx)
 	if err != nil && !errIsNotFound(err) {
-		return err
+		return 0, err
 	}
 	if seq.NextPenaltyId == 0 {
 		seq.NextPenaltyId = 1
@@ -321,23 +349,23 @@ func (k Keeper) v1QueuePenalty(ctx context.Context, verifier string, taskID []by
 	id := seq.NextPenaltyId
 	seq.NextPenaltyId++
 	if err := k.V1C3.Seq.Set(ctx, seq); err != nil {
-		return err
+		return 0, err
 	}
 	execute, overflow := checkedHeightAdd(height, params.Verification.BatchPublicationWindowBlocks)
 	if overflow {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "publication window overflows")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "publication window overflows")
 	}
 	penalty := types.V1VerifierPendingPenaltyState{
 		PenaltyId: id, Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, SlashBps: bps, Tombstone: tombstone,
 		CreatedHeight: height, ExecuteAtHeight: execute,
 	}
 	if err := k.V1C3.Penalty.Set(ctx, id, penalty); err != nil {
-		return err
+		return 0, err
 	}
 	if err := k.V1C3.PenaltyDue.Set(ctx, collections.Join(execute, id)); err != nil {
-		return err
+		return 0, err
 	}
-	return k.V1C3.VerifierPenaltyIdx.Set(ctx, collections.Join(raw, id))
+	return id, k.V1C3.VerifierPenaltyIdx.Set(ctx, collections.Join(raw, id))
 }
 
 // v1VerifierPenaltySourceID is the slash summary source of a Verifier penalty.

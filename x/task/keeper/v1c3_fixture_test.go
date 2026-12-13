@@ -43,7 +43,8 @@ type c3Slash struct {
 func (s v1HubStub) V1VerifierBond(context.Context, string) (hubtypes.ServiceBondState, bool, error) {
 	return hubtypes.ServiceBondState{}, false, nil
 }
-func (s v1HubStub) SuspendV1Verifier(context.Context, string, uint64) error { return nil }
+func (s v1HubStub) SuspendV1Verifier(context.Context, string, uint64) error        { return nil }
+func (s v1HubStub) LiftV1VerifierSuspension(context.Context, string, uint64) error { return nil }
 func (s v1HubStub) ApplyV1VerifierPenalty(context.Context, string, []byte, []byte, uint64, uint64) (uint64, bool, error) {
 	return 0, false, nil
 }
@@ -76,6 +77,17 @@ func (s c3HubStub) SuspendV1Verifier(_ context.Context, operator string, until u
 	row.VerifierSuspendedUntilHeight = max(row.VerifierSuspendedUntilHeight, until)
 	s.c3.rows[operator] = row
 	s.c3.suspended[operator] = row.VerifierSuspendedUntilHeight
+	return nil
+}
+
+func (s c3HubStub) LiftV1VerifierSuspension(_ context.Context, operator string, until uint64) error {
+	row, ok := s.c3.rows[operator]
+	if !ok || !row.VerifierAutoSuspended || row.VerifierSuspendedUntilHeight <= until {
+		return nil
+	}
+	row.VerifierSuspendedUntilHeight = until
+	s.c3.rows[operator] = row
+	s.c3.suspended[operator] = until
 	return nil
 }
 
@@ -199,7 +211,7 @@ func (f *v1C3Fixture) addRow(operator string, role hubtypes.ServiceRoleLockV1, b
 
 func (f *v1C3Fixture) declareEnv(t *testing.T, operator, env string) {
 	t.Helper()
-	_, err := f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: operator, EnvClassId: env})
+	_, err := f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: operator, EnvClassId: env, ModelId: f.modelID})
 	require.NoError(t, err)
 }
 
@@ -220,6 +232,34 @@ func (f *v1C3Fixture) addReference(t *testing.T, operator string) {
 		OperatorAddress: operator, Active: true, ModelIds: [][]byte{f.modelID}, EnvClassIds: []string{c3Env},
 	}}})
 	require.NoError(t, err)
+}
+
+// dispatch records the fixture task at height as an admitted V1 dispatch
+// does: the C3 freeze (the Worker's class and addresses, the pool snapshot)
+// and then the C1/C2 dispatch record. The C3 admission rules have their own
+// tests.
+func (f *v1C3Fixture) dispatch(t *testing.T, height uint64) types.TaskAuditMetaState {
+	t.Helper()
+	ctx := f.at(int64(height))
+	env, err := f.keeper.v1OperatorEnvClass(ctx, f.worker)
+	require.NoError(t, err)
+	hub, err := f.keeper.v1C3Hub()
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.v1FreezeDispatch(ctx, hub, f.taskKey, f.worker, f.modelID, env, f.v1Params, height))
+	return f.v1Fixture.dispatch(t, height)
+}
+
+// allowPurePanels switches force_reference_majority off in the stored
+// parameters (bypassing the rule that keeps it on), so a test can reach the
+// purely random panel of case A. It runs before the dispatch freezes the
+// task's parameters.
+func (f *v1C3Fixture) allowPurePanels(t *testing.T) {
+	t.Helper()
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.Verification.ForceReferenceMajority = false
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	f.v1Params = params
 }
 
 func (f *v1C3Fixture) panel(t *testing.T) types.V1PanelAssignmentState {

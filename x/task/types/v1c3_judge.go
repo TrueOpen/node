@@ -45,6 +45,32 @@ func V1PanelValueRoot(in V1PanelResultInput) ([32]byte, error) {
 	if err != nil {
 		return [32]byte{}, err
 	}
+	return v1PanelValueRootFrom(chainID, taskID, verifier, summaryHash[:], in)
+}
+
+// V1PanelValueRootFromSummaryHash is V1PanelValueRoot with the metric summary
+// given by its digest (the published Wire vectors carry the digest).
+func V1PanelValueRootFromSummaryHash(in V1PanelResultInput, summaryHash []byte) ([32]byte, error) {
+	chainID, err := canonicalUTF8Field("chain_id", in.ChainID)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	taskID, err := canonicalHash32("task_id", in.TaskID)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	verifier, err := CanonicalOperatorAddressBytes("verifier_operator_address", in.VerifierOperatorAddress)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	digest, err := canonicalHash32("metric_summary_hash", summaryHash)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return v1PanelValueRootFrom(chainID, taskID, verifier, digest, in)
+}
+
+func v1PanelValueRootFrom(chainID, taskID, verifier, summaryHash []byte, in V1PanelResultInput) ([32]byte, error) {
 	if len(in.PrimaryMetrics) > V1PanelMaxStepSlots {
 		return [32]byte{}, fmt.Errorf("at most %d primary metrics", V1PanelMaxStepSlots)
 	}
@@ -57,7 +83,7 @@ func V1PanelValueRoot(in V1PanelResultInput) ([32]byte, error) {
 		breach = 1
 	}
 	return canonicalTaskDigestV1(shared.DomainV1PanelResultV1,
-		chainID, taskID, shared.Uint32BE(in.VerifyRound), verifier, summaryHash[:], primary,
+		chainID, taskID, shared.Uint32BE(in.VerifyRound), verifier, summaryHash, primary,
 		shared.Uint32BE(breach), shared.Uint32BE(uint32(in.BillingCheckVerdict)), shared.Uint64BE(in.VerifiedBillingUnits),
 	)
 }
@@ -82,17 +108,53 @@ type V1JudgeConfig struct {
 	Deviation  hubtypes.VerifierDeviationConfigV1
 }
 
-// V1JudgeConfigFor derives the judge configuration of a model from its audit
-// configuration and the task's frozen profile.
-func V1JudgeConfigFor(config hubtypes.ModelAuditConfigState, spec shared.MetricSpec, thresholds shared.VerificationThresholds) V1JudgeConfig {
-	judge := V1JudgeConfig{Mode: V1JudgeLogprob, Spec: spec, Thresholds: thresholds, Slots: config.StepSlotThresholds}
-	if config.DeviationConfig != nil {
-		judge.Deviation = *config.DeviationConfig
+// V1JudgeSnapshotOf freezes a model's judge configuration (M1). A model
+// without an audit or deviation configuration freezes as unconfigured: every
+// tolerance is zero, so any difference is a deviation and goes to the
+// reference group.
+func V1JudgeSnapshotOf(config hubtypes.ModelAuditConfigState, found bool) V1JudgeSnapshotV1 {
+	snapshot := V1JudgeSnapshotV1{}
+	if !found {
+		return snapshot
 	}
-	if len(config.StepSlotThresholds) > 0 {
+	if d := config.DeviationConfig; d != nil {
+		snapshot.Configured = true
+		snapshot.TolMeanLogprobDiffFp_1E6, snapshot.TolRankDeltaRateFp_1E6 = d.TolMeanLogprobDiffFp_1E6, d.TolRankDeltaRateFp_1E6
+		snapshot.TolTopkJaccardMeanFp_1E6, snapshot.TolVerifiedBillingUnits = d.TolTopkJaccardMeanFp_1E6, d.TolVerifiedBillingUnits
+		snapshot.StepPrimaryTolerancesFp_1E6 = append([]uint32(nil), d.StepPrimaryTolerancesFp_1E6...)
+	}
+	for _, slot := range config.StepSlotThresholds {
+		snapshot.StepPassMaxFp_1E6 = append(snapshot.StepPassMaxFp_1E6, slot.PassMaxFp_1E6)
+		snapshot.StepHardRejectMinFp_1E6 = append(snapshot.StepHardRejectMinFp_1E6, slot.HardRejectMinFp_1E6)
+	}
+	return snapshot
+}
+
+// V1JudgeConfigFromSnapshot is the judge of a panel: its frozen snapshot and
+// the task's frozen profile.
+func V1JudgeConfigFromSnapshot(snapshot V1JudgeSnapshotV1, spec shared.MetricSpec, thresholds shared.VerificationThresholds) V1JudgeConfig {
+	judge := V1JudgeConfig{Mode: V1JudgeLogprob, Spec: spec, Thresholds: thresholds, Deviation: hubtypes.VerifierDeviationConfigV1{
+		TolMeanLogprobDiffFp_1E6: snapshot.TolMeanLogprobDiffFp_1E6, TolRankDeltaRateFp_1E6: snapshot.TolRankDeltaRateFp_1E6,
+		TolTopkJaccardMeanFp_1E6: snapshot.TolTopkJaccardMeanFp_1E6, TolVerifiedBillingUnits: snapshot.TolVerifiedBillingUnits,
+		StepPrimaryTolerancesFp_1E6: snapshot.StepPrimaryTolerancesFp_1E6,
+	}}
+	for i := range snapshot.StepPassMaxFp_1E6 {
+		if i >= len(snapshot.StepHardRejectMinFp_1E6) {
+			break
+		}
+		judge.Slots = append(judge.Slots, hubtypes.StepSlotThresholdV1{SlotIndex: uint32(i),
+			PassMaxFp_1E6: snapshot.StepPassMaxFp_1E6[i], HardRejectMinFp_1E6: snapshot.StepHardRejectMinFp_1E6[i]})
+	}
+	if len(judge.Slots) > 0 {
 		judge.Mode = V1JudgeStep
 	}
 	return judge
+}
+
+// V1JudgeConfigFor derives the judge configuration of a model from its live
+// audit configuration (tests and tooling; panels use their snapshot).
+func V1JudgeConfigFor(config hubtypes.ModelAuditConfigState, spec shared.MetricSpec, thresholds shared.VerificationThresholds) V1JudgeConfig {
+	return V1JudgeConfigFromSnapshot(V1JudgeSnapshotOf(config, true), spec, thresholds)
 }
 
 // V1Sample is one revealed (or reference) sample.
@@ -101,7 +163,21 @@ type V1Sample struct {
 	PrimaryMetrics         []uint32
 	IsolatedPositionBreach bool
 	BillingCheckVerdict    BillingCheckVerdictV1
+	VerifiedBillingUnits   uint64
 	IsReference            bool
+}
+
+// BillingDiffers reports whether two samples' billing checks disagree: a
+// different verdict, or measured units that differ beyond the tolerance (H1).
+func (c V1JudgeConfig) BillingDiffers(a, b V1Sample) bool {
+	if a.BillingCheckVerdict != b.BillingCheckVerdict {
+		return true
+	}
+	diff := a.VerifiedBillingUnits - b.VerifiedBillingUnits
+	if b.VerifiedBillingUnits > a.VerifiedBillingUnits {
+		diff = b.VerifiedBillingUnits - a.VerifiedBillingUnits
+	}
+	return diff > c.Deviation.TolVerifiedBillingUnits
 }
 
 // ValidateV1SampleShape checks that a sample carries the fields of its mode.
@@ -229,19 +305,23 @@ type V1PanelAggregate struct {
 	// WrongVoters lists, by index into the samples, the independent members
 	// a reference-majority panel finds wrong directly (§14).
 	WrongVoters []int
-	// Disagree reports a metric deviation, a tier split or a billing split
-	// among the reveals: the R3-01 (b) escalation condition for an unrevealed
-	// commit (R4-1: too few reveals alone is not one).
+	// Disagree reports a metric deviation or a billing split among the
+	// reveals: the R3-01 (b) escalation condition for an unrevealed commit
+	// (R4-1: too few reveals alone is not one; a tier split alone is not one).
 	Disagree bool
+	// Units is the billed quantity the panel confirms: the reference reveals'
+	// on a reference-majority panel, the smallest agreeing reveal otherwise.
+	Units uint64
 }
 
-// RevealsDisagree reports whether any two samples deviate, judge different
-// tiers or carry different billing checks.
-func (c V1JudgeConfig) RevealsDisagree(samples []V1Sample, verdicts []V1SampleVerdictV1) bool {
+// RevealsDisagree reports whether any two samples' metrics deviate beyond
+// the tolerance or their billing checks disagree: the R3-01 (b) escalation
+// condition (narrowed: a different tier alone is not a disagreement, since
+// two honest samples often fall on either side of a threshold).
+func (c V1JudgeConfig) RevealsDisagree(samples []V1Sample) bool {
 	for i := range samples {
 		for j := i + 1; j < len(samples); j++ {
-			if c.MetricsDeviate(samples[i], samples[j]) || verdicts[i] != verdicts[j] ||
-				samples[i].BillingCheckVerdict != samples[j].BillingCheckVerdict {
+			if c.MetricsDeviate(samples[i], samples[j]) || c.BillingDiffers(samples[i], samples[j]) {
 				return true
 			}
 		}
@@ -254,16 +334,18 @@ func (c V1JudgeConfig) RevealsDisagree(samples []V1Sample, verdicts []V1SampleVe
 //
 //   - Reference-majority panel: fewer than two reference reveals goes to the
 //     reference group (INSUFFICIENT_REVEALS). Reference reveals that agree
-//     (no deviation, one billing check, one tier) conclude the task; an
-//     independent reveal that deviates from every reference reveal or
-//     carries another billing check is a wrong vote. Reference reveals that
-//     disagree go to the reference group.
+//     (no deviation, one billing check within the units tolerance, one tier)
+//     conclude the task with the reference reveals' units; an independent
+//     reveal that deviates from every reference reveal or whose billing
+//     check or units differ is a wrong vote. Reference reveals that disagree
+//     go to the reference group.
 //   - Otherwise: fewer than two reveals -> INSUFFICIENT_REVEALS; a member
 //     that deviates from both others (or two reveals that deviate) ->
-//     OUTLIER_DETECTED; billing checks not unanimous -> SPLIT_VERDICTS (R3-04);
+//     OUTLIER_DETECTED; billing checks or units (beyond the tolerance) not
+//     unanimous -> SPLIT_VERDICTS (R3-04, H1);
 //     no tier with two votes -> SPLIT_VERDICTS; else that tier.
 func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleVerdictV1, referenceMajority bool) V1PanelAggregate {
-	out := V1PanelAggregate{Disagree: c.RevealsDisagree(samples, verdicts)}
+	out := V1PanelAggregate{Disagree: c.RevealsDisagree(samples)}
 	if referenceMajority {
 		var refs []int
 		for index, sample := range samples {
@@ -282,7 +364,7 @@ func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleV
 					out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED
 					return out
 				}
-				if samples[a].BillingCheckVerdict != samples[b].BillingCheckVerdict || verdicts[a] != verdicts[b] {
+				if c.BillingDiffers(samples[a], samples[b]) || verdicts[a] != verdicts[b] {
 					out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
 					return out
 				}
@@ -300,11 +382,15 @@ func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleV
 					break
 				}
 			}
-			if deviatesFromAll || sample.BillingCheckVerdict != samples[base].BillingCheckVerdict {
+			if deviatesFromAll || c.BillingDiffers(sample, samples[base]) {
 				out.WrongVoters = append(out.WrongVoters, index)
 			}
 		}
 		out.Conclude, out.Verdict = true, verdicts[base]
+		out.Units = samples[base].VerifiedBillingUnits
+		for _, ref := range refs {
+			out.Units = min(out.Units, samples[ref].VerifiedBillingUnits)
+		}
 		return out
 	}
 	if len(samples) < 2 {
@@ -331,10 +417,12 @@ func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleV
 			}
 		}
 	}
-	for _, sample := range samples[1:] {
-		if sample.BillingCheckVerdict != samples[0].BillingCheckVerdict {
-			out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
-			return out
+	for i := range samples {
+		for j := i + 1; j < len(samples); j++ {
+			if c.BillingDiffers(samples[i], samples[j]) {
+				out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
+				return out
+			}
 		}
 	}
 	for _, candidate := range verdicts {
@@ -346,6 +434,10 @@ func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleV
 		}
 		if votes >= 2 {
 			out.Conclude, out.Verdict = true, candidate
+			out.Units = samples[0].VerifiedBillingUnits
+			for _, sample := range samples {
+				out.Units = min(out.Units, sample.VerifiedBillingUnits)
+			}
 			return out
 		}
 	}
@@ -355,10 +447,10 @@ func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleV
 
 // V1ReferenceWrongVote reports whether a revealed member is a wrong voter
 // against the reference group's sample (§3.3 第 1 条, §14): its metrics
-// deviate from the reference beyond the tolerance, or its billing check
-// differs.
+// deviate from the reference beyond the tolerance, or its billing check or
+// measured units differ (H1).
 func (c V1JudgeConfig) V1ReferenceWrongVote(member, reference V1Sample) bool {
-	return c.MetricsDeviate(member, reference) || member.BillingCheckVerdict != reference.BillingCheckVerdict
+	return c.MetricsDeviate(member, reference) || c.BillingDiffers(member, reference)
 }
 
 // V1ConclusionOf maps a sample verdict to the audit conclusion.

@@ -361,7 +361,7 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	fields = append(fields, canonicalTaskParamsAmountFields(V1Amount(v.AuditPoolTreasuryMinReserve))...)
 	// C2: fields 170 and 171, after 152.
 	fields = append(fields, v1C2VerificationTailCanonicalFields(v)...)
-	// C3: fields 190 and 191, after 171.
+	// C3: fields 190-192, after 171.
 	return append(fields, v1C3VerificationTailCanonicalFields(v)...)
 }
 

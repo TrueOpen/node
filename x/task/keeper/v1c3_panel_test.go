@@ -47,6 +47,7 @@ func TestV1C3HandraiseIsClosedForV1Tasks(t *testing.T) {
 // reveals), three reveals, two-thirds PASS, settlement and fees.
 func TestV1C3EndToEndPanelConcludesPassAndPaysTheSeats(t *testing.T) {
 	f := newV1C3Fixture(t)
+	f.allowPurePanels(t)
 	for tag := byte(0xb1); tag <= 0xb8; tag++ {
 		f.addVerifier(t, c3Addr(tag))
 	}
@@ -122,9 +123,13 @@ func TestV1C3TheWorkerAndItsLinkedAddressesAreNeverDrawn(t *testing.T) {
 	row.RevenueRecipientAddress = c3Addr(0x78)
 	f.c3.rows[c3Addr(0xb2)] = row
 	f.dispatch(t, 5)
-	pool, err := f.keeper.v1BuildPool(f.ctx, types.V1PanelAssignmentState{TaskId: f.taskID, ModelId: f.modelID, Worker: f.worker,
-		RequiredEnvClassId: c3Env}, f.v1Params, 10)
+	frozen, err := f.keeper.V1C3.TaskEnv.Get(f.ctx, f.taskKey)
 	require.NoError(t, err)
+	require.Equal(t, c3Env, frozen.EnvClassId)
+	pool, found, err := f.keeper.v1BuildPool(f.ctx, types.V1PanelAssignmentState{TaskId: f.taskID, ModelId: f.modelID, Worker: f.worker,
+		RequiredEnvClassId: c3Env}, 10, frozen.WorkerAddresses, f.v1Params)
+	require.NoError(t, err)
+	require.True(t, found)
 	require.Len(t, pool.entities, 6, "the Worker's component is dropped")
 	for _, entity := range pool.entities {
 		for _, node := range entity.nodes {
@@ -140,10 +145,15 @@ func TestV1C3TheWorkerAndItsLinkedAddressesAreNeverDrawn(t *testing.T) {
 	f.c3.rows[c3Addr(0xb4)] = row
 	f.c3.jailed[c3Addr(0xb5)] = true
 	f.st.c2.bonds[c3Addr(0xb6)] = 0
-	pool, err = f.keeper.v1BuildPool(f.ctx, types.V1PanelAssignmentState{TaskId: f.taskID, ModelId: f.modelID, Worker: f.worker,
-		RequiredEnvClassId: c3Env}, f.v1Params, 10)
+	check, err := f.keeper.v1PoolEligibilityAt(f.ctx, 10)
 	require.NoError(t, err)
-	require.Len(t, pool.entities, 2)
+	alive := 0
+	for _, entity := range pool.entities {
+		if v1PickNode(entity, c3Seed(1), func(c v1Candidate) bool { return f.keeper.v1NodeAlive(f.ctx, check, c, f.modelID, f.v1Params) }) != "" {
+			alive++
+		}
+	}
+	require.Equal(t, 2, alive, "the snapshot keeps them, the draw skips them")
 }
 
 // ---- reference group -------------------------------------------------------------
@@ -174,6 +184,7 @@ func TestV1C3NoPanelGoesToTheReferenceGroupAndTimesOutUnverified(t *testing.T) {
 // returns its primaries.
 func threePanel(t *testing.T, f *v1C3Fixture, results [3]c3Result) []string {
 	t.Helper()
+	f.allowPurePanels(t)
 	for tag := byte(0xb1); tag <= 0xb8; tag++ {
 		f.addVerifier(t, c3Addr(tag))
 	}
@@ -292,6 +303,7 @@ func TestV1C3OnlyACoveringReferenceMayArbitrate(t *testing.T) {
 
 func TestV1C3AMissedPrimaryIsReplacedByASubstitute(t *testing.T) {
 	f := newV1C3Fixture(t)
+	f.allowPurePanels(t)
 	for tag := byte(0xb1); tag <= 0xb8; tag++ {
 		f.addVerifier(t, c3Addr(tag))
 	}
@@ -333,7 +345,7 @@ func TestV1C3AnUnrevealedCommitBesideAgreeingRevealsIsAMiss(t *testing.T) {
 	require.Equal(t, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS, standing.UnrevealedCommitPeriods_90D[0].Level)
 	require.Len(t, standing.MissedPeriods_30D, 1)
 	require.Empty(t, f.penalties(t), "inside the free periods")
-	require.Empty(t, f.standing(t, primaries[2]).WrongVoteHeights_90D)
+	require.Empty(t, f.standing(t, primaries[2]).WrongVotes_90D)
 	f.requireC2Conserved(t)
 }
 
@@ -399,10 +411,12 @@ func TestV1C3UnrevealedCommitsMergePerPeriodAndNeverTombstone(t *testing.T) {
 		require.Equal(t, types.RecommendedVerifierWrongVoteSlashTier1Bps, penalty.SlashBps)
 		require.False(t, penalty.Tombstone)
 	}
-	require.Empty(t, f.standing(t, verifier).WrongVoteHeights_90D, "the two ledgers stay apart")
-	// A second revealed wrong vote inside the window is 100% and a tombstone.
-	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(later)), verifier, f.taskID, params, later))
-	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(later+1)), verifier, f.taskID, params, later+1))
+	require.Empty(t, f.standing(t, verifier).WrongVotes_90D, "the two ledgers stay apart")
+	// A wrong vote revealed after an earlier finding was judged, in a later
+	// period, is 100% and a tombstone (H3).
+	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(later)), verifier, f.taskID, later-1, params, later))
+	next := later + v1PeriodBlocks
+	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(int64(next)), verifier, f.taskID, later+1, params, next))
 	last := f.penalties(t)
 	require.True(t, last[len(last)-1].Tombstone)
 	require.Equal(t, types.BasisPointsMaximum, last[len(last)-1].SlashBps)
@@ -447,9 +461,11 @@ func TestV1C3TheReferenceBacklogPausesOnlyItsModelAndHonoursTheGrace(t *testing.
 	grace := 100 + types.RecommendedPausePropagationGraceBlocks
 	// An order issued inside the propagation grace is still admitted until
 	// grace + record_deadline_blocks; a later order is refused (R3-10).
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, grace, grace+params.Dispatch.RecordDeadlineBlocks, params))
-	require.Error(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, grace, grace+params.Dispatch.RecordDeadlineBlocks+1, params))
-	require.Error(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, grace+1, grace+1, params))
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, grace, grace+params.Dispatch.RecordDeadlineBlocks, params))
+	requireRejectCode(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, grace, grace+params.Dispatch.RecordDeadlineBlocks+1, params),
+		types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_BACKLOG_PAUSED)
+	requireRejectCode(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, grace+1, grace+1, params),
+		types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_BACKLOG_PAUSED)
 	// Another model is not paused.
 	other := make([]byte, 32)
 	other[0] = 0x99
@@ -459,25 +475,37 @@ func TestV1C3TheReferenceBacklogPausesOnlyItsModelAndHonoursTheGrace(t *testing.
 		OperatorAddress: c3Addr(0xe2), Active: true, ModelIds: [][]byte{other}, EnvClassIds: []string{c3Env},
 	}}})
 	require.NoError(t, err)
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, other, 500, 500, params))
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, other, 500, 500, params))
 }
 
 func TestV1C3DispatchAdmissionRules(t *testing.T) {
 	f := newV1C3Fixture(t)
 	params := f.v1Params
 	// Never covered by a reference Verifier: refused.
-	require.ErrorContains(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 10, 10, params), "ever covered")
+	requireRejectCode(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 10, 10, params),
+		types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_UNCOVERED)
 	f.addReference(t, c3Addr(0xe1))
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 10, 10, params))
-	// A class the model does not allow: refused.
-	f.declareEnv(t, f.worker, "cpu.other")
-	require.ErrorContains(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 10, 10, params), "not allowed")
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 10, 10, params))
+	// A class the model does not allow cannot even be declared against it (S1).
+	_, err := f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: f.worker, EnvClassId: "cpu.other", ModelId: f.modelID})
+	require.ErrorContains(t, err, "does not allow")
+	// A class declared against another model that this model does not allow:
+	// the record is refused.
+	other := make([]byte, 32)
+	other[0] = 0x98
+	f.st.configs[string(other)] = hubtypes.ModelAuditConfigState{ModelId: other, AllowedEnvClassIds: []string{"cpu.other"},
+		DeviationConfig: &hubtypes.VerifierDeviationConfigV1{TolMeanLogprobDiffFp_1E6: 1}}
+	_, err = f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: f.worker, EnvClassId: "cpu.other", ModelId: other})
+	require.NoError(t, err)
+	requireRejectCode(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 10, 10, params),
+		types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ENV_CLASS_NOT_ALLOWED)
 	f.declareEnv(t, f.worker, c3Env)
 	// A node locked to the Verifier role takes no Worker order.
 	row := f.c3.rows[f.worker]
 	row.RoleLock = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
 	f.c3.rows[f.worker] = row
-	require.ErrorContains(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 10, 10, params), "Verifier role")
+	requireRejectCode(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 10, 10, params),
+		types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_ROLE_LOCKED)
 	row.RoleLock = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
 	f.c3.rows[f.worker] = row
 	// A Worker that is a third-party validator is refused until the operator
@@ -485,14 +513,15 @@ func TestV1C3DispatchAdmissionRules(t *testing.T) {
 	raw, err := f.keeper.addressCodec.StringToBytes(f.worker)
 	require.NoError(t, err)
 	f.staking.powers[string(raw)] = 1
-	require.ErrorContains(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 10, 10, params), "third-party validator")
+	requireRejectCode(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 10, 10, params),
+		types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_THIRD_PARTY_VALIDATOR)
 	valoper, err := f.staking.codec.BytesToString(raw)
 	require.NoError(t, err)
 	_, err = f.server.SetOperatorExemptValidators(f.at(4), &types.MsgSetOperatorExemptValidators{
 		Authority: f.authority, ValidatorAddresses: []string{valoper}, Exempt: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 10, 10, params))
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 10, 10, params))
 	// Losing the last reference pauses with the grace (R3-08).
 	_, err = f.server.SetReferenceVerifiers(f.at(50), &types.MsgSetReferenceVerifiers{Authority: f.authority, Entries: []types.ReferenceVerifierEntry{{
 		OperatorAddress: c3Addr(0xe1), Active: false,
@@ -501,14 +530,16 @@ func TestV1C3DispatchAdmissionRules(t *testing.T) {
 	backlog, err := f.keeper.v1Backlog(f.ctx, f.modelID, c3Env)
 	require.NoError(t, err)
 	require.Equal(t, uint64(50), backlog.UncoveredSinceHeight)
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 51, 60, params))
-	require.Error(t, f.keeper.v1AdmitDispatch(f.ctx, f.worker, f.modelID, 53, 60, params))
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 51, 60, params))
+	requireRejectCode(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 53, 60, params),
+		types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_UNCOVERED)
 }
 
 // ---- unbonding --------------------------------------------------------------------
 
 func TestV1C3OpenSeatsAndPendingPenaltiesKeepTheVerifierBondIn(t *testing.T) {
 	f := newV1C3Fixture(t)
+	f.allowPurePanels(t)
 	for tag := byte(0xb1); tag <= 0xb8; tag++ {
 		f.addVerifier(t, c3Addr(tag))
 	}
@@ -522,7 +553,7 @@ func TestV1C3OpenSeatsAndPendingPenaltiesKeepTheVerifierBondIn(t *testing.T) {
 	open, err = f.keeper.WorkerHasOpenObligations(f.ctx, idle)
 	require.NoError(t, err)
 	require.False(t, open)
-	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(20), idle, f.taskID, f.v1Params, 20))
+	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(20), idle, f.taskID, 19, f.v1Params, 20))
 	open, err = f.keeper.WorkerHasOpenObligations(f.at(20), idle)
 	require.NoError(t, err)
 	require.True(t, open, "a pending penalty and a suspension keep the bond in")
@@ -532,6 +563,7 @@ func TestV1C3OpenSeatsAndPendingPenaltiesKeepTheVerifierBondIn(t *testing.T) {
 
 func TestV1C3GenesisRoundTripRebuildsTheDerivedStores(t *testing.T) {
 	f := newV1C3Fixture(t)
+	f.allowPurePanels(t)
 	for tag := byte(0xb1); tag <= 0xb8; tag++ {
 		f.addVerifier(t, c3Addr(tag))
 	}
@@ -539,7 +571,7 @@ func TestV1C3GenesisRoundTripRebuildsTheDerivedStores(t *testing.T) {
 	f.sampleAndLock(t)
 	panel := f.panel(t)
 	require.NoError(t, f.commit(t, panel.PrimaryVerifiers[0], c3Pass(), 20))
-	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(21), c3Addr(0xb8), f.taskID, f.v1Params, 21))
+	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(21), c3Addr(0xb8), f.taskID, 20, f.v1Params, 21))
 	var exported types.GenesisState
 	require.NoError(t, f.keeper.exportV1C3Genesis(f.ctx, &exported))
 	require.NotNil(t, exported.V1Consequences)
@@ -549,6 +581,8 @@ func TestV1C3GenesisRoundTripRebuildsTheDerivedStores(t *testing.T) {
 	g := newV1C3Fixture(t)
 	require.NoError(t, g.keeper.V1C3.EnvClass.Clear(g.ctx, nil))
 	require.NoError(t, g.keeper.V1C3.EnvPool.Clear(g.ctx, nil))
+	require.NoError(t, g.keeper.V1C3.TaskEnv.Clear(g.ctx, nil))
+	require.NoError(t, g.keeper.V1C3.PoolSnapshot.Clear(g.ctx, nil))
 	require.NoError(t, g.keeper.initV1C3Genesis(g.ctx, exported))
 	var again types.GenesisState
 	require.NoError(t, g.keeper.exportV1C3Genesis(g.ctx, &again))
@@ -576,10 +610,18 @@ func TestV1C3OffWritesNothing(t *testing.T) {
 	params := f.v1Params
 	params.Verification.V1ProtocolEnabled = false
 	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
-	_, err := f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: c3Addr(0xb1), EnvClassId: c3Env})
+	_, err := f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: c3Addr(0xb1), EnvClassId: c3Env, ModelId: f.modelID})
 	require.ErrorContains(t, err, "not enabled")
 	_, err = f.server.SetReferenceVerifiers(f.at(4), &types.MsgSetReferenceVerifiers{Authority: f.authority, Entries: []types.ReferenceVerifierEntry{{
 		OperatorAddress: c3Addr(0xe1), Active: true, ModelIds: [][]byte{f.modelID}, EnvClassIds: []string{c3Env},
 	}}})
 	require.ErrorContains(t, err, "not enabled")
+}
+
+func requireRejectCode(t *testing.T, err error, code types.DispatchRejectCodeV1) {
+	t.Helper()
+	require.Error(t, err)
+	got, ok := dispatchRejectionCode(err)
+	require.True(t, ok, "%v is not a dispatch rejection", err)
+	require.Equal(t, code, got, err.Error())
 }

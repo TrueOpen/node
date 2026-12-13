@@ -11,51 +11,70 @@ import (
 // stays zero, so a chain that never enables the V1 protocol frames and
 // validates exactly as before.
 const (
-	RecommendedMinIndependentVerifiersPure      = uint32(7)
-	RecommendedBackupVerifierCount              = uint32(2)
-	RecommendedUploadWindowBlocks               = uint64(225)
-	RecommendedReuploadWindowBlocks             = uint64(150)
-	RecommendedVerifyWindowBlocks               = uint64(2_400)
-	RecommendedPrimaryCommitWindowBlocks        = uint64(1_200)
-	RecommendedBackupCommitWindowBlocks         = uint64(900)
-	RecommendedReferenceWindowBlocks            = uint64(450)
-	RecommendedReferenceArbFeeBpsOfPanel        = uint32(3_333)
-	RecommendedMaxVerifierInflightCap           = uint32(64)
-	RecommendedMinRefBacklogPauseFloor          = uint32(32)
-	RecommendedPausePropagationGraceBlocks      = uint64(2)
-	RecommendedVerifierWrongVoteSlashTier1Bps   = uint32(2_000)
-	RecommendedVerifierWrongVoteWindowBlocks    = uint64(15_552_000)
-	RecommendedVerifierWrongVoteSuspendBlocks   = uint64(1_209_600)
-	RecommendedVerifierMissFreePeriods          = uint32(2)
-	RecommendedVerifierMissSlashBps             = uint32(500)
-	RecommendedVerifierMissWindowBlocks         = uint64(5_184_000)
-	RecommendedVerifierMissSuspendBlocks        = uint64(172_800)
-	RecommendedVerifierConsecutiveMissEvict     = uint32(2)
-	RecommendedMinAvailEntityShareBpsPure       = uint32(5_000)
-	RecommendedDefaultVerifierMaxConcurrent     = uint32(8)
-	v1C3MinIndependentVerifiersPureMinimum      = uint32(7)
-	v1C3MinIndependentVerifiersPureMaximum      = uint32(64)
-	v1C3BackupVerifierCountMaximum              = uint32(2)
-	v1C3UploadWindowMinimum                     = uint64(10)
-	v1C3UploadWindowMaximum                     = uint64(100_000)
-	v1C3VerifyWindowMinimum                     = uint64(30)
-	v1C3VerifyWindowMaximum                     = uint64(200_000)
-	v1C3CommitWindowMinimum                     = uint64(10)
-	v1C3MaxVerifierInflightCapMaximum           = uint32(1_024)
-	v1C3MinRefBacklogPauseFloorMinimum          = uint32(2)
-	v1C3MinRefBacklogPauseFloorMaximum          = uint32(10_000)
-	v1C3PausePropagationGraceMaximum            = uint64(20)
-	v1C3WrongVoteSuspendMinimum                 = uint64(100)
-	v1C3MissFreePeriodsMaximum                  = uint32(10)
-	v1C3MissSuspendMaximum                      = uint64(5_184_000)
-	v1C3ConsecutiveMissEvictMaximum             = uint32(10)
-	v1C3MinAvailEntityShareBpsMinimum           = uint32(1_000)
-	v1C3YearBlocks                              = uint64(31_536_000)
-	v1C3PrimaryCommitToVerifyMargin             = uint64(20)
-	v1C3BackupCommitToVerifyMargin              = uint64(10)
-	V1PanelPrimarySeats                         = 3
-	V1PanelMaxStepSlots                         = 4
-	V1PanelAssignPerBlock                       = 64
+	RecommendedMinIndependentVerifiersPure    = uint32(7)
+	RecommendedBackupVerifierCount            = uint32(2)
+	RecommendedUploadWindowBlocks             = uint64(225)
+	RecommendedReuploadWindowBlocks           = uint64(150)
+	RecommendedVerifyWindowBlocks             = uint64(2_400)
+	RecommendedPrimaryCommitWindowBlocks      = uint64(1_200)
+	RecommendedBackupCommitWindowBlocks       = uint64(900)
+	RecommendedReferenceWindowBlocks          = uint64(450)
+	RecommendedReferenceArbFeeBpsOfPanel      = uint32(3_333)
+	RecommendedMaxVerifierInflightCap         = uint32(64)
+	RecommendedMinRefBacklogPauseFloor        = uint32(32)
+	RecommendedPausePropagationGraceBlocks    = uint64(2)
+	RecommendedVerifierWrongVoteSlashTier1Bps = uint32(2_000)
+	RecommendedVerifierWrongVoteWindowBlocks  = uint64(15_552_000)
+	RecommendedVerifierWrongVoteSuspendBlocks = uint64(1_209_600)
+	RecommendedVerifierMissFreePeriods        = uint32(2)
+	RecommendedVerifierMissSlashBps           = uint32(500)
+	RecommendedVerifierMissWindowBlocks       = uint64(5_184_000)
+	RecommendedVerifierMissSuspendBlocks      = uint64(172_800)
+	RecommendedVerifierConsecutiveMissEvict   = uint32(2)
+	RecommendedMinAvailEntityShareBpsPure     = uint32(5_000)
+	RecommendedDefaultVerifierMaxConcurrent   = uint32(8)
+	RecommendedForceReferenceMajority         = true
+	v1C3MinIndependentVerifiersPureMinimum    = uint32(7)
+	v1C3MinIndependentVerifiersPureMaximum    = uint32(64)
+	v1C3BackupVerifierCountMaximum            = uint32(2)
+	v1C3UploadWindowMinimum                   = uint64(10)
+	v1C3UploadWindowMaximum                   = uint64(100_000)
+	v1C3VerifyWindowMinimum                   = uint64(30)
+	v1C3VerifyWindowMaximum                   = uint64(200_000)
+	v1C3CommitWindowMinimum                   = uint64(10)
+	v1C3MaxVerifierInflightCapMaximum         = uint32(1_024)
+	v1C3MinRefBacklogPauseFloorMinimum        = uint32(2)
+	v1C3MinRefBacklogPauseFloorMaximum        = uint32(10_000)
+	v1C3PausePropagationGraceMaximum          = uint64(20)
+	v1C3WrongVoteSuspendMinimum               = uint64(100)
+	v1C3MissFreePeriodsMaximum                = uint32(10)
+	v1C3MissSuspendMaximum                    = uint64(5_184_000)
+	v1C3ConsecutiveMissEvictMaximum           = uint32(10)
+	v1C3MinAvailEntityShareBpsMinimum         = uint32(1_000)
+	v1C3YearBlocks                            = uint64(31_536_000)
+	v1C3PrimaryCommitToVerifyMargin           = uint64(20)
+	v1C3BackupCommitToVerifyMargin            = uint64(10)
+	V1PanelPrimarySeats                       = 3
+	V1PanelMaxStepSlots                       = 4
+	V1PanelAssignPerBlock                     = 32
+	// V1RevealMarginBlocks is the least time to reveal in once the reveals
+	// open; a substitute's commit deadline keeps it before the verify
+	// deadline (H4). V1BackupMinCommitBlocks is a substitute's least commit
+	// window.
+	V1RevealMarginBlocks    = v1C3PrimaryCommitToVerifyMargin
+	V1BackupMinCommitBlocks = v1C3CommitWindowMinimum
+	// V1PoolSnapshotIntervalBlocks: a dispatch record of a (model,
+	// environment class) whose latest pool snapshot is at least this old
+	// takes a new one (H2).
+	V1PoolSnapshotIntervalBlocks = uint64(64)
+	// V1PoolSnapshotLagBlocks bounds, beyond max_vrf_wait_blocks + 2, how long
+	// after its anchor a task's panel may still be drawn from a superseded
+	// snapshot; older superseded snapshots are pruned (the task then goes to
+	// the reference group alone).
+	V1PoolSnapshotLagBlocks = uint64(256)
+	// V1VerifierPenaltyMaxAttempts is how many executions of a pending
+	// Verifier penalty may fail before it is held for governance (L1).
+	V1VerifierPenaltyMaxAttempts                = uint32(16)
 	V1PanelDueItemsPerBlock                     = 256
 	V1VerifierPenaltiesPerBlock                 = 64
 	V1MaxReferenceVerifiers                     = 64
@@ -115,6 +134,7 @@ func (p TaskParamsV1) withV1C3Recommended() TaskParamsV1 {
 	v.VerifierConsecutiveMissEvict = RecommendedVerifierConsecutiveMissEvict
 	v.MinAvailEntityShareBpsPure = RecommendedMinAvailEntityShareBpsPure
 	v.DefaultVerifierMaxConcurrent = RecommendedDefaultVerifierMaxConcurrent
+	v.ForceReferenceMajority = RecommendedForceReferenceMajority
 	v.ResultRevealMissingSlashBps = v1C3RecommendedResultRevealMissingSlashBps
 	return p
 }
@@ -129,7 +149,14 @@ func (p TaskParamsV1) v1C3FieldsUnset() bool {
 		v.VerifierWrongVoteSlashTier1Bps == 0 && v.VerifierWrongVoteWindowBlocks == 0 &&
 		v.VerifierWrongVoteSuspendBlocks == 0 && v.VerifierMissFreePeriods == 0 && v.VerifierMissSlashBps == 0 &&
 		v.VerifierMissWindowBlocks == 0 && v.VerifierMissSuspendBlocks == 0 && v.VerifierConsecutiveMissEvict == 0 &&
-		v.MinAvailEntityShareBpsPure == 0 && v.DefaultVerifierMaxConcurrent == 0
+		v.MinAvailEntityShareBpsPure == 0 && v.DefaultVerifierMaxConcurrent == 0 && !v.ForceReferenceMajority
+}
+
+// V1PoolSnapshotRetainBlocks is how long a superseded pool snapshot is kept:
+// a task anchored before its successor is drawn within max_vrf_wait_blocks +
+// 2 of its anchor and assigned within V1PoolSnapshotLagBlocks after that.
+func (v VerificationParamsV1) V1PoolSnapshotRetainBlocks() uint64 {
+	return v.MaxVrfWaitBlocks + 2 + V1PoolSnapshotLagBlocks
 }
 
 // V1AuditLifecycleFloor is the worst audit path the life cap must cover
@@ -245,6 +272,11 @@ func (p TaskParamsV1) validateV1C3Params() error {
 			return check
 		}
 	}
+	// LEAD_DECISIONS 3 / M4: every panel is reference-majority until the
+	// persistent entity graph is in place.
+	if !v.ForceReferenceMajority {
+		return fmt.Errorf("verification.force_reference_majority must stay true until the persistent entity graph is in place")
+	}
 	// R3-01: an escalated unrevealed commit costs exactly the first
 	// wrong-vote tier, through the existing parameter.
 	if v.ResultRevealMissingSlashBps != v.VerifierWrongVoteSlashTier1Bps {
@@ -284,11 +316,12 @@ func v1C3VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalF
 	)
 }
 
-// v1C3VerificationTailCanonicalFields frames VerificationParamsV1 fields 190
-// and 191, after field 171.
+// v1C3VerificationTailCanonicalFields frames VerificationParamsV1 fields
+// 190-192, after field 171.
 func v1C3VerificationTailCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
 	return shared.RawCanonicalFieldsV1(
 		shared.Uint32BE(v.MinAvailEntityShareBpsPure),
 		shared.Uint32BE(v.DefaultVerifierMaxConcurrent),
+		shared.BoolByte(v.ForceReferenceMajority),
 	)
 }

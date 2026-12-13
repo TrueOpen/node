@@ -48,6 +48,18 @@ func (k Keeper) SuspendV1Verifier(ctx context.Context, operatorAddress string, u
 	return k.WriteServiceBondValue(ctx, types.NewServiceBondKey(bond.OperatorAddress), bond)
 }
 
+// LiftV1VerifierSuspension shortens an automatic suspension to untilHeight
+// after a penalty was cancelled (never lengthens it). The Verifier still
+// ends it with MsgReactivateVerifier once it has run its course.
+func (k Keeper) LiftV1VerifierSuspension(ctx context.Context, operatorAddress string, untilHeight uint64) error {
+	bond, exists, err := k.loadServiceBond(ctx, operatorAddress)
+	if err != nil || !exists || !bond.VerifierAutoSuspended || bond.VerifierSuspendedUntilHeight <= untilHeight {
+		return err
+	}
+	bond.VerifierSuspendedUntilHeight = untilHeight
+	return k.WriteServiceBondValue(ctx, types.NewServiceBondKey(bond.OperatorAddress), bond)
+}
+
 // ApplyV1VerifierPenalty slashes requested from the Verifier's bond into the
 // security fund in one cache transaction. A replay of the same sourceID moves
 // nothing again.

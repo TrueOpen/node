@@ -1041,6 +1041,7 @@ func (k Keeper) removeCompactedTaskDetails(ctx context.Context, taskKey types.Ta
 		// V1 protocol: the audit record goes with the task's details, after
 		// C2's open-audit entry and material record (read from it).
 		k.v1ForgetAuditOfTask,
+		k.V1C3.TaskEnv.Remove,
 		k.V1.AuditMeta.Remove,
 		k.InferReceipt.Remove,
 		k.TaskRoundSummary.Remove,
