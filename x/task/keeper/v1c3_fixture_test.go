@@ -37,6 +37,20 @@ type c3Slash struct {
 	applied   uint64
 }
 
+// The C1/C2 Hub stub answers the C3 panel interface with a Hub at schema
+// version 3 and no Verifier rows, so that the C1/C2 tests can switch the V1
+// protocol on now that the switch checks the panel's Hub support.
+func (s v1HubStub) V1VerifierBond(context.Context, string) (hubtypes.ServiceBondState, bool, error) {
+	return hubtypes.ServiceBondState{}, false, nil
+}
+func (s v1HubStub) SuspendV1Verifier(context.Context, string, uint64) error { return nil }
+func (s v1HubStub) ApplyV1VerifierPenalty(context.Context, string, []byte, []byte, uint64, uint64) (uint64, bool, error) {
+	return 0, false, nil
+}
+func (s v1HubStub) V1HubParams(context.Context) (hubtypes.HubParamsV2, error) {
+	return hubtypes.DefaultHubParams().WithV1C3Recommended(), nil
+}
+
 // c3HubStub adds the V1PanelHubKeeper and the verifier capability reads to
 // the C1/C2 Hub stub.
 type c3HubStub struct {

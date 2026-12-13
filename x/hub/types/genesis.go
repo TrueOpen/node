@@ -1549,9 +1549,7 @@ func validateFaultGenesis(faultRows []RoleFaultState, summaryRows []SlashSummary
 	}
 	for locator := range summaries {
 		if locator.kind == SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT {
-			// A V1 penalty (C2) has no role fault row: the Task module's
-			// pending effect or late ledger is its record.
-			if _, exists := faults[locator.source]; !exists && !IsV1PenaltyDestination(summaries[locator].Destination) {
+			if _, exists := faults[locator.source]; !exists {
 				return fmt.Errorf("role-fault slash summary references missing fault %s", hex.EncodeToString(locator.source[:]))
 			}
 		}

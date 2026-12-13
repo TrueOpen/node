@@ -37,6 +37,12 @@ var (
 	V1C2BatchPubDueKey         = MustVersionedStorePrefix("worker_batch_pub_due", CurrentStoreSchemaVersion)
 	V1C2AuditSubsidyKey        = MustVersionedStorePrefix("worker_period_audit_subsidy", CurrentStoreSchemaVersion)
 	V1C2DisputeCountKey        = MustVersionedStorePrefix("material_dispute_count", CurrentStoreSchemaVersion)
+	V1C2OpenAuditKey           = MustVersionedStorePrefix("worker_open_v1_audit", CurrentStoreSchemaVersion)
+	V1C2PenaltyPruneDueKey     = MustVersionedStorePrefix("v1_penalty_summary_prune_due", CurrentStoreSchemaVersion)
+	V1C2DeadlineRetryKey       = MustVersionedStorePrefix("v1_deadline_retry", CurrentStoreSchemaVersion)
+	V1C2BatchPruneDueKey       = MustVersionedStorePrefix("v1_batch_prune_due", CurrentStoreSchemaVersion)
+	V1C2GateKey                = MustVersionedStorePrefix("miner_v1_gate", CurrentStoreSchemaVersion)
+	V1C2GateDueKey             = MustVersionedStorePrefix("miner_v1_gate_due", CurrentStoreSchemaVersion)
 )
 
 // Probe commitment domains.

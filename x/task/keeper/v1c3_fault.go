@@ -368,10 +368,17 @@ func (k Keeper) v1ExecutePenalty(ctx context.Context, id, height uint64) error {
 	if !ok {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "Verifier penalty overflows")
 	}
-	applied, _, err := hub.ApplyV1VerifierPenalty(ctx, penalty.Verifier, penalty.TaskId,
-		v1VerifierPenaltySourceID(sdk.UnwrapSDKContext(ctx).ChainID(), id), requested, height)
+	source := v1VerifierPenaltySourceID(sdk.UnwrapSDKContext(ctx).ChainID(), id)
+	applied, _, err := hub.ApplyV1VerifierPenalty(ctx, penalty.Verifier, penalty.TaskId, source, requested, height)
 	if err != nil {
 		return err
+	}
+	// The penalty row goes in this transaction, so the step cannot run again:
+	// its replay summary is removed at once (C2 cleanup contract).
+	if c2, ok := k.v1C2Hub(); ok {
+		if err := c2.DeleteV1PenaltySummary(ctx, source); err != nil {
+			return err
+		}
 	}
 	if penalty.Tombstone {
 		if err := hub.SetV1Tombstone(ctx, penalty.Verifier, height); err != nil {

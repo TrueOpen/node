@@ -26,6 +26,8 @@ type v1C2HubState struct {
 	penalties    []hubtypes.V1WorkerPenaltyRequest
 	unbonding    uint64
 	serviceFlags bool
+	// deletedSummaries counts the penalty summaries Task had removed.
+	deletedSummaries int
 }
 
 func newV1C2HubState() *v1C2HubState {
@@ -76,6 +78,12 @@ func (s v1HubStub) ApplyV1WorkerPenalty(ctx context.Context, req hubtypes.V1Work
 	c.securityFund += remaining
 	result.ToSecurityFund = remaining
 	return result, nil
+}
+
+func (s v1HubStub) DeleteV1PenaltySummary(_ context.Context, sourceID []byte) error {
+	delete(s.st.c2.replays, string(sourceID))
+	s.st.c2.deletedSummaries++
+	return nil
 }
 
 func (s v1HubStub) V1BondSlashBase(_ context.Context, operator string) (uint64, error) {

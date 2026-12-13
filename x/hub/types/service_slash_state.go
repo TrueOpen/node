@@ -26,8 +26,14 @@ func (s SlashSummaryState) Validate() error {
 	case SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT:
 		if _, err := SlashSummarySourceKey(s.SourceKind, s.SourceId); err != nil ||
 			s.EffectIndex != 0 || len(s.GetTaskId()) != 32 || !bytes.Equal(s.SlashSummaryId, s.SourceId) ||
-			(s.Destination != SlashDestination_SLASH_DESTINATION_TREASURY && !IsV1PenaltyDestination(s.Destination)) {
+			s.Destination != SlashDestination_SLASH_DESTINATION_TREASURY {
 			return fmt.Errorf("role-fault slash summary source identity is invalid")
+		}
+	case SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY:
+		if _, err := SlashSummarySourceKey(s.SourceKind, s.SourceId); err != nil ||
+			s.EffectIndex != 0 || len(s.GetTaskId()) != 32 || !bytes.Equal(s.SlashSummaryId, s.SourceId) ||
+			!IsV1PenaltyDestination(s.Destination) {
+			return fmt.Errorf("V1 penalty slash summary source identity is invalid")
 		}
 	case SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
 		if _, err := SlashSummarySourceKey(s.SourceKind, s.SourceId); err != nil ||
@@ -100,7 +106,7 @@ func (s SlashSummaryState) Validate() error {
 // raw now, so the validation is all that is left.
 func SlashSummarySourceKey(kind SlashSourceKind, sourceID []byte) (shared.Hash32Key, error) {
 	switch kind {
-	case SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
+	case SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT, SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY:
 		if err := validateRequiredHash32("slash summary source_id", sourceID); err != nil {
 			return nil, err
 		}

@@ -188,6 +188,15 @@ func (m msgServer) RevealProbeTask(ctx context.Context, req *types.MsgRevealProb
 	if root.CommittedHeight > issued || issued > root.ValidUntilHeight {
 		return nil, errorsmod.Wrap(types.ErrInvalidProbeReveal, "the order was not issued inside the root's validity")
 	}
+	// The Worker's reviews and watches were judged at its gate and its bond
+	// may be gone: no reveal changes them afterwards (code audit round 2).
+	if workerKey, err := m.k.v1WorkerKey(meta.Worker); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidProbeReveal, "task worker is invalid")
+	} else if holds, err := m.k.v1GateHolds(ctx, workerKey); err != nil {
+		return nil, err
+	} else if !holds {
+		return nil, errorsmod.Wrap(types.ErrInvalidProbeReveal, "the Worker's probe gate was already judged")
+	}
 	core, err := m.k.TaskCore.Get(ctx, taskKey)
 	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidProbeReveal, "task core is unavailable")

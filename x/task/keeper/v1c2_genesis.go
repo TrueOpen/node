@@ -135,6 +135,42 @@ func (k Keeper) exportV1C2Genesis(ctx context.Context, genesis *types.GenesisSta
 		return err
 	}
 	collect(len(out.MaterialDisputeCounts))
+	if err := k.V1C2.PenaltyPruneDue.Walk(ctx, nil, func(key types.DeadlineIndexKey) (bool, error) {
+		out.PenaltySummaryPrunes = append(out.PenaltySummaryPrunes, types.V1PenaltySummaryPruneState{DueHeight: key.K1(), SourceId: v1CloneBytes(key.K2())})
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	collect(len(out.PenaltySummaryPrunes))
+	if err := k.V1C2.DeadlineRetry.Walk(ctx, nil, func(key collections.Pair[uint32, []byte], failures uint32) (bool, error) {
+		out.DeadlineRetries = append(out.DeadlineRetries, types.V1DeadlineRetryState{Kind: key.K1(), ItemKey: v1CloneBytes(key.K2()), Failures: failures})
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	collect(len(out.DeadlineRetries))
+	if err := k.V1C2.BatchPruneDue.Walk(ctx, nil, func(key collections.Triple[uint64, types.AddrKey, uint64]) (bool, error) {
+		address, err := k.v1Address(key.K2())
+		if err != nil {
+			return true, err
+		}
+		out.BatchPrunes = append(out.BatchPrunes, types.V1BatchPruneState{DueHeight: key.K1(), Worker: address, Period: key.K3()})
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	collect(len(out.BatchPrunes))
+	if err := k.V1C2.Gate.Walk(ctx, nil, func(worker types.AddrKey, until uint64) (bool, error) {
+		address, err := k.v1Address(worker)
+		if err != nil {
+			return true, err
+		}
+		out.MinerV1Gates = append(out.MinerV1Gates, types.MinerV1GateState{Worker: address, GateUntilHeight: until})
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	collect(len(out.MinerV1Gates))
 	if !empty {
 		genesis.V1Consequences = &out
 	}
@@ -142,6 +178,15 @@ func (k Keeper) exportV1C2Genesis(ctx context.Context, genesis *types.GenesisSta
 }
 
 func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState) error {
+	// The open-audit lists are derived from the audit records.
+	for _, meta := range genesis.TaskAuditMetas {
+		if meta.Worker == "" || !v1AuditIsOpen(meta) {
+			continue
+		}
+		if err := k.v1NoteOpenAudit(ctx, meta.Worker, types.NewTaskKey(meta.TaskId)); err != nil {
+			return err
+		}
+	}
 	in := genesis.V1Consequences
 	if in == nil {
 		return nil
@@ -198,8 +243,12 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 		if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
 			return err
 		}
-		if err := k.V1C2.PendingEffectDue.Set(ctx, collections.Join(effect.ExecuteAtHeight, effect.EffectId)); err != nil {
-			return err
+		if !effect.ExecutionFailed {
+			// An effect whose execution failed waits for governance, also
+			// after an import (code audit round 1, 问题 8).
+			if err := k.V1C2.PendingEffectDue.Set(ctx, collections.Join(effect.ExecuteAtHeight, effect.EffectId)); err != nil {
+				return err
+			}
 		}
 		if err := k.V1C2.WorkerPendingIdx.Set(ctx, collections.Join(key, effect.EffectId)); err != nil {
 			return err
@@ -350,6 +399,37 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 			return err
 		}
 		if err := k.V1C2.DisputeCounts.Set(ctx, collections.Join(key, counts.Period), counts); err != nil {
+			return err
+		}
+	}
+	for _, prune := range in.PenaltySummaryPrunes {
+		if err := k.V1C2.PenaltyPruneDue.Set(ctx, collections.Join(prune.DueHeight, types.Hash32Key(prune.SourceId))); err != nil {
+			return err
+		}
+	}
+	for _, retry := range in.DeadlineRetries {
+		if err := k.V1C2.DeadlineRetry.Set(ctx, collections.Join(retry.Kind, v1CloneBytes(retry.ItemKey)), retry.Failures); err != nil {
+			return err
+		}
+	}
+	for _, prune := range in.BatchPrunes {
+		key, err := worker(prune.Worker)
+		if err != nil {
+			return err
+		}
+		if err := k.V1C2.BatchPruneDue.Set(ctx, collections.Join3(prune.DueHeight, key, prune.Period)); err != nil {
+			return err
+		}
+	}
+	for _, gate := range in.MinerV1Gates {
+		key, err := worker(gate.Worker)
+		if err != nil {
+			return err
+		}
+		if err := k.V1C2.Gate.Set(ctx, key, gate.GateUntilHeight); err != nil {
+			return err
+		}
+		if err := k.V1C2.GateDue.Set(ctx, collections.Join(gate.GateUntilHeight, key)); err != nil {
 			return err
 		}
 	}

@@ -27,6 +27,9 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 		return err
 	}
 	taskKey := types.NewTaskKey(meta.TaskId)
+	if err := k.v1ForgetOpenAudit(ctx, meta.Worker, taskKey); err != nil {
+		return err
+	}
 	params, err := k.ParamsForTask(ctx, taskKey)
 	if err != nil {
 		return err
@@ -115,14 +118,7 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 		return nil
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
 		if bound && meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION {
-			if escalation.Phase == types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN {
-				return k.v1AdvanceEscalation(ctx, worker, escalation, params, height)
-			}
-			// The order was never verified: its slot goes back to be drawn again.
-			if escalation.DrawnOrders > 0 {
-				escalation.DrawnOrders--
-			}
-			return k.V1C2.Escalation.Set(ctx, worker, escalation)
+			return k.v1EscalationUnverified(ctx, worker, escalation, params, height)
 		}
 		return nil
 	default:
@@ -299,7 +295,7 @@ func (k Keeper) v1EscalationDeadline(ctx context.Context, worker types.AddrKey, 
 	if err != nil || !active || escalation.PhaseDeadlineHeight != due {
 		return err
 	}
-	params, err := k.Params.Get(ctx)
+	params, err := k.v1C2Params(ctx)
 	if err != nil {
 		return err
 	}
@@ -354,6 +350,8 @@ func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParams
 	kept := state.Hits[:0:0]
 	for _, hit := range state.Hits {
 		if hit.IncidentId == incident {
+			// One hit per incident, also once it was consumed by a
+			// confirmation (code audit round 1, 问题 4).
 			return nil
 		}
 		if window != 0 && height-min(height, hit.Height) >= window {
@@ -369,12 +367,25 @@ func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParams
 		ModelId: append([]byte(nil), modelID...),
 	})
 	state.Hits = kept
-	if err := emitTypedEvent(ctx, &types.EventSporadicHitRecorded{Worker: worker, IncidentId: incident, HitsInWindow: uint32(len(kept))}); err != nil {
+	live := uint32(0)
+	for _, hit := range kept {
+		if !hit.Consumed {
+			live++
+		}
+	}
+	if err := emitTypedEvent(ctx, &types.EventSporadicHitRecorded{Worker: worker, IncidentId: incident, HitsInWindow: live}); err != nil {
 		return err
 	}
-	if uint32(len(kept)) >= params.Verification.SporadicHitCheatThreshold {
-		state.Hits = nil
+	if live >= params.Verification.SporadicHitCheatThreshold {
+		// The hits that confirm the cheat stay, consumed, for the
+		// deduplication of their incidents; they no longer count.
+		for i := range state.Hits {
+			state.Hits[i].Consumed = true
+		}
 		if err := k.V1C2.SporadicHits.Set(ctx, key, state); err != nil {
+			return err
+		}
+		if err := k.v1ScheduleFaultLedgerPrune(ctx, key, height, window); err != nil {
 			return err
 		}
 		var trigger types.TaskKey
@@ -469,8 +480,8 @@ func (k Keeper) v1GrayWindowNote(ctx context.Context, params types.TaskParamsV1,
 		return err
 	}
 	exceeded := window.GrayCount > rates.WindowTriggerCount
-	window.SampleCount, window.GrayCount = 0, 0
-	if err := k.V1C2.GrayWindow.Set(ctx, key, window); err != nil {
+	// The window starts over: an empty window keeps no row.
+	if err := k.V1C2.GrayWindow.Remove(ctx, key); err != nil {
 		return err
 	}
 	if !exceeded {
@@ -629,7 +640,7 @@ func (k Keeper) v1GrayReviewDeadline(ctx context.Context, worker types.AddrKey, 
 	if err != nil || review.DeadlineHeight != due || review.UnbondGateReleased {
 		return err
 	}
-	params, err := k.Params.Get(ctx)
+	params, err := k.v1C2Params(ctx)
 	if err != nil {
 		return err
 	}
@@ -693,4 +704,17 @@ func (k Keeper) v1GrayWatchDeadline(ctx context.Context, worker types.AddrKey, m
 		return err
 	}
 	return k.v1CloseGrayWatch(ctx, worker, watch)
+}
+
+// v1EscalationUnverified applies the UNVERIFIED_TIMEOUT rule to an escalation
+// order: in DRAIN it is resolved; otherwise its slot goes back to be drawn
+// again.
+func (k Keeper) v1EscalationUnverified(ctx context.Context, worker types.AddrKey, escalation types.MinerEscalationState, params types.TaskParamsV1, height uint64) error {
+	if escalation.Phase == types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN {
+		return k.v1AdvanceEscalation(ctx, worker, escalation, params, height)
+	}
+	if escalation.DrawnOrders > 0 {
+		escalation.DrawnOrders--
+	}
+	return k.V1C2.Escalation.Set(ctx, worker, escalation)
 }

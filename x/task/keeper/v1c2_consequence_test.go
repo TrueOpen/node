@@ -57,6 +57,13 @@ func (f *v1Fixture) hits(t *testing.T) []types.SporadicHitEntryV1 {
 	return state.Hits
 }
 
+// closeFixtureAudit takes the fixture's own dispatched (never concluded)
+// task off the open-audit list, for the tests about other obligations.
+func (f *v1Fixture) closeFixtureAudit(t *testing.T) {
+	t.Helper()
+	require.NoError(t, f.keeper.V1C2.OpenAudit.Remove(f.ctx, collections.Join(f.workerKey(t), types.Hash32Key(f.taskKey))))
+}
+
 // c2Obligations is the C2 part of the Worker's open obligations (the fixture
 // task itself is still an open member of its batch).
 func (f *v1Fixture) c2Obligations(t *testing.T) bool {
@@ -104,6 +111,7 @@ func (f *v1Fixture) drawEscalated(t *testing.T, recordHeight uint64) (uint64, bo
 
 func TestV1C2EscalationOfTwentyOrdersEndsWithASporadicHit(t *testing.T) {
 	f, _ := newV1C2Fixture(t)
+	f.closeFixtureAudit(t)
 	escalation := f.openEscalation(t, 1, 100)
 	require.Equal(t, uint32(types.RecommendedEscalationOrders), escalation.TargetOrders)
 	require.Equal(t, types.EscalationPhaseV1_ESCALATION_PHASE_V1_NATURAL, escalation.Phase)
@@ -152,7 +160,9 @@ func TestV1C2SecondSporadicHitInThirtyDaysConfirmsACheat(t *testing.T) {
 	require.Len(t, effects, 1, "the second hit inside the window confirms a cheat")
 	require.Equal(t, uint32(1), effects[0].Tier)
 	require.Equal(t, types.RecommendedTransitionCheatSlashTier1Bps, effects[0].SlashBps)
-	require.Empty(t, f.hits(t), "the hits that confirmed it are consumed")
+	for _, hit := range f.hits(t) {
+		require.True(t, hit.Consumed, "the hits that confirmed it are consumed, kept only for deduplication")
+	}
 	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
 }
 
@@ -313,6 +323,7 @@ func TestV1C2TransitionLadderFivePercentTwentyPercentTombstone(t *testing.T) {
 
 func TestV1C2PendingEffectCanBeWithdrawnInsideThePublicationWindow(t *testing.T) {
 	f, _ := newV1C2Fixture(t)
+	f.closeFixtureAudit(t)
 	review := v1TestAddress(0xab)
 	params := f.v1Params
 	params.Verification.CheatReviewAuthority = review

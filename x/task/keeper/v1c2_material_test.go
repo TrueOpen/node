@@ -256,7 +256,9 @@ func TestV1C2UndeliveredMaterialExpiresIntoAPendingPenalty(t *testing.T) {
 	balance, frozen := f.sessionBalance(t)
 	require.Zero(t, frozen)
 	require.Equal(t, uint64(escrowBefore), balance, "the user is refunded in full, in the block")
-	require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_CLOSED, f.lock(t).Phase)
+	has, err := f.keeper.V1C2.MaterialLock.Has(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.False(t, has, "the material record goes with the conclusion")
 	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonLateSubmission))
 	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat), "dispatch stops at once")
 	effects := f.pendingEffects(t)
@@ -274,7 +276,7 @@ func TestV1C2UndeliveredMaterialExpiresIntoAPendingPenalty(t *testing.T) {
 	f.requireC2Conserved(t)
 
 	// Period close: the batch publishes; the window ends; the effect executes.
-	_, err := f.keeper.processWorkerBatchCloses(f.at(1000), 1000, 16)
+	_, err = f.keeper.processWorkerBatchCloses(f.at(1000), 1000, 16)
 	require.NoError(t, err)
 	require.Equal(t, batchPublishing, f.batchOf(t, meta.DispatchPeriod).Status)
 	f.block(t, effect.ExecuteAtHeight)

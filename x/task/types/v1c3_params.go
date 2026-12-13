@@ -165,7 +165,7 @@ func ValidateV1C3Lifecycle(p TaskParamsV1) error {
 		return fmt.Errorf("verification.max_audit_lifecycle_blocks must be at least upload + verify + reupload + anchor_late_window + verify + reference + outage_extension_max (%d)", floor)
 	}
 	if v.BuilderSilentOutageThresholdBlocks >= v.UploadWindowBlocks {
-		return fmt.Errorf("verification.builder_silent_outage_threshold_blocks must be below verification.upload_window_blocks")
+		return fmt.Errorf("verification.builder_silent_outage_threshold_blocks must be below verification.upload_window_blocks, the upload window")
 	}
 	return nil
 }

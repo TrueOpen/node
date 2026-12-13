@@ -9,6 +9,9 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
+// v1C3RetryBlocks is how far a failing C3 block item is pushed back.
+const v1C3RetryBlocks = uint64(16)
+
 // v1C3EndBlock runs the C3 deadlines after C1's draws and C2's steps, so a
 // task sampled in this block gets its panel in this block. Work per block:
 //
@@ -20,7 +23,7 @@ import (
 //	Verifier penalties   V1VerifierPenaltiesPerBlock (one Hub slash each)
 //
 // Every item runs in a cache of its own: a failing item is pushed back by
-// v1C2RetryBlocks and never blocks the items behind it or the block.
+// v1C3RetryBlocks and never blocks the items behind it or the block.
 func (k Keeper) v1C3EndBlock(ctx context.Context, height uint64) {
 	k.v1Step(ctx, "c3_panel_assign", func(c context.Context) error { return k.v1RunAssignQueue(c, height) })
 	k.v1Step(ctx, "c3_panel_due", func(c context.Context) error { return k.v1RunPanelDue(c, height) })
@@ -38,7 +41,7 @@ func (k Keeper) v1RunAssignQueue(ctx context.Context, height uint64) error {
 		if err := k.v1PanelAssign(sdk.WrapSDKContext(cacheCtx), key.K2(), height); err != nil {
 			sdkCtx.Logger().Error("V1 panel draw failed", "task_id", key.K2(), "error", err.Error())
 			retry, writeRetry := sdkCtx.CacheContext()
-			if k.v1RetryAssign(sdk.WrapSDKContext(retry), key, height+v1C2RetryBlocks) == nil {
+			if k.v1RetryAssign(sdk.WrapSDKContext(retry), key, height+v1C3RetryBlocks) == nil {
 				writeRetry()
 			}
 			continue
@@ -74,7 +77,7 @@ func (k Keeper) v1RunPanelDue(ctx context.Context, height uint64) error {
 		if err := k.v1PanelDue(sdk.WrapSDKContext(cacheCtx), key.K2(), key.K1(), height); err != nil {
 			sdkCtx.Logger().Error("V1 panel deadline failed", "task_id", key.K2(), "due", key.K1(), "error", err.Error())
 			retry, writeRetry := sdkCtx.CacheContext()
-			if k.v1RetryPanelDue(sdk.WrapSDKContext(retry), key, height+v1C2RetryBlocks) == nil {
+			if k.v1RetryPanelDue(sdk.WrapSDKContext(retry), key, height+v1C3RetryBlocks) == nil {
 				writeRetry()
 			}
 			continue
@@ -112,7 +115,7 @@ func (k Keeper) v1RunPenalties(ctx context.Context, height uint64) error {
 			retry, writeRetry := sdkCtx.CacheContext()
 			r := sdk.WrapSDKContext(retry)
 			if penalty, err := k.V1C3.Penalty.Get(r, key.K2()); err == nil {
-				penalty.ExecuteAtHeight = height + v1C2RetryBlocks
+				penalty.ExecuteAtHeight = height + v1C3RetryBlocks
 				if k.V1C3.PenaltyDue.Remove(r, key) == nil && k.V1C3.Penalty.Set(r, key.K2(), penalty) == nil &&
 					k.V1C3.PenaltyDue.Set(r, collections.Join(penalty.ExecuteAtHeight, key.K2())) == nil {
 					writeRetry()

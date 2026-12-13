@@ -2343,9 +2343,7 @@
         "expiry_height",
         "verifier_value_root",
         "metric_leaf_count",
-        "verifier_evidence_key_commitment",
-        "billing_check_verdict (schema_version 4 only)",
-        "verified_billing_units (schema_version 4 only)"
+        "verifier_evidence_key_commitment"
       ],
       "producer": "The selected Verifier",
       "consumers": "Task Keeper result admission",

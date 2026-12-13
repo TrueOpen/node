@@ -438,11 +438,12 @@ func (k Keeper) v1ProcessPendingEffects(ctx context.Context, height uint64, limi
 		cache := sdk.WrapSDKContext(cacheCtx)
 		if err := k.v1DueEffect(cache, key, height); err != nil {
 			sdkCtx.Logger().Error("V1 pending effect failed", "effect_id", key.K2(), "error", err.Error())
-			// The effect stays, frozen in its store; its due entry is dropped so
-			// the queue never stands still on it. Governance can APPLY or CANCEL
-			// it.
+			// The effect stays in its store, marked failed and frozen; its due
+			// entry is dropped so the queue never stands still on it, and an
+			// event tells governance to APPLY or CANCEL it (code audit round 1,
+			// 问题 6).
 			fallback, writeFallback := sdkCtx.CacheContext()
-			if err := k.V1C2.PendingEffectDue.Remove(sdk.WrapSDKContext(fallback), key); err == nil {
+			if k.v1MarkEffectFailed(sdk.WrapSDKContext(fallback), key, height) == nil {
 				writeFallback()
 			}
 			continue
@@ -450,6 +451,26 @@ func (k Keeper) v1ProcessPendingEffects(ctx context.Context, height uint64, limi
 		write()
 	}
 	return nil
+}
+
+// v1MarkEffectFailed drops the due entry of an effect whose execution failed,
+// marks it and emits EventPendingCheatExecutionFailed.
+func (k Keeper) v1MarkEffectFailed(ctx context.Context, key collections.Pair[uint64, uint64], height uint64) error {
+	if err := k.V1C2.PendingEffectDue.Remove(ctx, key); err != nil {
+		return err
+	}
+	effect, err := k.V1C2.PendingEffect.Get(ctx, key.K2())
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	effect.ExecutionFailed = true
+	if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
+		return err
+	}
+	return emitTypedEvent(ctx, &types.EventPendingCheatExecutionFailed{EffectId: effect.EffectId, Worker: effect.Worker, Height: height})
 }
 
 func (k Keeper) v1DueEffect(ctx context.Context, key collections.Pair[uint64, uint64], height uint64) error {
@@ -530,7 +551,7 @@ func (k Keeper) v1ExecuteEffect(ctx context.Context, effect types.PendingCheatEf
 		if outstanding > 0 {
 			payouts = append(payouts, hubtypes.V1PenaltyPayout{ToAuditPool: true, Amount: outstanding})
 		}
-		result, err = hub.ApplyV1WorkerPenalty(ctx, hubtypes.V1WorkerPenaltyRequest{
+		result, err = k.v1ApplyPenalty(ctx, hub, hubtypes.V1WorkerPenaltyRequest{
 			OperatorAddress: effect.Worker, TaskID: triggerTask, SourceID: v1PenaltySourceID(chainID, effect.EffectId, 2),
 			Requested: target, Height: height, Destination: hubtypes.SlashDestination_SLASH_DESTINATION_V1_CHEAT_WATERFALL,
 			Payouts: payouts,
@@ -619,7 +640,7 @@ func (k Keeper) v1ForfeitTriggerBatch(ctx context.Context, hub V1ConsequenceHubK
 		if paid <= already {
 			return 0, 0, nil
 		}
-		result, err := hub.ApplyV1WorkerPenalty(ctx, hubtypes.V1WorkerPenaltyRequest{
+		result, err := k.v1ApplyPenalty(ctx, hub, hubtypes.V1WorkerPenaltyRequest{
 			OperatorAddress: effect.Worker, TaskID: triggerTask, SourceID: v1PenaltySourceID(sdkChainID(ctx), effect.EffectId, 1),
 			Requested: paid - already, Height: height, Destination: hubtypes.SlashDestination_SLASH_DESTINATION_SECURITY_FUND,
 		})
@@ -667,6 +688,9 @@ func (k Keeper) v1ForfeitTriggerBatch(ctx context.Context, hub V1ConsequenceHubK
 			OperatorAddress: batch.OperatorAddress, Period: batch.Period, Status: status,
 			ForfeitingTaskId: append([]byte(nil), batch.ForfeitingTaskId...),
 		}); err != nil {
+			return 0, 0, err
+		}
+		if err := k.v1ScheduleBatchPrune(ctx, key, height); err != nil {
 			return 0, 0, err
 		}
 		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
@@ -794,7 +818,7 @@ func (m msgServer) ResolvePendingCheatEffect(ctx context.Context, req *types.Msg
 	}
 	governance := bytes.Equal(authority, m.k.authority)
 	if !governance {
-		params, err := m.k.Params.Get(ctx)
+		params, err := m.k.v1C2Params(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -865,13 +889,18 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 	if err != nil {
 		return 0, err
 	}
-	keys, err := iter.Keys()
-	iter.Close()
-	if err != nil {
-		return 0, err
+	// Read at most limit keys (code audit round 1, 问题 7).
+	var keys []collections.Triple[types.Hash32Key, uint64, uint64]
+	for ; iter.Valid() && len(keys) < limit; iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			iter.Close()
+			return 0, err
+		}
+		keys = append(keys, collections.Join3(types.Hash32Key(v1CloneBytes(key.K1())), key.K2(), key.K3()))
 	}
-	if len(keys) > limit {
-		keys = keys[:limit]
+	if err := iter.Close(); err != nil {
+		return 0, err
 	}
 	for _, key := range keys {
 		effect, err := k.V1C2.PendingEffect.Get(ctx, key.K3())
@@ -956,4 +985,18 @@ func (k Keeper) v1PoolCredit(ctx context.Context, amount uint64) error {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "audit pool balance overflows")
 	}
 	return k.v1SetPoolLedger(ctx, ledger, next, arrears)
+}
+
+// v1ApplyPenalty runs one V1 penalty slash in the Hub and schedules the
+// removal of its summary.
+func (k Keeper) v1ApplyPenalty(ctx context.Context, hub V1ConsequenceHubKeeper, req hubtypes.V1WorkerPenaltyRequest) (hubtypes.V1WorkerPenaltyResult, error) {
+	result, err := hub.ApplyV1WorkerPenalty(ctx, req)
+	if err != nil || result.Replayed {
+		return result, err
+	}
+	params, err := k.v1C2Params(ctx)
+	if err != nil {
+		return result, err
+	}
+	return result, k.v1SchedulePenaltySummaryPrune(ctx, req.SourceID, req.Height, params)
 }

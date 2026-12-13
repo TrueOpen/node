@@ -574,6 +574,9 @@ func (k Keeper) settleQueuedWorkerBatch(ctx context.Context, key collections.Pai
 		// later confirmed cheat takes back.
 		paid := shared.NewAmount(due)
 		batch.PaidAmount = &paid
+		if err := k.v1ScheduleBatchPrune(ctx, key, height); err != nil {
+			return err
+		}
 	}
 	return k.WriteWorkerBatch(ctx, key, batch)
 }

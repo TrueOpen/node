@@ -58,17 +58,17 @@ func (k Keeper) ApplyV1VerifierPenalty(ctx context.Context, operatorAddress stri
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, write := sdkCtx.CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
-	sourceKey, err := types.SlashSummarySourceKey(types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, sourceID)
+	sourceKey, err := types.SlashSummarySourceKey(types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, sourceID)
 	if err != nil {
 		return 0, false, err
 	}
-	if _, err := k.ReadSlashSummaryValue(cache, types.NewSlashSummaryKey(types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, sourceKey, 0)); err == nil {
+	if _, err := k.ReadSlashSummaryValue(cache, types.NewSlashSummaryKey(types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, sourceKey, 0)); err == nil {
 		return 0, true, nil
 	}
 	slash, err := k.applyServiceSlashInCache(cache, ApplyServiceSlashRequest{
 		OperatorAddress: operatorAddress, Duty: shared.DutyVerifier, TaskID: taskID,
 		Requested: requested, Height: height,
-		SummaryID: sourceID, SourceKind: types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, SourceID: sourceID,
+		SummaryID: sourceID, SourceKind: types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, SourceID: sourceID,
 		Destination: types.SlashDestination_SLASH_DESTINATION_SECURITY_FUND,
 	})
 	if err != nil {
