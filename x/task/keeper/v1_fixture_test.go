@@ -207,6 +207,8 @@ type v1TestHooks struct {
 	retro          [][3]uint64
 	// escalationErr makes every draw fail at the escalation lookup.
 	escalationErr error
+	// concludeErr makes OnAuditConcluded fail (after recording the call).
+	concludeErr error
 }
 
 func (h *v1TestHooks) ConsumeEscalationSlot(context.Context, types.TaskAuditMetaState) (uint64, bool, error) {
@@ -228,7 +230,7 @@ func (h *v1TestHooks) OnTaskSampled(_ context.Context, meta types.TaskAuditMetaS
 
 func (h *v1TestHooks) OnAuditConcluded(_ context.Context, meta types.TaskAuditMetaState) error {
 	h.concluded = append(h.concluded, meta)
-	return nil
+	return h.concludeErr
 }
 
 func (h *v1TestHooks) OnRetroactiveOutage(_ context.Context, from, height, added uint64) error {
