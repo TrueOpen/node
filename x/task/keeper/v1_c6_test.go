@@ -140,7 +140,7 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 	f := newDispatchFixtureAtHeight(t, 118, func(p *types.TaskParamsV1) {
 		v1 := p.WithV1Recommended(1)
 		v1.Session.SessionWithdrawDelayBlocks = types.DefaultSessionWithdrawDelayBlocks // 100 blocks
-		v1.Session.MinSessionDeposit = shared.NewAmount(1_000)
+		v1.Session.SessionMinPrefund = shared.NewAmount(1_000)
 		*p = v1
 	})
 	realHub := &tc601RealSettlementHub{
@@ -155,10 +155,10 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 
 	msgSrv := NewMsgServerImpl(f.keeper)
 	escrowAddr := authtypes.NewModuleAddress(shared.TaskEscrowModuleName)
-	holdAddr := authtypes.NewModuleAddress(types.WorkerBatchHoldModuleName)
+	holdAddr := authtypes.NewModuleAddress(shared.TaskChallengeEffectModuleName)
 	poolAddr := authtypes.NewModuleAddress(types.AuditPoolModuleName)
 	treasuryAddr := authtypes.NewModuleAddress(hubtypes.TreasuryModuleName)
-	rewardsAddr := authtypes.NewModuleAddress(hubtypes.RewardsEscrowModuleName)
+	rewardsAddr := authtypes.NewModuleAddress(hubtypes.RewardsModuleName)
 	ownerAddr := sdk.AccAddress(f.ownerRaw)
 
 	// Open a brand-new real session with exactly 1,000 atomic units at height 120.
@@ -190,7 +190,7 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 		order.OrderSequence = seq
 		order.EarliestSubmitHeight = esh
 		order.SessionAnchorHeight = esh
-		order.GenerationParams.MaxOutputTokens = uint32(maxTokens)
+		order.GenerationParams.MaxOutputTokens = maxTokens
 		order.PriceBid = shared.NewAmount(4_000_000) // 4 atomic units per token
 		order.TxFeeReserve = shared.NewAmount(0)
 		order.AssignmentPriorityFee = shared.NewAmount(0)
@@ -248,11 +248,11 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 	runBlock := func(h uint64) {
 		f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(h)))
 		realHub.beacons[h] = hubtypes.BeaconState{
-			Height:                    h,
-			RHex:                      fmt.Sprintf("%064x", h),
-			SourceTag:                 hubtypes.BeaconSourceProposerVRFV1,
-			ProposerConsensusAddress:  fmt.Sprintf("trueopenvalcons1proposer%03d", h%5),
-			ProofDigest:               bytes32(byte(h)),
+			Height:                   h,
+			RandomnessHex:            fmt.Sprintf("%064x", h),
+			SourceTag:                hubtypes.BeaconSourceProposerVRFV1,
+			ProposerConsensusAddress: fmt.Sprintf("trueopenvalcons1proposer%03d", h%5),
+			Verified:                 true,
 		}
 		require.NoError(t, f.keeper.BeginBlocker(f.ctx))
 		require.NoError(t, f.keeper.EndBlocker(f.ctx))
