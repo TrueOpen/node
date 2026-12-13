@@ -10698,6 +10698,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "close_height": {
+          "description": "Fields 13-17 are assigned to C2 in the tag registry.\nV1 protocol: height the batch's settlement period closes at, fixed when\nthe batch is created from the settlement period schedule. Zero on a batch\ncreated before the schedule existed, whose close is period * length + length.",
+          "format": "uint64",
+          "type": "string"
+        },
         "forfeited_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Amount redirected to the treasury by a forfeiture."

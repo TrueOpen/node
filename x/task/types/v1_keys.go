@@ -24,6 +24,7 @@ var (
 	V1WorkerPeriodSlowCntKey   = MustVersionedStorePrefix("worker_period_slow_cnt", CurrentStoreSchemaVersion)
 	V1BuilderPeriodOpsCntKey   = MustVersionedStorePrefix("builder_period_ops_cnt", CurrentStoreSchemaVersion)
 	V1WorkerPeriodFenwickKey   = MustVersionedStorePrefix("worker_period_fenwick", CurrentStoreSchemaVersion)
+	V1SettlementPeriodBaseKey  = MustVersionedStorePrefix("settlement_period_base", CurrentStoreSchemaVersion)
 	V1WorkerPeriodPruneDueKey  = MustVersionedStorePrefix("worker_period_prune_due", CurrentStoreSchemaVersion)
 )
 

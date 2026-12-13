@@ -31,6 +31,9 @@ type V1AuditHubKeeper interface {
 	// V1BeaconFacts returns beacon.beacon_retention_blocks and
 	// beacon.vrf_required_from_height of the current Hub parameters.
 	V1BeaconFacts(ctx context.Context) (retentionBlocks, vrfRequiredFromHeight uint64, err error)
+	// MaxWorkerQuotaPeriod is the highest settlement period any Worker quota
+	// row carries. It is a full scan, used when the period schedule changes.
+	MaxWorkerQuotaPeriod(ctx context.Context) (uint64, error)
 }
 
 func (k Keeper) v1Hub() (V1AuditHubKeeper, bool) {

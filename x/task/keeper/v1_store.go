@@ -37,6 +37,8 @@ type v1Stores struct {
 	// one period: (worker, period, tree_index) -> (receipt_count, gross_revenue).
 	Fenwick  collections.Map[collections.Triple[types.AddrKey, uint64, uint32], types.WorkerPeriodFenwickNodeState]
 	PruneDue collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
+	// PeriodBase is the append-only settlement period schedule.
+	PeriodBase collections.Item[types.SettlementPeriodBaseState]
 }
 
 func newV1Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1Stores {
@@ -58,6 +60,7 @@ func newV1Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1Stores {
 		WorkerSlowCnt:     collections.NewMap(sb, types.V1WorkerPeriodSlowCntKey, "v1_worker_period_slow_cnt", actorPeriod, collections.Uint32Value),
 		BuilderOpsCnt:     collections.NewMap(sb, types.V1BuilderPeriodOpsCntKey, "v1_builder_period_ops_cnt", actorPeriod, collections.Uint64Value),
 		Fenwick:           collections.NewMap(sb, types.V1WorkerPeriodFenwickKey, "v1_worker_period_fenwick", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, collections.Uint32Key), codec.CollValue[types.WorkerPeriodFenwickNodeState](cdc)),
+		PeriodBase:        collections.NewItem(sb, types.V1SettlementPeriodBaseKey, "v1_settlement_period_base", codec.CollValue[types.SettlementPeriodBaseState](cdc)),
 		PruneDue:          collections.NewKeySet(sb, types.V1WorkerPeriodPruneDueKey, "v1_worker_period_prune_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
 	}
 }

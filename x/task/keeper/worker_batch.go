@@ -175,7 +175,17 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 	if has, err := k.WorkerBatchTask.Has(ctx, taskKey); err != nil || has {
 		return err
 	}
-	period := height / length
+	period, end, _, scheduled, err := k.settlementPeriodAt(ctx, height, params)
+	if err != nil {
+		return err
+	}
+	v1 := v1TaskEnabled(params)
+	if v1 && !scheduled {
+		// The settlement period schedule changed in this block; its new
+		// segment starts with the next one.
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+			fmt.Errorf("the settlement period schedule starts with the next block"))
+	}
 	key := collections.Join(types.AddrKey(raw), period)
 	batch, err := k.WorkerBatch.Get(ctx, key)
 	switch {
@@ -184,15 +194,22 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 			OperatorAddress: worker, Period: period, Status: batchOpen,
 			WorkerDue: shared.NewAmount(0), ForfeitedAmount: shared.NewAmount(0),
 		}
-		end, overflow := checkedHeightAdd(period*length, length)
-		if overflow {
+		if end == 0 {
 			return nil
+		}
+		if v1 {
+			batch.CloseHeight = end
 		}
 		if err := k.WorkerBatchCloseIndex.Set(ctx, collections.Join3(end, types.AddrKey(raw), period)); err != nil {
 			return err
 		}
 	case err != nil:
 		return err
+	case v1 && batch.Status != batchOpen:
+		// Under the schedule a period number is never met twice, so a batch
+		// that is no longer open cannot be this period's.
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+			fmt.Errorf("the Worker batch of the settlement period is closed"))
 	}
 	if batch.TaskCount == ^uint32(0) {
 		return nil
@@ -612,6 +629,11 @@ func (k Keeper) rebuildWorkerBatchIndexes(ctx context.Context, genesis types.Gen
 			end, overflow := checkedHeightAdd(batch.Period*length, length)
 			if length == 0 || overflow {
 				end = 0 // visited by the first sweep
+			}
+			if batch.CloseHeight != 0 {
+				// A batch created under the settlement period schedule
+				// carries its own close height.
+				end = batch.CloseHeight
 			}
 			if err := k.WorkerBatchCloseIndex.Set(ctx, collections.Join3(end, types.AddrKey(raw), batch.Period)); err != nil {
 				return err

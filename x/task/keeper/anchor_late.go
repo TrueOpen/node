@@ -96,7 +96,10 @@ func (k Keeper) countAnchorWorkerTimeout(ctx context.Context, worker string, hei
 	if err != nil && !errIsNotFound(err) {
 		return 0, false, err
 	}
-	period := height / v.BatchSettlementPeriodBlocks
+	period, _, err := k.periodOf(ctx, height, params)
+	if err != nil {
+		return 0, false, err
+	}
 	kept := types.WorkerTimeoutLedgerState{OperatorAddress: worker}
 	listed := false
 	for index, entry := range ledger.Periods {

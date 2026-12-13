@@ -33,14 +33,17 @@ func workerBondRuleRefusal(bond hubtypes.ServiceBondSnapshot, terms hubtypes.Wor
 // settlement period there is no quota. An exhausted quota refuses this record
 // and nothing else.
 func (k Keeper) reserveWorkerQuota(ctx context.Context, operator string, orderValue, height uint64, params types.TaskParamsV1, stakeless bool) error {
-	period, ok := hubtypes.WorkerSettlementPeriod(height, params.Verification.BatchSettlementPeriodBlocks)
+	period, ok, err := k.periodOf(ctx, height, params)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return nil
 	}
 	if stakeless {
 		return k.hubKeeper.RecordWorkerQuotaUsage(ctx, operator, period, orderValue, height)
 	}
-	err := k.hubKeeper.ReserveWorkerQuota(ctx, operator, period, orderValue, height)
+	err = k.hubKeeper.ReserveWorkerQuota(ctx, operator, period, orderValue, height)
 	if errors.Is(err, hubtypes.ErrWorkerQuotaExceeded) {
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
 	}
@@ -51,7 +54,10 @@ func (k Keeper) reserveWorkerQuota(ctx context.Context, operator string, orderVa
 // order value. The period is the one the record height fell in under the
 // task's own frozen parameters, so a later parameter change cannot move it.
 func (k Keeper) settleWorkerQuota(ctx context.Context, params types.TaskParamsV1, core types.TaskCoreState, worker string, actual, height uint64) error {
-	period, ok := hubtypes.WorkerSettlementPeriod(core.CreatedHeight, params.Verification.BatchSettlementPeriodBlocks)
+	period, ok, err := k.periodOf(ctx, core.CreatedHeight, params)
+	if err != nil {
+		return err
+	}
 	if !ok || worker == "" {
 		return nil
 	}

@@ -88,6 +88,7 @@ type v1HubState struct {
 	beaconReads    int
 	declaredScans  int
 	treasuryDebits uint64
+	maxQuotaPeriod uint64
 }
 
 type v1HubStub struct {
@@ -133,6 +134,8 @@ func (s v1HubStub) DebitTreasuryToAuditPool(ctx context.Context, amount, _ uint6
 func (s v1HubStub) V1BeaconFacts(context.Context) (uint64, uint64, error) {
 	return s.st.retention, s.st.vrfFrom, nil
 }
+
+func (s v1HubStub) MaxWorkerQuotaPeriod(context.Context) (uint64, error) { return s.st.maxQuotaPeriod, nil }
 
 func (s v1HubStub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 	params := s.anchorOnlyHubStub.GetHubParams(ctx)
@@ -283,6 +286,7 @@ func newV1FixtureUndispatched(t *testing.T, anchorSchema bool) *v1Fixture {
 	params.Verification.BatchSettlementPeriodBlocks = v1PeriodBlocks
 	require.NoError(t, params.Validate())
 	require.NoError(t, aof.keeper.Params.Set(aof.ctx, params))
+	require.NoError(t, aof.keeper.v1EnsurePeriodSchedule(aof.ctx, params))
 
 	budget, err := aof.keeper.TaskBudget.Get(aof.ctx, aof.taskKey)
 	require.NoError(t, err)
@@ -502,6 +506,9 @@ func v1CountRows(t *testing.T, ctx context.Context, k Keeper) int {
 		len(genesis.BuilderPeriodOpsForceCounts) + len(genesis.WorkerPeriodFenwicks) + len(genesis.WorkerPeriodPruneDues) +
 		len(genesis.BuilderHeartbeats)
 	if genesis.OutagePauseClock != nil {
+		count++
+	}
+	if genesis.SettlementPeriodBase != nil {
 		count++
 	}
 	if genesis.AuditPoolLedger != nil {

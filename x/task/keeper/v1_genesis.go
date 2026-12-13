@@ -41,6 +41,11 @@ func v1CollectMap[K, V any](ctx context.Context, store collections.Map[K, V], vi
 }
 
 func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState) error {
+	if schedule, err := k.V1.PeriodBase.Get(ctx); err == nil {
+		genesis.SettlementPeriodBase = &schedule
+	} else if !errIsNotFound(err) {
+		return err
+	}
 	if clock, found, err := k.v1Clock(ctx); err != nil {
 		return err
 	} else if found {
@@ -142,6 +147,13 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 
 func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) error {
 	if err := types.ValidateV1Genesis(genesis); err != nil {
+		return err
+	}
+	if genesis.SettlementPeriodBase != nil {
+		if err := k.V1.PeriodBase.Set(ctx, *genesis.SettlementPeriodBase); err != nil {
+			return err
+		}
+	} else if err := k.v1EnsurePeriodSchedule(ctx, genesis.Params); err != nil {
 		return err
 	}
 	if genesis.OutagePauseClock != nil {

@@ -113,6 +113,11 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if err := m.k.archiveParamsForUpdate(cache, meta.ParamsVersion, current); err != nil {
 		return nil, err
 	}
+	// V1 protocol: a switch to V1 or a change of the period length under it
+	// opens a new segment of the settlement period schedule.
+	if err := m.k.v1OnParamsUpdate(cache, current, req.Params, uint64(sdkCtx.BlockHeight())); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
 	if err := m.k.Params.Set(cache, req.Params); err != nil {
 		return nil, err
 	}

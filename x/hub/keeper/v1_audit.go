@@ -107,6 +107,26 @@ func (k Keeper) V1BeaconFacts(ctx context.Context) (uint64, uint64, error) {
 	return params.Beacon.BeaconRetentionBlocks, params.Beacon.VrfRequiredFromHeight, nil
 }
 
+// MaxWorkerQuotaPeriod is the highest settlement period any Worker quota row
+// carries. It scans the whole table and runs only when the Task module's
+// settlement period schedule changes.
+func (k Keeper) MaxWorkerQuotaPeriod(ctx context.Context) (uint64, error) {
+	iter, err := k.WorkerQuota.Iterate(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer iter.Close()
+	highest := uint64(0)
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			return 0, err
+		}
+		highest = max(highest, key.K2())
+	}
+	return highest, nil
+}
+
 // CreditSecurityFund books amount, already moved into the security fund
 // module account by the caller, on the fund's ledger. It is the entry point
 // C2 uses for slashed bonds and forfeited batches.

@@ -34,11 +34,12 @@ import (
 // release with more pending effects is repeated until none is left.
 const maxAnchorBrakeEffectsPerRelease = 256
 
-func anchorBrakePeriod(params types.TaskParamsV1, height uint64) (uint64, bool) {
+func (k Keeper) anchorBrakePeriod(ctx context.Context, params types.TaskParamsV1, height uint64) (uint64, bool) {
 	if params.Verification.AnchorBrakeMinCases == 0 {
 		return 0, false
 	}
-	return hubtypes.WorkerSettlementPeriod(height, params.Verification.BatchSettlementPeriodBlocks)
+	period, ok, err := k.periodOf(ctx, height, params)
+	return period, ok && err == nil
 }
 
 func anchorBrakeRateBps(cases, audited uint32) uint32 {
@@ -92,7 +93,7 @@ func (k Keeper) anchorBrakeBaseline(ctx context.Context, modelID []byte, period 
 // the brake when the rule is met. It returns the row as stored and whether the
 // brake is configured at all.
 func (k Keeper) countAnchorAudit(ctx context.Context, params types.TaskParamsV1, modelID []byte, height uint64, rejectCase bool) (types.AnchorBrakeState, bool, error) {
-	period, on := anchorBrakePeriod(params, height)
+	period, on := k.anchorBrakePeriod(ctx, params, height)
 	if !on {
 		return types.AnchorBrakeState{}, false, nil
 	}
@@ -151,7 +152,7 @@ func (k Keeper) anchorBrakeWithholds(ctx context.Context, params types.TaskParam
 // anchorBrakeEngaged reports whether the model's brake is tripped and not yet
 // released in the period of height.
 func (k Keeper) anchorBrakeEngaged(ctx context.Context, params types.TaskParamsV1, modelID []byte, height uint64) bool {
-	period, on := anchorBrakePeriod(params, height)
+	period, on := k.anchorBrakePeriod(ctx, params, height)
 	if !on {
 		return false
 	}
@@ -283,7 +284,7 @@ func (q queryServer) AnchorBrake(ctx context.Context, req *types.QueryAnchorBrak
 		if err != nil {
 			return nil, status.Error(codes.Internal, err.Error())
 		}
-		period, _ = hubtypes.WorkerSettlementPeriod(height, params.Verification.BatchSettlementPeriodBlocks)
+		period, _, _ = q.k.periodOf(ctx, height, params)
 	}
 	row, _, err := q.k.readAnchorBrake(ctx, req.ModelId, period)
 	if err != nil {

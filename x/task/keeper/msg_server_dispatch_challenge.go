@@ -260,7 +260,10 @@ func (k Keeper) stakelessOmissionVictim(ctx context.Context, record types.Dispat
 		hubtypes.BondBelowOrderMultiple(bond.EffectiveActiveBond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple) {
 		return fmt.Errorf("omitted member could not take the duty")
 	}
-	period, quota := hubtypes.WorkerSettlementPeriod(core.CreatedHeight, in.params.Verification.BatchSettlementPeriodBlocks)
+	period, quota, err := k.periodOf(ctx, core.CreatedHeight, in.params)
+	if err != nil {
+		return err
+	}
 	if class != 0 || !quota {
 		return nil
 	}

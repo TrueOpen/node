@@ -123,7 +123,11 @@ func (k Keeper) v1OnDispatchRecorded(ctx context.Context, taskKey types.TaskKey,
 		// The counters of the period are removed after its batch has ended;
 		// the first look is one period after the period closes.
 		length := params.Verification.BatchSettlementPeriodBlocks
-		if end, overflow := checkedHeightAdd(period*length, 2*length); !overflow {
+		_, closeHeight, _, _, err := k.settlementPeriodAt(ctx, height, params)
+		if err != nil {
+			return err
+		}
+		if end, overflow := checkedHeightAdd(closeHeight, length); !overflow {
 			if err := k.V1.PruneDue.Set(ctx, collections.Join3(end, types.AddrKey(workerKey), period)); err != nil {
 				return err
 			}
@@ -166,7 +170,11 @@ func (k Keeper) V1RaiseWorkerPeriodFloor(ctx context.Context, worker string, mod
 	if err != nil {
 		return err
 	}
-	key := v1ActorPeriodKey(workerKey, height/params.Verification.BatchSettlementPeriodBlocks)
+	period, ok, err := k.periodOf(ctx, height, params)
+	if err != nil || !ok {
+		return err
+	}
+	key := v1ActorPeriodKey(workerKey, period)
 	floor, err := k.V1.WorkerFloor.Get(ctx, key)
 	if err != nil {
 		if errIsNotFound(err) {
