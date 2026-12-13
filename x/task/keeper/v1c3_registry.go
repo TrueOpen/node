@@ -207,13 +207,22 @@ func (m msgServer) SetOperatorExemptValidators(ctx context.Context, req *types.M
 	return &types.MsgSetOperatorExemptValidatorsResponse{Updated: updated}, nil
 }
 
-// DeclareOperatorEnvClass records a node's environment class. A node locked
-// to the Verifier role joins the class's panel pool (at most
+// DeclareOperatorEnvClass records a node's environment class. The class must
+// be allowed by the model named in the request (S1). A node locked to the
+// Verifier role joins the class's panel pool (at most
 // V1MaxVerifiersPerEnvClass operators); a node that changes class leaves the
-// old pool.
+// old pool. A node with open Worker obligations (an active task, an
+// unsettled batch, a V1 audit, a late submission) keeps its class: the class
+// of each task is frozen at dispatch, and this keeps the record the same as
+// what the tasks in flight were dispatched under. A pool change reaches a
+// panel only through the next pool snapshot of the (model, class), taken
+// before the seed of any task it serves is known (H2).
 func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDeclareOperatorEnvClass) (*types.MsgDeclareOperatorEnvClassResponse, error) {
 	if req == nil || !hubtypes.ValidEnvClassIDV1(req.EnvClassId) {
 		return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "env_class_id is not a valid environment class id")
+	}
+	if len(req.ModelId) != types.Hash32Len {
+		return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "model_id must be Hash32")
 	}
 	if err := m.k.v1RequireOn(ctx); err != nil {
 		return nil, err
@@ -233,6 +242,21 @@ func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDe
 	if !exists {
 		return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "operator has no service bond")
 	}
+	audit, ok := m.k.v1Hub()
+	if !ok {
+		return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "the Hub keeper does not support the V1 audit")
+	}
+	config, found, err := audit.GetModelAuditConfig(ctx, req.ModelId)
+	if err != nil {
+		return nil, err
+	}
+	allowed := false
+	for _, id := range config.AllowedEnvClassIds {
+		allowed = allowed || (found && id == req.EnvClassId)
+	}
+	if !allowed {
+		return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "the model does not allow the environment class")
+	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
 		return nil, err
@@ -240,6 +264,15 @@ func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDe
 	old, err := m.k.V1C3.EnvClass.Get(ctx, raw)
 	if err != nil && !errIsNotFound(err) {
 		return nil, err
+	}
+	if err == nil && old.EnvClassId != req.EnvClassId {
+		open, err := m.k.workerHasOpenTaskObligations(ctx, raw)
+		if err != nil {
+			return nil, err
+		}
+		if open {
+			return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "an operator with open Worker obligations keeps its environment class")
+		}
 	}
 	if err == nil && (old.EnvClassId != req.EnvClassId || bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER) {
 		if err := m.k.V1C3.EnvPool.Remove(ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(old.EnvClassId)), types.AddrKey(raw))); err != nil {

@@ -60,7 +60,7 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 		}
 		seenStanding[standing.Verifier] = true
 		if len(standing.MissedPeriods_30D) > V1VerifierLedgerEntriesMax || len(standing.WrongVoteHeights_90D) > V1VerifierLedgerEntriesMax ||
-			len(standing.UnrevealedCommitPeriods_90D) > V1VerifierLedgerEntriesMax {
+			len(standing.UnrevealedCommitPeriods_90D) > V1VerifierLedgerEntriesMax || len(standing.WrongVotes_90D) > V1VerifierLedgerEntriesMax {
 			return fmt.Errorf("V1 Verifier standing ledger is too long")
 		}
 	}
@@ -97,6 +97,27 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 			return fmt.Errorf("operator environment class is invalid or repeated")
 		}
 		seenEnv[env.OperatorAddress] = true
+	}
+	seenTask := map[string]bool{}
+	for _, frozen := range gs.TaskEnvClasses {
+		if len(frozen.TaskId) != Hash32Len || seenTask[string(frozen.TaskId)] {
+			return fmt.Errorf("frozen task environment class is invalid or repeated")
+		}
+		seenTask[string(frozen.TaskId)] = true
+	}
+	seenSnapshot := map[string]bool{}
+	for _, snapshot := range gs.PoolSnapshots {
+		key := fmt.Sprintf("%x/%s/%d", snapshot.ModelId, snapshot.EnvClassId, snapshot.Height)
+		if len(snapshot.ModelId) != Hash32Len || snapshot.EnvClassId == "" || seenSnapshot[key] ||
+			len(snapshot.Entries) > V1MaxVerifiersPerEnvClass {
+			return fmt.Errorf("V1 pool snapshot is invalid or repeated")
+		}
+		seenSnapshot[key] = true
+		for _, entry := range snapshot.Entries {
+			if entry.OperatorAddress == "" || entry.Capacity == 0 {
+				return fmt.Errorf("V1 pool snapshot entry is invalid")
+			}
+		}
 	}
 	return nil
 }

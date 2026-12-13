@@ -139,7 +139,8 @@ func validateV1ResultEnvelope(chainID string, receipt types.ResultReceiptV3) err
 }
 
 func v1ReceiptSample(receipt types.ResultReceiptV3) types.V1Sample {
-	sample := types.V1Sample{MetricSummary: receipt.MetricSummary, BillingCheckVerdict: receipt.BillingCheckVerdict}
+	sample := types.V1Sample{MetricSummary: receipt.MetricSummary, BillingCheckVerdict: receipt.BillingCheckVerdict,
+		VerifiedBillingUnits: receipt.VerifiedBillingUnits}
 	if receipt.ProofVerdict != nil {
 		sample.PrimaryMetrics = receipt.ProofVerdict.PrimaryMetricsFp_1E6
 		sample.IsolatedPositionBreach = receipt.ProofVerdict.IsolatedPositionBreach
@@ -326,7 +327,8 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	}
 	sample := types.V1Sample{
 		MetricSummary: req.MetricSummary, PrimaryMetrics: req.StepPrimaryMetricsFp_1E6,
-		IsolatedPositionBreach: req.IsolatedPositionBreach, BillingCheckVerdict: req.BillingCheckVerdict, IsReference: true,
+		IsolatedPositionBreach: req.IsolatedPositionBreach, BillingCheckVerdict: req.BillingCheckVerdict,
+		VerifiedBillingUnits: req.VerifiedBillingUnits, IsReference: true,
 	}
 	verdict, err := cfg.JudgeV1Sample(sample)
 	if err != nil {
@@ -345,15 +347,16 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 		return nil, err
 	}
 	// §3.3 第 1 条, §14: every revealed member whose metrics deviate from the
-	// reference beyond the tolerance, or whose billing check differs, is a
-	// wrong voter; agreeing members are paid.
+	// reference beyond the tolerance, or whose billing check or measured
+	// units (beyond the units tolerance, H1) differ, is a wrong voter;
+	// agreeing members are paid. The task bills the reference's units.
 	var paid []types.V1PanelVoteState
 	for _, vote := range votes {
 		if !vote.Revealed {
 			continue
 		}
 		if !vote.IsReference && cfg.V1ReferenceWrongVote(v1SampleOf(vote), sample) {
-			if err := m.k.v1FaultWrongVote(ctx, vote.Verifier, panel.TaskId, params, height); err != nil {
+			if err := m.k.v1FaultWrongVote(ctx, vote.Verifier, panel.TaskId, vote.RevealHeight, params, height); err != nil {
 				return nil, err
 			}
 			continue

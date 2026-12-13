@@ -10251,6 +10251,10 @@
           "format": "uint64",
           "type": "string"
         },
+        "force_reference_majority": {
+          "description": "Every panel is reference-majority (no purely random panel). It stays on\nuntil the persistent entity graph is in place.",
+          "type": "boolean"
+        },
         "gray_probe_orders": {
           "description": "Probe orders of one gray review, and of one gray watch batch.",
           "format": "int64",

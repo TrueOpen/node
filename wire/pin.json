@@ -16,13 +16,13 @@
   "release_commit": "65c35ca07e2edfa132398cde0fe73add18c22513",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1737498,
-    "sha256": "797189a72ea38c88988562091a1adb75a842407facfc8831919abcb4cd76aaf8"
+    "bytes": 1749671,
+    "sha256": "5b3dd8cd137491def64c55df0eb93ee94e6c467f6589bfd43bc845ba48c30dc7"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 204514,
-    "sha256": "8cc21dd7922ea497347b938596af476013be05023ffb4e22f9328da39205d2e5"
+    "bytes": 204710,
+    "sha256": "fa5314bfd7734d67cf0f34d0ecdee88fa5e6011aebcabfc56ccf6d4ad9270e18"
   },
   "released_packages": [
     "hub.module.v1",

@@ -26,6 +26,8 @@ var (
 	V1C3ExemptValidatorKey    = MustVersionedStorePrefix("exempt_validator", CurrentStoreSchemaVersion)
 	V1C3EnvClassKey           = MustVersionedStorePrefix("v1_operator_env_class", CurrentStoreSchemaVersion)
 	V1C3EnvPoolKey            = MustVersionedStorePrefix("v1_env_verifier_pool", CurrentStoreSchemaVersion)
+	V1C3TaskEnvKey            = MustVersionedStorePrefix("v1_task_env_class", CurrentStoreSchemaVersion)
+	V1C3PoolSnapshotKey       = MustVersionedStorePrefix("v1_pool_snapshot", CurrentStoreSchemaVersion)
 )
 
 // Plain SHA-256 draw prefixes (not framed digests; see the note of

@@ -107,6 +107,17 @@ func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress st
 	if err != nil {
 		return false, err
 	}
+	open, err := k.workerHasOpenTaskObligations(ctx, worker)
+	if err != nil || open {
+		return open, err
+	}
+	// C3: a Verifier's open seats, pending penalties and suspension.
+	return k.v1VerifierHasOpenObligations(ctx, worker, operatorAddress)
+}
+
+// workerHasOpenTaskObligations is the Worker part of
+// WorkerHasOpenObligations.
+func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
 	iter, err := k.WorkerActiveTaskIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
 	if err != nil {
 		return false, err
@@ -136,10 +147,5 @@ func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress st
 	// V1 protocol (C2): a pending cheat effect, an active escalation, a gray
 	// review whose gate is not released, or a V1 late submission keeps the bond
 	// in. All of these stores are empty without the V1 protocol.
-	open, err = k.v1WorkerHasOpenObligations(ctx, worker)
-	if err != nil || open {
-		return open, err
-	}
-	// C3: a Verifier's open seats, pending penalties and suspension.
-	return k.v1VerifierHasOpenObligations(ctx, worker, operatorAddress)
+	return k.v1WorkerHasOpenObligations(ctx, worker)
 }

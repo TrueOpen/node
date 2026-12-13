@@ -105,10 +105,7 @@ func (k Keeper) v1BacklogPanelClosed(ctx context.Context, panel types.V1PanelAss
 			return err
 		}
 		if capacity > 0 && backlog.RefArbInflight <= line/2 {
-			backlog.PausedNewDispatch, backlog.PausedAtHeight, backlog.PauseReason = false, 0, 0
-			if err := emitTypedEvent(ctx, &types.EventModelEnvDispatchResumed{
-				ModelId: v1CloneBytes(panel.ModelId), EnvClassId: panel.RequiredEnvClassId, Reason: types.V1BacklogPauseReasonReference, Height: height,
-			}); err != nil {
+			if err := k.v1ResumeBacklog(ctx, &backlog, height); err != nil {
 				return err
 			}
 		}
@@ -119,7 +116,9 @@ func (k Keeper) v1BacklogPanelClosed(ctx context.Context, panel types.V1PanelAss
 // v1RefreshCoverage updates the coverage of one pair after the reference
 // registry changed: covered sets ever_covered and clears the lost-coverage
 // height; a pair that was covered and lost its last active reference records
-// the height (R3-08) and counts a pause.
+// the height (R3-08) and counts a pause. A covered pair whose backlog pause
+// now meets the resume rule (C_ref > 0 and ref_arb_inflight <= T_pause / 2)
+// resumes at once (M2), not only when one of its panels closes.
 func (k Keeper) v1RefreshCoverage(ctx context.Context, modelID []byte, env string, height uint64) error {
 	refs, err := k.v1CoveringReferences(ctx, modelID, env)
 	if err != nil {
@@ -128,6 +127,24 @@ func (k Keeper) v1RefreshCoverage(ctx context.Context, modelID []byte, env strin
 	backlog, err := k.v1Backlog(ctx, modelID, env)
 	if err != nil {
 		return err
+	}
+	if len(refs) > 0 && backlog.PausedNewDispatch {
+		params, err := k.v1C2Params(ctx)
+		if err != nil {
+			return err
+		}
+		line, capacity, err := k.v1PauseLine(ctx, modelID, env, params)
+		if err != nil {
+			return err
+		}
+		if capacity > 0 && backlog.RefArbInflight <= line/2 {
+			if err := k.v1ResumeBacklog(ctx, &backlog, height); err != nil {
+				return err
+			}
+			if err := k.v1SetBacklog(ctx, backlog); err != nil {
+				return err
+			}
+		}
 	}
 	switch {
 	case len(refs) > 0:
@@ -175,32 +192,34 @@ func (k Keeper) v1OperatorEnvClass(ctx context.Context, operator string) (string
 
 // v1AdmitDispatch is the C3 part of V1 dispatch admission:
 //
-//   - the Worker is not locked to the Verifier role;
+//   - the Worker is not locked to the Verifier role (WORKER_ROLE_LOCKED);
 //   - with service.enforce_third_party_validator_miner_sep, the Worker's
 //     address set touches no bonded validator outside the operator's exempt
-//     list;
-//   - the Worker declared an environment class the model allows, which a
-//     reference Verifier has covered;
+//     list (THIRD_PARTY_VALIDATOR);
+//   - the Worker declared an environment class the model allows
+//     (ENV_CLASS_NOT_ALLOWED), which a reference Verifier has covered
+//     (MODEL_ENV_UNCOVERED);
 //   - while the pair is paused (backlog) or lost its coverage, only an order
 //     issued by the cut-off height H_cut (the smaller non-zero of the two)
 //     plus pause_propagation_grace_blocks is admitted, and only until
 //     H_cut + grace + record_deadline_blocks (R3-08; the issue height is the
-//     order's earliest_submit_height, R3-10).
+//     order's earliest_submit_height, R3-10): MODEL_ENV_BACKLOG_PAUSED or
+//     MODEL_ENV_UNCOVERED after the cause that set H_cut.
 //
-// A refused record is MODEL_PROFILE_UNAVAILABLE: no code is registered for
-// an uncovered environment class.
-func (k Keeper) v1AdmitDispatch(ctx context.Context, worker string, modelID []byte, earliestSubmitHeight, height uint64, params types.TaskParamsV1) error {
-	unavailable := types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE
+// An admitted record freezes the Worker's environment class and address set
+// on the task (S1: the panel is drawn for the frozen class only) and
+// refreshes the pair's pool snapshot when it is stale (H2).
+func (k Keeper) v1AdmitDispatch(ctx context.Context, taskKey types.TaskKey, worker string, modelID []byte, earliestSubmitHeight, height uint64, params types.TaskParamsV1) error {
 	hub, err := k.v1C3Hub()
 	if err != nil {
-		return rejectDispatch(unavailable, err)
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, err)
 	}
 	bond, _, err := hub.V1VerifierBond(ctx, worker)
 	if err != nil {
 		return err
 	}
 	if bond.RoleLock == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
-		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_ROLE_LOCKED,
 			fmt.Errorf("an operator locked to the Verifier role takes no Worker order"))
 	}
 	hubParams, err := hub.V1HubParams(ctx)
@@ -209,7 +228,7 @@ func (k Keeper) v1AdmitDispatch(ctx context.Context, worker string, modelID []by
 	}
 	if hubParams.Service.EnforceThirdPartyValidatorMinerSep {
 		if err := k.v1RequireWorkerValidatorSeparation(ctx, hub, worker); err != nil {
-			return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
+			return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_THIRD_PARTY_VALIDATOR, err)
 		}
 	}
 	env, err := k.v1OperatorEnvClass(ctx, worker)
@@ -218,7 +237,8 @@ func (k Keeper) v1AdmitDispatch(ctx context.Context, worker string, modelID []by
 	}
 	audit, ok := k.v1Hub()
 	if !ok {
-		return rejectDispatch(unavailable, fmt.Errorf("the Hub keeper does not support the V1 audit"))
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE,
+			fmt.Errorf("the Hub keeper does not support the V1 audit"))
 	}
 	config, found, err := audit.GetModelAuditConfig(ctx, modelID)
 	if err != nil {
@@ -233,32 +253,46 @@ func (k Keeper) v1AdmitDispatch(ctx context.Context, worker string, modelID []by
 		}
 	}
 	if !allowed {
-		return rejectDispatch(unavailable, fmt.Errorf("the Worker's environment class is not allowed for the model"))
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ENV_CLASS_NOT_ALLOWED,
+			fmt.Errorf("the Worker's environment class is not allowed for the model"))
 	}
 	backlog, err := k.v1Backlog(ctx, modelID, env)
 	if err != nil {
 		return err
 	}
 	if !backlog.EverCovered {
-		return rejectDispatch(unavailable, fmt.Errorf("no reference Verifier ever covered the model and environment class"))
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_UNCOVERED,
+			fmt.Errorf("no reference Verifier ever covered the model and environment class"))
 	}
-	cut := uint64(0)
+	cut, code := uint64(0), types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_BACKLOG_PAUSED
 	if backlog.PausedNewDispatch {
 		cut = backlog.PausedAtHeight
 	}
 	if backlog.UncoveredSinceHeight != 0 && (cut == 0 || backlog.UncoveredSinceHeight < cut) {
-		cut = backlog.UncoveredSinceHeight
+		cut, code = backlog.UncoveredSinceHeight, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_UNCOVERED
 	}
-	if cut == 0 {
-		return nil
+	if cut != 0 {
+		grace, overflow := checkedHeightAdd(cut, params.Verification.PausePropagationGraceBlocks)
+		if overflow {
+			return rejectDispatch(code, fmt.Errorf("pause grace overflows"))
+		}
+		last, overflow := checkedHeightAdd(grace, params.Dispatch.RecordDeadlineBlocks)
+		if overflow || earliestSubmitHeight > grace || height > last {
+			return rejectDispatch(code, fmt.Errorf("new dispatch of the model and environment class is paused"))
+		}
 	}
-	grace, overflow := checkedHeightAdd(cut, params.Verification.PausePropagationGraceBlocks)
-	if overflow {
-		return rejectDispatch(unavailable, fmt.Errorf("pause grace overflows"))
+	return k.v1FreezeDispatch(ctx, hub, taskKey, worker, modelID, env, params, height)
+}
+
+// v1FreezeDispatch freezes the Worker's environment class and address set
+// on an admitted V1 task and refreshes the pair's pool snapshot when stale.
+func (k Keeper) v1FreezeDispatch(ctx context.Context, hub V1PanelHubKeeper, taskKey types.TaskKey, worker string, modelID []byte, env string,
+	params types.TaskParamsV1, height uint64,
+) error {
+	if err := k.V1C3.TaskEnv.Set(ctx, taskKey, types.V1TaskEnvClassState{
+		TaskId: v1CloneBytes(taskKey), EnvClassId: env, WorkerAddresses: k.v1WorkerAddresses(ctx, hub, worker),
+	}); err != nil {
+		return err
 	}
-	last, overflow := checkedHeightAdd(grace, params.Dispatch.RecordDeadlineBlocks)
-	if overflow || earliestSubmitHeight > grace || height > last {
-		return rejectDispatch(unavailable, fmt.Errorf("new dispatch of the model and environment class is paused"))
-	}
-	return nil
+	return k.v1RefreshPoolSnapshot(ctx, modelID, env, params, height)
 }

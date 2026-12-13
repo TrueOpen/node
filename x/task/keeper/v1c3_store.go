@@ -42,6 +42,12 @@ type v1C3Stores struct {
 	ExemptValidator collections.Map[string, types.ExemptValidatorState]
 	EnvClass        collections.Map[types.AddrKey, types.OperatorEnvClassState]
 	EnvPool         collections.KeySet[collections.Pair[types.Hash32Key, types.AddrKey]]
+	// TaskEnv is what a V1 task's panel draw uses of its Worker, frozen when
+	// the dispatch record was admitted (S1, H2).
+	TaskEnv collections.Map[types.TaskKey, types.V1TaskEnvClassState]
+	// PoolSnapshot is the independent Verifier pool of (model, SHA-256 of the
+	// environment class) at a height (H2).
+	PoolSnapshot collections.Map[collections.Triple[types.Hash32Key, types.Hash32Key, uint64], types.V1PoolSnapshotState]
 }
 
 func newV1C3Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C3Stores {
@@ -63,5 +69,8 @@ func newV1C3Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C3Stores {
 		ExemptValidator:    collections.NewMap(sb, types.V1C3ExemptValidatorKey, "exempt_validator", collections.StringKey, codec.CollValue[types.ExemptValidatorState](cdc)),
 		EnvClass:           collections.NewMap(sb, types.V1C3EnvClassKey, "v1_operator_env_class", types.AddrKeyCodec, codec.CollValue[types.OperatorEnvClassState](cdc)),
 		EnvPool:            collections.NewKeySet(sb, types.V1C3EnvPoolKey, "v1_env_verifier_pool", collections.PairKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec)),
+		TaskEnv:            collections.NewMap(sb, types.V1C3TaskEnvKey, "v1_task_env_class", types.Hash32KeyCodec, codec.CollValue[types.V1TaskEnvClassState](cdc)),
+		PoolSnapshot: collections.NewMap(sb, types.V1C3PoolSnapshotKey, "v1_pool_snapshot",
+			collections.TripleKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec, collections.Uint64Key), codec.CollValue[types.V1PoolSnapshotState](cdc)),
 	}
 }

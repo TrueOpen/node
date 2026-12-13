@@ -251,7 +251,7 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 		}
 		// C3: role, third-party validator separation, environment class
 		// coverage and the (model, environment class) dispatch pause.
-		if err := k.v1AdmitDispatch(ctx, admission.assignment.WinnerWorker, admission.core.ModelId, admission.order.EarliestSubmitHeight, height, params); err != nil {
+		if err := k.v1AdmitDispatch(ctx, taskKey, admission.assignment.WinnerWorker, admission.core.ModelId, admission.order.EarliestSubmitHeight, height, params); err != nil {
 			return err
 		}
 		if err := k.v1OnDispatchRecorded(ctx, taskKey, admission.assignment.WinnerWorker, admission.core.ModelId, height, params); err != nil {

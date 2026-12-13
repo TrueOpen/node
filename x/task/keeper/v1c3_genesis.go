@@ -84,6 +84,20 @@ func (k Keeper) exportV1C3Genesis(ctx context.Context, genesis *types.GenesisSta
 		return err
 	}
 	walk(len(out.OperatorEnvClasses))
+	if err := k.V1C3.TaskEnv.Walk(ctx, nil, func(_ types.TaskKey, v types.V1TaskEnvClassState) (bool, error) {
+		out.TaskEnvClasses = append(out.TaskEnvClasses, v)
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	walk(len(out.TaskEnvClasses))
+	if err := k.V1C3.PoolSnapshot.Walk(ctx, nil, func(_ collections.Triple[types.Hash32Key, types.Hash32Key, uint64], v types.V1PoolSnapshotState) (bool, error) {
+		out.PoolSnapshots = append(out.PoolSnapshots, v)
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	walk(len(out.PoolSnapshots))
 	if empty {
 		return nil
 	}
@@ -160,8 +174,10 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 		if err := k.V1C3.Penalty.Set(ctx, penalty.PenaltyId, penalty); err != nil {
 			return err
 		}
-		if err := k.V1C3.PenaltyDue.Set(ctx, collections.Join(penalty.ExecuteAtHeight, penalty.PenaltyId)); err != nil {
-			return err
+		if !penalty.ManualHold {
+			if err := k.V1C3.PenaltyDue.Set(ctx, collections.Join(penalty.ExecuteAtHeight, penalty.PenaltyId)); err != nil {
+				return err
+			}
 		}
 		if err := k.V1C3.VerifierPenaltyIdx.Set(ctx, collections.Join(raw, penalty.PenaltyId)); err != nil {
 			return err
@@ -193,6 +209,16 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 			if err := k.V1C3.EnvPool.Set(ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(env.EnvClassId)), raw)); err != nil {
 				return err
 			}
+		}
+	}
+	for _, frozen := range in.TaskEnvClasses {
+		if err := k.V1C3.TaskEnv.Set(ctx, types.NewTaskKey(frozen.TaskId), frozen); err != nil {
+			return err
+		}
+	}
+	for _, snapshot := range in.PoolSnapshots {
+		if err := k.V1C3.PoolSnapshot.Set(ctx, v1PoolSnapshotKey(snapshot.ModelId, snapshot.EnvClassId, snapshot.Height), snapshot); err != nil {
+			return err
 		}
 	}
 	return nil

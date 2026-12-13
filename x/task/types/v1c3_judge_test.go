@@ -1,9 +1,12 @@
 package types
 
 import (
+	"bytes"
+	"encoding/hex"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/bech32"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -209,4 +212,29 @@ func c3TestOperator() string {
 		raw[i] = 0x5a
 	}
 	return sdk.AccAddress(raw).String()
+}
+
+// TestV1PanelValueRootMatchesWireVectors executes the producer on the inputs of
+// Wire's testdata/v1/task/v1_panel_result_v1.json.
+func TestV1PanelValueRootMatchesWireVectors(t *testing.T) {
+	verifier, err := bech32.ConvertAndEncode("cosmos", bytes.Repeat([]byte{0x22}, 20))
+	require.NoError(t, err)
+	summary := bytes.Repeat([]byte{0x33}, 32)
+	cases := []struct {
+		primary []uint32
+		breach  bool
+		billing BillingCheckVerdictV1
+		units   uint64
+		want    string
+	}{
+		{nil, false, c3Passed, 10, "92842d3902fe726636cb5d33a8f351492a2df46edb6bb15d2390a700a661b68b"},
+		{[]uint32{120, 4500}, true, c3Mismatch, 7, "ec1e41a126b9070c09d9f7bf209b9dd150e96a1b7aa2dc3d5473e20cb2ff3b1e"},
+	}
+	for _, c := range cases {
+		got, err := V1PanelValueRootFromSummaryHash(V1PanelResultInput{ChainID: "trueopen-test-1", TaskID: bytes.Repeat([]byte{0x11}, 32),
+			VerifyRound: 1, VerifierOperatorAddress: verifier, PrimaryMetrics: c.primary, IsolatedPositionBreach: c.breach,
+			BillingCheckVerdict: c.billing, VerifiedBillingUnits: c.units}, summary)
+		require.NoError(t, err)
+		require.Equal(t, c.want, hex.EncodeToString(got[:]))
+	}
 }

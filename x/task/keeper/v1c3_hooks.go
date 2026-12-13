@@ -29,6 +29,7 @@ import (
 type V1PanelHubKeeper interface {
 	V1VerifierBond(ctx context.Context, operatorAddress string) (hubtypes.ServiceBondState, bool, error)
 	SuspendV1Verifier(ctx context.Context, operatorAddress string, untilHeight uint64) error
+	LiftV1VerifierSuspension(ctx context.Context, operatorAddress string, untilHeight uint64) error
 	ApplyV1VerifierPenalty(ctx context.Context, operatorAddress string, taskID, sourceID []byte, requested, height uint64) (uint64, bool, error)
 	V1BondSlashBase(ctx context.Context, operatorAddress string) (uint64, error)
 	SetV1Tombstone(ctx context.Context, operatorAddress string, height uint64) error
@@ -112,7 +113,11 @@ func (h v1PanelHooks) OnMaterialInfraOutage(ctx context.Context, taskKey types.T
 }
 
 func (h v1PanelHooks) OnAuditClosed(ctx context.Context, meta types.TaskAuditMetaState) error {
-	return h.k.v1PanelClose(ctx, types.NewTaskKey(meta.TaskId))
+	taskKey := types.NewTaskKey(meta.TaskId)
+	if err := h.k.V1C3.TaskEnv.Remove(ctx, taskKey); err != nil {
+		return err
+	}
+	return h.k.v1PanelClose(ctx, taskKey)
 }
 
 // v1C3ValidateSwitch is the C3 part of the V1 switch check: the Hub panel

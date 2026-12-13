@@ -274,6 +274,11 @@ func (k Keeper) v1PanelOnFalseReport(ctx context.Context, taskKey types.TaskKey,
 	if err := k.v1MissSeat(ctx, &panel, vote, params, height); err != nil {
 		return err
 	}
+	if panel.EarlyRevealOpen {
+		// H4: after the reveals opened a false report only costs the miss;
+		// no substitute is woken and no deadline moves.
+		return k.v1SavePanel(ctx, panel, oldDue)
+	}
 	if err := k.v1ActivateBackups(ctx, &panel, params, height); err != nil {
 		return err
 	}
@@ -311,11 +316,23 @@ func (k Keeper) v1MissSeat(ctx context.Context, panel *types.V1PanelAssignmentSt
 // reference substitute. A woken substitute commits within
 // backup_commit_window_blocks, never after the verify deadline.
 func (k Keeper) v1ActivateBackups(ctx context.Context, panel *types.V1PanelAssignmentState, params types.TaskParamsV1, height uint64) error {
+	if panel.EarlyRevealOpen {
+		// H4: once the reveals are open no substitute is woken.
+		return nil
+	}
 	deadline, overflow := checkedHeightAdd(height, params.Verification.BackupCommitWindowBlocks)
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "backup commit window overflows")
 	}
-	deadline = min(deadline, panel.VerifyDeadlineHeight)
+	// H4: a substitute commits at least V1RevealMarginBlocks before the
+	// verify deadline; when the verify deadline is too close for that, it
+	// gets the minimum commit window and the reveals that open after it move
+	// the verify deadline (v1OpenReveals).
+	if panel.VerifyDeadlineHeight >= height+types.V1RevealMarginBlocks+types.V1BackupMinCommitBlocks {
+		deadline = min(deadline, panel.VerifyDeadlineHeight-types.V1RevealMarginBlocks)
+	} else {
+		deadline = min(deadline, height+types.V1BackupMinCommitBlocks)
+	}
 	activated := false
 	for seat := range panel.SeatOccupants {
 		if panel.SeatOccupants[seat] != "" {
@@ -401,7 +418,20 @@ func (k Keeper) v1RefreshRevealOpen(ctx context.Context, panel *types.V1PanelAss
 	if occupied == 0 {
 		return nil
 	}
-	panel.EarlyRevealOpen = true
+	return k.v1OpenReveals(ctx, panel, height)
+}
+
+// v1OpenReveals opens the reveals at height. The verify deadline is moved
+// to leave at least V1RevealMarginBlocks to reveal in (H4). It moves only
+// when a substitute was woken too close to the verify deadline to keep the
+// margin (v1ActivateBackups), and then by at most V1RevealMarginBlocks +
+// V1BackupMinCommitBlocks: the primary commit deadline is at least the
+// margin before the verify deadline by the parameter rules.
+func (k Keeper) v1OpenReveals(ctx context.Context, panel *types.V1PanelAssignmentState, height uint64) error {
+	panel.EarlyRevealOpen, panel.RevealOpenHeight = true, height
+	if floor, overflow := checkedHeightAdd(height, types.V1RevealMarginBlocks); !overflow && panel.VerifyDeadlineHeight < floor {
+		panel.VerifyDeadlineHeight = floor
+	}
 	panel.NextDueHeight = panel.VerifyDeadlineHeight
 	return emitTypedEvent(ctx, &types.EventV1PanelRevealOpened{TaskId: v1CloneBytes(panel.TaskId)})
 }

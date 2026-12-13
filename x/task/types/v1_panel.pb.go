@@ -43,6 +43,9 @@ const (
 	// The task was drawn without a verified beacon: only the reference group
 	// verifies it.
 	ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY ReferenceArbReasonV1 = 5
+	// No pool snapshot of the task's (model, environment class) predates its
+	// draw seed: only the reference group verifies it.
+	ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT ReferenceArbReasonV1 = 6
 )
 
 var ReferenceArbReasonV1_name = map[int32]string{
@@ -52,6 +55,7 @@ var ReferenceArbReasonV1_name = map[int32]string{
 	3: "REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS",
 	4: "REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED",
 	5: "REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY",
+	6: "REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT",
 }
 
 var ReferenceArbReasonV1_value = map[string]int32{
@@ -61,6 +65,7 @@ var ReferenceArbReasonV1_value = map[string]int32{
 	"REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS":           3,
 	"REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED":         4,
 	"REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY": 5,
+	"REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT":         6,
 }
 
 func (x ReferenceArbReasonV1) String() string {
@@ -239,6 +244,10 @@ type V1PanelAssignmentState struct {
 	// The Task Builder found the material unreachable for infrastructure
 	// reasons: no seat of this panel is charged for a miss (§3.3 第 3 条).
 	InfraOutageExcused bool `protobuf:"varint,28,opt,name=infra_outage_excused,json=infraOutageExcused,proto3" json:"infra_outage_excused,omitempty"`
+	// Height the reveals opened; 0 before.
+	RevealOpenHeight uint64 `protobuf:"varint,29,opt,name=reveal_open_height,json=revealOpenHeight,proto3" json:"reveal_open_height,omitempty"`
+	// The judge configuration frozen when the task was sampled.
+	Judge *V1JudgeSnapshotV1 `protobuf:"bytes,30,opt,name=judge,proto3" json:"judge,omitempty"`
 }
 
 func (m *V1PanelAssignmentState) Reset()         { *m = V1PanelAssignmentState{} }
@@ -470,6 +479,123 @@ func (m *V1PanelAssignmentState) GetInfraOutageExcused() bool {
 	return false
 }
 
+func (m *V1PanelAssignmentState) GetRevealOpenHeight() uint64 {
+	if m != nil {
+		return m.RevealOpenHeight
+	}
+	return 0
+}
+
+func (m *V1PanelAssignmentState) GetJudge() *V1JudgeSnapshotV1 {
+	if m != nil {
+		return m.Judge
+	}
+	return nil
+}
+
+// V1JudgeSnapshotV1 is a model's judge configuration frozen on a panel when
+// the task is sampled (ModelAuditConfigState 10-11).
+type V1JudgeSnapshotV1 struct {
+	// The model had an audit configuration with a deviation configuration.
+	Configured                  bool     `protobuf:"varint,1,opt,name=configured,proto3" json:"configured,omitempty"`
+	TolMeanLogprobDiffFp_1E6    uint32   `protobuf:"varint,2,opt,name=tol_mean_logprob_diff_fp_1e6,json=tolMeanLogprobDiffFp1e6,proto3" json:"tol_mean_logprob_diff_fp_1e6,omitempty"`
+	TolRankDeltaRateFp_1E6      uint32   `protobuf:"varint,3,opt,name=tol_rank_delta_rate_fp_1e6,json=tolRankDeltaRateFp1e6,proto3" json:"tol_rank_delta_rate_fp_1e6,omitempty"`
+	TolTopkJaccardMeanFp_1E6    uint32   `protobuf:"varint,4,opt,name=tol_topk_jaccard_mean_fp_1e6,json=tolTopkJaccardMeanFp1e6,proto3" json:"tol_topk_jaccard_mean_fp_1e6,omitempty"`
+	StepPrimaryTolerancesFp_1E6 []uint32 `protobuf:"varint,5,rep,packed,name=step_primary_tolerances_fp_1e6,json=stepPrimaryTolerancesFp1e6,proto3" json:"step_primary_tolerances_fp_1e6,omitempty"`
+	StepPassMaxFp_1E6           []uint32 `protobuf:"varint,6,rep,packed,name=step_pass_max_fp_1e6,json=stepPassMaxFp1e6,proto3" json:"step_pass_max_fp_1e6,omitempty"`
+	StepHardRejectMinFp_1E6     []uint32 `protobuf:"varint,7,rep,packed,name=step_hard_reject_min_fp_1e6,json=stepHardRejectMinFp1e6,proto3" json:"step_hard_reject_min_fp_1e6,omitempty"`
+	TolVerifiedBillingUnits     uint64   `protobuf:"varint,8,opt,name=tol_verified_billing_units,json=tolVerifiedBillingUnits,proto3" json:"tol_verified_billing_units,omitempty"`
+}
+
+func (m *V1JudgeSnapshotV1) Reset()         { *m = V1JudgeSnapshotV1{} }
+func (m *V1JudgeSnapshotV1) String() string { return proto.CompactTextString(m) }
+func (*V1JudgeSnapshotV1) ProtoMessage()    {}
+func (*V1JudgeSnapshotV1) Descriptor() ([]byte, []int) {
+	return fileDescriptor_50dcff79a68227be, []int{1}
+}
+func (m *V1JudgeSnapshotV1) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *V1JudgeSnapshotV1) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_V1JudgeSnapshotV1.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *V1JudgeSnapshotV1) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_V1JudgeSnapshotV1.Merge(m, src)
+}
+func (m *V1JudgeSnapshotV1) XXX_Size() int {
+	return m.Size()
+}
+func (m *V1JudgeSnapshotV1) XXX_DiscardUnknown() {
+	xxx_messageInfo_V1JudgeSnapshotV1.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_V1JudgeSnapshotV1 proto.InternalMessageInfo
+
+func (m *V1JudgeSnapshotV1) GetConfigured() bool {
+	if m != nil {
+		return m.Configured
+	}
+	return false
+}
+
+func (m *V1JudgeSnapshotV1) GetTolMeanLogprobDiffFp_1E6() uint32 {
+	if m != nil {
+		return m.TolMeanLogprobDiffFp_1E6
+	}
+	return 0
+}
+
+func (m *V1JudgeSnapshotV1) GetTolRankDeltaRateFp_1E6() uint32 {
+	if m != nil {
+		return m.TolRankDeltaRateFp_1E6
+	}
+	return 0
+}
+
+func (m *V1JudgeSnapshotV1) GetTolTopkJaccardMeanFp_1E6() uint32 {
+	if m != nil {
+		return m.TolTopkJaccardMeanFp_1E6
+	}
+	return 0
+}
+
+func (m *V1JudgeSnapshotV1) GetStepPrimaryTolerancesFp_1E6() []uint32 {
+	if m != nil {
+		return m.StepPrimaryTolerancesFp_1E6
+	}
+	return nil
+}
+
+func (m *V1JudgeSnapshotV1) GetStepPassMaxFp_1E6() []uint32 {
+	if m != nil {
+		return m.StepPassMaxFp_1E6
+	}
+	return nil
+}
+
+func (m *V1JudgeSnapshotV1) GetStepHardRejectMinFp_1E6() []uint32 {
+	if m != nil {
+		return m.StepHardRejectMinFp_1E6
+	}
+	return nil
+}
+
+func (m *V1JudgeSnapshotV1) GetTolVerifiedBillingUnits() uint64 {
+	if m != nil {
+		return m.TolVerifiedBillingUnits
+	}
+	return 0
+}
+
 // V1PanelVoteState is one Verifier's seat on one panel (key (task_id,
 // verifier)).
 type V1PanelVoteState struct {
@@ -501,7 +627,7 @@ func (m *V1PanelVoteState) Reset()         { *m = V1PanelVoteState{} }
 func (m *V1PanelVoteState) String() string { return proto.CompactTextString(m) }
 func (*V1PanelVoteState) ProtoMessage()    {}
 func (*V1PanelVoteState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{1}
+	return fileDescriptor_50dcff79a68227be, []int{2}
 }
 func (m *V1PanelVoteState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -683,7 +809,7 @@ func (m *ModelEnvVerifyBacklogState) Reset()         { *m = ModelEnvVerifyBacklo
 func (m *ModelEnvVerifyBacklogState) String() string { return proto.CompactTextString(m) }
 func (*ModelEnvVerifyBacklogState) ProtoMessage()    {}
 func (*ModelEnvVerifyBacklogState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{2}
+	return fileDescriptor_50dcff79a68227be, []int{3}
 }
 func (m *ModelEnvVerifyBacklogState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -797,13 +923,15 @@ type V1MissedPeriodEntryV1 struct {
 	// A seat was missed in the period (not only an unrevealed commit counted
 	// as a miss).
 	TrueMiss bool `protobuf:"varint,4,opt,name=true_miss,json=trueMiss,proto3" json:"true_miss,omitempty"`
+	// The pending penalty of this entry; 0 when none.
+	PenaltyId uint64 `protobuf:"varint,5,opt,name=penalty_id,json=penaltyId,proto3" json:"penalty_id,omitempty"`
 }
 
 func (m *V1MissedPeriodEntryV1) Reset()         { *m = V1MissedPeriodEntryV1{} }
 func (m *V1MissedPeriodEntryV1) String() string { return proto.CompactTextString(m) }
 func (*V1MissedPeriodEntryV1) ProtoMessage()    {}
 func (*V1MissedPeriodEntryV1) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{3}
+	return fileDescriptor_50dcff79a68227be, []int{4}
 }
 func (m *V1MissedPeriodEntryV1) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -860,6 +988,13 @@ func (m *V1MissedPeriodEntryV1) GetTrueMiss() bool {
 	return false
 }
 
+func (m *V1MissedPeriodEntryV1) GetPenaltyId() uint64 {
+	if m != nil {
+		return m.PenaltyId
+	}
+	return 0
+}
+
 // V1UnrevealedPeriodEntryV1 is the one record of a settlement period in which
 // a Verifier left a commit unrevealed (R3-01 (a)).
 type V1UnrevealedPeriodEntryV1 struct {
@@ -868,13 +1003,15 @@ type V1UnrevealedPeriodEntryV1 struct {
 	// V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS or _AS_WRONG.
 	Level      V1VerifierFaultKindV1 `protobuf:"varint,3,opt,name=level,proto3,enum=task.v1.V1VerifierFaultKindV1" json:"level,omitempty"`
 	SlashedBps uint32                `protobuf:"varint,4,opt,name=slashed_bps,json=slashedBps,proto3" json:"slashed_bps,omitempty"`
+	// The pending penalty of this entry; 0 when none.
+	PenaltyId uint64 `protobuf:"varint,5,opt,name=penalty_id,json=penaltyId,proto3" json:"penalty_id,omitempty"`
 }
 
 func (m *V1UnrevealedPeriodEntryV1) Reset()         { *m = V1UnrevealedPeriodEntryV1{} }
 func (m *V1UnrevealedPeriodEntryV1) String() string { return proto.CompactTextString(m) }
 func (*V1UnrevealedPeriodEntryV1) ProtoMessage()    {}
 func (*V1UnrevealedPeriodEntryV1) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{4}
+	return fileDescriptor_50dcff79a68227be, []int{5}
 }
 func (m *V1UnrevealedPeriodEntryV1) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -931,6 +1068,83 @@ func (m *V1UnrevealedPeriodEntryV1) GetSlashedBps() uint32 {
 	return 0
 }
 
+func (m *V1UnrevealedPeriodEntryV1) GetPenaltyId() uint64 {
+	if m != nil {
+		return m.PenaltyId
+	}
+	return 0
+}
+
+// V1WrongVoteEntryV1 is one revealed wrong vote finding (H3): the settlement
+// period of the finding, the height it was found and the penalty it queued.
+type V1WrongVoteEntryV1 struct {
+	Period       uint64 `protobuf:"varint,1,opt,name=period,proto3" json:"period,omitempty"`
+	JudgedHeight uint64 `protobuf:"varint,2,opt,name=judged_height,json=judgedHeight,proto3" json:"judged_height,omitempty"`
+	PenaltyId    uint64 `protobuf:"varint,3,opt,name=penalty_id,json=penaltyId,proto3" json:"penalty_id,omitempty"`
+	Tombstone    bool   `protobuf:"varint,4,opt,name=tombstone,proto3" json:"tombstone,omitempty"`
+}
+
+func (m *V1WrongVoteEntryV1) Reset()         { *m = V1WrongVoteEntryV1{} }
+func (m *V1WrongVoteEntryV1) String() string { return proto.CompactTextString(m) }
+func (*V1WrongVoteEntryV1) ProtoMessage()    {}
+func (*V1WrongVoteEntryV1) Descriptor() ([]byte, []int) {
+	return fileDescriptor_50dcff79a68227be, []int{6}
+}
+func (m *V1WrongVoteEntryV1) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *V1WrongVoteEntryV1) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_V1WrongVoteEntryV1.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *V1WrongVoteEntryV1) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_V1WrongVoteEntryV1.Merge(m, src)
+}
+func (m *V1WrongVoteEntryV1) XXX_Size() int {
+	return m.Size()
+}
+func (m *V1WrongVoteEntryV1) XXX_DiscardUnknown() {
+	xxx_messageInfo_V1WrongVoteEntryV1.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_V1WrongVoteEntryV1 proto.InternalMessageInfo
+
+func (m *V1WrongVoteEntryV1) GetPeriod() uint64 {
+	if m != nil {
+		return m.Period
+	}
+	return 0
+}
+
+func (m *V1WrongVoteEntryV1) GetJudgedHeight() uint64 {
+	if m != nil {
+		return m.JudgedHeight
+	}
+	return 0
+}
+
+func (m *V1WrongVoteEntryV1) GetPenaltyId() uint64 {
+	if m != nil {
+		return m.PenaltyId
+	}
+	return 0
+}
+
+func (m *V1WrongVoteEntryV1) GetTombstone() bool {
+	if m != nil {
+		return m.Tombstone
+	}
+	return false
+}
+
 // V1VerifierStandingState is a Verifier's fault ledger (key verifier). It is
 // kept when the bond exits and pruned only when every entry has aged out.
 type V1VerifierStandingState struct {
@@ -939,13 +1153,16 @@ type V1VerifierStandingState struct {
 	MissedPeriods_30D           []V1MissedPeriodEntryV1     `protobuf:"bytes,3,rep,name=missed_periods_30d,json=missedPeriods30d,proto3" json:"missed_periods_30d"`
 	WrongVoteHeights_90D        []uint64                    `protobuf:"varint,4,rep,packed,name=wrong_vote_heights_90d,json=wrongVoteHeights90d,proto3" json:"wrong_vote_heights_90d,omitempty"`
 	UnrevealedCommitPeriods_90D []V1UnrevealedPeriodEntryV1 `protobuf:"bytes,5,rep,name=unrevealed_commit_periods_90d,json=unrevealedCommitPeriods90d,proto3" json:"unrevealed_commit_periods_90d"`
+	// Revealed wrong vote findings inside the wrong-vote window (supersedes
+	// the bare heights of field 4, which is no longer written).
+	WrongVotes_90D []V1WrongVoteEntryV1 `protobuf:"bytes,6,rep,name=wrong_votes_90d,json=wrongVotes90d,proto3" json:"wrong_votes_90d"`
 }
 
 func (m *V1VerifierStandingState) Reset()         { *m = V1VerifierStandingState{} }
 func (m *V1VerifierStandingState) String() string { return proto.CompactTextString(m) }
 func (*V1VerifierStandingState) ProtoMessage()    {}
 func (*V1VerifierStandingState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{5}
+	return fileDescriptor_50dcff79a68227be, []int{7}
 }
 func (m *V1VerifierStandingState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1009,6 +1226,13 @@ func (m *V1VerifierStandingState) GetUnrevealedCommitPeriods_90D() []V1Unreveale
 	return nil
 }
 
+func (m *V1VerifierStandingState) GetWrongVotes_90D() []V1WrongVoteEntryV1 {
+	if m != nil {
+		return m.WrongVotes_90D
+	}
+	return nil
+}
+
 // V1VerifierPendingPenaltyState is a Verifier slash waiting out the
 // publication window (key penalty_id). The suspension it comes with is
 // already in force.
@@ -1021,13 +1245,19 @@ type V1VerifierPendingPenaltyState struct {
 	Tombstone       bool                  `protobuf:"varint,6,opt,name=tombstone,proto3" json:"tombstone,omitempty"`
 	CreatedHeight   uint64                `protobuf:"varint,7,opt,name=created_height,json=createdHeight,proto3" json:"created_height,omitempty"`
 	ExecuteAtHeight uint64                `protobuf:"varint,8,opt,name=execute_at_height,json=executeAtHeight,proto3" json:"execute_at_height,omitempty"`
+	// Frozen by the review authority or x/gov: it waits for a governance
+	// decision and does not execute at execute_at_height.
+	ManualHold bool `protobuf:"varint,9,opt,name=manual_hold,json=manualHold,proto3" json:"manual_hold,omitempty"`
+	// Executions that failed; past V1VerifierPenaltyMaxAttempts the penalty is
+	// held for governance.
+	FailedAttempts uint32 `protobuf:"varint,10,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
 }
 
 func (m *V1VerifierPendingPenaltyState) Reset()         { *m = V1VerifierPendingPenaltyState{} }
 func (m *V1VerifierPendingPenaltyState) String() string { return proto.CompactTextString(m) }
 func (*V1VerifierPendingPenaltyState) ProtoMessage()    {}
 func (*V1VerifierPendingPenaltyState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{6}
+	return fileDescriptor_50dcff79a68227be, []int{8}
 }
 func (m *V1VerifierPendingPenaltyState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1112,6 +1342,228 @@ func (m *V1VerifierPendingPenaltyState) GetExecuteAtHeight() uint64 {
 	return 0
 }
 
+func (m *V1VerifierPendingPenaltyState) GetManualHold() bool {
+	if m != nil {
+		return m.ManualHold
+	}
+	return false
+}
+
+func (m *V1VerifierPendingPenaltyState) GetFailedAttempts() uint32 {
+	if m != nil {
+		return m.FailedAttempts
+	}
+	return 0
+}
+
+// V1TaskEnvClassState is what a V1 task's panel draw uses of its Worker,
+// frozen when the dispatch record was admitted (key task_id): the Worker's
+// environment class and address set (S1, H2).
+type V1TaskEnvClassState struct {
+	TaskId          []byte   `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	EnvClassId      string   `protobuf:"bytes,2,opt,name=env_class_id,json=envClassId,proto3" json:"env_class_id,omitempty"`
+	WorkerAddresses []string `protobuf:"bytes,3,rep,name=worker_addresses,json=workerAddresses,proto3" json:"worker_addresses,omitempty"`
+}
+
+func (m *V1TaskEnvClassState) Reset()         { *m = V1TaskEnvClassState{} }
+func (m *V1TaskEnvClassState) String() string { return proto.CompactTextString(m) }
+func (*V1TaskEnvClassState) ProtoMessage()    {}
+func (*V1TaskEnvClassState) Descriptor() ([]byte, []int) {
+	return fileDescriptor_50dcff79a68227be, []int{9}
+}
+func (m *V1TaskEnvClassState) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *V1TaskEnvClassState) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_V1TaskEnvClassState.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *V1TaskEnvClassState) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_V1TaskEnvClassState.Merge(m, src)
+}
+func (m *V1TaskEnvClassState) XXX_Size() int {
+	return m.Size()
+}
+func (m *V1TaskEnvClassState) XXX_DiscardUnknown() {
+	xxx_messageInfo_V1TaskEnvClassState.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_V1TaskEnvClassState proto.InternalMessageInfo
+
+func (m *V1TaskEnvClassState) GetTaskId() []byte {
+	if m != nil {
+		return m.TaskId
+	}
+	return nil
+}
+
+func (m *V1TaskEnvClassState) GetEnvClassId() string {
+	if m != nil {
+		return m.EnvClassId
+	}
+	return ""
+}
+
+func (m *V1TaskEnvClassState) GetWorkerAddresses() []string {
+	if m != nil {
+		return m.WorkerAddresses
+	}
+	return nil
+}
+
+// V1PoolSnapshotEntryV1 is one independent Verifier of a pool snapshot: its
+// address set, in-flight cap and whether it had a free slot.
+type V1PoolSnapshotEntryV1 struct {
+	OperatorAddress string   `protobuf:"bytes,1,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
+	Addresses       []string `protobuf:"bytes,2,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	Capacity        uint64   `protobuf:"varint,3,opt,name=capacity,proto3" json:"capacity,omitempty"`
+	Idle            bool     `protobuf:"varint,4,opt,name=idle,proto3" json:"idle,omitempty"`
+}
+
+func (m *V1PoolSnapshotEntryV1) Reset()         { *m = V1PoolSnapshotEntryV1{} }
+func (m *V1PoolSnapshotEntryV1) String() string { return proto.CompactTextString(m) }
+func (*V1PoolSnapshotEntryV1) ProtoMessage()    {}
+func (*V1PoolSnapshotEntryV1) Descriptor() ([]byte, []int) {
+	return fileDescriptor_50dcff79a68227be, []int{10}
+}
+func (m *V1PoolSnapshotEntryV1) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *V1PoolSnapshotEntryV1) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_V1PoolSnapshotEntryV1.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *V1PoolSnapshotEntryV1) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_V1PoolSnapshotEntryV1.Merge(m, src)
+}
+func (m *V1PoolSnapshotEntryV1) XXX_Size() int {
+	return m.Size()
+}
+func (m *V1PoolSnapshotEntryV1) XXX_DiscardUnknown() {
+	xxx_messageInfo_V1PoolSnapshotEntryV1.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_V1PoolSnapshotEntryV1 proto.InternalMessageInfo
+
+func (m *V1PoolSnapshotEntryV1) GetOperatorAddress() string {
+	if m != nil {
+		return m.OperatorAddress
+	}
+	return ""
+}
+
+func (m *V1PoolSnapshotEntryV1) GetAddresses() []string {
+	if m != nil {
+		return m.Addresses
+	}
+	return nil
+}
+
+func (m *V1PoolSnapshotEntryV1) GetCapacity() uint64 {
+	if m != nil {
+		return m.Capacity
+	}
+	return 0
+}
+
+func (m *V1PoolSnapshotEntryV1) GetIdle() bool {
+	if m != nil {
+		return m.Idle
+	}
+	return false
+}
+
+// V1PoolSnapshotState is the eligible independent Verifier pool of a (model,
+// environment class) at a height (key (model_id, environment class hash,
+// height)), taken when a dispatch record of the pair is admitted and the
+// latest snapshot is older than the refresh interval (H2). A panel is drawn
+// from the latest snapshot at or below its task's anchor height, so no change
+// made once the draw seed can be known reaches the pool of that draw; a
+// member that is no longer eligible or idle at the draw is skipped.
+type V1PoolSnapshotState struct {
+	ModelId    []byte                  `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	EnvClassId string                  `protobuf:"bytes,2,opt,name=env_class_id,json=envClassId,proto3" json:"env_class_id,omitempty"`
+	Height     uint64                  `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`
+	Entries    []V1PoolSnapshotEntryV1 `protobuf:"bytes,4,rep,name=entries,proto3" json:"entries"`
+}
+
+func (m *V1PoolSnapshotState) Reset()         { *m = V1PoolSnapshotState{} }
+func (m *V1PoolSnapshotState) String() string { return proto.CompactTextString(m) }
+func (*V1PoolSnapshotState) ProtoMessage()    {}
+func (*V1PoolSnapshotState) Descriptor() ([]byte, []int) {
+	return fileDescriptor_50dcff79a68227be, []int{11}
+}
+func (m *V1PoolSnapshotState) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *V1PoolSnapshotState) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_V1PoolSnapshotState.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *V1PoolSnapshotState) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_V1PoolSnapshotState.Merge(m, src)
+}
+func (m *V1PoolSnapshotState) XXX_Size() int {
+	return m.Size()
+}
+func (m *V1PoolSnapshotState) XXX_DiscardUnknown() {
+	xxx_messageInfo_V1PoolSnapshotState.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_V1PoolSnapshotState proto.InternalMessageInfo
+
+func (m *V1PoolSnapshotState) GetModelId() []byte {
+	if m != nil {
+		return m.ModelId
+	}
+	return nil
+}
+
+func (m *V1PoolSnapshotState) GetEnvClassId() string {
+	if m != nil {
+		return m.EnvClassId
+	}
+	return ""
+}
+
+func (m *V1PoolSnapshotState) GetHeight() uint64 {
+	if m != nil {
+		return m.Height
+	}
+	return 0
+}
+
+func (m *V1PoolSnapshotState) GetEntries() []V1PoolSnapshotEntryV1 {
+	if m != nil {
+		return m.Entries
+	}
+	return nil
+}
+
 // ReferenceVerifierState is one registered reference Verifier of the
 // operator (key operator_address).
 type ReferenceVerifierState struct {
@@ -1125,7 +1577,7 @@ func (m *ReferenceVerifierState) Reset()         { *m = ReferenceVerifierState{}
 func (m *ReferenceVerifierState) String() string { return proto.CompactTextString(m) }
 func (*ReferenceVerifierState) ProtoMessage()    {}
 func (*ReferenceVerifierState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{7}
+	return fileDescriptor_50dcff79a68227be, []int{12}
 }
 func (m *ReferenceVerifierState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1192,7 +1644,7 @@ func (m *ExemptValidatorState) Reset()         { *m = ExemptValidatorState{} }
 func (m *ExemptValidatorState) String() string { return proto.CompactTextString(m) }
 func (*ExemptValidatorState) ProtoMessage()    {}
 func (*ExemptValidatorState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{8}
+	return fileDescriptor_50dcff79a68227be, []int{13}
 }
 func (m *ExemptValidatorState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1243,7 +1695,7 @@ func (m *OperatorEnvClassState) Reset()         { *m = OperatorEnvClassState{} }
 func (m *OperatorEnvClassState) String() string { return proto.CompactTextString(m) }
 func (*OperatorEnvClassState) ProtoMessage()    {}
 func (*OperatorEnvClassState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{9}
+	return fileDescriptor_50dcff79a68227be, []int{14}
 }
 func (m *OperatorEnvClassState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1309,7 +1761,7 @@ func (m *V1PanelSeqState) Reset()         { *m = V1PanelSeqState{} }
 func (m *V1PanelSeqState) String() string { return proto.CompactTextString(m) }
 func (*V1PanelSeqState) ProtoMessage()    {}
 func (*V1PanelSeqState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{10}
+	return fileDescriptor_50dcff79a68227be, []int{15}
 }
 func (m *V1PanelSeqState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1357,13 +1809,15 @@ type V1PanelGenesisState struct {
 	ReferenceVerifiers []ReferenceVerifierState        `protobuf:"bytes,7,rep,name=reference_verifiers,json=referenceVerifiers,proto3" json:"reference_verifiers"`
 	ExemptValidators   []ExemptValidatorState          `protobuf:"bytes,8,rep,name=exempt_validators,json=exemptValidators,proto3" json:"exempt_validators"`
 	OperatorEnvClasses []OperatorEnvClassState         `protobuf:"bytes,9,rep,name=operator_env_classes,json=operatorEnvClasses,proto3" json:"operator_env_classes"`
+	TaskEnvClasses     []V1TaskEnvClassState           `protobuf:"bytes,10,rep,name=task_env_classes,json=taskEnvClasses,proto3" json:"task_env_classes"`
+	PoolSnapshots      []V1PoolSnapshotState           `protobuf:"bytes,11,rep,name=pool_snapshots,json=poolSnapshots,proto3" json:"pool_snapshots"`
 }
 
 func (m *V1PanelGenesisState) Reset()         { *m = V1PanelGenesisState{} }
 func (m *V1PanelGenesisState) String() string { return proto.CompactTextString(m) }
 func (*V1PanelGenesisState) ProtoMessage()    {}
 func (*V1PanelGenesisState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{11}
+	return fileDescriptor_50dcff79a68227be, []int{16}
 }
 func (m *V1PanelGenesisState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1455,6 +1909,20 @@ func (m *V1PanelGenesisState) GetOperatorEnvClasses() []OperatorEnvClassState {
 	return nil
 }
 
+func (m *V1PanelGenesisState) GetTaskEnvClasses() []V1TaskEnvClassState {
+	if m != nil {
+		return m.TaskEnvClasses
+	}
+	return nil
+}
+
+func (m *V1PanelGenesisState) GetPoolSnapshots() []V1PoolSnapshotState {
+	if m != nil {
+		return m.PoolSnapshots
+	}
+	return nil
+}
+
 // EventV1PanelAssigned is emitted when a sampled task's panel is drawn or the
 // task is handed to the reference group.
 type EventV1PanelAssigned struct {
@@ -1470,7 +1938,7 @@ func (m *EventV1PanelAssigned) Reset()         { *m = EventV1PanelAssigned{} }
 func (m *EventV1PanelAssigned) String() string { return proto.CompactTextString(m) }
 func (*EventV1PanelAssigned) ProtoMessage()    {}
 func (*EventV1PanelAssigned) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{12}
+	return fileDescriptor_50dcff79a68227be, []int{17}
 }
 func (m *EventV1PanelAssigned) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1550,7 +2018,7 @@ func (m *EventV1PanelRevealOpened) Reset()         { *m = EventV1PanelRevealOpen
 func (m *EventV1PanelRevealOpened) String() string { return proto.CompactTextString(m) }
 func (*EventV1PanelRevealOpened) ProtoMessage()    {}
 func (*EventV1PanelRevealOpened) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{13}
+	return fileDescriptor_50dcff79a68227be, []int{18}
 }
 func (m *EventV1PanelRevealOpened) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1598,7 +2066,7 @@ func (m *EventV1PanelBackupActivated) Reset()         { *m = EventV1PanelBackupA
 func (m *EventV1PanelBackupActivated) String() string { return proto.CompactTextString(m) }
 func (*EventV1PanelBackupActivated) ProtoMessage()    {}
 func (*EventV1PanelBackupActivated) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{14}
+	return fileDescriptor_50dcff79a68227be, []int{19}
 }
 func (m *EventV1PanelBackupActivated) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1668,7 +2136,7 @@ func (m *EventV1ReferenceArbRequested) Reset()         { *m = EventV1ReferenceAr
 func (m *EventV1ReferenceArbRequested) String() string { return proto.CompactTextString(m) }
 func (*EventV1ReferenceArbRequested) ProtoMessage()    {}
 func (*EventV1ReferenceArbRequested) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{15}
+	return fileDescriptor_50dcff79a68227be, []int{20}
 }
 func (m *EventV1ReferenceArbRequested) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1731,7 +2199,7 @@ func (m *EventV1PanelConcluded) Reset()         { *m = EventV1PanelConcluded{} }
 func (m *EventV1PanelConcluded) String() string { return proto.CompactTextString(m) }
 func (*EventV1PanelConcluded) ProtoMessage()    {}
 func (*EventV1PanelConcluded) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{16}
+	return fileDescriptor_50dcff79a68227be, []int{21}
 }
 func (m *EventV1PanelConcluded) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1803,7 +2271,7 @@ func (m *EventV1VerifierFault) Reset()         { *m = EventV1VerifierFault{} }
 func (m *EventV1VerifierFault) String() string { return proto.CompactTextString(m) }
 func (*EventV1VerifierFault) ProtoMessage()    {}
 func (*EventV1VerifierFault) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{17}
+	return fileDescriptor_50dcff79a68227be, []int{22}
 }
 func (m *EventV1VerifierFault) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1894,7 +2362,7 @@ func (m *EventV1VerifierPenaltyExecuted) Reset()         { *m = EventV1VerifierP
 func (m *EventV1VerifierPenaltyExecuted) String() string { return proto.CompactTextString(m) }
 func (*EventV1VerifierPenaltyExecuted) ProtoMessage()    {}
 func (*EventV1VerifierPenaltyExecuted) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{18}
+	return fileDescriptor_50dcff79a68227be, []int{23}
 }
 func (m *EventV1VerifierPenaltyExecuted) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1965,7 +2433,7 @@ func (m *EventModelEnvDispatchPaused) Reset()         { *m = EventModelEnvDispat
 func (m *EventModelEnvDispatchPaused) String() string { return proto.CompactTextString(m) }
 func (*EventModelEnvDispatchPaused) ProtoMessage()    {}
 func (*EventModelEnvDispatchPaused) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{19}
+	return fileDescriptor_50dcff79a68227be, []int{24}
 }
 func (m *EventModelEnvDispatchPaused) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -2034,7 +2502,7 @@ func (m *EventModelEnvDispatchResumed) Reset()         { *m = EventModelEnvDispa
 func (m *EventModelEnvDispatchResumed) String() string { return proto.CompactTextString(m) }
 func (*EventModelEnvDispatchResumed) ProtoMessage()    {}
 func (*EventModelEnvDispatchResumed) Descriptor() ([]byte, []int) {
-	return fileDescriptor_50dcff79a68227be, []int{20}
+	return fileDescriptor_50dcff79a68227be, []int{25}
 }
 func (m *EventModelEnvDispatchResumed) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -2091,18 +2559,148 @@ func (m *EventModelEnvDispatchResumed) GetHeight() uint64 {
 	return 0
 }
 
+// EventV1VerifierPenaltyResolved is emitted when the review authority or
+// x/gov cancels, holds or applies a pending Verifier penalty.
+type EventV1VerifierPenaltyResolved struct {
+	PenaltyId uint64 `protobuf:"varint,1,opt,name=penalty_id,json=penaltyId,proto3" json:"penalty_id,omitempty"`
+	Verifier  string `protobuf:"bytes,2,opt,name=verifier,proto3" json:"verifier,omitempty"`
+	// PendingCheatResolutionActionV1 value: 1 CANCEL, 2 HOLD, 3 APPLY.
+	Action    uint32 `protobuf:"varint,3,opt,name=action,proto3" json:"action,omitempty"`
+	Authority string `protobuf:"bytes,4,opt,name=authority,proto3" json:"authority,omitempty"`
+}
+
+func (m *EventV1VerifierPenaltyResolved) Reset()         { *m = EventV1VerifierPenaltyResolved{} }
+func (m *EventV1VerifierPenaltyResolved) String() string { return proto.CompactTextString(m) }
+func (*EventV1VerifierPenaltyResolved) ProtoMessage()    {}
+func (*EventV1VerifierPenaltyResolved) Descriptor() ([]byte, []int) {
+	return fileDescriptor_50dcff79a68227be, []int{26}
+}
+func (m *EventV1VerifierPenaltyResolved) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventV1VerifierPenaltyResolved) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventV1VerifierPenaltyResolved.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventV1VerifierPenaltyResolved) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventV1VerifierPenaltyResolved.Merge(m, src)
+}
+func (m *EventV1VerifierPenaltyResolved) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventV1VerifierPenaltyResolved) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventV1VerifierPenaltyResolved.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventV1VerifierPenaltyResolved proto.InternalMessageInfo
+
+func (m *EventV1VerifierPenaltyResolved) GetPenaltyId() uint64 {
+	if m != nil {
+		return m.PenaltyId
+	}
+	return 0
+}
+
+func (m *EventV1VerifierPenaltyResolved) GetVerifier() string {
+	if m != nil {
+		return m.Verifier
+	}
+	return ""
+}
+
+func (m *EventV1VerifierPenaltyResolved) GetAction() uint32 {
+	if m != nil {
+		return m.Action
+	}
+	return 0
+}
+
+func (m *EventV1VerifierPenaltyResolved) GetAuthority() string {
+	if m != nil {
+		return m.Authority
+	}
+	return ""
+}
+
+// EventV1VerifierPenaltyHeld is emitted when a pending Verifier penalty
+// failed V1VerifierPenaltyMaxAttempts times and waits for governance.
+type EventV1VerifierPenaltyHeld struct {
+	PenaltyId uint64 `protobuf:"varint,1,opt,name=penalty_id,json=penaltyId,proto3" json:"penalty_id,omitempty"`
+	Verifier  string `protobuf:"bytes,2,opt,name=verifier,proto3" json:"verifier,omitempty"`
+}
+
+func (m *EventV1VerifierPenaltyHeld) Reset()         { *m = EventV1VerifierPenaltyHeld{} }
+func (m *EventV1VerifierPenaltyHeld) String() string { return proto.CompactTextString(m) }
+func (*EventV1VerifierPenaltyHeld) ProtoMessage()    {}
+func (*EventV1VerifierPenaltyHeld) Descriptor() ([]byte, []int) {
+	return fileDescriptor_50dcff79a68227be, []int{27}
+}
+func (m *EventV1VerifierPenaltyHeld) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventV1VerifierPenaltyHeld) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventV1VerifierPenaltyHeld.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventV1VerifierPenaltyHeld) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventV1VerifierPenaltyHeld.Merge(m, src)
+}
+func (m *EventV1VerifierPenaltyHeld) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventV1VerifierPenaltyHeld) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventV1VerifierPenaltyHeld.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventV1VerifierPenaltyHeld proto.InternalMessageInfo
+
+func (m *EventV1VerifierPenaltyHeld) GetPenaltyId() uint64 {
+	if m != nil {
+		return m.PenaltyId
+	}
+	return 0
+}
+
+func (m *EventV1VerifierPenaltyHeld) GetVerifier() string {
+	if m != nil {
+		return m.Verifier
+	}
+	return ""
+}
+
 func init() {
 	proto.RegisterEnum("task.v1.ReferenceArbReasonV1", ReferenceArbReasonV1_name, ReferenceArbReasonV1_value)
 	proto.RegisterEnum("task.v1.V1PanelStageV1", V1PanelStageV1_name, V1PanelStageV1_value)
 	proto.RegisterEnum("task.v1.V1SampleVerdictV1", V1SampleVerdictV1_name, V1SampleVerdictV1_value)
 	proto.RegisterEnum("task.v1.V1VerifierFaultKindV1", V1VerifierFaultKindV1_name, V1VerifierFaultKindV1_value)
 	proto.RegisterType((*V1PanelAssignmentState)(nil), "task.v1.V1PanelAssignmentState")
+	proto.RegisterType((*V1JudgeSnapshotV1)(nil), "task.v1.V1JudgeSnapshotV1")
 	proto.RegisterType((*V1PanelVoteState)(nil), "task.v1.V1PanelVoteState")
 	proto.RegisterType((*ModelEnvVerifyBacklogState)(nil), "task.v1.ModelEnvVerifyBacklogState")
 	proto.RegisterType((*V1MissedPeriodEntryV1)(nil), "task.v1.V1MissedPeriodEntryV1")
 	proto.RegisterType((*V1UnrevealedPeriodEntryV1)(nil), "task.v1.V1UnrevealedPeriodEntryV1")
+	proto.RegisterType((*V1WrongVoteEntryV1)(nil), "task.v1.V1WrongVoteEntryV1")
 	proto.RegisterType((*V1VerifierStandingState)(nil), "task.v1.V1VerifierStandingState")
 	proto.RegisterType((*V1VerifierPendingPenaltyState)(nil), "task.v1.V1VerifierPendingPenaltyState")
+	proto.RegisterType((*V1TaskEnvClassState)(nil), "task.v1.V1TaskEnvClassState")
+	proto.RegisterType((*V1PoolSnapshotEntryV1)(nil), "task.v1.V1PoolSnapshotEntryV1")
+	proto.RegisterType((*V1PoolSnapshotState)(nil), "task.v1.V1PoolSnapshotState")
 	proto.RegisterType((*ReferenceVerifierState)(nil), "task.v1.ReferenceVerifierState")
 	proto.RegisterType((*ExemptValidatorState)(nil), "task.v1.ExemptValidatorState")
 	proto.RegisterType((*OperatorEnvClassState)(nil), "task.v1.OperatorEnvClassState")
@@ -2117,193 +2715,232 @@ func init() {
 	proto.RegisterType((*EventV1VerifierPenaltyExecuted)(nil), "task.v1.EventV1VerifierPenaltyExecuted")
 	proto.RegisterType((*EventModelEnvDispatchPaused)(nil), "task.v1.EventModelEnvDispatchPaused")
 	proto.RegisterType((*EventModelEnvDispatchResumed)(nil), "task.v1.EventModelEnvDispatchResumed")
+	proto.RegisterType((*EventV1VerifierPenaltyResolved)(nil), "task.v1.EventV1VerifierPenaltyResolved")
+	proto.RegisterType((*EventV1VerifierPenaltyHeld)(nil), "task.v1.EventV1VerifierPenaltyHeld")
 }
 
 func init() { proto.RegisterFile("task/v1/v1_panel.proto", fileDescriptor_50dcff79a68227be) }
 
 var fileDescriptor_50dcff79a68227be = []byte{
-	// 2883 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xc4, 0x59, 0xcd, 0x6f, 0x1b, 0xc7,
-	0x15, 0x37, 0x3f, 0x24, 0x91, 0x4f, 0x5f, 0xd4, 0x4a, 0x96, 0xd7, 0xb2, 0x25, 0xcb, 0x4c, 0x9c,
-	0xa8, 0x6e, 0x6c, 0x89, 0xb2, 0x12, 0xd4, 0x45, 0x8a, 0x60, 0x45, 0xae, 0x14, 0x36, 0x12, 0x49,
-	0x2c, 0x29, 0x06, 0xce, 0x65, 0xb0, 0xe2, 0x8e, 0xa5, 0xad, 0x96, 0xbb, 0xeb, 0x9d, 0x25, 0x6d,
-	0xfd, 0x01, 0xbd, 0xa7, 0x7f, 0x40, 0x2e, 0xbd, 0xb4, 0x40, 0x51, 0xf4, 0xd2, 0x4b, 0x81, 0x1e,
-	0x7a, 0x6b, 0x80, 0x5e, 0x82, 0xa2, 0x05, 0x7a, 0x0a, 0x8a, 0xe4, 0xd0, 0x3f, 0xa0, 0xed, 0xbd,
-	0x98, 0xaf, 0xdd, 0xe5, 0x97, 0xe4, 0x26, 0x29, 0x7a, 0xe3, 0xbe, 0xaf, 0x79, 0xf3, 0x66, 0xde,
-	0xef, 0xbd, 0x37, 0x84, 0xd5, 0xd0, 0x24, 0x17, 0xdb, 0xfd, 0xd2, 0x76, 0xbf, 0x84, 0x7c, 0xd3,
-	0xc5, 0xce, 0x63, 0x3f, 0xf0, 0x42, 0x4f, 0x99, 0xa1, 0xf4, 0xc7, 0xfd, 0xd2, 0xda, 0xed, 0x8e,
-	0x47, 0xba, 0x1e, 0x41, 0x8c, 0xbc, 0xcd, 0x3f, 0xb8, 0xcc, 0xda, 0xca, 0x99, 0x77, 0xe6, 0x71,
-	0x3a, 0xfd, 0x25, 0xa8, 0xeb, 0xe4, 0xdc, 0x0c, 0xb0, 0x45, 0x6d, 0x06, 0x98, 0x84, 0x08, 0xbb,
-	0x1d, 0xcf, 0xb2, 0xdd, 0x33, 0xa9, 0x24, 0x17, 0x0c, 0x30, 0xe9, 0x39, 0xa1, 0xa0, 0x26, 0xdd,
-	0x30, 0x7b, 0x96, 0x2d, 0xe8, 0xc5, 0xdf, 0xcd, 0xc1, 0x6a, 0xbb, 0xd4, 0xa0, 0x8e, 0x69, 0x84,
-	0xd8, 0x67, 0x6e, 0x17, 0xbb, 0x61, 0x33, 0x34, 0x43, 0xac, 0xac, 0x03, 0xf3, 0x11, 0xd9, 0x96,
-	0x9a, 0xda, 0x4c, 0x6d, 0xcd, 0xed, 0x67, 0x3f, 0xff, 0xa7, 0x9a, 0x36, 0xa6, 0x29, 0xb1, 0x6a,
-	0x29, 0x25, 0xb8, 0x19, 0xe0, 0x17, 0x3d, 0x3b, 0xc0, 0x16, 0xc2, 0x6e, 0x1f, 0x75, 0x1c, 0x93,
-	0x10, 0x2a, 0x9c, 0xde, 0x4c, 0x6d, 0xe5, 0x0d, 0x45, 0x32, 0x75, 0xb7, 0x5f, 0xa6, 0xac, 0xaa,
-	0xa5, 0xe8, 0xb0, 0xe4, 0x07, 0x76, 0xd7, 0x0c, 0x2e, 0x51, 0x1f, 0x07, 0xf6, 0x73, 0x1b, 0x07,
-	0x44, 0xcd, 0x6c, 0x66, 0xb6, 0xf2, 0xfb, 0xea, 0x9f, 0x7f, 0xfb, 0x68, 0x45, 0x6c, 0x5e, 0xb3,
-	0xac, 0x00, 0x13, 0xd2, 0x0c, 0x03, 0xdb, 0x3d, 0x33, 0x0a, 0x42, 0xa5, 0x2d, 0x35, 0x94, 0x1d,
-	0x58, 0x91, 0x66, 0x6c, 0x82, 0x02, 0xfc, 0x1c, 0x07, 0xd8, 0xed, 0x60, 0x35, 0xbb, 0x99, 0xd9,
-	0xca, 0x19, 0x8a, 0xe0, 0x55, 0x89, 0x21, 0x39, 0x4a, 0x0b, 0x6e, 0x9f, 0x9a, 0x9d, 0x8b, 0x9e,
-	0x1f, 0x4b, 0x47, 0x1e, 0xa8, 0x53, 0xd4, 0xdf, 0x2b, 0x1c, 0xb8, 0xc5, 0x55, 0x23, 0x6b, 0xd2,
-	0x11, 0xe5, 0x13, 0xb8, 0x2b, 0xac, 0xda, 0xae, 0x85, 0x7d, 0xec, 0x5a, 0xd8, 0x0d, 0x13, 0x3b,
-	0x9b, 0xbe, 0x66, 0x67, 0x6b, 0x5c, 0xbb, 0x1a, 0x2b, 0x0f, 0xec, 0x31, 0xf6, 0x18, 0x99, 0x9d,
-	0xd0, 0xee, 0x9b, 0x21, 0xb6, 0xd4, 0x99, 0xcd, 0x14, 0xdd, 0x63, 0xe4, 0x92, 0x26, 0x39, 0x09,
-	0x0d, 0xdb, 0xb5, 0x12, 0x1a, 0x39, 0x1e, 0x95, 0x68, 0xad, 0x58, 0xe3, 0x21, 0x2c, 0x61, 0x33,
-	0x70, 0x2e, 0x51, 0x80, 0xfb, 0xd8, 0x74, 0x90, 0xe7, 0x63, 0x57, 0xcd, 0xb3, 0x05, 0x16, 0x19,
-	0xc3, 0x60, 0xf4, 0xba, 0x8f, 0x5d, 0x65, 0x17, 0x6e, 0x26, 0x63, 0x8d, 0xba, 0xe6, 0x4f, 0xbc,
-	0xc0, 0x0e, 0x2f, 0x55, 0x60, 0xf2, 0xcb, 0x76, 0x1c, 0xed, 0x63, 0xc1, 0x52, 0xf6, 0x60, 0xb5,
-	0xe7, 0x3b, 0x9e, 0x69, 0x21, 0x0b, 0x9b, 0x96, 0x63, 0xbb, 0x18, 0x9d, 0x63, 0xfb, 0xec, 0x3c,
-	0x54, 0x67, 0x37, 0x53, 0x5b, 0x59, 0x63, 0x85, 0x73, 0x2b, 0x82, 0xf9, 0x21, 0xe3, 0x29, 0x65,
-	0xd8, 0x90, 0xa7, 0xdb, 0xf1, 0xba, 0x5d, 0x3b, 0x1c, 0xd1, 0x9e, 0x63, 0xda, 0x77, 0x84, 0x54,
-	0x99, 0x09, 0x0d, 0x19, 0xd1, 0x60, 0x5d, 0x04, 0x63, 0x82, 0x8d, 0x79, 0x66, 0x43, 0x9c, 0xc0,
-	0x58, 0x13, 0x7b, 0xb0, 0xca, 0x8e, 0xf2, 0x72, 0x44, 0x77, 0x81, 0x7b, 0xcf, 0xb9, 0xa3, 0x0b,
-	0xc7, 0x41, 0x32, 0x83, 0xd3, 0x11, 0xe5, 0x45, 0xbe, 0x70, 0x24, 0xa4, 0x05, 0xa7, 0xa3, 0x0b,
-	0x9b, 0x2f, 0x4d, 0x3b, 0xb4, 0xdd, 0x33, 0x34, 0x60, 0x4b, 0x2d, 0xb0, 0x58, 0xaf, 0x48, 0xae,
-	0x91, 0xb0, 0xa1, 0xd4, 0x61, 0x65, 0x70, 0xe1, 0x00, 0x9b, 0xc4, 0x73, 0xd5, 0xa5, 0xcd, 0xd4,
-	0xd6, 0xc2, 0xee, 0xfa, 0x63, 0x01, 0x37, 0x8f, 0x93, 0x4a, 0x06, 0x13, 0x69, 0x97, 0x68, 0xb2,
-	0x0e, 0x53, 0x95, 0x1d, 0x98, 0x7e, 0xe9, 0x05, 0x17, 0x38, 0x50, 0x95, 0x6b, 0x12, 0x44, 0xc8,
-	0x29, 0xf7, 0x20, 0xd7, 0xf5, 0x2c, 0xec, 0x50, 0x10, 0x58, 0x4e, 0x20, 0xc6, 0x0c, 0xa3, 0x56,
-	0x2d, 0xe5, 0x11, 0x4c, 0x91, 0xd0, 0x3c, 0xc3, 0xea, 0x0a, 0x73, 0xea, 0x56, 0xe4, 0x94, 0x40,
-	0xa0, 0x26, 0x65, 0xb6, 0x4b, 0x06, 0x97, 0x52, 0x3e, 0x80, 0x05, 0x82, 0xcd, 0x10, 0x79, 0x9d,
-	0x4e, 0xcf, 0x37, 0xdd, 0x90, 0xa8, 0x37, 0xaf, 0xc9, 0xa8, 0x79, 0x2a, 0x5f, 0x97, 0xe2, 0xf4,
-	0x82, 0x33, 0x03, 0x03, 0x28, 0xb1, 0xca, 0xf2, 0x61, 0x91, 0x32, 0x92, 0x10, 0xb1, 0x07, 0xab,
-	0x5d, 0x33, 0xc4, 0x81, 0x6d, 0x3a, 0xc8, 0xf1, 0x3a, 0x17, 0xd8, 0x92, 0x27, 0x76, 0x8b, 0x1f,
-	0xb7, 0xe4, 0x1e, 0x31, 0xa6, 0x38, 0xab, 0xb7, 0x60, 0xd1, 0xc5, 0xaf, 0x42, 0x64, 0xf5, 0xa2,
-	0x03, 0x56, 0x99, 0xf8, 0x3c, 0x25, 0x57, 0x7a, 0xf2, 0x4c, 0xdf, 0x87, 0x3b, 0xf4, 0xaa, 0x39,
-	0xde, 0x19, 0xf2, 0xcd, 0x1e, 0xc1, 0x88, 0xe0, 0x17, 0xc8, 0x0c, 0x91, 0xc9, 0x30, 0x57, 0xbd,
-	0xcd, 0x74, 0x6e, 0x09, 0x91, 0x06, 0x95, 0x68, 0xe2, 0x17, 0x5a, 0xc8, 0x21, 0x59, 0x79, 0x1f,
-	0xe2, 0xfb, 0x82, 0x28, 0xae, 0x62, 0x12, 0xc6, 0xfe, 0xad, 0x31, 0x65, 0x35, 0x92, 0x30, 0xa4,
-	0x80, 0x58, 0xfb, 0x01, 0x2c, 0x10, 0xb3, 0xeb, 0x3b, 0xb1, 0xc6, 0x1d, 0xee, 0xa2, 0xa0, 0x0a,
-	0xb1, 0x1d, 0x58, 0xb1, 0xdd, 0xe7, 0x81, 0x89, 0xbc, 0x1e, 0x8d, 0x3e, 0xc2, 0xaf, 0x3a, 0x3d,
-	0x82, 0x2d, 0xf5, 0x2e, 0x47, 0x1c, 0xc6, 0xab, 0x33, 0x96, 0xce, 0x39, 0xc5, 0x3f, 0x4d, 0x43,
-	0x41, 0x9c, 0x5c, 0xdb, 0x0b, 0xf1, 0x6b, 0x55, 0x8d, 0x3d, 0xc8, 0x45, 0xc0, 0x9b, 0xbe, 0xe6,
-	0x5e, 0x45, 0x92, 0xca, 0x3a, 0x00, 0x3f, 0x48, 0xd7, 0xc2, 0xaf, 0xd4, 0xcc, 0x66, 0x6a, 0x6b,
-	0xde, 0xc8, 0xb3, 0x13, 0xa4, 0x04, 0xe5, 0x3e, 0xcc, 0x0d, 0x15, 0x02, 0xea, 0xf2, 0x6c, 0x02,
-	0x93, 0x94, 0x3b, 0x90, 0xb7, 0x09, 0xe2, 0xe9, 0xce, 0x10, 0x3f, 0x67, 0xe4, 0x6c, 0xb2, 0xcf,
-	0xbe, 0x95, 0x07, 0x30, 0x2b, 0x60, 0xe2, 0xdc, 0x24, 0xe7, 0xea, 0x74, 0xc2, 0x6f, 0xe0, 0x8c,
-	0x0f, 0x4d, 0x72, 0xae, 0xbc, 0x01, 0xf3, 0x52, 0x8c, 0xc7, 0x71, 0x86, 0xc5, 0x71, 0x4e, 0x88,
-	0xf0, 0x30, 0xae, 0x41, 0x8e, 0xc3, 0x29, 0x83, 0x5e, 0xb6, 0x8e, 0xfc, 0xa6, 0x06, 0x04, 0xd4,
-	0x0a, 0x03, 0x79, 0x6e, 0x80, 0x13, 0x85, 0x01, 0x1d, 0x16, 0xba, 0x38, 0x0c, 0xec, 0x0e, 0x22,
-	0xbd, 0x2e, 0x05, 0x38, 0x06, 0xb1, 0xb3, 0xbb, 0x6a, 0x94, 0x2d, 0xc7, 0x8c, 0xdd, 0xe4, 0xdc,
-	0x76, 0x69, 0x3f, 0xfb, 0xf9, 0x97, 0xf7, 0x6e, 0x18, 0xf3, 0xdd, 0x24, 0x59, 0x79, 0x02, 0xab,
-	0x12, 0x46, 0x39, 0x83, 0xa0, 0xe7, 0x3e, 0x2a, 0xe1, 0xf7, 0xd4, 0xd9, 0xcd, 0xcc, 0xd6, 0xbc,
-	0xb1, 0x2c, 0xb8, 0xdc, 0x18, 0x39, 0xf0, 0x4b, 0xf8, 0x3d, 0xe5, 0x07, 0xa0, 0xda, 0xc4, 0x73,
-	0x68, 0x75, 0x40, 0xbe, 0x47, 0xec, 0xd0, 0xf6, 0x5c, 0x74, 0x1a, 0x60, 0xb3, 0x73, 0xce, 0x50,
-	0x37, 0x67, 0xac, 0x4a, 0x7e, 0x43, 0xb0, 0xf7, 0x19, 0x57, 0x31, 0xe0, 0xe6, 0xa9, 0xed, 0x38,
-	0x14, 0xb3, 0x3a, 0xe7, 0xb8, 0x73, 0x41, 0xcb, 0xa0, 0x65, 0x77, 0x38, 0xd0, 0x2e, 0xec, 0x6e,
-	0x44, 0xce, 0xef, 0x73, 0xa9, 0x32, 0x15, 0x6a, 0x73, 0x99, 0x76, 0xc9, 0x58, 0x3e, 0x1d, 0x25,
-	0x47, 0x08, 0x6c, 0x63, 0x0b, 0x49, 0xe3, 0x3d, 0xd7, 0x0e, 0xc9, 0x00, 0x02, 0xdb, 0xd8, 0x12,
-	0x36, 0x4f, 0x28, 0x4f, 0xd1, 0xe4, 0x75, 0x8f, 0x5c, 0x58, 0x64, 0x2e, 0xac, 0x25, 0xd0, 0xa6,
-	0xc9, 0x04, 0xe2, 0xe5, 0x45, 0x2a, 0xc8, 0x85, 0x57, 0x61, 0xba, 0x6b, 0x13, 0x7a, 0xf9, 0x39,
-	0xe2, 0x8a, 0x2f, 0x9a, 0x49, 0xe7, 0x9e, 0x63, 0x11, 0x64, 0xbb, 0xcf, 0x1d, 0x76, 0x80, 0x4b,
-	0x8c, 0x3f, 0xcf, 0xa8, 0x55, 0x41, 0xa4, 0x7e, 0x4f, 0xa8, 0x3a, 0x0a, 0xf7, 0xbb, 0x33, 0xa6,
-	0xde, 0x14, 0xff, 0x92, 0x81, 0xb5, 0x63, 0x0a, 0x94, 0xba, 0xdb, 0x67, 0x7d, 0xc0, 0xe5, 0x3e,
-	0x87, 0x03, 0x9e, 0x57, 0x49, 0x70, 0x4d, 0x8d, 0x03, 0xd7, 0x4d, 0x98, 0x1b, 0xd3, 0x86, 0x01,
-	0x8e, 0xdb, 0xaf, 0xfb, 0x30, 0x87, 0xfb, 0x38, 0x40, 0x1d, 0xaf, 0x8f, 0x03, 0x6c, 0xb1, 0x3c,
-	0xca, 0x19, 0xb3, 0x94, 0x56, 0xe6, 0x24, 0x56, 0xb2, 0x5d, 0xc1, 0x47, 0xc4, 0xa6, 0x78, 0x23,
-	0x5c, 0xcf, 0x8a, 0x92, 0x2d, 0xb9, 0x4d, 0xca, 0x14, 0x57, 0xf6, 0x6d, 0x58, 0x94, 0x11, 0xe1,
-	0x3d, 0x2e, 0x61, 0x29, 0x96, 0x35, 0x16, 0x24, 0x99, 0x81, 0x04, 0x51, 0xb6, 0xa0, 0xc0, 0xda,
-	0x99, 0xe0, 0x34, 0x0e, 0xe1, 0x34, 0x97, 0x0c, 0xf0, 0x73, 0x2d, 0x38, 0x8d, 0x62, 0xf8, 0x18,
-	0x96, 0x19, 0x50, 0x5a, 0xc8, 0xc5, 0x2f, 0x91, 0x65, 0x13, 0xdf, 0x0c, 0x3b, 0xe7, 0xa2, 0xfd,
-	0x59, 0xe2, 0xac, 0x1a, 0x7e, 0x59, 0x11, 0x0c, 0x6a, 0x59, 0xc8, 0x9b, 0x51, 0x7a, 0xe6, 0xb8,
-	0x65, 0x4e, 0xd7, 0x64, 0x82, 0xde, 0x87, 0x39, 0x0e, 0xc1, 0xa2, 0x40, 0xe6, 0x19, 0x9a, 0xcc,
-	0x32, 0x9a, 0x28, 0x7d, 0x77, 0x20, 0x1f, 0xa1, 0x34, 0xcb, 0xbe, 0xac, 0x91, 0xf3, 0x05, 0x28,
-	0x2b, 0x8f, 0x20, 0xae, 0x96, 0x28, 0xb4, 0xbb, 0xd8, 0xeb, 0x85, 0x44, 0x74, 0x34, 0x4b, 0x11,
-	0xa7, 0x25, 0x18, 0xc5, 0x9f, 0xa6, 0xe0, 0x66, 0xbb, 0x74, 0xcc, 0x2e, 0x50, 0x03, 0x07, 0xb6,
-	0x67, 0xe9, 0x6e, 0x48, 0xd3, 0x96, 0xde, 0x32, 0x9f, 0x11, 0xd8, 0x79, 0x66, 0x0d, 0xf1, 0x45,
-	0xe9, 0x62, 0x03, 0x69, 0x4e, 0xe7, 0x5f, 0xca, 0x3d, 0x98, 0x25, 0x8e, 0x49, 0xce, 0x69, 0x36,
-	0xf8, 0x44, 0xa0, 0x20, 0x08, 0xd2, 0xbe, 0x4f, 0xa8, 0xdb, 0x61, 0xd0, 0xc3, 0x88, 0xde, 0x56,
-	0x81, 0x81, 0x39, 0x4a, 0xa0, 0x8b, 0x17, 0x7f, 0x9e, 0x82, 0xdb, 0xed, 0xd2, 0x89, 0x2b, 0xc1,
-	0xe8, 0xdb, 0xf9, 0xb2, 0x07, 0x53, 0x0e, 0xee, 0x63, 0x87, 0x79, 0x91, 0x4c, 0xef, 0x76, 0x49,
-	0xf6, 0xb0, 0x07, 0x66, 0xcf, 0x09, 0x3f, 0xb2, 0x5d, 0x8b, 0x16, 0x74, 0x26, 0x3c, 0xbc, 0x83,
-	0xec, 0xf0, 0x0e, 0x8a, 0xff, 0x4a, 0xc3, 0xad, 0xd8, 0x42, 0x33, 0x34, 0x5d, 0x3a, 0xd8, 0xf0,
-	0x04, 0x48, 0x56, 0x8e, 0xd4, 0x6b, 0x57, 0x8e, 0x47, 0xa0, 0x74, 0x3c, 0x97, 0xe0, 0x4e, 0x2f,
-	0xb4, 0xfb, 0x3c, 0x34, 0x98, 0xb0, 0xcd, 0xcc, 0x1b, 0x4b, 0x09, 0x0e, 0x3b, 0x20, 0xa2, 0x18,
-	0xa0, 0xf0, 0x5c, 0x47, 0x3c, 0x00, 0x04, 0x3d, 0xd9, 0xb1, 0xd8, 0x88, 0x32, 0x3b, 0xb0, 0xc9,
-	0x31, 0xe7, 0x29, 0x60, 0xb8, 0xd0, 0x4d, 0xb0, 0xc8, 0x93, 0x1d, 0x8b, 0x22, 0xf1, 0xcb, 0xc0,
-	0x73, 0xcf, 0x50, 0xdf, 0x0b, 0x65, 0x3a, 0x11, 0xf4, 0x74, 0xc7, 0x62, 0x03, 0x4b, 0xd6, 0x58,
-	0x66, 0x5c, 0x5a, 0x41, 0xf9, 0x0d, 0x25, 0x4f, 0x77, 0x2c, 0xe5, 0x02, 0xd6, 0x7b, 0xd1, 0x59,
-	0xc9, 0x26, 0x56, 0xfa, 0x44, 0x75, 0xa7, 0x98, 0x4f, 0xc5, 0x84, 0x4f, 0x13, 0xce, 0x56, 0xf8,
-	0xb5, 0x16, 0x9b, 0xe3, 0xed, 0xae, 0xf0, 0xf0, 0xe9, 0x8e, 0x55, 0xfc, 0x6b, 0x1a, 0xd6, 0xe3,
-	0xb0, 0x37, 0x30, 0x8b, 0x7a, 0x03, 0xbb, 0xa6, 0x13, 0x5e, 0xca, 0xaa, 0x0e, 0x3e, 0xff, 0x96,
-	0xf8, 0x93, 0x35, 0xf2, 0x82, 0xf2, 0x2d, 0xaa, 0x7a, 0xd4, 0x2a, 0x64, 0xc6, 0xb4, 0x0a, 0xbb,
-	0x90, 0xbd, 0xb0, 0x5d, 0x8b, 0x5d, 0x93, 0xeb, 0xaf, 0x18, 0x93, 0xa5, 0x29, 0xc0, 0xae, 0x13,
-	0xbb, 0x5f, 0x53, 0xec, 0x94, 0x73, 0x8c, 0x40, 0xf3, 0xe3, 0x2e, 0xe4, 0x43, 0xaf, 0x7b, 0x4a,
-	0x42, 0xcf, 0xc5, 0x0c, 0x76, 0x72, 0x46, 0x4c, 0xa0, 0xe0, 0xde, 0x09, 0xb0, 0x99, 0x68, 0xac,
-	0x78, 0x79, 0x9f, 0x17, 0x54, 0x01, 0x1f, 0x74, 0x68, 0x7a, 0x45, 0x2f, 0x0d, 0x1e, 0x41, 0x9a,
-	0x45, 0xc1, 0x90, 0x50, 0x53, 0xfc, 0x7d, 0x0a, 0x56, 0x47, 0xc6, 0x46, 0x1e, 0xd0, 0x32, 0x14,
-	0x3c, 0x1f, 0x07, 0x66, 0xe8, 0x05, 0xc8, 0xe4, 0xf1, 0xb9, 0xf6, 0x56, 0x2f, 0x4a, 0x0d, 0x41,
-	0xa6, 0xd9, 0xc9, 0xe6, 0x3c, 0xcc, 0x82, 0x9e, 0x33, 0xc4, 0x97, 0x72, 0x1f, 0xf2, 0xb2, 0x56,
-	0xf0, 0xf9, 0x5a, 0x86, 0x36, 0x27, 0x8a, 0x05, 0x51, 0x8a, 0x30, 0x9f, 0xac, 0x16, 0x84, 0xdd,
-	0xc5, 0xbc, 0x31, 0x1b, 0x97, 0x0b, 0x52, 0x2c, 0xc3, 0x8a, 0xfe, 0x0a, 0x77, 0xfd, 0xb0, 0x6d,
-	0x3a, 0xb6, 0x45, 0x17, 0xe6, 0xbe, 0x7f, 0x1f, 0x96, 0xfa, 0x92, 0x32, 0xe8, 0xbc, 0x51, 0x88,
-	0x18, 0xc2, 0xc7, 0xe2, 0x1f, 0x52, 0x70, 0xb3, 0x2e, 0xfc, 0x96, 0x4f, 0x01, 0xdf, 0x61, 0x08,
-	0xae, 0xaf, 0x7a, 0x6f, 0xc3, 0xa2, 0x85, 0x3b, 0x8e, 0x19, 0xc4, 0x07, 0x9b, 0xe1, 0x85, 0x41,
-	0x92, 0xc5, 0xc9, 0xde, 0x82, 0x19, 0xdb, 0x45, 0xbe, 0xe7, 0x39, 0x02, 0x3c, 0xa7, 0x6d, 0xb7,
-	0xe1, 0x79, 0x4e, 0xf1, 0x29, 0x2c, 0xca, 0x01, 0x05, 0xbf, 0xe0, 0xbe, 0xcb, 0xbe, 0x7f, 0x24,
-	0x29, 0x58, 0xdf, 0xdf, 0x90, 0x89, 0x51, 0xfc, 0xc5, 0x14, 0x2c, 0x0b, 0xdd, 0x43, 0xec, 0x62,
-	0x62, 0x8b, 0xbd, 0xef, 0x40, 0x86, 0xd6, 0x96, 0xd4, 0x50, 0x67, 0x37, 0xb4, 0x8c, 0x48, 0x5d,
-	0x2a, 0xaa, 0xfc, 0x08, 0xa6, 0x45, 0x69, 0x4d, 0xb3, 0xcc, 0xbf, 0x37, 0xac, 0x34, 0xf4, 0x7c,
-	0x23, 0x74, 0x85, 0x92, 0xf2, 0x2e, 0x4c, 0x51, 0xf8, 0x21, 0x02, 0xcb, 0x6e, 0x0f, 0x6b, 0x47,
-	0x0d, 0xbc, 0xd0, 0xe3, 0xd2, 0x8a, 0x0e, 0x39, 0x31, 0x94, 0xf0, 0x1b, 0x32, 0xbb, 0xfb, 0x46,
-	0xdc, 0x86, 0x4e, 0x6c, 0x56, 0x84, 0x8d, 0x48, 0x55, 0xa9, 0x40, 0x9e, 0x08, 0x30, 0x27, 0x02,
-	0xb9, 0x36, 0xc7, 0xe4, 0xf3, 0x00, 0xe0, 0x0b, 0x23, 0xb1, 0xa2, 0xf2, 0x0c, 0x96, 0x7c, 0x8e,
-	0x4d, 0x22, 0xee, 0x36, 0xe6, 0x8f, 0x2c, 0xb3, 0xbb, 0x6f, 0x8d, 0xb1, 0x36, 0x06, 0xc7, 0x24,
-	0x46, 0xfb, 0x49, 0x96, 0x8d, 0x89, 0xd2, 0x86, 0xe5, 0xd1, 0x97, 0x21, 0xa2, 0xce, 0x0c, 0x85,
-	0x7a, 0x7c, 0x32, 0x0b, 0xab, 0x71, 0x5b, 0x10, 0x3f, 0xe3, 0x34, 0x18, 0x5a, 0x74, 0xfd, 0x10,
-	0x45, 0x89, 0x41, 0xd8, 0x8b, 0xcc, 0x6c, 0x62, 0x24, 0x1f, 0x97, 0x64, 0xd2, 0x53, 0x3c, 0xc8,
-	0xa3, 0x9e, 0xae, 0x44, 0x59, 0x13, 0xdd, 0x7c, 0x4c, 0xd4, 0xfc, 0x50, 0x8d, 0x1a, 0x9b, 0x73,
-	0xd2, 0x53, 0x6f, 0x88, 0x89, 0x49, 0xf1, 0x57, 0x69, 0x58, 0xd1, 0xfb, 0xd8, 0x0d, 0x07, 0xae,
-	0x13, 0xb6, 0xae, 0x1b, 0xe8, 0xe2, 0x67, 0x82, 0xf4, 0x6b, 0x3e, 0x13, 0x0c, 0xa7, 0x6c, 0x66,
-	0x24, 0x65, 0xc7, 0xbe, 0x13, 0x66, 0xff, 0xeb, 0x77, 0xc2, 0x89, 0x6f, 0x56, 0x53, 0x93, 0xdf,
-	0xac, 0x1e, 0xc0, 0x42, 0xac, 0xe0, 0xb9, 0xce, 0xa5, 0x28, 0x14, 0xf3, 0x11, 0xb5, 0xee, 0x3a,
-	0x97, 0xc5, 0xa7, 0xa0, 0x26, 0x83, 0x15, 0x3f, 0x94, 0x5d, 0x1b, 0xb0, 0xe2, 0x1f, 0x53, 0x70,
-	0x27, 0xa9, 0xcb, 0x67, 0xd0, 0xf8, 0x55, 0xee, 0x9a, 0x78, 0x0f, 0x8e, 0xc2, 0xe9, 0xe1, 0x51,
-	0x38, 0x59, 0x89, 0x33, 0xaf, 0x5d, 0x89, 0x27, 0x4f, 0x2c, 0xd9, 0x2b, 0x26, 0x96, 0xcf, 0x52,
-	0x70, 0x57, 0xec, 0x64, 0xf0, 0x55, 0x49, 0xbc, 0x3f, 0x5c, 0xb7, 0x95, 0x77, 0x61, 0x5a, 0xf4,
-	0xe0, 0xe9, 0xd7, 0x79, 0xa4, 0x12, 0xc2, 0x1c, 0xd0, 0x07, 0xbd, 0x8c, 0x00, 0x7d, 0xc0, 0xbf,
-	0x2f, 0x53, 0x70, 0x33, 0x19, 0xe9, 0xb2, 0xe7, 0x76, 0x9c, 0x9e, 0x75, 0xbd, 0x63, 0x3f, 0x04,
-	0xe8, 0x30, 0x59, 0x62, 0x47, 0xce, 0xc5, 0xe3, 0xa3, 0xd6, 0xb3, 0xec, 0xb0, 0x1c, 0xf1, 0xdb,
-	0x25, 0x23, 0x21, 0x4d, 0xc7, 0x8b, 0xd3, 0xcb, 0xc4, 0x5b, 0x84, 0x18, 0xb2, 0x4e, 0x2f, 0xe3,
-	0xb7, 0x88, 0xc3, 0xe4, 0x04, 0x21, 0x53, 0x91, 0x45, 0xfa, 0xaa, 0xd3, 0x8a, 0x67, 0x0b, 0x99,
-	0xda, 0xc5, 0x5f, 0xc6, 0x39, 0x3b, 0xd0, 0x12, 0x7d, 0xc3, 0x5e, 0x39, 0x11, 0x95, 0xf4, 0x15,
-	0xfd, 0x58, 0xe6, 0x9b, 0xf6, 0x63, 0xd9, 0xa1, 0x7e, 0x6c, 0x0f, 0x56, 0x49, 0x8f, 0xb0, 0xa7,
-	0x6f, 0x0b, 0xf5, 0xdc, 0xd0, 0x8e, 0xde, 0x45, 0xf8, 0xf4, 0xb8, 0x12, 0x71, 0x4f, 0x28, 0x53,
-	0x94, 0xe9, 0xab, 0xbb, 0xb8, 0x78, 0x90, 0x99, 0x49, 0x0e, 0x32, 0xc5, 0x5f, 0xa7, 0x60, 0x63,
-	0x28, 0x54, 0xa2, 0x30, 0xe8, 0xbc, 0x69, 0xb3, 0xfe, 0x37, 0x3d, 0xae, 0x0a, 0x33, 0x62, 0xbe,
-	0x11, 0x97, 0x54, 0x7e, 0x0e, 0xee, 0x23, 0x3b, 0xb4, 0x8f, 0xe2, 0xa7, 0x12, 0x25, 0x64, 0x95,
-	0x95, 0x93, 0x2e, 0x7b, 0x1c, 0xb4, 0xbe, 0x8b, 0xe7, 0x80, 0xd5, 0x28, 0xfd, 0xf8, 0x28, 0x29,
-	0xf3, 0x2b, 0x9e, 0xf9, 0xb2, 0xc9, 0x99, 0xaf, 0xf8, 0x33, 0x99, 0xee, 0xc3, 0x2e, 0x19, 0x98,
-	0xf4, 0xba, 0xff, 0x17, 0x9f, 0x1e, 0xfe, 0x26, 0x0d, 0x2b, 0xe3, 0xc0, 0x42, 0x79, 0x1b, 0xde,
-	0x30, 0xf4, 0x03, 0xdd, 0xd0, 0x6b, 0x65, 0x1d, 0x69, 0xc6, 0x3e, 0x32, 0x74, 0xad, 0x59, 0xaf,
-	0xa1, 0x76, 0x09, 0x9d, 0xd4, 0x9a, 0x0d, 0xbd, 0x5c, 0x3d, 0xa8, 0xea, 0x95, 0xc2, 0x0d, 0xe5,
-	0x1d, 0xd8, 0x9a, 0x24, 0x58, 0xab, 0xa3, 0x6a, 0xad, 0xda, 0xaa, 0x6a, 0x47, 0xa8, 0xa1, 0xd5,
-	0xf4, 0xa3, 0x42, 0x4a, 0xd9, 0x81, 0x77, 0x26, 0x49, 0x57, 0x6b, 0xcd, 0x93, 0x83, 0x83, 0x6a,
-	0xb9, 0xaa, 0xd7, 0x5a, 0xc8, 0xd0, 0xdb, 0xba, 0x76, 0xd4, 0x2c, 0xa4, 0x95, 0x87, 0xf0, 0xd6,
-	0x24, 0x8d, 0x66, 0xe3, 0xa8, 0xda, 0x42, 0x6d, 0xdd, 0xa8, 0x54, 0xcb, 0xad, 0x66, 0x21, 0x73,
-	0x95, 0x2f, 0xf5, 0x93, 0xd6, 0x51, 0x55, 0x37, 0x50, 0x45, 0x6f, 0xe9, 0xe5, 0x96, 0x5e, 0x29,
-	0x64, 0x95, 0x3d, 0xd8, 0x99, 0x24, 0xbd, 0xaf, 0x6b, 0xe5, 0x7a, 0x0d, 0x55, 0xf4, 0x43, 0x43,
-	0xab, 0xe8, 0x15, 0x64, 0xe8, 0x07, 0xa8, 0x5e, 0x3b, 0x7a, 0x56, 0x98, 0x7a, 0xf8, 0x8f, 0x14,
-	0x2c, 0x0c, 0x3e, 0xb7, 0x2b, 0xf7, 0xe9, 0xf4, 0xc7, 0xb7, 0x88, 0x9a, 0x2d, 0xed, 0x50, 0x1f,
-	0x8d, 0xd2, 0xf7, 0xe0, 0xc1, 0xa8, 0x88, 0xf6, 0xb1, 0x56, 0x6d, 0x55, 0x6b, 0x87, 0x48, 0x6b,
-	0x36, 0xab, 0x87, 0xb5, 0x63, 0xbd, 0xd6, 0x2a, 0xa4, 0x68, 0xe4, 0xaf, 0x10, 0x3d, 0xd6, 0x5a,
-	0xba, 0x51, 0xd5, 0x8e, 0x0a, 0x69, 0xe5, 0x1e, 0xdc, 0x19, 0x15, 0x6c, 0xeb, 0x46, 0xf5, 0xe0,
-	0x59, 0xb5, 0x76, 0x58, 0xc8, 0x8c, 0x17, 0x88, 0xb6, 0x5c, 0xc8, 0x2a, 0x77, 0x41, 0x1d, 0x15,
-	0x28, 0x1f, 0xd5, 0x9b, 0x7a, 0xa5, 0x30, 0xf5, 0xf0, 0xb3, 0x14, 0x2c, 0x8d, 0x3c, 0xf5, 0x29,
-	0x6f, 0xc2, 0x26, 0x0d, 0xbd, 0x76, 0xdc, 0x38, 0xd2, 0x65, 0xec, 0x47, 0xf7, 0xbb, 0x0e, 0xb7,
-	0xc7, 0x4a, 0x35, 0xb4, 0x66, 0xb3, 0x90, 0x9a, 0xc8, 0x3e, 0x34, 0xb4, 0x67, 0x85, 0xf4, 0xc4,
-	0x35, 0x3e, 0xd4, 0x0c, 0x7a, 0x16, 0x3f, 0xd6, 0xcb, 0xad, 0x42, 0xe6, 0xe1, 0xbf, 0xd9, 0xcb,
-	0xd0, 0x18, 0xec, 0x14, 0xd1, 0x66, 0xa1, 0xa0, 0x67, 0x7e, 0xa0, 0x9d, 0x1c, 0xb5, 0xd0, 0x47,
-	0xd5, 0x5a, 0x65, 0xd4, 0xd1, 0x22, 0x6c, 0x4c, 0x16, 0x3d, 0xae, 0x32, 0x6f, 0x77, 0xe0, 0x9d,
-	0xab, 0xcc, 0xf1, 0xbb, 0xaa, 0x57, 0x90, 0xd6, 0xe4, 0x1a, 0x69, 0xa5, 0x04, 0x8f, 0x5e, 0x57,
-	0xe3, 0x63, 0xa3, 0xce, 0x0e, 0x6b, 0x0b, 0xde, 0x9c, 0xac, 0xc2, 0x84, 0x50, 0xbb, 0xde, 0xd2,
-	0x0b, 0xd9, 0xfd, 0x0f, 0x3e, 0xff, 0x6a, 0x23, 0xf5, 0xc5, 0x57, 0x1b, 0xa9, 0xbf, 0x7f, 0xb5,
-	0x91, 0xfa, 0xf4, 0xeb, 0x8d, 0x1b, 0x5f, 0x7c, 0xbd, 0x71, 0xe3, 0x6f, 0x5f, 0x6f, 0xdc, 0xf8,
-	0xe4, 0xc1, 0x99, 0x1d, 0x9e, 0xf7, 0x4e, 0x1f, 0x77, 0xbc, 0xee, 0x76, 0x2b, 0xe8, 0xd1, 0x42,
-	0xe7, 0x6e, 0xbb, 0x9e, 0x85, 0xb7, 0x5f, 0x6d, 0xb3, 0xff, 0xaf, 0xc3, 0x4b, 0x1f, 0x93, 0xd3,
-	0x69, 0xf6, 0xd7, 0xf5, 0x93, 0xff, 0x04, 0x00, 0x00, 0xff, 0xff, 0x88, 0x26, 0x77, 0xe0, 0x5b,
-	0x1f, 0x00, 0x00,
+	// 3477 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xc4, 0x3a, 0x4b, 0x6f, 0x1b, 0x49,
+	0x7a, 0xa6, 0x48, 0x51, 0xd2, 0xa7, 0x17, 0x55, 0x96, 0x65, 0x5a, 0xb2, 0x64, 0x99, 0xb3, 0x9e,
+	0xd1, 0x3a, 0x63, 0x5b, 0xf4, 0x78, 0x07, 0x71, 0xb2, 0x9b, 0x45, 0x8b, 0x6a, 0xd9, 0x9c, 0x95,
+	0x48, 0xa2, 0x49, 0x73, 0x30, 0x7b, 0x29, 0xb4, 0xba, 0x4b, 0x52, 0x8f, 0x9a, 0xdd, 0xed, 0xae,
+	0x22, 0x6d, 0x1d, 0xf3, 0x07, 0x82, 0xcd, 0x31, 0x87, 0x45, 0x2e, 0x39, 0x04, 0x09, 0x02, 0xe4,
+	0x90, 0x63, 0x80, 0x6c, 0x0e, 0x41, 0x06, 0xc8, 0x65, 0x11, 0xe4, 0x10, 0x04, 0xc8, 0x20, 0x98,
+	0x39, 0xe4, 0x07, 0x04, 0xb9, 0x07, 0xf5, 0xea, 0x6e, 0x3e, 0x64, 0x3a, 0x93, 0x19, 0xe4, 0x26,
+	0x7e, 0xaf, 0xfa, 0xea, 0x7b, 0xd7, 0xd7, 0x82, 0x0d, 0x66, 0xd3, 0xcb, 0x27, 0x83, 0xea, 0x93,
+	0x41, 0x15, 0x47, 0x76, 0x40, 0xfc, 0xc7, 0x51, 0x1c, 0xb2, 0x10, 0xcd, 0x71, 0xf8, 0xe3, 0x41,
+	0x75, 0xf3, 0x8e, 0x13, 0xd2, 0x5e, 0x48, 0xb1, 0x00, 0x3f, 0x91, 0x3f, 0x24, 0xcd, 0xe6, 0xfa,
+	0x79, 0x78, 0x1e, 0x4a, 0x38, 0xff, 0x4b, 0x41, 0xb7, 0xe9, 0x85, 0x1d, 0x13, 0x97, 0xcb, 0x8c,
+	0x09, 0x65, 0x98, 0x04, 0x4e, 0xe8, 0x7a, 0xc1, 0xb9, 0x66, 0xd2, 0x07, 0xc6, 0x84, 0xf6, 0x7d,
+	0xa6, 0xa0, 0x59, 0x35, 0xec, 0xbe, 0xeb, 0x29, 0x78, 0xe5, 0x4f, 0x96, 0x61, 0xa3, 0x5b, 0x6d,
+	0x71, 0xc5, 0x0c, 0x4a, 0xbd, 0xf3, 0xa0, 0x47, 0x02, 0xd6, 0x66, 0x36, 0x23, 0x68, 0x1b, 0x84,
+	0x8e, 0xd8, 0x73, 0xcb, 0xb9, 0xdd, 0xdc, 0xde, 0xd2, 0x41, 0xe1, 0xab, 0xff, 0x2a, 0xcf, 0x58,
+	0x45, 0x0e, 0xac, 0xbb, 0xa8, 0x0a, 0xb7, 0x62, 0xf2, 0xba, 0xef, 0xc5, 0xc4, 0xc5, 0x24, 0x18,
+	0x60, 0xc7, 0xb7, 0x29, 0xe5, 0xc4, 0x33, 0xbb, 0xb9, 0xbd, 0x05, 0x0b, 0x69, 0xa4, 0x19, 0x0c,
+	0x6a, 0x1c, 0x55, 0x77, 0x91, 0x09, 0x6b, 0x51, 0xec, 0xf5, 0xec, 0xf8, 0x0a, 0x0f, 0x48, 0xec,
+	0x9d, 0x79, 0x24, 0xa6, 0xe5, 0xfc, 0x6e, 0x7e, 0x6f, 0xe1, 0xa0, 0xfc, 0xcf, 0x7f, 0xf3, 0x68,
+	0x5d, 0x5d, 0xde, 0x70, 0xdd, 0x98, 0x50, 0xda, 0x66, 0xb1, 0x17, 0x9c, 0x5b, 0x25, 0xc5, 0xd2,
+	0xd5, 0x1c, 0x68, 0x1f, 0xd6, 0xb5, 0x18, 0x8f, 0xe2, 0x98, 0x9c, 0x91, 0x98, 0x04, 0x0e, 0x29,
+	0x17, 0x76, 0xf3, 0x7b, 0xf3, 0x16, 0x52, 0xb8, 0x3a, 0xb5, 0x34, 0x06, 0x75, 0xe0, 0xce, 0xa9,
+	0xed, 0x5c, 0xf6, 0xa3, 0x94, 0x3a, 0xd1, 0xa0, 0x3c, 0xcb, 0xf5, 0x7d, 0x87, 0x02, 0xb7, 0x25,
+	0x6b, 0x22, 0x4d, 0x2b, 0x82, 0x7e, 0x09, 0x77, 0x95, 0x54, 0x2f, 0x70, 0x49, 0x44, 0x02, 0x97,
+	0x04, 0x2c, 0x73, 0xb3, 0xe2, 0x94, 0x9b, 0x6d, 0x4a, 0xee, 0x7a, 0xca, 0x3c, 0x74, 0xc7, 0x54,
+	0x63, 0x6c, 0x3b, 0xcc, 0x1b, 0xd8, 0x8c, 0xb8, 0xe5, 0xb9, 0xdd, 0x1c, 0xbf, 0x63, 0xa2, 0x92,
+	0xa1, 0x31, 0x19, 0x0e, 0x2f, 0x70, 0x33, 0x1c, 0xf3, 0xd2, 0x2a, 0xc9, 0x59, 0x29, 0xc7, 0x43,
+	0x58, 0x23, 0x76, 0xec, 0x5f, 0xe1, 0x98, 0x0c, 0x88, 0xed, 0xe3, 0x30, 0x22, 0x41, 0x79, 0x41,
+	0x1c, 0xb0, 0x2a, 0x10, 0x96, 0x80, 0x37, 0x23, 0x12, 0xa0, 0xa7, 0x70, 0x2b, 0x6b, 0x6b, 0xdc,
+	0xb3, 0xbf, 0x0c, 0x63, 0x8f, 0x5d, 0x95, 0x41, 0xd0, 0xdf, 0xf4, 0x52, 0x6b, 0x9f, 0x28, 0x14,
+	0x7a, 0x06, 0x1b, 0xfd, 0xc8, 0x0f, 0x6d, 0x17, 0xbb, 0xc4, 0x76, 0x7d, 0x2f, 0x20, 0xf8, 0x82,
+	0x78, 0xe7, 0x17, 0xac, 0xbc, 0xb8, 0x9b, 0xdb, 0x2b, 0x58, 0xeb, 0x12, 0x7b, 0xa8, 0x90, 0x2f,
+	0x05, 0x0e, 0xd5, 0x60, 0x47, 0x7b, 0xd7, 0x09, 0x7b, 0x3d, 0x8f, 0x8d, 0x71, 0x2f, 0x09, 0xee,
+	0x2d, 0x45, 0x55, 0x13, 0x44, 0x23, 0x42, 0x0c, 0xd8, 0x56, 0xc6, 0xb8, 0x46, 0xc6, 0xb2, 0x90,
+	0xa1, 0x3c, 0x30, 0x51, 0xc4, 0x33, 0xd8, 0x10, 0xae, 0xbc, 0x1a, 0xe3, 0x5d, 0x91, 0xda, 0x4b,
+	0xec, 0xf8, 0xc1, 0xa9, 0x91, 0xec, 0xf8, 0x74, 0x8c, 0x79, 0x55, 0x1e, 0x9c, 0x10, 0x19, 0xf1,
+	0xe9, 0xf8, 0xc1, 0xf6, 0x1b, 0xdb, 0x63, 0x5e, 0x70, 0x8e, 0x87, 0x64, 0x95, 0x4b, 0xc2, 0xd6,
+	0xeb, 0x1a, 0x6b, 0x65, 0x64, 0xa0, 0x26, 0xac, 0x0f, 0x1f, 0x1c, 0x13, 0x9b, 0x86, 0x41, 0x79,
+	0x6d, 0x37, 0xb7, 0xb7, 0xf2, 0x74, 0xfb, 0xb1, 0x2a, 0x37, 0x8f, 0xb3, 0x4c, 0x96, 0x20, 0xe9,
+	0x56, 0x79, 0xb2, 0x8e, 0x42, 0xd1, 0x3e, 0x14, 0xdf, 0x84, 0xf1, 0x25, 0x89, 0xcb, 0x68, 0x4a,
+	0x82, 0x28, 0x3a, 0x74, 0x0f, 0xe6, 0x7b, 0xa1, 0x4b, 0x7c, 0x5e, 0x04, 0x6e, 0x66, 0x2a, 0xc6,
+	0x9c, 0x80, 0xd6, 0x5d, 0xf4, 0x08, 0x66, 0x29, 0xb3, 0xcf, 0x49, 0x79, 0x5d, 0x28, 0x75, 0x3b,
+	0x51, 0x4a, 0x55, 0xa0, 0x36, 0x47, 0x76, 0xab, 0x96, 0xa4, 0x42, 0x3f, 0x87, 0x15, 0x4a, 0x6c,
+	0x86, 0x43, 0xc7, 0xe9, 0x47, 0x76, 0xc0, 0x68, 0xf9, 0xd6, 0x94, 0x8c, 0x5a, 0xe6, 0xf4, 0x4d,
+	0x4d, 0xce, 0x03, 0x5c, 0x08, 0x18, 0xaa, 0x12, 0x1b, 0x22, 0x1f, 0x56, 0x39, 0x22, 0x5b, 0x22,
+	0x9e, 0xc1, 0x46, 0xcf, 0x66, 0x24, 0xf6, 0x6c, 0x1f, 0xfb, 0xa1, 0x73, 0x49, 0x5c, 0xed, 0xb1,
+	0xdb, 0xd2, 0xdd, 0x1a, 0x7b, 0x2c, 0x90, 0xca, 0x57, 0x1f, 0xc2, 0x6a, 0x40, 0xde, 0x32, 0xec,
+	0xf6, 0x13, 0x07, 0x97, 0x05, 0xf9, 0x32, 0x07, 0x1f, 0xf6, 0xb5, 0x4f, 0x7f, 0x0a, 0x5b, 0x3c,
+	0xd4, 0xfc, 0xf0, 0x1c, 0x47, 0x76, 0x9f, 0x12, 0x4c, 0xc9, 0x6b, 0x6c, 0x33, 0x6c, 0x8b, 0x9a,
+	0x5b, 0xbe, 0x23, 0x78, 0x6e, 0x2b, 0x92, 0x16, 0xa7, 0x68, 0x93, 0xd7, 0x06, 0x93, 0x25, 0x19,
+	0xfd, 0x14, 0xd2, 0x78, 0xc1, 0xbc, 0xae, 0x12, 0xca, 0x52, 0xfd, 0x36, 0x05, 0x73, 0x39, 0xa1,
+	0xb0, 0x34, 0x81, 0x3a, 0xfb, 0x01, 0xac, 0x50, 0xbb, 0x17, 0xf9, 0x29, 0xc7, 0x96, 0x54, 0x51,
+	0x41, 0x15, 0xd9, 0x3e, 0xac, 0x7b, 0xc1, 0x59, 0x6c, 0xe3, 0xb0, 0xcf, 0xad, 0x8f, 0xc9, 0x5b,
+	0xa7, 0x4f, 0x89, 0x5b, 0xbe, 0x2b, 0x2b, 0x8e, 0xc0, 0x35, 0x05, 0xca, 0x94, 0x18, 0xf4, 0x31,
+	0xa0, 0x4c, 0xe5, 0xd0, 0xc2, 0xb7, 0x85, 0xf0, 0x52, 0x9c, 0xd4, 0x8e, 0x44, 0xfe, 0xec, 0x97,
+	0x7d, 0xf7, 0x9c, 0x94, 0x77, 0x76, 0x73, 0x7b, 0x8b, 0x4f, 0x37, 0x33, 0xce, 0xff, 0x8c, 0xc3,
+	0xdb, 0x81, 0x1d, 0xd1, 0x8b, 0x90, 0x71, 0xff, 0x0b, 0xc2, 0xca, 0xbf, 0xe5, 0x61, 0x6d, 0x0c,
+	0x89, 0x76, 0x00, 0x9c, 0x30, 0x38, 0xf3, 0xce, 0xfb, 0x31, 0x91, 0x9d, 0x69, 0xde, 0xca, 0x40,
+	0xd0, 0xcf, 0xe0, 0x2e, 0x0b, 0x7d, 0xdc, 0x23, 0x76, 0x80, 0xfd, 0xf0, 0x3c, 0x8a, 0xc3, 0x53,
+	0xec, 0x7a, 0x67, 0x67, 0xf8, 0x2c, 0xc2, 0x55, 0xf2, 0xa9, 0x68, 0x4f, 0xcb, 0xd6, 0x6d, 0x16,
+	0xfa, 0x27, 0xc4, 0x0e, 0x8e, 0x25, 0xc5, 0xa1, 0x77, 0x76, 0x76, 0x14, 0x55, 0xc9, 0xa7, 0xe8,
+	0x39, 0x6c, 0x72, 0xf6, 0xd8, 0x0e, 0x2e, 0xb1, 0x4b, 0x7c, 0x66, 0xe3, 0xd8, 0x66, 0x44, 0x33,
+	0xe7, 0x05, 0xf3, 0x2d, 0x16, 0xfa, 0x96, 0x1d, 0x5c, 0x1e, 0x72, 0xbc, 0x65, 0x33, 0x22, 0x59,
+	0xd5, 0xc9, 0x2c, 0x8c, 0x2e, 0xf1, 0x97, 0xb6, 0xe3, 0xd8, 0xb1, 0x2b, 0xd5, 0x50, 0xcc, 0x85,
+	0xe4, 0xe4, 0x4e, 0x18, 0x5d, 0x7e, 0x26, 0x29, 0xb8, 0x12, 0x92, 0xfd, 0x00, 0x76, 0x28, 0x23,
+	0x11, 0xd6, 0xd5, 0x8f, 0x85, 0x3e, 0x89, 0xed, 0xc0, 0x21, 0x54, 0x0b, 0x98, 0xdd, 0xcd, 0xef,
+	0x2d, 0x5b, 0x9b, 0x9c, 0xaa, 0x25, 0x89, 0x3a, 0x09, 0x8d, 0x94, 0xf1, 0x18, 0xd6, 0xa5, 0x0c,
+	0xde, 0x8b, 0x7b, 0xf6, 0x5b, 0xcd, 0x59, 0x14, 0x9c, 0x25, 0xc1, 0x69, 0x53, 0x7a, 0x62, 0xbf,
+	0x95, 0xf4, 0xbf, 0x0f, 0x5b, 0x82, 0xfe, 0x82, 0xeb, 0x1a, 0x93, 0x2f, 0x89, 0xc3, 0x70, 0xcf,
+	0x4b, 0x34, 0x9e, 0x13, 0x6c, 0x1b, 0x9c, 0xe4, 0xa5, 0x1d, 0xbb, 0x96, 0x20, 0x38, 0xf1, 0x02,
+	0xcd, 0x2c, 0x4c, 0xa5, 0x1a, 0x9e, 0x8b, 0x4f, 0x3d, 0xdf, 0xe7, 0x45, 0xab, 0x1f, 0x78, 0x8c,
+	0x96, 0xe7, 0x65, 0x4c, 0xb3, 0xd0, 0x57, 0x5d, 0xcd, 0x3d, 0x90, 0xf8, 0x57, 0x1c, 0x5d, 0xf9,
+	0xa7, 0x22, 0x94, 0x54, 0xda, 0x77, 0x43, 0x46, 0xde, 0x6b, 0xe4, 0x78, 0x06, 0xf3, 0x49, 0xd7,
+	0x9e, 0x99, 0x52, 0x94, 0x12, 0x4a, 0xb4, 0x0d, 0x20, 0xab, 0x40, 0xe0, 0x92, 0xb7, 0xca, 0x83,
+	0x0b, 0x22, 0xfd, 0x39, 0x00, 0xdd, 0x87, 0xa5, 0x91, 0x29, 0x82, 0x47, 0xd4, 0x62, 0xa6, 0xa1,
+	0xa1, 0x2d, 0x58, 0xf0, 0x28, 0x96, 0xbd, 0x42, 0x8c, 0x0b, 0xf3, 0xd6, 0xbc, 0x47, 0x0f, 0xc4,
+	0x6f, 0xf4, 0x00, 0x16, 0x55, 0x8f, 0xb9, 0xb0, 0xe9, 0x45, 0xb9, 0x98, 0xd1, 0x1b, 0x24, 0xe2,
+	0xa5, 0x4d, 0x2f, 0xd0, 0x07, 0xb0, 0xac, 0xc9, 0x64, 0x9e, 0xcc, 0x09, 0xfb, 0x2c, 0x29, 0x12,
+	0x99, 0x23, 0x9b, 0x30, 0x2f, 0xf3, 0x46, 0xf4, 0x6d, 0x71, 0x8e, 0xfe, 0xcd, 0x05, 0xa8, 0x6c,
+	0x53, 0x02, 0x16, 0xa4, 0x00, 0x09, 0x54, 0x02, 0x4c, 0x58, 0xe9, 0x11, 0x16, 0x7b, 0x0e, 0xa6,
+	0xfd, 0x1e, 0x0f, 0x10, 0xd1, 0x9f, 0x17, 0x9f, 0x96, 0x93, 0x6c, 0x3b, 0x11, 0xe8, 0xb6, 0xc4,
+	0x76, 0xab, 0x07, 0x85, 0xaf, 0xbe, 0xbe, 0x77, 0xc3, 0x5a, 0xee, 0x65, 0xc1, 0xe8, 0x13, 0xd8,
+	0xd0, 0x51, 0x28, 0x11, 0x49, 0x08, 0x2e, 0x8a, 0x88, 0xb8, 0xa9, 0xb0, 0x52, 0x98, 0x8a, 0xbd,
+	0xdf, 0x85, 0xb2, 0x47, 0x43, 0x9f, 0x8f, 0x16, 0x38, 0x0a, 0xa9, 0xc7, 0xbc, 0x30, 0xc0, 0xa7,
+	0x31, 0xb1, 0x9d, 0x0b, 0xd1, 0xb2, 0xe7, 0xad, 0x0d, 0x8d, 0x6f, 0x29, 0xf4, 0x81, 0xc0, 0x22,
+	0x0b, 0x6e, 0xe9, 0xd8, 0x71, 0x2e, 0x88, 0x73, 0xc9, 0x43, 0xca, 0xf5, 0x1c, 0xd9, 0xa5, 0x57,
+	0x9e, 0xee, 0x24, 0xca, 0xab, 0x08, 0xaa, 0x71, 0xa2, 0xae, 0xa4, 0xe9, 0x56, 0xad, 0x9b, 0xa7,
+	0xe3, 0xe0, 0xa4, 0x7d, 0x8f, 0x07, 0x66, 0xb6, 0x7d, 0x8f, 0x44, 0x25, 0x32, 0x74, 0xad, 0x4c,
+	0x54, 0x58, 0x15, 0x2a, 0x64, 0xab, 0x55, 0x5b, 0x10, 0xa4, 0xc7, 0xab, 0x3a, 0xaa, 0x0f, 0xde,
+	0x80, 0x62, 0xcf, 0xa3, 0xbc, 0x72, 0xca, 0x76, 0xad, 0x7e, 0xf1, 0x32, 0x7c, 0x11, 0xfa, 0x2e,
+	0xc5, 0x5e, 0x70, 0xe6, 0x0b, 0x07, 0xae, 0x09, 0xfc, 0xb2, 0x80, 0xd6, 0x15, 0x90, 0xeb, 0x7d,
+	0xcd, 0xc8, 0x82, 0xa4, 0xde, 0xce, 0x84, 0x61, 0xa5, 0xf2, 0x2f, 0x79, 0xd8, 0x3c, 0xe1, 0x5d,
+	0xd6, 0x0c, 0x06, 0x22, 0xdd, 0xae, 0x0e, 0x64, 0x2f, 0x91, 0x79, 0x95, 0xed, 0xcc, 0xb9, 0x49,
+	0x9d, 0x79, 0x17, 0x96, 0x26, 0xcc, 0xf0, 0x40, 0xd2, 0xd9, 0xfd, 0x3e, 0x2c, 0x91, 0x01, 0x89,
+	0xb1, 0x13, 0x0e, 0x08, 0x2f, 0xbc, 0x79, 0x99, 0x26, 0x1c, 0x56, 0x93, 0x20, 0x31, 0xef, 0x05,
+	0x0a, 0x8f, 0xa9, 0xc7, 0x9b, 0x95, 0x52, 0xbd, 0xa0, 0xe6, 0x3d, 0x8d, 0x6d, 0x73, 0xa4, 0x0a,
+	0xd9, 0x8f, 0x60, 0x55, 0x5b, 0x44, 0x3e, 0x90, 0xa8, 0x48, 0xb1, 0x82, 0xb5, 0xa2, 0xc1, 0xa2,
+	0x48, 0x50, 0xb4, 0x07, 0x25, 0x31, 0x0b, 0xc7, 0xa7, 0xa9, 0x09, 0x8b, 0x92, 0x32, 0x26, 0x67,
+	0x46, 0x7c, 0x9a, 0xd8, 0xf0, 0x31, 0xdc, 0x14, 0x5d, 0xd6, 0xc5, 0x01, 0x79, 0x83, 0x5d, 0x8f,
+	0x46, 0x36, 0x73, 0x2e, 0xd4, 0xec, 0xbc, 0x26, 0x51, 0x0d, 0xf2, 0xe6, 0x50, 0x21, 0xb8, 0x64,
+	0x45, 0x6f, 0x27, 0xe9, 0x29, 0xcb, 0xd7, 0x8a, 0x84, 0x1b, 0x3a, 0x41, 0xef, 0xc3, 0x92, 0xec,
+	0xdf, 0x6a, 0xba, 0x5a, 0x10, 0xd5, 0x64, 0x51, 0xc0, 0xd4, 0xdc, 0xb4, 0x05, 0x0b, 0x49, 0x8b,
+	0x17, 0xd9, 0x57, 0xb0, 0xe6, 0x23, 0xd5, 0xd1, 0xd1, 0x23, 0x48, 0x47, 0x2d, 0xcc, 0xbc, 0x1e,
+	0x09, 0xfb, 0x8c, 0xaa, 0x71, 0x78, 0x2d, 0xc1, 0x74, 0x14, 0xa2, 0xf2, 0x67, 0x39, 0xb8, 0xd5,
+	0xad, 0x9e, 0x88, 0x00, 0x6a, 0x91, 0xd8, 0x0b, 0x5d, 0x33, 0x60, 0x3c, 0x6d, 0x79, 0x94, 0x45,
+	0x02, 0x20, 0xfc, 0x59, 0xb0, 0xd4, 0x2f, 0x0e, 0x57, 0x17, 0x98, 0x91, 0x70, 0xf9, 0x0b, 0xdd,
+	0x83, 0x45, 0xea, 0xdb, 0xf4, 0x82, 0x67, 0x43, 0x44, 0x55, 0x15, 0x04, 0x05, 0x3a, 0x88, 0x28,
+	0x57, 0x9b, 0xc5, 0x7d, 0x82, 0x79, 0xb4, 0xaa, 0x1a, 0x38, 0xcf, 0x01, 0xfc, 0x70, 0x5e, 0x42,
+	0x23, 0x12, 0xd8, 0x3e, 0xbb, 0xe2, 0xc1, 0x21, 0xdd, 0xb3, 0xa0, 0x20, 0x75, 0xb7, 0xf2, 0xf7,
+	0x39, 0xb8, 0xd3, 0xad, 0xbe, 0x0a, 0x74, 0xad, 0xfa, 0xbf, 0xa9, 0xfa, 0x0c, 0x66, 0x7d, 0x32,
+	0x20, 0xbe, 0x50, 0x32, 0x9b, 0xfd, 0xdd, 0xaa, 0x7e, 0x1f, 0x1d, 0xd9, 0x7d, 0x9f, 0xfd, 0xc2,
+	0x0b, 0x5c, 0x3e, 0x2c, 0x08, 0xe2, 0xd1, 0x0b, 0x16, 0xc6, 0x2e, 0x38, 0xe5, 0x0e, 0x7f, 0x94,
+	0x03, 0xd4, 0xad, 0x7e, 0x1e, 0x87, 0xc1, 0x39, 0xef, 0x47, 0xd3, 0x94, 0xff, 0x00, 0x96, 0xc5,
+	0x90, 0x92, 0xcc, 0x54, 0xf2, 0x0e, 0x4b, 0x12, 0xa8, 0xa2, 0x65, 0xf8, 0xc8, 0xfc, 0xc8, 0x91,
+	0xe8, 0x2e, 0x2c, 0xb0, 0xb0, 0x77, 0x4a, 0x59, 0x18, 0xe8, 0xb6, 0x93, 0x02, 0x2a, 0x7f, 0x97,
+	0x87, 0xdb, 0xe9, 0x8d, 0xdb, 0xcc, 0x0e, 0xf8, 0x23, 0x5f, 0xe6, 0x73, 0xb6, 0x11, 0xe6, 0xde,
+	0xbb, 0x11, 0x3e, 0x02, 0xe4, 0x84, 0x01, 0x25, 0x4e, 0x9f, 0x79, 0x03, 0xe9, 0x69, 0x42, 0xd5,
+	0x3c, 0xb4, 0x96, 0xc1, 0x88, 0x78, 0xa3, 0xc8, 0x02, 0x24, 0x4b, 0x17, 0x96, 0x77, 0xa6, 0xf8,
+	0x93, 0x7d, 0x57, 0x3c, 0xd7, 0x17, 0x87, 0x9c, 0x32, 0x21, 0x3c, 0x55, 0x57, 0x29, 0xf5, 0x32,
+	0x28, 0xfa, 0xc9, 0xbe, 0xcb, 0x1b, 0xcb, 0x1b, 0x6e, 0x62, 0x3c, 0x08, 0x99, 0xae, 0x0e, 0x14,
+	0x3f, 0xdf, 0x77, 0xc5, 0xe3, 0xbd, 0x60, 0xdd, 0x7c, 0xa3, 0x1d, 0x20, 0x4d, 0x48, 0x9f, 0xef,
+	0xbb, 0xe8, 0x12, 0xb6, 0xfb, 0x49, 0x6c, 0xe9, 0x07, 0x9d, 0xd6, 0x89, 0xf3, 0xce, 0x0a, 0x9d,
+	0x2a, 0x19, 0x9d, 0xae, 0x89, 0x45, 0xa5, 0xd7, 0x66, 0x2a, 0x4e, 0x3e, 0xfd, 0x94, 0x86, 0xfc,
+	0xb0, 0x3a, 0xac, 0xa6, 0x1a, 0x4a, 0xf1, 0x45, 0x21, 0x7e, 0x2b, 0x23, 0x7e, 0x34, 0x4c, 0x74,
+	0x17, 0x4d, 0xb4, 0xe7, 0xa2, 0x2a, 0x7f, 0x9a, 0x87, 0xed, 0xd4, 0x83, 0x2d, 0x22, 0x1c, 0xd8,
+	0x92, 0xee, 0xd7, 0xf3, 0x4e, 0x36, 0x40, 0x72, 0xa3, 0x01, 0xf2, 0x5d, 0xe7, 0x9d, 0x64, 0x88,
+	0xca, 0x4f, 0x18, 0xa2, 0x9e, 0x42, 0xe1, 0xd2, 0x0b, 0x5c, 0x11, 0x70, 0xd3, 0xb3, 0x4b, 0xd0,
+	0xf2, 0xe2, 0x20, 0x32, 0x49, 0xa4, 0xd6, 0xac, 0x08, 0x98, 0x79, 0x01, 0xe0, 0x89, 0x35, 0x14,
+	0xc6, 0xc5, 0x91, 0x30, 0xe6, 0x6d, 0xcf, 0x89, 0x89, 0x9d, 0x79, 0xaf, 0xc8, 0xc1, 0x67, 0x59,
+	0x41, 0x55, 0xaa, 0x3c, 0x84, 0x35, 0xf2, 0x96, 0xc7, 0x1f, 0x19, 0xab, 0xc1, 0xab, 0x0a, 0x91,
+	0x14, 0xe1, 0x7b, 0xb0, 0xd8, 0xb3, 0x83, 0x3e, 0x9f, 0x84, 0x42, 0xdf, 0x55, 0x1b, 0x0b, 0x90,
+	0xa0, 0x97, 0xa1, 0xef, 0xf2, 0x96, 0x72, 0x66, 0x7b, 0xbe, 0xa8, 0xe7, 0x8c, 0xf4, 0x22, 0x46,
+	0x45, 0x21, 0x5e, 0xb6, 0x56, 0x24, 0xd8, 0x50, 0xd0, 0xca, 0x1f, 0xe6, 0xe0, 0x66, 0xb7, 0xda,
+	0xb1, 0xe9, 0xa5, 0xde, 0x52, 0xbd, 0xd7, 0x1c, 0x3a, 0xbd, 0x5b, 0xfe, 0x18, 0x4a, 0xf2, 0x51,
+	0x8c, 0x6d, 0xe9, 0x25, 0xa2, 0x16, 0x5d, 0xd6, 0xaa, 0x84, 0x1b, 0x1a, 0x5c, 0xf9, 0x0b, 0x51,
+	0xe3, 0x5b, 0x61, 0xe8, 0xeb, 0x47, 0x8e, 0xae, 0x3d, 0x35, 0x28, 0x85, 0x11, 0x89, 0x6d, 0x16,
+	0x26, 0x62, 0xa6, 0x66, 0xfb, 0xaa, 0xe6, 0x50, 0x60, 0xee, 0x9d, 0x54, 0x85, 0x19, 0xa1, 0x42,
+	0x0a, 0xe0, 0x03, 0xa7, 0x63, 0x47, 0xb6, 0xe3, 0xb1, 0x2b, 0x55, 0x9f, 0x92, 0xdf, 0x08, 0x41,
+	0xc1, 0x73, 0x7d, 0x5d, 0x99, 0xc4, 0xdf, 0x95, 0xbf, 0x16, 0x06, 0xcb, 0x2a, 0xfb, 0xbd, 0x0d,
+	0x18, 0x69, 0x3b, 0xc8, 0x0f, 0xb5, 0x83, 0x3f, 0x80, 0x39, 0x12, 0xb0, 0xd8, 0x23, 0x54, 0xd4,
+	0x88, 0xe1, 0xda, 0x33, 0xc1, 0x6c, 0x2a, 0x17, 0x35, 0x53, 0xe5, 0x6f, 0x73, 0xb0, 0x31, 0xb6,
+	0xbb, 0x93, 0x5a, 0x7f, 0x2f, 0x06, 0xde, 0x80, 0xa2, 0x58, 0xb6, 0x11, 0x71, 0xa7, 0x79, 0x4b,
+	0xfd, 0x42, 0xf7, 0x61, 0x41, 0x9b, 0x44, 0xfa, 0x5e, 0xdb, 0x64, 0x5e, 0xd9, 0x84, 0xa2, 0x0a,
+	0x2c, 0x67, 0x8d, 0x22, 0x2f, 0xb8, 0x60, 0x2d, 0xa6, 0x56, 0xa1, 0x95, 0x1a, 0xac, 0x9b, 0x6f,
+	0x79, 0xb4, 0x76, 0x6d, 0xdf, 0x73, 0xf9, 0xc1, 0x52, 0xf7, 0xdf, 0x81, 0xb5, 0x81, 0x86, 0x0c,
+	0x2b, 0x6f, 0x95, 0x12, 0x84, 0xd2, 0xb1, 0xf2, 0x9b, 0x1c, 0xdc, 0x6a, 0x2a, 0xbd, 0x87, 0x23,
+	0xfd, 0x7b, 0x31, 0xc1, 0x74, 0xe7, 0x7e, 0x04, 0xab, 0x2e, 0x71, 0x7c, 0x3b, 0x4e, 0xcb, 0x80,
+	0xf4, 0xf2, 0x8a, 0x06, 0xab, 0xdc, 0xbe, 0x0d, 0x73, 0x5e, 0x80, 0xa3, 0x30, 0xf4, 0x55, 0xdc,
+	0x15, 0xbd, 0x80, 0x3b, 0xb9, 0xf2, 0x1c, 0x56, 0xf5, 0x96, 0x88, 0xbc, 0x96, 0xba, 0xeb, 0xe5,
+	0xcb, 0x58, 0x09, 0x15, 0xcb, 0x97, 0x56, 0xd2, 0xda, 0x7f, 0x53, 0x14, 0x41, 0xcb, 0x79, 0x5f,
+	0x90, 0x80, 0x50, 0x4f, 0xdd, 0x7d, 0x1f, 0xf2, 0x7c, 0x46, 0xcb, 0x8d, 0xbc, 0x90, 0x46, 0x8e,
+	0x51, 0xf1, 0xc4, 0x49, 0xd1, 0xcf, 0xa0, 0xa8, 0x46, 0xd4, 0x19, 0x11, 0x8a, 0xf7, 0x46, 0x99,
+	0x46, 0x76, 0xe8, 0x8a, 0x57, 0x31, 0xa1, 0x9f, 0xc0, 0xac, 0xe8, 0x2a, 0xaa, 0x89, 0xde, 0x19,
+	0xe5, 0x4e, 0x1e, 0xc2, 0x8a, 0x4f, 0x52, 0x23, 0x13, 0xe6, 0xd5, 0x66, 0x48, 0xa7, 0xc0, 0x07,
+	0xe9, 0x73, 0xee, 0xda, 0xa1, 0x5f, 0xc9, 0x48, 0x58, 0xd1, 0x21, 0x2c, 0x50, 0x35, 0x45, 0x50,
+	0xd5, 0x32, 0x77, 0x27, 0x54, 0xff, 0xa1, 0x49, 0x43, 0x09, 0x49, 0x19, 0xd1, 0x17, 0xb0, 0x16,
+	0xc9, 0x4e, 0xa6, 0xec, 0xce, 0x13, 0x53, 0x76, 0xc8, 0x0f, 0x27, 0x48, 0x9b, 0xd0, 0xf5, 0xf4,
+	0x70, 0x10, 0x65, 0x51, 0x1e, 0xa1, 0xa8, 0x0b, 0x37, 0xc7, 0xd7, 0xf3, 0x54, 0x2c, 0x21, 0xb2,
+	0xa6, 0x9e, 0x9c, 0xcc, 0x4a, 0x6a, 0x3a, 0x5e, 0xa7, 0xbb, 0xf4, 0x96, 0xe8, 0x2d, 0xbd, 0x88,
+	0xe1, 0x24, 0x31, 0xa8, 0x58, 0x8b, 0x2f, 0x66, 0xf6, 0xa2, 0x93, 0x92, 0x4c, 0x6b, 0x4a, 0x86,
+	0x71, 0x5c, 0xd3, 0xf5, 0x24, 0x6b, 0x92, 0xc8, 0x27, 0xb4, 0xbc, 0x30, 0x52, 0xa0, 0x26, 0xe6,
+	0x9c, 0xd6, 0x34, 0x1c, 0x41, 0x12, 0x8a, 0x8e, 0xa1, 0x24, 0xfa, 0x4e, 0x56, 0x26, 0x08, 0x99,
+	0x77, 0x33, 0xb6, 0x1d, 0xeb, 0x57, 0x4a, 0xe2, 0x0a, 0xcb, 0x20, 0x08, 0x45, 0x75, 0x58, 0xe1,
+	0x89, 0x84, 0xa9, 0x2a, 0x90, 0x54, 0xbc, 0xde, 0x87, 0x65, 0x8d, 0x95, 0x72, 0x3d, 0xca, 0x44,
+	0x19, 0x04, 0xad, 0xfc, 0xe5, 0x0c, 0xac, 0x9b, 0x03, 0x12, 0xb0, 0xa1, 0x38, 0x27, 0xee, 0xb4,
+	0x4e, 0x99, 0x2e, 0x91, 0x67, 0xde, 0x73, 0x89, 0x3c, 0x5a, 0x4b, 0xf2, 0x63, 0xb5, 0x64, 0xe2,
+	0x57, 0xa4, 0xc2, 0xff, 0xfa, 0x2b, 0xd2, 0xb5, 0x5f, 0x34, 0x66, 0xaf, 0xff, 0xa2, 0xf1, 0x00,
+	0x56, 0x52, 0x86, 0x30, 0xf0, 0xaf, 0xd4, 0xbc, 0xb3, 0x9c, 0x40, 0x9b, 0x81, 0x7f, 0x55, 0x79,
+	0x0e, 0xe5, 0xac, 0xb1, 0xd2, 0xcf, 0x28, 0x53, 0x0d, 0x56, 0xf9, 0xc7, 0x1c, 0x6c, 0x65, 0x79,
+	0xe5, 0x92, 0x29, 0xfd, 0x66, 0x33, 0xc5, 0xde, 0xc3, 0xbb, 0xae, 0x99, 0xd1, 0x5d, 0x57, 0x76,
+	0xa0, 0xcc, 0xbf, 0xf7, 0x40, 0x79, 0xfd, 0x4a, 0xa2, 0xf0, 0x8e, 0x95, 0xc4, 0xaf, 0x73, 0x70,
+	0x57, 0xdd, 0x64, 0xf8, 0x9b, 0x83, 0xda, 0x4e, 0x4f, 0xbb, 0xca, 0x4f, 0xa0, 0xa8, 0x1e, 0xd9,
+	0x33, 0xef, 0xf3, 0x09, 0x43, 0x11, 0xcb, 0x4e, 0x33, 0xac, 0x65, 0xd2, 0x69, 0x86, 0xf4, 0xfb,
+	0x3a, 0x07, 0xb7, 0xb2, 0x96, 0xae, 0x85, 0x81, 0xe3, 0xf7, 0xdd, 0xe9, 0x8a, 0xfd, 0x9e, 0x58,
+	0x40, 0x3b, 0x7e, 0x9f, 0x7a, 0x89, 0x72, 0xe9, 0x7e, 0xc8, 0xe8, 0xbb, 0x1e, 0xab, 0x25, 0xf8,
+	0x6e, 0xd5, 0xca, 0x50, 0xa3, 0xfb, 0xb0, 0x74, 0x7a, 0x95, 0x59, 0x36, 0xaa, 0x2d, 0xca, 0xe9,
+	0x55, 0xba, 0x6c, 0x7c, 0x91, 0x5d, 0x11, 0xe8, 0x1a, 0x21, 0x2c, 0xfd, 0x2e, 0x6f, 0xa5, 0xcb,
+	0x03, 0x5d, 0x73, 0x2a, 0x7f, 0x9e, 0xe6, 0xec, 0xd0, 0x64, 0xff, 0x1d, 0x5f, 0x8f, 0x19, 0xab,
+	0xcc, 0xbc, 0xe3, 0x59, 0x91, 0xff, 0xae, 0xcf, 0x8a, 0xc2, 0xc8, 0xb3, 0xe2, 0x19, 0x6c, 0xd0,
+	0x3e, 0x15, 0x1f, 0x46, 0x5d, 0xdc, 0x0f, 0x98, 0x97, 0x2c, 0x3e, 0xe5, 0xdb, 0x7d, 0x3d, 0xc1,
+	0xbe, 0xe2, 0x48, 0x35, 0x3f, 0xbc, 0xfb, 0x31, 0x92, 0xbe, 0xe6, 0xe7, 0xb2, 0xaf, 0xf9, 0xca,
+	0x5f, 0xe5, 0x60, 0x67, 0xc4, 0x54, 0xaa, 0x63, 0x99, 0xf2, 0xed, 0xe1, 0xfe, 0x30, 0x4f, 0xb5,
+	0x32, 0xcc, 0xa9, 0x0d, 0x85, 0x0a, 0x52, 0xfd, 0x73, 0xca, 0x6e, 0xe0, 0x57, 0xba, 0x4a, 0xe8,
+	0xf6, 0xaf, 0x57, 0x59, 0xe2, 0xd3, 0x91, 0xfb, 0x3d, 0x8d, 0xe3, 0x2a, 0xfd, 0xe4, 0xae, 0x48,
+	0xe7, 0x57, 0x3a, 0xa6, 0x17, 0xb2, 0x63, 0x7a, 0xe5, 0x8f, 0x75, 0xba, 0x8f, 0xaa, 0x64, 0x11,
+	0xda, 0xef, 0xfd, 0xff, 0xe8, 0xf4, 0x0f, 0xd7, 0xba, 0xd5, 0x22, 0x34, 0xf4, 0x07, 0x3f, 0x94,
+	0x5b, 0xd5, 0x93, 0x20, 0xd5, 0x53, 0xfe, 0x42, 0x9f, 0xc2, 0x82, 0xdd, 0x67, 0x17, 0xb2, 0xcd,
+	0x4c, 0xcb, 0xe8, 0x94, 0xb4, 0xf2, 0x1a, 0x36, 0x27, 0x5f, 0xe3, 0x25, 0xf1, 0x7f, 0x98, 0x2b,
+	0x3c, 0xfc, 0xf7, 0x19, 0x58, 0x9f, 0x54, 0x67, 0xd1, 0x47, 0xf0, 0x81, 0x65, 0x1e, 0x99, 0x96,
+	0xd9, 0xa8, 0x99, 0xd8, 0xb0, 0x0e, 0xb0, 0x65, 0x1a, 0xed, 0x66, 0x03, 0x77, 0xab, 0xf8, 0x55,
+	0xa3, 0xdd, 0x32, 0x6b, 0xf5, 0xa3, 0xba, 0x79, 0x58, 0xba, 0x81, 0x3e, 0x86, 0xbd, 0xeb, 0x08,
+	0x1b, 0x4d, 0x5c, 0x6f, 0xd4, 0x3b, 0x75, 0xe3, 0x18, 0xb7, 0x8c, 0x86, 0x79, 0x5c, 0xca, 0xa1,
+	0x7d, 0xf8, 0xf8, 0x3a, 0xea, 0x7a, 0xa3, 0xfd, 0xea, 0xe8, 0xa8, 0x5e, 0xab, 0x9b, 0x8d, 0x0e,
+	0xb6, 0xcc, 0xae, 0x69, 0x1c, 0xb7, 0x4b, 0x33, 0xe8, 0x21, 0x7c, 0x78, 0x1d, 0x47, 0xbb, 0x75,
+	0x5c, 0xef, 0xe0, 0xae, 0x69, 0x1d, 0xd6, 0x6b, 0x9d, 0x76, 0x29, 0xff, 0x2e, 0x5d, 0x9a, 0xaf,
+	0x3a, 0xc7, 0x75, 0xd3, 0xc2, 0x87, 0x66, 0xc7, 0xac, 0x75, 0xcc, 0xc3, 0x52, 0x01, 0x3d, 0x83,
+	0xfd, 0xeb, 0xa8, 0x0f, 0x4c, 0xa3, 0xd6, 0x6c, 0xe0, 0x43, 0xf3, 0x85, 0x65, 0x1c, 0x9a, 0x87,
+	0xd8, 0x32, 0x8f, 0x70, 0xb3, 0x71, 0xfc, 0x45, 0x69, 0x76, 0xca, 0x7d, 0x5b, 0xcd, 0xe6, 0x31,
+	0x6e, 0x37, 0x8c, 0x56, 0xfb, 0x65, 0xb3, 0x53, 0x2a, 0x3e, 0xfc, 0xcf, 0x1c, 0xac, 0x0c, 0x7f,
+	0xf5, 0x46, 0xf7, 0x61, 0xbb, 0x5b, 0x95, 0x06, 0xc1, 0xed, 0x8e, 0xf1, 0xc2, 0x1c, 0xb7, 0xe9,
+	0x8f, 0xe1, 0xc1, 0x38, 0x89, 0xf1, 0xb9, 0x51, 0xef, 0xd4, 0x1b, 0x2f, 0xb0, 0xd1, 0x6e, 0xd7,
+	0x5f, 0x34, 0x4e, 0xcc, 0x46, 0xa7, 0x94, 0xe3, 0x7e, 0x7a, 0x07, 0xe9, 0x89, 0xd1, 0x31, 0xad,
+	0xba, 0x71, 0x5c, 0x9a, 0x41, 0xf7, 0x60, 0x6b, 0x9c, 0xb0, 0x6b, 0x5a, 0xf5, 0xa3, 0x2f, 0xea,
+	0x8d, 0x17, 0xa5, 0xfc, 0x64, 0x82, 0xe4, 0xaa, 0xa5, 0x02, 0xba, 0x0b, 0xe5, 0x71, 0x82, 0xda,
+	0x71, 0xb3, 0x6d, 0x1e, 0x96, 0x66, 0x1f, 0xfe, 0x3a, 0x07, 0x6b, 0x63, 0x1f, 0x4d, 0xd0, 0x8f,
+	0x60, 0x97, 0x3b, 0xca, 0x38, 0x69, 0x1d, 0x9b, 0xda, 0x53, 0xe3, 0xf7, 0xdd, 0x86, 0x3b, 0x13,
+	0xa9, 0x5a, 0x46, 0xbb, 0x5d, 0xca, 0x5d, 0x8b, 0x7e, 0x61, 0x19, 0x5f, 0x94, 0x66, 0xae, 0x3d,
+	0xe3, 0xa5, 0x61, 0x71, 0xcf, 0x7d, 0x66, 0xd6, 0x3a, 0xa5, 0xfc, 0xc3, 0xff, 0x16, 0xfb, 0x97,
+	0x09, 0x4d, 0x4a, 0x59, 0x5b, 0x98, 0x82, 0x47, 0xc8, 0x91, 0xf1, 0xea, 0xb8, 0x83, 0x7f, 0x51,
+	0x6f, 0x1c, 0x8e, 0x2b, 0x5a, 0x81, 0x9d, 0xeb, 0x49, 0x4f, 0xea, 0x42, 0xdb, 0x7d, 0xf8, 0xf8,
+	0x5d, 0xe2, 0x64, 0x64, 0x9b, 0x87, 0xd8, 0x68, 0x4b, 0x8e, 0x19, 0x54, 0x85, 0x47, 0xef, 0xcb,
+	0xf1, 0xb9, 0xd5, 0x14, 0xce, 0xda, 0x83, 0x1f, 0x5d, 0xcf, 0x22, 0x88, 0x70, 0xb7, 0xd9, 0x31,
+	0x4b, 0x85, 0x83, 0x9f, 0x7f, 0xf5, 0xcd, 0x4e, 0xee, 0xb7, 0xdf, 0xec, 0xe4, 0xfe, 0xe3, 0x9b,
+	0x9d, 0xdc, 0xaf, 0xbe, 0xdd, 0xb9, 0xf1, 0xdb, 0x6f, 0x77, 0x6e, 0xfc, 0xeb, 0xb7, 0x3b, 0x37,
+	0x7e, 0xf9, 0xe0, 0xdc, 0x63, 0x17, 0xfd, 0xd3, 0xc7, 0x4e, 0xd8, 0x7b, 0xd2, 0x89, 0xfb, 0x7c,
+	0xa2, 0x08, 0x9e, 0x04, 0xa1, 0x4b, 0x9e, 0xbc, 0x7d, 0x22, 0xfe, 0x8d, 0x8c, 0x5d, 0x45, 0x84,
+	0x9e, 0x16, 0xc5, 0x7f, 0x90, 0x7d, 0xf2, 0x3f, 0x01, 0x00, 0x00, 0xff, 0xff, 0x96, 0xb3, 0x5e,
+	0x04, 0xe2, 0x26, 0x00, 0x00,
 }
 
 func (m *V1PanelAssignmentState) Marshal() (dAtA []byte, err error) {
@@ -2326,6 +2963,27 @@ func (m *V1PanelAssignmentState) MarshalToSizedBuffer(dAtA []byte) (int, error) 
 	_ = i
 	var l int
 	_ = l
+	if m.Judge != nil {
+		{
+			size, err := m.Judge.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintV1Panel(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xf2
+	}
+	if m.RevealOpenHeight != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.RevealOpenHeight))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xe8
+	}
 	if m.InfraOutageExcused {
 		i--
 		if m.InfraOutageExcused {
@@ -2566,6 +3224,113 @@ func (m *V1PanelAssignmentState) MarshalToSizedBuffer(dAtA []byte) (int, error) 
 	return len(dAtA) - i, nil
 }
 
+func (m *V1JudgeSnapshotV1) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *V1JudgeSnapshotV1) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *V1JudgeSnapshotV1) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.TolVerifiedBillingUnits != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.TolVerifiedBillingUnits))
+		i--
+		dAtA[i] = 0x40
+	}
+	if len(m.StepHardRejectMinFp_1E6) > 0 {
+		dAtA3 := make([]byte, len(m.StepHardRejectMinFp_1E6)*10)
+		var j2 int
+		for _, num := range m.StepHardRejectMinFp_1E6 {
+			for num >= 1<<7 {
+				dAtA3[j2] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j2++
+			}
+			dAtA3[j2] = uint8(num)
+			j2++
+		}
+		i -= j2
+		copy(dAtA[i:], dAtA3[:j2])
+		i = encodeVarintV1Panel(dAtA, i, uint64(j2))
+		i--
+		dAtA[i] = 0x3a
+	}
+	if len(m.StepPassMaxFp_1E6) > 0 {
+		dAtA5 := make([]byte, len(m.StepPassMaxFp_1E6)*10)
+		var j4 int
+		for _, num := range m.StepPassMaxFp_1E6 {
+			for num >= 1<<7 {
+				dAtA5[j4] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j4++
+			}
+			dAtA5[j4] = uint8(num)
+			j4++
+		}
+		i -= j4
+		copy(dAtA[i:], dAtA5[:j4])
+		i = encodeVarintV1Panel(dAtA, i, uint64(j4))
+		i--
+		dAtA[i] = 0x32
+	}
+	if len(m.StepPrimaryTolerancesFp_1E6) > 0 {
+		dAtA7 := make([]byte, len(m.StepPrimaryTolerancesFp_1E6)*10)
+		var j6 int
+		for _, num := range m.StepPrimaryTolerancesFp_1E6 {
+			for num >= 1<<7 {
+				dAtA7[j6] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j6++
+			}
+			dAtA7[j6] = uint8(num)
+			j6++
+		}
+		i -= j6
+		copy(dAtA[i:], dAtA7[:j6])
+		i = encodeVarintV1Panel(dAtA, i, uint64(j6))
+		i--
+		dAtA[i] = 0x2a
+	}
+	if m.TolTopkJaccardMeanFp_1E6 != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.TolTopkJaccardMeanFp_1E6))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.TolRankDeltaRateFp_1E6 != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.TolRankDeltaRateFp_1E6))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.TolMeanLogprobDiffFp_1E6 != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.TolMeanLogprobDiffFp_1E6))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Configured {
+		i--
+		if m.Configured {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func (m *V1PanelVoteState) Marshal() (dAtA []byte, err error) {
 	size := m.Size()
 	dAtA = make([]byte, size)
@@ -2643,20 +3408,20 @@ func (m *V1PanelVoteState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 		dAtA[i] = 0x60
 	}
 	if len(m.PrimaryMetricsFp_1E6) > 0 {
-		dAtA2 := make([]byte, len(m.PrimaryMetricsFp_1E6)*10)
-		var j1 int
+		dAtA9 := make([]byte, len(m.PrimaryMetricsFp_1E6)*10)
+		var j8 int
 		for _, num := range m.PrimaryMetricsFp_1E6 {
 			for num >= 1<<7 {
-				dAtA2[j1] = uint8(uint64(num)&0x7f | 0x80)
+				dAtA9[j8] = uint8(uint64(num)&0x7f | 0x80)
 				num >>= 7
-				j1++
+				j8++
 			}
-			dAtA2[j1] = uint8(num)
-			j1++
+			dAtA9[j8] = uint8(num)
+			j8++
 		}
-		i -= j1
-		copy(dAtA[i:], dAtA2[:j1])
-		i = encodeVarintV1Panel(dAtA, i, uint64(j1))
+		i -= j8
+		copy(dAtA[i:], dAtA9[:j8])
+		i = encodeVarintV1Panel(dAtA, i, uint64(j8))
 		i--
 		dAtA[i] = 0x5a
 	}
@@ -2851,6 +3616,11 @@ func (m *V1MissedPeriodEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.PenaltyId != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.PenaltyId))
+		i--
+		dAtA[i] = 0x28
+	}
 	if m.TrueMiss {
 		i--
 		if m.TrueMiss {
@@ -2899,6 +3669,11 @@ func (m *V1UnrevealedPeriodEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, erro
 	_ = i
 	var l int
 	_ = l
+	if m.PenaltyId != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.PenaltyId))
+		i--
+		dAtA[i] = 0x28
+	}
 	if m.SlashedBps != 0 {
 		i = encodeVarintV1Panel(dAtA, i, uint64(m.SlashedBps))
 		i--
@@ -2911,6 +3686,54 @@ func (m *V1UnrevealedPeriodEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, erro
 	}
 	if m.Height != 0 {
 		i = encodeVarintV1Panel(dAtA, i, uint64(m.Height))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Period != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.Period))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *V1WrongVoteEntryV1) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *V1WrongVoteEntryV1) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *V1WrongVoteEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Tombstone {
+		i--
+		if m.Tombstone {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.PenaltyId != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.PenaltyId))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.JudgedHeight != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.JudgedHeight))
 		i--
 		dAtA[i] = 0x10
 	}
@@ -2942,6 +3765,20 @@ func (m *V1VerifierStandingState) MarshalToSizedBuffer(dAtA []byte) (int, error)
 	_ = i
 	var l int
 	_ = l
+	if len(m.WrongVotes_90D) > 0 {
+		for iNdEx := len(m.WrongVotes_90D) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.WrongVotes_90D[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintV1Panel(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0x32
+		}
+	}
 	if len(m.UnrevealedCommitPeriods_90D) > 0 {
 		for iNdEx := len(m.UnrevealedCommitPeriods_90D) - 1; iNdEx >= 0; iNdEx-- {
 			{
@@ -2957,20 +3794,20 @@ func (m *V1VerifierStandingState) MarshalToSizedBuffer(dAtA []byte) (int, error)
 		}
 	}
 	if len(m.WrongVoteHeights_90D) > 0 {
-		dAtA5 := make([]byte, len(m.WrongVoteHeights_90D)*10)
-		var j4 int
+		dAtA12 := make([]byte, len(m.WrongVoteHeights_90D)*10)
+		var j11 int
 		for _, num := range m.WrongVoteHeights_90D {
 			for num >= 1<<7 {
-				dAtA5[j4] = uint8(uint64(num)&0x7f | 0x80)
+				dAtA12[j11] = uint8(uint64(num)&0x7f | 0x80)
 				num >>= 7
-				j4++
+				j11++
 			}
-			dAtA5[j4] = uint8(num)
-			j4++
+			dAtA12[j11] = uint8(num)
+			j11++
 		}
-		i -= j4
-		copy(dAtA[i:], dAtA5[:j4])
-		i = encodeVarintV1Panel(dAtA, i, uint64(j4))
+		i -= j11
+		copy(dAtA[i:], dAtA12[:j11])
+		i = encodeVarintV1Panel(dAtA, i, uint64(j11))
 		i--
 		dAtA[i] = 0x22
 	}
@@ -3023,6 +3860,21 @@ func (m *V1VerifierPendingPenaltyState) MarshalToSizedBuffer(dAtA []byte) (int, 
 	_ = i
 	var l int
 	_ = l
+	if m.FailedAttempts != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.FailedAttempts))
+		i--
+		dAtA[i] = 0x50
+	}
+	if m.ManualHold {
+		i--
+		if m.ManualHold {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x48
+	}
 	if m.ExecuteAtHeight != 0 {
 		i = encodeVarintV1Panel(dAtA, i, uint64(m.ExecuteAtHeight))
 		i--
@@ -3071,6 +3923,162 @@ func (m *V1VerifierPendingPenaltyState) MarshalToSizedBuffer(dAtA []byte) (int, 
 		i = encodeVarintV1Panel(dAtA, i, uint64(m.PenaltyId))
 		i--
 		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *V1TaskEnvClassState) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *V1TaskEnvClassState) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *V1TaskEnvClassState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.WorkerAddresses) > 0 {
+		for iNdEx := len(m.WorkerAddresses) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.WorkerAddresses[iNdEx])
+			copy(dAtA[i:], m.WorkerAddresses[iNdEx])
+			i = encodeVarintV1Panel(dAtA, i, uint64(len(m.WorkerAddresses[iNdEx])))
+			i--
+			dAtA[i] = 0x1a
+		}
+	}
+	if len(m.EnvClassId) > 0 {
+		i -= len(m.EnvClassId)
+		copy(dAtA[i:], m.EnvClassId)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.EnvClassId)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.TaskId) > 0 {
+		i -= len(m.TaskId)
+		copy(dAtA[i:], m.TaskId)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.TaskId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *V1PoolSnapshotEntryV1) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *V1PoolSnapshotEntryV1) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *V1PoolSnapshotEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Idle {
+		i--
+		if m.Idle {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.Capacity != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.Capacity))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.Addresses) > 0 {
+		for iNdEx := len(m.Addresses) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.Addresses[iNdEx])
+			copy(dAtA[i:], m.Addresses[iNdEx])
+			i = encodeVarintV1Panel(dAtA, i, uint64(len(m.Addresses[iNdEx])))
+			i--
+			dAtA[i] = 0x12
+		}
+	}
+	if len(m.OperatorAddress) > 0 {
+		i -= len(m.OperatorAddress)
+		copy(dAtA[i:], m.OperatorAddress)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.OperatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *V1PoolSnapshotState) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *V1PoolSnapshotState) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *V1PoolSnapshotState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.Entries) > 0 {
+		for iNdEx := len(m.Entries) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Entries[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintV1Panel(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0x22
+		}
+	}
+	if m.Height != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.Height))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.EnvClassId) > 0 {
+		i -= len(m.EnvClassId)
+		copy(dAtA[i:], m.EnvClassId)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.EnvClassId)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.ModelId) > 0 {
+		i -= len(m.ModelId)
+		copy(dAtA[i:], m.ModelId)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.ModelId)))
+		i--
+		dAtA[i] = 0xa
 	}
 	return len(dAtA) - i, nil
 }
@@ -3263,6 +4271,34 @@ func (m *V1PanelGenesisState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if len(m.PoolSnapshots) > 0 {
+		for iNdEx := len(m.PoolSnapshots) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.PoolSnapshots[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintV1Panel(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0x5a
+		}
+	}
+	if len(m.TaskEnvClasses) > 0 {
+		for iNdEx := len(m.TaskEnvClasses) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.TaskEnvClasses[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintV1Panel(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0x52
+		}
+	}
 	if len(m.OperatorEnvClasses) > 0 {
 		for iNdEx := len(m.OperatorEnvClasses) - 1; iNdEx >= 0; iNdEx-- {
 			{
@@ -3841,6 +4877,88 @@ func (m *EventModelEnvDispatchResumed) MarshalToSizedBuffer(dAtA []byte) (int, e
 	return len(dAtA) - i, nil
 }
 
+func (m *EventV1VerifierPenaltyResolved) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventV1VerifierPenaltyResolved) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventV1VerifierPenaltyResolved) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.Authority) > 0 {
+		i -= len(m.Authority)
+		copy(dAtA[i:], m.Authority)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.Authority)))
+		i--
+		dAtA[i] = 0x22
+	}
+	if m.Action != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.Action))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.Verifier) > 0 {
+		i -= len(m.Verifier)
+		copy(dAtA[i:], m.Verifier)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.Verifier)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.PenaltyId != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.PenaltyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *EventV1VerifierPenaltyHeld) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventV1VerifierPenaltyHeld) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventV1VerifierPenaltyHeld) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.Verifier) > 0 {
+		i -= len(m.Verifier)
+		copy(dAtA[i:], m.Verifier)
+		i = encodeVarintV1Panel(dAtA, i, uint64(len(m.Verifier)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.PenaltyId != 0 {
+		i = encodeVarintV1Panel(dAtA, i, uint64(m.PenaltyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func encodeVarintV1Panel(dAtA []byte, offset int, v uint64) int {
 	offset -= sovV1Panel(v)
 	base := offset
@@ -3955,6 +5073,58 @@ func (m *V1PanelAssignmentState) Size() (n int) {
 	}
 	if m.InfraOutageExcused {
 		n += 3
+	}
+	if m.RevealOpenHeight != 0 {
+		n += 2 + sovV1Panel(uint64(m.RevealOpenHeight))
+	}
+	if m.Judge != nil {
+		l = m.Judge.Size()
+		n += 2 + l + sovV1Panel(uint64(l))
+	}
+	return n
+}
+
+func (m *V1JudgeSnapshotV1) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Configured {
+		n += 2
+	}
+	if m.TolMeanLogprobDiffFp_1E6 != 0 {
+		n += 1 + sovV1Panel(uint64(m.TolMeanLogprobDiffFp_1E6))
+	}
+	if m.TolRankDeltaRateFp_1E6 != 0 {
+		n += 1 + sovV1Panel(uint64(m.TolRankDeltaRateFp_1E6))
+	}
+	if m.TolTopkJaccardMeanFp_1E6 != 0 {
+		n += 1 + sovV1Panel(uint64(m.TolTopkJaccardMeanFp_1E6))
+	}
+	if len(m.StepPrimaryTolerancesFp_1E6) > 0 {
+		l = 0
+		for _, e := range m.StepPrimaryTolerancesFp_1E6 {
+			l += sovV1Panel(uint64(e))
+		}
+		n += 1 + sovV1Panel(uint64(l)) + l
+	}
+	if len(m.StepPassMaxFp_1E6) > 0 {
+		l = 0
+		for _, e := range m.StepPassMaxFp_1E6 {
+			l += sovV1Panel(uint64(e))
+		}
+		n += 1 + sovV1Panel(uint64(l)) + l
+	}
+	if len(m.StepHardRejectMinFp_1E6) > 0 {
+		l = 0
+		for _, e := range m.StepHardRejectMinFp_1E6 {
+			l += sovV1Panel(uint64(e))
+		}
+		n += 1 + sovV1Panel(uint64(l)) + l
+	}
+	if m.TolVerifiedBillingUnits != 0 {
+		n += 1 + sovV1Panel(uint64(m.TolVerifiedBillingUnits))
 	}
 	return n
 }
@@ -4090,6 +5260,9 @@ func (m *V1MissedPeriodEntryV1) Size() (n int) {
 	if m.TrueMiss {
 		n += 2
 	}
+	if m.PenaltyId != 0 {
+		n += 1 + sovV1Panel(uint64(m.PenaltyId))
+	}
 	return n
 }
 
@@ -4110,6 +5283,30 @@ func (m *V1UnrevealedPeriodEntryV1) Size() (n int) {
 	}
 	if m.SlashedBps != 0 {
 		n += 1 + sovV1Panel(uint64(m.SlashedBps))
+	}
+	if m.PenaltyId != 0 {
+		n += 1 + sovV1Panel(uint64(m.PenaltyId))
+	}
+	return n
+}
+
+func (m *V1WrongVoteEntryV1) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Period != 0 {
+		n += 1 + sovV1Panel(uint64(m.Period))
+	}
+	if m.JudgedHeight != 0 {
+		n += 1 + sovV1Panel(uint64(m.JudgedHeight))
+	}
+	if m.PenaltyId != 0 {
+		n += 1 + sovV1Panel(uint64(m.PenaltyId))
+	}
+	if m.Tombstone {
+		n += 2
 	}
 	return n
 }
@@ -4142,6 +5339,12 @@ func (m *V1VerifierStandingState) Size() (n int) {
 	}
 	if len(m.UnrevealedCommitPeriods_90D) > 0 {
 		for _, e := range m.UnrevealedCommitPeriods_90D {
+			l = e.Size()
+			n += 1 + l + sovV1Panel(uint64(l))
+		}
+	}
+	if len(m.WrongVotes_90D) > 0 {
+		for _, e := range m.WrongVotes_90D {
 			l = e.Size()
 			n += 1 + l + sovV1Panel(uint64(l))
 		}
@@ -4180,6 +5383,86 @@ func (m *V1VerifierPendingPenaltyState) Size() (n int) {
 	}
 	if m.ExecuteAtHeight != 0 {
 		n += 1 + sovV1Panel(uint64(m.ExecuteAtHeight))
+	}
+	if m.ManualHold {
+		n += 2
+	}
+	if m.FailedAttempts != 0 {
+		n += 1 + sovV1Panel(uint64(m.FailedAttempts))
+	}
+	return n
+}
+
+func (m *V1TaskEnvClassState) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.TaskId)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
+	}
+	l = len(m.EnvClassId)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
+	}
+	if len(m.WorkerAddresses) > 0 {
+		for _, s := range m.WorkerAddresses {
+			l = len(s)
+			n += 1 + l + sovV1Panel(uint64(l))
+		}
+	}
+	return n
+}
+
+func (m *V1PoolSnapshotEntryV1) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.OperatorAddress)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
+	}
+	if len(m.Addresses) > 0 {
+		for _, s := range m.Addresses {
+			l = len(s)
+			n += 1 + l + sovV1Panel(uint64(l))
+		}
+	}
+	if m.Capacity != 0 {
+		n += 1 + sovV1Panel(uint64(m.Capacity))
+	}
+	if m.Idle {
+		n += 2
+	}
+	return n
+}
+
+func (m *V1PoolSnapshotState) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ModelId)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
+	}
+	l = len(m.EnvClassId)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
+	}
+	if m.Height != 0 {
+		n += 1 + sovV1Panel(uint64(m.Height))
+	}
+	if len(m.Entries) > 0 {
+		for _, e := range m.Entries {
+			l = e.Size()
+			n += 1 + l + sovV1Panel(uint64(l))
+		}
 	}
 	return n
 }
@@ -4312,6 +5595,18 @@ func (m *V1PanelGenesisState) Size() (n int) {
 	}
 	if len(m.OperatorEnvClasses) > 0 {
 		for _, e := range m.OperatorEnvClasses {
+			l = e.Size()
+			n += 1 + l + sovV1Panel(uint64(l))
+		}
+	}
+	if len(m.TaskEnvClasses) > 0 {
+		for _, e := range m.TaskEnvClasses {
+			l = e.Size()
+			n += 1 + l + sovV1Panel(uint64(l))
+		}
+	}
+	if len(m.PoolSnapshots) > 0 {
+		for _, e := range m.PoolSnapshots {
 			l = e.Size()
 			n += 1 + l + sovV1Panel(uint64(l))
 		}
@@ -4526,6 +5821,45 @@ func (m *EventModelEnvDispatchResumed) Size() (n int) {
 	}
 	if m.Height != 0 {
 		n += 1 + sovV1Panel(uint64(m.Height))
+	}
+	return n
+}
+
+func (m *EventV1VerifierPenaltyResolved) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.PenaltyId != 0 {
+		n += 1 + sovV1Panel(uint64(m.PenaltyId))
+	}
+	l = len(m.Verifier)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
+	}
+	if m.Action != 0 {
+		n += 1 + sovV1Panel(uint64(m.Action))
+	}
+	l = len(m.Authority)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
+	}
+	return n
+}
+
+func (m *EventV1VerifierPenaltyHeld) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.PenaltyId != 0 {
+		n += 1 + sovV1Panel(uint64(m.PenaltyId))
+	}
+	l = len(m.Verifier)
+	if l > 0 {
+		n += 1 + l + sovV1Panel(uint64(l))
 	}
 	return n
 }
@@ -5363,6 +6697,435 @@ func (m *V1PanelAssignmentState) Unmarshal(dAtA []byte) error {
 				}
 			}
 			m.InfraOutageExcused = bool(v != 0)
+		case 29:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RevealOpenHeight", wireType)
+			}
+			m.RevealOpenHeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.RevealOpenHeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 30:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Judge", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Judge == nil {
+				m.Judge = &V1JudgeSnapshotV1{}
+			}
+			if err := m.Judge.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipV1Panel(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *V1JudgeSnapshotV1) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowV1Panel
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: V1JudgeSnapshotV1: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: V1JudgeSnapshotV1: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Configured", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Configured = bool(v != 0)
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TolMeanLogprobDiffFp_1E6", wireType)
+			}
+			m.TolMeanLogprobDiffFp_1E6 = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TolMeanLogprobDiffFp_1E6 |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TolRankDeltaRateFp_1E6", wireType)
+			}
+			m.TolRankDeltaRateFp_1E6 = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TolRankDeltaRateFp_1E6 |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TolTopkJaccardMeanFp_1E6", wireType)
+			}
+			m.TolTopkJaccardMeanFp_1E6 = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TolTopkJaccardMeanFp_1E6 |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 5:
+			if wireType == 0 {
+				var v uint32
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowV1Panel
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					v |= uint32(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				m.StepPrimaryTolerancesFp_1E6 = append(m.StepPrimaryTolerancesFp_1E6, v)
+			} else if wireType == 2 {
+				var packedLen int
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowV1Panel
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					packedLen |= int(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				if packedLen < 0 {
+					return ErrInvalidLengthV1Panel
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return ErrInvalidLengthV1Panel
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.StepPrimaryTolerancesFp_1E6) == 0 {
+					m.StepPrimaryTolerancesFp_1E6 = make([]uint32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					for shift := uint(0); ; shift += 7 {
+						if shift >= 64 {
+							return ErrIntOverflowV1Panel
+						}
+						if iNdEx >= l {
+							return io.ErrUnexpectedEOF
+						}
+						b := dAtA[iNdEx]
+						iNdEx++
+						v |= uint32(b&0x7F) << shift
+						if b < 0x80 {
+							break
+						}
+					}
+					m.StepPrimaryTolerancesFp_1E6 = append(m.StepPrimaryTolerancesFp_1E6, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field StepPrimaryTolerancesFp_1E6", wireType)
+			}
+		case 6:
+			if wireType == 0 {
+				var v uint32
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowV1Panel
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					v |= uint32(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				m.StepPassMaxFp_1E6 = append(m.StepPassMaxFp_1E6, v)
+			} else if wireType == 2 {
+				var packedLen int
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowV1Panel
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					packedLen |= int(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				if packedLen < 0 {
+					return ErrInvalidLengthV1Panel
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return ErrInvalidLengthV1Panel
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.StepPassMaxFp_1E6) == 0 {
+					m.StepPassMaxFp_1E6 = make([]uint32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					for shift := uint(0); ; shift += 7 {
+						if shift >= 64 {
+							return ErrIntOverflowV1Panel
+						}
+						if iNdEx >= l {
+							return io.ErrUnexpectedEOF
+						}
+						b := dAtA[iNdEx]
+						iNdEx++
+						v |= uint32(b&0x7F) << shift
+						if b < 0x80 {
+							break
+						}
+					}
+					m.StepPassMaxFp_1E6 = append(m.StepPassMaxFp_1E6, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field StepPassMaxFp_1E6", wireType)
+			}
+		case 7:
+			if wireType == 0 {
+				var v uint32
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowV1Panel
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					v |= uint32(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				m.StepHardRejectMinFp_1E6 = append(m.StepHardRejectMinFp_1E6, v)
+			} else if wireType == 2 {
+				var packedLen int
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowV1Panel
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					packedLen |= int(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				if packedLen < 0 {
+					return ErrInvalidLengthV1Panel
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return ErrInvalidLengthV1Panel
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.StepHardRejectMinFp_1E6) == 0 {
+					m.StepHardRejectMinFp_1E6 = make([]uint32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					for shift := uint(0); ; shift += 7 {
+						if shift >= 64 {
+							return ErrIntOverflowV1Panel
+						}
+						if iNdEx >= l {
+							return io.ErrUnexpectedEOF
+						}
+						b := dAtA[iNdEx]
+						iNdEx++
+						v |= uint32(b&0x7F) << shift
+						if b < 0x80 {
+							break
+						}
+					}
+					m.StepHardRejectMinFp_1E6 = append(m.StepHardRejectMinFp_1E6, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field StepHardRejectMinFp_1E6", wireType)
+			}
+		case 8:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TolVerifiedBillingUnits", wireType)
+			}
+			m.TolVerifiedBillingUnits = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TolVerifiedBillingUnits |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := skipV1Panel(dAtA[iNdEx:])
@@ -6291,6 +8054,25 @@ func (m *V1MissedPeriodEntryV1) Unmarshal(dAtA []byte) error {
 				}
 			}
 			m.TrueMiss = bool(v != 0)
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PenaltyId", wireType)
+			}
+			m.PenaltyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PenaltyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := skipV1Panel(dAtA[iNdEx:])
@@ -6417,6 +8199,152 @@ func (m *V1UnrevealedPeriodEntryV1) Unmarshal(dAtA []byte) error {
 					break
 				}
 			}
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PenaltyId", wireType)
+			}
+			m.PenaltyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PenaltyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipV1Panel(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *V1WrongVoteEntryV1) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowV1Panel
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: V1WrongVoteEntryV1: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: V1WrongVoteEntryV1: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Period", wireType)
+			}
+			m.Period = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Period |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field JudgedHeight", wireType)
+			}
+			m.JudgedHeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.JudgedHeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PenaltyId", wireType)
+			}
+			m.PenaltyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PenaltyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Tombstone", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Tombstone = bool(v != 0)
 		default:
 			iNdEx = preIndex
 			skippy, err := skipV1Panel(dAtA[iNdEx:])
@@ -6662,6 +8590,40 @@ func (m *V1VerifierStandingState) Unmarshal(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 6:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field WrongVotes_90D", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.WrongVotes_90D = append(m.WrongVotes_90D, V1WrongVoteEntryV1{})
+			if err := m.WrongVotes_90D[len(m.WrongVotes_90D)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipV1Panel(dAtA[iNdEx:])
@@ -6893,6 +8855,515 @@ func (m *V1VerifierPendingPenaltyState) Unmarshal(dAtA []byte) error {
 					break
 				}
 			}
+		case 9:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ManualHold", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.ManualHold = bool(v != 0)
+		case 10:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FailedAttempts", wireType)
+			}
+			m.FailedAttempts = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.FailedAttempts |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipV1Panel(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *V1TaskEnvClassState) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowV1Panel
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: V1TaskEnvClassState: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: V1TaskEnvClassState: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TaskId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.TaskId = append(m.TaskId[:0], dAtA[iNdEx:postIndex]...)
+			if m.TaskId == nil {
+				m.TaskId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EnvClassId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.EnvClassId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field WorkerAddresses", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.WorkerAddresses = append(m.WorkerAddresses, string(dAtA[iNdEx:postIndex]))
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipV1Panel(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *V1PoolSnapshotEntryV1) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowV1Panel
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: V1PoolSnapshotEntryV1: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: V1PoolSnapshotEntryV1: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field OperatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.OperatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Addresses", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Addresses = append(m.Addresses, string(dAtA[iNdEx:postIndex]))
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Capacity", wireType)
+			}
+			m.Capacity = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Capacity |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Idle", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Idle = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipV1Panel(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *V1PoolSnapshotState) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowV1Panel
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: V1PoolSnapshotState: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: V1PoolSnapshotState: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ModelId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ModelId = append(m.ModelId[:0], dAtA[iNdEx:postIndex]...)
+			if m.ModelId == nil {
+				m.ModelId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EnvClassId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.EnvClassId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Height", wireType)
+			}
+			m.Height = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Height |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Entries", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Entries = append(m.Entries, V1PoolSnapshotEntryV1{})
+			if err := m.Entries[len(m.Entries)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipV1Panel(dAtA[iNdEx:])
@@ -7715,6 +10186,74 @@ func (m *V1PanelGenesisState) Unmarshal(dAtA []byte) error {
 			}
 			m.OperatorEnvClasses = append(m.OperatorEnvClasses, OperatorEnvClassState{})
 			if err := m.OperatorEnvClasses[len(m.OperatorEnvClasses)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 10:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TaskEnvClasses", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.TaskEnvClasses = append(m.TaskEnvClasses, V1TaskEnvClassState{})
+			if err := m.TaskEnvClasses[len(m.TaskEnvClasses)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 11:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PoolSnapshots", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PoolSnapshots = append(m.PoolSnapshots, V1PoolSnapshotState{})
+			if err := m.PoolSnapshots[len(m.PoolSnapshots)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
 			iNdEx = postIndex
@@ -9113,6 +11652,259 @@ func (m *EventModelEnvDispatchResumed) Unmarshal(dAtA []byte) error {
 					break
 				}
 			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipV1Panel(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventV1VerifierPenaltyResolved) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowV1Panel
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventV1VerifierPenaltyResolved: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventV1VerifierPenaltyResolved: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PenaltyId", wireType)
+			}
+			m.PenaltyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PenaltyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Verifier", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Verifier = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Action", wireType)
+			}
+			m.Action = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Action |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Authority", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Authority = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipV1Panel(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventV1VerifierPenaltyHeld) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowV1Panel
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventV1VerifierPenaltyHeld: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventV1VerifierPenaltyHeld: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PenaltyId", wireType)
+			}
+			m.PenaltyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PenaltyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Verifier", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowV1Panel
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthV1Panel
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Verifier = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipV1Panel(dAtA[iNdEx:])
