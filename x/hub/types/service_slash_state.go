@@ -26,7 +26,7 @@ func (s SlashSummaryState) Validate() error {
 	case SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT:
 		if _, err := SlashSummarySourceKey(s.SourceKind, s.SourceId); err != nil ||
 			s.EffectIndex != 0 || len(s.GetTaskId()) != 32 || !bytes.Equal(s.SlashSummaryId, s.SourceId) ||
-			(s.Destination != SlashDestination_SLASH_DESTINATION_TREASURY && !isV1PenaltyDestination(s.Destination)) {
+			(s.Destination != SlashDestination_SLASH_DESTINATION_TREASURY && !IsV1PenaltyDestination(s.Destination)) {
 			return fmt.Errorf("role-fault slash summary source identity is invalid")
 		}
 	case SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
@@ -39,7 +39,7 @@ func (s SlashSummaryState) Validate() error {
 		return fmt.Errorf("slash summary source_kind is invalid")
 	}
 	if s.Destination != SlashDestination_SLASH_DESTINATION_TREASURY &&
-		s.Destination != SlashDestination_SLASH_DESTINATION_CHALLENGE_EFFECT_POOL && !isV1PenaltyDestination(s.Destination) {
+		s.Destination != SlashDestination_SLASH_DESTINATION_CHALLENGE_EFFECT_POOL && !IsV1PenaltyDestination(s.Destination) {
 		return fmt.Errorf("slash summary destination is invalid")
 	}
 	requested, err := shared.ParseAmount(s.RequestedAmount)
@@ -121,10 +121,10 @@ func checkedSlashSummaryAdd(values ...uint64) (uint64, error) {
 	return total, nil
 }
 
-// isV1PenaltyDestination reports the two destinations of a V1 penalty (C2):
+// IsV1PenaltyDestination reports the two destinations of a V1 penalty (C2):
 // the security fund for a paid batch taken back, the waterfall for the
 // proportional slash. Neither is ever written while the V1 protocol is off.
-func isV1PenaltyDestination(destination SlashDestination) bool {
+func IsV1PenaltyDestination(destination SlashDestination) bool {
 	return destination == SlashDestination_SLASH_DESTINATION_SECURITY_FUND ||
 		destination == SlashDestination_SLASH_DESTINATION_V1_CHEAT_WATERFALL
 }

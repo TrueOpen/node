@@ -181,11 +181,11 @@ func (m msgServer) RevealProbeTask(ctx context.Context, req *types.MsgRevealProb
 	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidProbeReveal, "probe root is unknown")
 	}
-	record, err := m.k.readDispatchRecord(ctx, req.TaskId)
+	issued, err := m.k.v1OrderIssueHeight(ctx, req.TaskId)
 	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidProbeReveal, "task has no dispatch record")
 	}
-	if root.CommittedHeight > record.EarliestSubmitHeight || record.EarliestSubmitHeight > root.ValidUntilHeight {
+	if root.CommittedHeight > issued || issued > root.ValidUntilHeight {
 		return nil, errorsmod.Wrap(types.ErrInvalidProbeReveal, "the order was not issued inside the root's validity")
 	}
 	core, err := m.k.TaskCore.Get(ctx, taskKey)
@@ -491,4 +491,21 @@ func (k Keeper) v1PruneProbeRoots(ctx context.Context, height uint64, limit int)
 		budget--
 	}
 	return nil
+}
+
+// v1OrderIssueHeight is the earliest_submit_height of the task's signed order,
+// read from its dispatch record (R3-10: the issue height, not the epoch start).
+func (k Keeper) v1OrderIssueHeight(ctx context.Context, taskID []byte) (uint64, error) {
+	key, err := taskStoreKey(taskID)
+	if err != nil {
+		return 0, err
+	}
+	stored, err := k.DispatchRecord.Get(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	if !bytes.Equal(stored.TaskId, key) {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "dispatch record key/task mismatch")
+	}
+	return stored.EarliestSubmitHeight, nil
 }

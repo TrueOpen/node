@@ -478,3 +478,22 @@ func TestV1C2BatchWithoutEffectsIsPaidAfterItsPublicationWindow(t *testing.T) {
 	require.Equal(t, shared.NewAmount(v1WorkerNet), *batch.PaidAmount)
 	f.requireC2Conserved(t)
 }
+
+// C1 closes a billing-hold task at the end of its quarantine lifecycle with
+// UNVERIFIED_TIMEOUT and calls the hook once (9ff2cae): no fault, and an
+// escalation order it carried is resolved, not lost.
+func TestV1C2QuarantineCloseIsANoFaultConclusion(t *testing.T) {
+	f, _ := newV1C2Fixture(t)
+	escalation := f.openEscalation(t, 1, 100)
+	escalation.Phase, escalation.PhaseDeadlineHeight, escalation.TargetOrders, escalation.DrawnOrders = types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN, 0, 2, 2
+	require.NoError(t, f.keeper.V1C2.Escalation.Set(f.ctx, f.workerKey(t), escalation))
+	billing := types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING
+	f.concludeSynth(t, 200, f.synth(t, 2, 0x52, 101, billing, 0, unverified))
+	f.concludeSynth(t, 201, f.synth(t, 3, 0x52, 101, escalTier, escalation.EscalationId, unverified))
+	current, active := f.escalation(t)
+	require.True(t, active)
+	require.Equal(t, uint32(1), current.ResolvedOrders)
+	require.Empty(t, f.pendingEffects(t))
+	require.Empty(t, f.hits(t))
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+}
