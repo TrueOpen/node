@@ -24,7 +24,12 @@ func (k Keeper) exportV1C5Genesis(ctx context.Context, genesis *types.GenesisSta
 	}); err != nil {
 		return err
 	}
-	if len(out.MinerProbeRefusals) == 0 && len(out.ProbeRootHolds) == 0 {
+	floor, err := k.V1C5.RootRetentionFloor.Get(ctx)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	out.ProbeRootRetentionFloor = floor
+	if len(out.MinerProbeRefusals) == 0 && len(out.ProbeRootHolds) == 0 && out.ProbeRootRetentionFloor == 0 {
 		return nil
 	}
 	if genesis.V1Consequences == nil {
@@ -59,6 +64,11 @@ func (k Keeper) initV1C5Genesis(ctx context.Context, genesis types.GenesisState)
 			if err := k.v1ScheduleFaultLedgerPrune(ctx, key, entry.IssueHeight, genesis.Params.Verification.ProbeRefusalWindowBlocks); err != nil {
 				return err
 			}
+		}
+	}
+	if in.ProbeRootRetentionFloor != 0 {
+		if err := k.V1C5.RootRetentionFloor.Set(ctx, in.ProbeRootRetentionFloor); err != nil {
+			return err
 		}
 	}
 	for _, hold := range in.ProbeRootHolds {

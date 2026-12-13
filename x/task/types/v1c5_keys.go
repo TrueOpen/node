@@ -10,6 +10,9 @@ var (
 	V1C5ProbeRefusalKey     = MustVersionedStorePrefix("miner_probe_refusal", CurrentStoreSchemaVersion)
 	V1C5ProbeRootHoldKey    = MustVersionedStorePrefix("probe_root_hold", CurrentStoreSchemaVersion)
 	V1C5ProbeRootHoldDueKey = MustVersionedStorePrefix("probe_root_hold_due", CurrentStoreSchemaVersion)
+	// V1C5ProbeRootRetentionFloorKey is the smallest retention a probe root
+	// was committed with.
+	V1C5ProbeRootRetentionFloorKey = MustVersionedStorePrefix("probe_root_retention_floor", CurrentStoreSchemaVersion)
 )
 
 const (

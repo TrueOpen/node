@@ -249,6 +249,10 @@ type Keeper struct {
 	V1C3 v1C3Stores
 	// V1C5 holds the probe refusal ledger and the probe root holds (C5).
 	V1C5 v1C5Stores
+	// testV1ProbeOrderAdmission replaces the probe order admission of a
+	// refusal report in keeper tests whose fixtures hold no real session. It
+	// is nil in every production keeper.
+	testV1ProbeOrderAdmission func(context.Context, types.SignedOrderV2, *types.DispatchTicketV1, types.TaskParamsV1, uint64) error
 }
 
 func NewKeeper(storeService corestore.KVStoreService, transientStoreService corestore.TransientStoreService, cdc codec.Codec, addressCodec address.Codec, authority []byte, authKeeper types.AuthKeeper, bankKeeper types.BankKeeper, hubKeeper types.HubKeeper) Keeper {

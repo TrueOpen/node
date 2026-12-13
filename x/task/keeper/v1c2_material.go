@@ -416,7 +416,8 @@ func (k Keeper) v1ChargeLateSubmission(ctx context.Context, params types.TaskPar
 			continue
 		}
 		kept = append(kept, entry)
-		listed = listed || entry.Period == lock.LatePeriod
+		// C5: a booked probe refusal is its own entry, never the period's.
+		listed = listed || (entry.Period == lock.LatePeriod && !entry.ProbeRefusal)
 	}
 	if listed {
 		ledger.LatePeriods = kept

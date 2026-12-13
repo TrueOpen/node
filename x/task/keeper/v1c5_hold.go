@@ -87,11 +87,38 @@ func (k Keeper) v1C5OnTaskSampled(ctx context.Context, meta types.TaskAuditMetaS
 		}
 		return err
 	}
-	kept, overflow := v1ProbeRootPruneHeight(issued, params)
-	if overflow || horizon <= kept {
+	// A root covering the issue height has valid_until >= issued and was
+	// committed with a retention at least the floor (C5-6: the parameters in
+	// force at its commit, not the task's).
+	retention, overflow := v1ProbeRootPruneHeight(0, params)
+	if overflow {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "probe root retention overflows")
+	}
+	floor, err := k.V1C5.RootRetentionFloor.Get(ctx)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	if err == nil && floor < retention {
+		retention = floor
+	}
+	kept, overflow := checkedHeightAdd(issued, retention)
+	if !overflow && horizon <= kept {
 		return nil
 	}
 	return k.v1HoldProbeRoots(ctx, issued, horizon)
+}
+
+// v1NoteProbeRootRetention lowers the retention floor to a new root's
+// retention.
+func (k Keeper) v1NoteProbeRootRetention(ctx context.Context, retention uint64) error {
+	floor, err := k.V1C5.RootRetentionFloor.Get(ctx)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	if err == nil && floor <= retention {
+		return nil
+	}
+	return k.V1C5.RootRetentionFloor.Set(ctx, retention)
 }
 
 // v1HoldProbeRoots keeps the roots covering issued's bucket until until.

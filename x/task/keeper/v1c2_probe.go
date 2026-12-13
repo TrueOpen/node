@@ -110,16 +110,19 @@ func (m msgServer) CommitProbeBatchRoot(ctx context.Context, req *types.MsgCommi
 	if overflow {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "probe root validity overflows")
 	}
+	prune, overflow := v1ProbeRootPruneHeight(validUntil, params)
+	if overflow {
+		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "probe root prune height overflows")
+	}
 	root := types.ProbeBatchRootState{
 		RootId: id, SlotHeight: req.SlotHeight, CommitmentRoot: append([]byte(nil), req.CommitmentRoot...),
-		Issuer: req.SubmitterAddress, CommittedHeight: height, ValidUntilHeight: validUntil,
+		Issuer: req.SubmitterAddress, CommittedHeight: height, ValidUntilHeight: validUntil, PruneHeight: prune,
 	}
 	if err := m.k.V1C2.ProbeRoot.Set(ctx, id, root); err != nil {
 		return nil, err
 	}
-	prune, overflow := v1ProbeRootPruneHeight(validUntil, params)
-	if overflow {
-		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "probe root prune height overflows")
+	if err := m.k.v1NoteProbeRootRetention(ctx, prune-validUntil); err != nil {
+		return nil, err
 	}
 	if err := m.k.V1C2.ProbeRootPruneDue.Set(ctx, collections.Join(prune, id)); err != nil {
 		return nil, err

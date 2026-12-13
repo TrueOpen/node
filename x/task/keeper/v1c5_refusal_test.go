@@ -57,6 +57,13 @@ func newC5Refusal(t *testing.T) *c5Refusal {
 	r := &c5Refusal{f: f, builderKey: secp.PrivKeyFromBytes(bytes32(0x61)), workerKey: secp.PrivKeyFromBytes(bytes32(0x62)), otherKey: secp.PrivKeyFromBytes(bytes32(0x63))}
 	v1C5ProofKeys[f.st] = map[string]*secp.PrivateKey{f.builders[0]: r.builderKey, f.worker: r.workerKey}
 	t.Cleanup(func() { delete(v1C5ProofKeys, f.st) })
+	// The V1 fixture holds no real session: the chain's own admission of the
+	// probe order is tested on the dispatch fixture (TestV1C5ProbeOrderAdmission)
+	// and its wiring by TestV1C5RefusalOfAnUnadmissibleOrderIsRefused.
+	f.keeper.testV1ProbeOrderAdmission = func(context.Context, types.SignedOrderV2, *types.DispatchTicketV1, types.TaskParamsV1, uint64) error {
+		return nil
+	}
+	f.server = msgServer{k: f.keeper}
 	return r
 }
 
@@ -187,33 +194,50 @@ func (r *c5Refusal) lateLedger(t *testing.T) types.WorkerV1LateLedgerState {
 func TestV1C5ThreeRefusalsInTheWindowCountAsOneLateSubmission(t *testing.T) {
 	r := newC5Refusal(t)
 	bond := r.f.st.c2.bonds[r.f.worker]
-	for i, issued := range []uint64{1_000, 1_200, 1_400} {
+	for i, issued := range []uint64{1_000, 1_200, 1_400, 1_600, 1_800} {
 		c := r.refusal(t, uint64(10+i), issued, c5Options{})
 		response, err := r.report(issued+2, c)
 		require.NoError(t, err, "refusal %d", i)
+		require.Equal(t, uint32(i+1), response.RefusalsInWindow)
+		require.Equal(t, i >= 2, response.LateBooked, "refusal %d: from the third inside the window on, each one books a late submission", i)
 		if i < 2 {
-			require.Equal(t, uint32(i+1), response.RefusalsInWindow)
-			require.False(t, response.LateBooked, "fewer than three refusals are kept without any penalty")
-			require.Empty(t, r.lateLedger(t).LatePeriods)
-		} else {
-			require.True(t, response.LateBooked, "the third refusal inside the window counts")
-			require.Zero(t, response.RefusalsInWindow)
+			require.Empty(t, r.lateLedger(t).LatePeriods, "fewer than three refusals are kept without any penalty")
 		}
 	}
 	late := r.lateLedger(t).LatePeriods
-	require.Len(t, late, 1, "three refusals are one late submission")
-	require.False(t, late[0].Charged, "the first late periods in 7 days are free")
-	require.Equal(t, bond, r.f.st.c2.bonds[r.f.worker], "no bond moves")
+	require.Len(t, late, 3, "the third, fourth and fifth refusal each book one late submission, never merged per period")
+	require.Equal(t, late[0].Period, late[2].Period, "all three fell in one settlement period")
+	require.False(t, late[0].Charged, "the first late entries in 7 days are free")
+	require.False(t, late[1].Charged)
+	require.True(t, late[2].Charged, "the third late entry is charged")
+	for _, entry := range late {
+		require.True(t, entry.ProbeRefusal)
+	}
+	charged := bond * uint64(r.f.v1Params.Verification.AnchorTimeoutSlashBps) / uint64(types.BasisPointsMaximum)
+	require.Equal(t, bond-charged, r.f.st.c2.bonds[r.f.worker], "5% of the bond for the charged entry")
 	ledger, found := r.ledger(t)
 	require.True(t, found)
-	require.Len(t, ledger.Entries, 3)
-	for _, entry := range ledger.Entries {
-		require.True(t, entry.Consumed)
-	}
+	require.Len(t, ledger.Entries, 5)
 	// The same order cannot be reported twice, by its salt or by its task.
-	again := r.refusal(t, 12, 1_400, c5Options{})
-	_, err := r.report(1_402, again)
+	again := r.refusal(t, 14, 1_800, c5Options{})
+	_, err := r.report(1_802, again)
 	require.Equal(t, codes.AlreadyExists, status.Code(err))
+	// A late material of the same period is still its own entry.
+	require.NoError(t, r.f.keeper.v1ChargeLateSubmission(r.f.at(1_900), r.f.v1Params, types.MaterialLockState{Worker: r.f.worker, LatePeriod: late[0].Period}, types.NewTaskKey(bytes32(0x99)), 1_900))
+	require.Len(t, r.lateLedger(t).LatePeriods, 4, "a booked refusal never absorbs a late material of its period")
+}
+
+func TestV1C5RefusalOfAnUnadmissibleOrderIsRefused(t *testing.T) {
+	r := newC5Refusal(t)
+	r.f.keeper.testV1ProbeOrderAdmission = nil
+	r.f.server = msgServer{k: r.f.keeper}
+	// Everything else is in order, but the probe order's session is not on
+	// chain, so the chain would not have admitted it.
+	_, err := r.report(1_001, r.refusal(t, 90, 1_000, c5Options{}))
+	require.ErrorIs(t, err, types.ErrInvalidProbeRefusal)
+	require.ErrorContains(t, err, "would not be admitted")
+	_, found := r.ledger(t)
+	require.False(t, found)
 }
 
 func TestV1C5CapacityAndOperatingRejectsAreNeverRefusals(t *testing.T) {
@@ -610,4 +634,36 @@ func TestV1C5RevealAfterTheDispatchGateStillCounts(t *testing.T) {
 	g, _ := newV1C2Fixture(t)
 	rootID, path, salt = g.gradeFixtureTaskAsProbe(t, types.ProbeKindV1_PROBE_KIND_V1_GRAY_REVIEW, pass)
 	require.Equal(t, codes.FailedPrecondition, status.Code(g.reveal(50, types.ProbeKindV1_PROBE_KIND_V1_GRAY_REVIEW, rootID, salt, path)))
+}
+
+// C5-6: the hold decision uses the shortest retention any root was committed
+// with, not the task's frozen parameters, and every root records its own prune
+// height.
+func TestV1C5HoldUsesTheRetentionRootsWereCommittedWith(t *testing.T) {
+	f, _ := newV1C2Fixture(t)
+	v := f.v1Params.Verification
+	response, err := f.server.CommitProbeBatchRoot(f.at(4), &types.MsgCommitProbeBatchRoot{SlotHeight: 4, CommitmentRoot: bytes32(0x5d), SubmitterAddress: f.builders[0]})
+	require.NoError(t, err)
+	root, err := f.keeper.V1C2.ProbeRoot.Get(f.ctx, response.RootId)
+	require.NoError(t, err)
+	require.Equal(t, root.ValidUntilHeight+v.MaxAuditLifecycleBlocks+2*v.ProbeRootTtlBlocks, root.PruneHeight)
+	floor, err := f.keeper.V1C5.RootRetentionFloor.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, root.PruneHeight-root.ValidUntilHeight, floor)
+
+	require.NoError(t, f.keeper.DispatchRecord.Set(f.ctx, f.taskKey, dispatchRecordAt(f.taskID, 4)))
+	meta := f.meta(t)
+	meta.DrawHeight = 4 + v.ProbeRootTtlBlocks
+	// A root committed earlier under a shorter life cap: a hold is needed even
+	// though the task's own parameters say the roots would last.
+	require.NoError(t, f.keeper.v1NoteProbeRootRetention(f.ctx, floor-1_000))
+	require.NoError(t, f.keeper.v1C5OnTaskSampled(f.ctx, meta))
+	held, err := f.keeper.v1ProbeRootHeldUntil(f.ctx, 4, 4)
+	require.NoError(t, err)
+	require.Equal(t, meta.DrawHeight+v.MaxAuditLifecycleBlocks+v.ProbeRootTtlBlocks, held)
+	// The floor never rises.
+	require.NoError(t, f.keeper.v1NoteProbeRootRetention(f.ctx, floor))
+	again, err := f.keeper.V1C5.RootRetentionFloor.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, floor-1_000, again)
 }

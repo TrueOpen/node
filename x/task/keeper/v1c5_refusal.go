@@ -3,6 +3,8 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -12,6 +14,8 @@ import (
 
 	"github.com/TrueOpen/wire/dispatch"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -42,13 +46,18 @@ import (
 //     was never used;
 //   - the task was not reported before.
 //
-// The refusal is entered in the Worker's ledger. When probe_refusal_threshold
-// refusals inside probe_refusal_window_blocks have not yet counted, they are
-// consumed and count as one late submission (the 7-day late ledger of C2 §3.4
-// 情形 1/2: the first anchor_timeout_free_count periods are free), and the
-// Worker's active escalation phase or gray review of the model is extended
-// by probe_refusal_window_blocks (a released gray review gate is closed
-// again). The refusal does not count towards the escalation's 20 orders.
+// The chain also admits the probe order itself at its issue height
+// (v1ProbeOrderAdmission, C5-1), so an INVALID_TICKET caused by the Builder's
+// own order, session or BuilderSet is never counted.
+//
+// The refusal is entered in the Worker's ledger. Once probe_refusal_threshold
+// refusals lie inside probe_refusal_window_blocks, that refusal and every
+// further one inside the window each book one late submission in the 7-day
+// late ledger of C2 §3.4 情形 1/2 (the first anchor_timeout_free_count
+// entries are free; refusals are never merged per period), and the Worker's
+// active escalation phase or gray review of the model is extended by
+// probe_refusal_window_blocks (a released gray review gate is closed again).
+// The refusal does not count towards the escalation's 20 orders.
 
 // ReportProbeRefusal enters a non-capacity refusal of a probe order.
 func (m msgServer) ReportProbeRefusal(ctx context.Context, req *types.MsgReportProbeRefusal) (*types.MsgReportProbeRefusalResponse, error) {
@@ -100,6 +109,12 @@ func (m msgServer) ReportProbeRefusal(ctx context.Context, req *types.MsgReportP
 	}
 	if !bytes.Equal(reject.TaskId, taskID[:]) || !bytes.Equal(reject.TaskHash, taskHash[:]) {
 		return nil, errorsmod.Wrap(types.ErrInvalidProbeRefusal, "the reject names another task")
+	}
+	// C5-1: only a probe order the chain would itself have admitted at its
+	// issue height can make a Worker's INVALID_TICKET a refusal; every other
+	// INVALID_TICKET is a fault of the Builder (wire PHASE1_CONTRACT).
+	if err := m.k.v1ProbeOrderAdmission(ctx, *req.SignedProbeOrder, ticket, params, issued); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidProbeRefusal, "the probe order would not be admitted: "+err.Error())
 	}
 
 	// Signatures: the Builder's ticket and root, the Worker's reject and
@@ -210,6 +225,56 @@ func v1RefusalShape(req *types.MsgReportProbeRefusal) error {
 	return nil
 }
 
+// v1ProbeOrderAdmission is the chain's own admission of the refused probe
+// order at its issue height, without writes (C5 code audit round 1, C5-1):
+//
+//   - prepareDispatchOrder at the issue height: order chain, expiry, session
+//     anchor, the owner's or the session key's signature and the key's
+//     validity and spend, session status, BuilderSet id and hash in force at
+//     the issue height, model profile, amounts, timeout bucket, order
+//     lifetime;
+//   - the session is bound to the ticket's Builder and the ticket's
+//     bound_change_height is the session's current one;
+//   - the issue height is at least record_deadline_blocks after the
+//     session's last binding change and session key change, so a Worker node
+//     a few blocks behind has seen the session as the Builder had;
+//   - the task has no dispatch record and no task yet.
+//
+// A test may replace it through testV1ProbeOrderAdmission; production never
+// sets that field.
+func (k Keeper) v1ProbeOrderAdmission(ctx context.Context, signed types.SignedOrderV2, ticket *types.DispatchTicketV1, params types.TaskParamsV1, issued uint64) error {
+	if k.testV1ProbeOrderAdmission != nil {
+		return k.testV1ProbeOrderAdmission(ctx, signed, ticket, params, issued)
+	}
+	admission, err := k.prepareDispatchOrder(ctx, signed, ticket.BuilderAddress, params, issued)
+	if err != nil {
+		return err
+	}
+	stream := admission.stream
+	if stream.BoundBuilder != ticket.BuilderAddress {
+		return fmt.Errorf("the session is bound to another Builder")
+	}
+	if ticket.BoundChangeHeight != stream.BoundChangeHeight {
+		return fmt.Errorf("the ticket's binding generation differs from the session")
+	}
+	settled := max(stream.BoundChangeHeight, stream.SessionKeySetHeight)
+	fresh, overflow := checkedHeightAdd(settled, params.Dispatch.RecordDeadlineBlocks)
+	if overflow || issued < fresh {
+		return fmt.Errorf("the order was issued within record_deadline_blocks of the session's last change")
+	}
+	if has, err := k.DispatchRecord.Has(ctx, types.NewTaskKey(admission.taskID[:])); err != nil {
+		return err
+	} else if has {
+		return fmt.Errorf("the task already has a dispatch record")
+	}
+	if has, err := k.TaskCore.Has(ctx, types.NewTaskKey(admission.taskID[:])); err != nil {
+		return err
+	} else if has {
+		return fmt.Errorf("the task already exists")
+	}
+	return nil
+}
+
 // v1VerifyStandingHandraise checks that the Worker had a signed standing
 // handraise to the ticket's Builder in force at the issue height, covering
 // the order's model and profile version, with a free slot.
@@ -278,10 +343,11 @@ func (k Keeper) v1OutageAt(ctx context.Context, issued, height uint64) (bool, er
 	return v1BitmapGet(v1BitmapWords(&clock), index), nil
 }
 
-// v1RecordProbeRefusal enters one refusal and books the late submission when
-// the unconsumed refusals inside the window reach the threshold. It returns
-// the unconsumed refusals left inside the window and whether this one booked
-// a late submission.
+// v1RecordProbeRefusal enters one refusal. Once the refusals inside
+// probe_refusal_window_blocks number probe_refusal_threshold, this refusal and
+// every further one inside the window each book one late submission (C5 code
+// audit round 1, 裁定 3: no merging per settlement period). It returns the
+// refusals inside the window and whether this one booked a late submission.
 func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParamsV1, workerKey types.AddrKey, worker string,
 	taskID, modelID []byte, issued, height uint64,
 ) (uint32, bool, error) {
@@ -303,20 +369,10 @@ func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParam
 	if len(kept) >= types.V1ProbeRefusalEntriesMax {
 		kept = kept[len(kept)-types.V1ProbeRefusalEntriesMax+1:]
 	}
-	kept = append(kept, types.ProbeRefusalEntryV1{TaskId: append([]byte(nil), taskID...), IssueHeight: issued, RecordedHeight: height})
-	open := uint32(0)
-	for _, entry := range kept {
-		if !entry.Consumed {
-			open++
-		}
-	}
-	booked := v.ProbeRefusalThreshold > 0 && open >= v.ProbeRefusalThreshold
-	if booked {
-		for i := range kept {
-			kept[i].Consumed = true
-		}
-		open = 0
-	}
+	count := uint32(len(kept)) + 1
+	booked := v.ProbeRefusalThreshold > 0 && count >= v.ProbeRefusalThreshold
+	// Consumed now marks a refusal that booked a late submission.
+	kept = append(kept, types.ProbeRefusalEntryV1{TaskId: append([]byte(nil), taskID...), IssueHeight: issued, RecordedHeight: height, Consumed: booked})
 	ledger.Entries = kept
 	if err := k.V1C5.ProbeRefusal.Set(ctx, workerKey, ledger); err != nil {
 		return 0, false, err
@@ -325,7 +381,7 @@ func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParam
 		return 0, false, err
 	}
 	if !booked {
-		return open, false, nil
+		return count, false, nil
 	}
 	period, ok, err := k.periodOf(ctx, height, params)
 	if err != nil {
@@ -334,15 +390,82 @@ func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParam
 	if !ok {
 		return 0, false, errorsmod.Wrap(types.ErrInvariantBroken, "the V1 protocol runs without a settlement period")
 	}
-	// One mild late submission: the 7-day ledger of C2 §3.4 情形 1/2, one
-	// entry per settlement period, the first free periods free.
-	if err := k.v1ChargeLateSubmission(ctx, params, types.MaterialLockState{Worker: worker, LatePeriod: period}, types.NewTaskKey(taskID), height); err != nil {
+	if err := k.v1ChargeRefusalLate(ctx, params, worker, workerKey, types.NewTaskKey(taskID), period, height); err != nil {
 		return 0, false, err
 	}
 	if err := k.v1ExtendProbeObligations(ctx, params, workerKey, modelID, height); err != nil {
 		return 0, false, err
 	}
-	return open, true, nil
+	return count, true, nil
+}
+
+// v1RefusalPenaltyDomain separates the penalty source of a booked refusal
+// from every other V1 penalty source (a plain SHA-256 prefix, not a framed
+// digest).
+const v1RefusalPenaltyDomain = "TRUEOPEN_V1_PROBE_REFUSAL_PENALTY_SOURCE_V1"
+
+// v1ChargeRefusalLate books one late submission for a refusal in the 7-day
+// late ledger of C2 §3.4 情形 1/2: it counts with every other entry towards
+// the anchor_timeout_free_count free entries, is never merged with another
+// entry of its period, and from the first entry beyond the free ones charges
+// anchor_timeout_slash_bps of the bond into the security fund. The batch is
+// not forfeited.
+func (k Keeper) v1ChargeRefusalLate(ctx context.Context, params types.TaskParamsV1, worker string, workerKey types.AddrKey, taskKey types.TaskKey, period, height uint64) error {
+	v := params.Verification
+	ledger, err := k.V1C2.LateLedger.Get(ctx, workerKey)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	ledger.Worker = worker
+	kept := ledger.LatePeriods[:0:0]
+	for _, entry := range ledger.LatePeriods {
+		if v.AnchorTimeoutRollingWindowBlocks != 0 && height-min(height, entry.Height) >= v.AnchorTimeoutRollingWindowBlocks {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if len(kept) >= types.V1LateLedgerEntriesMax {
+		kept = kept[1:]
+	}
+	count := uint32(len(kept)) + 1
+	charged := count > v.AnchorTimeoutFreeCount
+	ledger.LatePeriods = append(kept, types.V1LatePeriodEntryV1{Period: period, Height: height, Charged: charged, ProbeRefusal: true})
+	if err := k.V1C2.LateLedger.Set(ctx, workerKey, ledger); err != nil {
+		return err
+	}
+	if err := k.v1ScheduleFaultLedgerPrune(ctx, workerKey, height, v.AnchorTimeoutRollingWindowBlocks); err != nil {
+		return err
+	}
+	slashed, bps := uint64(0), uint32(0)
+	if charged {
+		bps = v.AnchorTimeoutSlashBps
+		hub, ok := k.v1C2Hub()
+		if !ok {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "the Hub keeper does not support V1 penalties")
+		}
+		base, err := hub.V1BondSlashBase(ctx, worker)
+		if err != nil {
+			return err
+		}
+		amount, ok := mulDivFloorRound(base, uint64(bps), uint64(types.BasisPointsMaximum))
+		if !ok {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "refusal slash overflows")
+		}
+		if amount > 0 {
+			source := sha256.Sum256(append(append([]byte(v1RefusalPenaltyDomain+sdkChainID(ctx)), workerKey...), taskKey...))
+			result, err := k.v1ApplyPenalty(ctx, hub, hubtypes.V1WorkerPenaltyRequest{
+				OperatorAddress: worker, TaskID: append([]byte(nil), taskKey...), SourceID: source[:], Requested: amount, Height: height,
+				Destination: hubtypes.SlashDestination_SLASH_DESTINATION_SECURITY_FUND,
+			})
+			if err != nil {
+				return err
+			}
+			slashed = result.Applied
+		}
+	}
+	return emitTypedEvent(ctx, &types.EventV1LateSubmissionCharged{
+		Worker: worker, Period: period, LatePeriodsInWindow: count, SlashBps: bps, Slashed: shared.NewAmount(slashed),
+	})
 }
 
 // v1ExtendProbeObligations extends, after a booked refusal, the Worker's
