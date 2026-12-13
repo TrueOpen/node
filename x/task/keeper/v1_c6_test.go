@@ -106,6 +106,16 @@ func (h *tc601RealSettlementHub) SettleWorkerQuota(context.Context, string, uint
 	return nil
 }
 
+func (h *tc601RealSettlementHub) GetParameterBucketVersion(context.Context, shared.BucketKind, string, uint64) (hubtypes.ParameterBucketVersionState, error) {
+	return hubtypes.ParameterBucketVersionState{
+		Version:         9,
+		EffectiveHeight: 1,
+		TimeoutEntries: hubtypes.TimeoutBucketEntriesV1{
+			Entries: []hubtypes.TimeoutBucketEntryV1{{UpperWorkUnitsInclusive: 10_000, TimeoutBlocks: 200}},
+		},
+	}, nil
+}
+
 // TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation verifies Ruling 1
 // (C6-01) and Issue 13: StreamState max protobuf tag stays strictly 28 (no
 // field 29), Order A and Order B go through the 100% real x/task CreateSession
