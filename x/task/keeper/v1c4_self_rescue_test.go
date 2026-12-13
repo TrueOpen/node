@@ -531,3 +531,134 @@ func TestV1C4AuditMaterialQuery(t *testing.T) {
 	_, err = q.V1DrawHeightSeed(c.ctx, &types.QueryV1DrawHeightSeedRequest{AnchorHeight: 99_999})
 	requireCode(t, err, codes.NotFound, "no seed")
 }
+
+// ---- code audit round 1 ----------------------------------------------------
+
+// S2: with V1 on, a model must be registered as delivering audit material.
+func TestV1C4DispatchAdmissionNeedsTheMaterialSupportFlag(t *testing.T) {
+	c := newC4Fixture(t)
+	requireRejected := func(msg string) {
+		t.Helper()
+		code, ok := dispatchRejectionCode(c.keeper.v1AdmitModelAudit(c.ctx, c.modelID))
+		require.True(t, ok, msg)
+		require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED, code, msg)
+	}
+	delete(c.st.configs, string(c.modelID))
+	requireRejected("a model without an audit configuration")
+	c.st.configs[string(c.modelID)] = hubtypes.ModelAuditConfigState{ModelId: c.modelID}
+	requireRejected("a model whose configuration does not set the flag")
+	c.st.configs[string(c.modelID)] = hubtypes.ModelAuditConfigState{ModelId: c.modelID, V1AuditMaterialSupported: true}
+	require.NoError(t, c.keeper.v1AdmitModelAudit(c.ctx, c.modelID))
+	other := bytes32(0x99)
+	code, ok := dispatchRejectionCode(c.keeper.v1AdmitModelAudit(c.ctx, other))
+	require.True(t, ok)
+	require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED, code, "another model")
+}
+
+// M1: a receipt received before the timed-out window closed is on time even
+// when it reaches the chain later; one received after it is late.
+func TestV1C4ReceiptReceivedBeforeTheWindowClosedIsOnTime(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		c := newC4Fixture(t)
+		c.sample(t)
+		due := c.lock(t).DueHeight
+		c.blocks(t, 14, due)
+		lock := c.lock(t)
+		require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, lock.Phase)
+		opened := lock.LateOpenedHeight
+		require.NotZero(t, opened)
+		hint := opened
+		if late {
+			hint = opened + 1
+		}
+		mutation, err := c.rescue(opened+30, signReceipt(t, c.key, c.receipt(hint, 0xb1, false)))
+		require.NoError(t, err)
+		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, mutation)
+		lock = c.lock(t)
+		require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED, lock.Phase)
+		require.False(t, c.pausedFor(hubtypes.WorkerPauseReasonLateSubmission))
+		ledger, err := c.keeper.V1C2.LateLedger.Get(c.ctx, c.workerKey(t))
+		if late {
+			require.True(t, lock.ReuploadUsed && lock.LateRecoveryUsed, "a late receipt leaves only the last verify window")
+			require.NoError(t, err)
+			require.Len(t, ledger.LatePeriods, 1)
+		} else {
+			require.False(t, lock.ReuploadUsed || lock.LateRecoveryUsed, "an on-time receipt keeps the re-upload chance")
+			require.Zero(t, lock.LateOpenedHeight)
+			require.True(t, err != nil || len(ledger.LatePeriods) == 0, "no late period booked")
+			has, err := c.keeper.V1C2.RecentLate.Has(c.ctx, types.NewDeadlineIndexKey(opened, c.taskKey))
+			require.NoError(t, err)
+			require.False(t, has)
+		}
+		c.requireC2Conserved(t)
+	}
+}
+
+// M1 applies to timed-out windows only: a late window opened because the
+// re-upload was unusable is not undone by any re-upload receipt.
+func TestV1C4LateWindowAfterAnUnusableReuploadStaysLate(t *testing.T) {
+	c := newC4Fixture(t)
+	c.sample(t)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, c.attest(t, 15, 0xa1, false))
+	reupload := types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD
+	require.NoError(t, c.dispute(20, reupload, bytes32(0xa1), 3, bytes32(0x4b)))
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, c.attest(t, 22, 0xa2, true))
+	require.NoError(t, c.dispute(30, reupload, bytes32(0xa2), 2, bytes32(0x4b)))
+	lock := c.lock(t)
+	require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, lock.Phase)
+	require.Equal(t, lock.ReuploadRequestedHeight, lock.LateOpenedHeight)
+	mutation, err := c.rescue(32, signReceipt(t, c.key, c.receipt(31, 0xa3, true)))
+	require.NoError(t, err)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, mutation)
+	lock = c.lock(t)
+	require.True(t, lock.LateRecoveryUsed && lock.ReuploadUsed, "the late window stays")
+}
+
+// M2: a generation retired by a revocation signs no material receipt.
+func TestV1C4SelfRescueRefusesARevokedThenRotatedKey(t *testing.T) {
+	c := newC4Fixture(t)
+	c.sample(t)
+	old := c.key
+	fresh := c4PrivateKey("c4 rotated builder key")
+	hub := c.hub
+	hub.snapshot.PreviousServicePubkey = old.PubKey().SerializeCompressed()
+	hub.snapshot.PreviousAuthorizationNonce = c4Nonce
+	hub.snapshot.PreviousRetiredHeight = 15
+	hub.snapshot.PreviousRevoked = true
+	hub.snapshot.ServicePubkey = hex.EncodeToString(fresh.PubKey().SerializeCompressed())
+	hub.snapshot.AuthorizationNonce = c4Nonce + 1
+	c.setHub(hub)
+	_, err := c.rescue(16, signReceipt(t, old, c.receipt(14, 0xa1, false)))
+	requireCode(t, err, codes.PermissionDenied, "previous generation retired by a revocation")
+}
+
+// L1: the self-rescue gas comes out of the user's reserve only when the
+// Worker is paid; otherwise it goes back to the reserve before settlement.
+func TestV1C4SelfRescueGasThroughTheConclusion(t *testing.T) {
+	for _, tc := range []struct {
+		conclusion types.AuditConclusionV1
+		amount     uint64
+	}{
+		{types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, 25},
+		{types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, 25},
+		{types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT, 0},
+		{types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY, 0},
+	} {
+		t.Run(tc.conclusion.String(), func(t *testing.T) {
+			c := newC4Fixture(t)
+			c.fundTxFeeReserve(t, 40)
+			c.sample(t)
+			_, err := c.rescueInTx(t, 15, "c4-rescue-conclusion", signReceipt(t, c.key, c.receipt(14, 0xa1, false)), 25)
+			require.NoError(t, err)
+			outcome := V1AuditOutcome{Conclusion: tc.conclusion}
+			if tc.conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT {
+				outcome.Fees = c.seatFees()
+			}
+			require.NoError(t, c.conclude(t, 60, outcome))
+			items := c.selfRescueReimbursements(t)
+			require.Len(t, items, 1)
+			require.Equal(t, shared.NewAmount(tc.amount), items[0].ReimbursedAmount)
+			c.requireC2Conserved(t)
+		})
+	}
+}

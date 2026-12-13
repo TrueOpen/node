@@ -689,17 +689,6 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	shared.DomainSetBridgeLimitV1:         "Wire bridge action vectors missing",
 }
 
-// V1 audit material (C4): the receipt domain and the four off-chain request
-// domains are registered with vectors only in the C4 wire branch, which the
-// pinned wire module release does not carry yet.
-func init() {
-	domainVectorCoverageAllowlistV1[shared.DomainSignedMaterialReceiptV1] = "V1 audit material receipt (C4); its vector task_v1_signedmaterialreceiptv1 is published in Wire testdata/v1/task/dispatch_v1.json of the C4 wire branch (c2a4e2b), not in the pinned wire module release, so the vendored copy cannot carry it yet; TestV1C4ReceiptDigestMatchesTheWireVectors feeds that vector's typed inputs to the node producer"
-	domainVectorCoverageAllowlistV1["TRUEOPEN_C4_DOWNLOAD_REQUEST_V1"] = "off-chain C4 request signature (Nexus/Cortex); vector nexus_v1_auditdownloadrequestv1 is in the C4 wire branch dispatch_v1.json, not in the pinned wire module release; node has no producer"
-	domainVectorCoverageAllowlistV1["TRUEOPEN_C4_FETCH_KEY_REQUEST_V1"] = "off-chain C4 request signature (Nexus/Cortex); vector cortex_v1_fetchauditkeyrequestv1 is in the C4 wire branch dispatch_v1.json, not in the pinned wire module release; node has no producer"
-	domainVectorCoverageAllowlistV1["TRUEOPEN_C4_UPLOAD_CONFIRM_REQUEST_V1"] = "off-chain C4 request signature (Nexus/Cortex); vector nexus_v1_audituploadconfirmrequestv1 is in the C4 wire branch dispatch_v1.json, not in the pinned wire module release; node has no producer"
-	domainVectorCoverageAllowlistV1["TRUEOPEN_C4_UPLOAD_TICKET_REQUEST_V1"] = "off-chain C4 request signature (Nexus/Cortex); vector nexus_v1_audituploadticketrequestv1 is in the C4 wire branch dispatch_v1.json, not in the pinned wire module release; node has no producer"
-}
-
 // wirePublishedDomainVectorCoverage records cross-language vectors published
 // as assets of the exact pinned Wire release when Node owns either the producer
 // or no producer at all. They are not copied into Node merely to satisfy this

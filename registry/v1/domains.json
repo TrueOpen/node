@@ -425,7 +425,9 @@
         "upload_nonce",
         "audit_key",
         "issued_unix_ms",
-        "service_authorization_nonce"
+        "service_authorization_nonce",
+        "key_service_endpoint",
+        "key_service_tls_cert_sha256"
       ],
       "producer": "Winner Worker current Cortex service key",
       "consumers": "Task Builder (Nexus AuditMaterialService)",

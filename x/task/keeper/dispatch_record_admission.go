@@ -249,6 +249,9 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 			return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
 				fmt.Errorf("the V1 protocol does not admit a candidate pool frozen under stakeless admission"))
 		}
+		if err := k.v1AdmitModelAudit(ctx, admission.core.ModelId); err != nil {
+			return err
+		}
 		if err := k.v1OnDispatchRecorded(ctx, taskKey, admission.assignment.WinnerWorker, admission.core.ModelId, height, params); err != nil {
 			return err
 		}

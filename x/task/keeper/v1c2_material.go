@@ -348,12 +348,25 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	if err != nil {
 		return rejected, err
 	}
+	// C4 code audit round 1 M1: a receipt the Task Builder received before a
+	// timed-out window closed (its signed height is not after the height the
+	// late window opened at) is on time; only its chain submission was late.
+	// This applies only to a late window opened by a timeout, never to one
+	// opened because a re-upload was unusable (that one records the dispute
+	// height as both the re-upload request and the late opening).
+	onTime := awaitingLate && lock.LateOpenedHeight != lock.ReuploadRequestedHeight && in.lockedAt <= lock.LateOpenedHeight
 	panel := k.v1PanelOf()
 	windows := panel.MaterialWindows(params)
 	oldDue := lock.DueHeight
 	lock.BundleHash, lock.SizeBytes, lock.KeyFingerprint = append([]byte(nil), in.bundleHash...), in.sizeBytes, append([]byte(nil), in.keyFingerprint...)
 	lock.LockedHeight, lock.Phase, lock.DueHeight, lock.AwaitingReuploadReceipt = height, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED, 0, false
-	if awaitingLate || lock.LateRecoveryUsed {
+	if onTime {
+		// Undo the late window: no late period, no forced last verify window.
+		if err := k.V1C2.RecentLate.Remove(ctx, types.NewDeadlineIndexKey(lock.LateOpenedHeight, taskKey)); err != nil {
+			return rejected, err
+		}
+		lock.LateRecoveryUsed, lock.LateOpenedHeight, lock.LatePeriod = false, 0, 0
+	} else if awaitingLate || lock.LateRecoveryUsed {
 		// After a late window only one last verify window is left (§6.1).
 		lock.ReuploadUsed = true
 	}
@@ -369,8 +382,10 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 		if err := k.v1SetLate(ctx, lock.Worker, taskKey, false, height); err != nil {
 			return rejected, err
 		}
-		if err := k.v1ChargeLateSubmission(ctx, params, lock, taskKey, height); err != nil {
-			return rejected, err
+		if !onTime {
+			if err := k.v1ChargeLateSubmission(ctx, params, lock, taskKey, height); err != nil {
+				return rejected, err
+			}
 		}
 	}
 	if err := k.V1StartOutageWindow(ctx, taskKey); err != nil {

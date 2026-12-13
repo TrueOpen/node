@@ -69,7 +69,7 @@ func ProvideKeeper(in KeeperInputs) KeeperOutputs {
 	// V1 protocol: C2's consequences are bound. The Verifier panel (C3) is still
 	// the inert stand-in, and MarkV1AuditWired is not called, so the V1 switch
 	// stays refused until C3 is wired.
-	k.SetV1AuditHooks(keeper.NewV1ConsequenceHooks(k, keeper.NoopV1PanelHooks{}))
+	bindV1AuditHooks(k)
 
 	return KeeperOutputs{TaskKeeper: k}
 }

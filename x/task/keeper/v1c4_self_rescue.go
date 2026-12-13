@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -134,6 +135,11 @@ func (k Keeper) v1VerifyMaterialReceiptSignature(ctx context.Context, taskKey ty
 	if err != nil || binding.OperatorAddress != builder {
 		return status.Error(codes.PermissionDenied, "the Task Builder's service key is unavailable")
 	}
+	if binding.PreviousRevoked && binding.PreviousAuthorizationNonce == receipt.ServiceAuthorizationNonce {
+		// C4 code audit round 1 M2: a generation retired by a revocation may be
+		// in other hands; it signs no material receipt.
+		return status.Error(codes.PermissionDenied, "the receipt's key generation was revoked")
+	}
 	key, err := binding.ResolveProofKey(receipt.ServiceAuthorizationNonce)
 	if err != nil {
 		return status.Error(codes.PermissionDenied, "the receipt's service authorization nonce selects no usable key")
@@ -165,4 +171,105 @@ func (k Keeper) v1VerifyMaterialReceiptSignature(ctx context.Context, taskKey ty
 func (k Keeper) v1TaskBudgetReserved(ctx context.Context, taskKey types.TaskKey) bool {
 	budget, err := k.TaskBudget.Get(ctx, taskKey)
 	return err == nil && budget.BudgetStatus == types.TaskBudgetStatus_TASK_BUDGET_STATUS_RESERVED
+}
+
+// v1ModelDeliversAuditMaterial reports whether the model is registered as able
+// to deliver V1 audit material (ModelAuditConfigState.v1_audit_material_supported,
+// C4 code audit round 1 S2). A Hub keeper without the V1 interface supports
+// nothing.
+func (k Keeper) v1ModelDeliversAuditMaterial(ctx context.Context, modelID []byte) (bool, error) {
+	hub, ok := k.v1Hub()
+	if !ok {
+		return false, nil
+	}
+	config, found, err := hub.GetModelAuditConfig(ctx, modelID)
+	if err != nil {
+		return false, err
+	}
+	return found && config.V1AuditMaterialSupported, nil
+}
+
+// v1ConclusionPaysWorker reports the conclusions under which the Worker is
+// paid for the task (C4 code audit round 1 L1: only these reimburse the
+// Worker's self-rescue gas from the user's reserve).
+func v1ConclusionPaysWorker(conclusion types.AuditConclusionV1) bool {
+	switch conclusion {
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS,
+		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS,
+		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// v1ReverseSelfRescueGas returns every MATERIAL_SELF_RESCUE reimbursement of
+// the task to its tx fee reserve before settlement: the receipt row keeps its
+// facts with a zero amount, the reserve and the running total move back, so
+// the settlement neither pays it to the Worker nor charges it to the user. It
+// runs once per task (at its conclusion) and visits only this task's receipts.
+func (k Keeper) v1ReverseSelfRescueGas(ctx context.Context, taskKey types.TaskKey) error {
+	items, err := k.collectTaskGasReimbursements(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	budget, err := k.TaskBudget.Get(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	reserve, err := shared.ParseAmount(budget.TxFeeReserveRemaining)
+	if err != nil {
+		return err
+	}
+	total, err := shared.ParseAmount(budget.GasReimbursedTotal)
+	if err != nil {
+		return err
+	}
+	moved := false
+	for _, item := range items {
+		if item.ReimbursementKind != types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE {
+			continue
+		}
+		amount, err := shared.ParseAmount(item.ReimbursedAmount)
+		if err != nil {
+			return err
+		}
+		if amount == 0 {
+			continue
+		}
+		if amount > total {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "self-rescue reimbursement exceeds the task's reimbursed total")
+		}
+		next, overflow := checkedAddUint64(reserve, amount)
+		if overflow {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "tx fee reserve overflows")
+		}
+		reserve, total = next, total-amount
+		item.ReimbursedAmount = shared.NewAmount(0)
+		if err := k.WriteGasReimbursement(ctx, types.NewTaskGasReimbursementKey(taskKey, item.TxHash, item.ItemIndex), item); err != nil {
+			return err
+		}
+		moved = true
+	}
+	if !moved {
+		return nil
+	}
+	budget.TxFeeReserveRemaining, budget.GasReimbursedTotal = shared.NewAmount(reserve), shared.NewAmount(total)
+	return k.TaskBudget.Set(ctx, taskKey, budget)
+}
+
+// v1AdmitModelAudit is the C4 dispatch admission rule of a V1 task: a sampled
+// task must be able to deliver its audit material, so an order of a model not
+// registered for it is refused (otherwise the Worker could not upload and
+// would be penalised for it).
+func (k Keeper) v1AdmitModelAudit(ctx context.Context, modelID []byte) error {
+	supported, err := k.v1ModelDeliversAuditMaterial(ctx, modelID)
+	if err != nil {
+		return err
+	}
+	if !supported {
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED,
+			fmt.Errorf("the model is not registered as delivering V1 audit material"))
+	}
+	return nil
 }
