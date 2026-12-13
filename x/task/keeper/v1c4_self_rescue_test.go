@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"testing"
 
-	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -217,17 +217,53 @@ func TestV1C4SelfRescueAdmissionRefusals(t *testing.T) {
 		code      codes.Code
 	}{
 		{"schema 2", func() types.SignedMaterialReceiptV1 { r := base; r.SchemaVersion = 2; return signReceipt(t, c.key, r) }(), "", codes.InvalidArgument},
-		{"another chain", func() types.SignedMaterialReceiptV1 { r := base; r.ChainId = "trueopen-other"; return signReceipt(t, c.key, r) }(), "", codes.InvalidArgument},
-		{"zero hint", func() types.SignedMaterialReceiptV1 { r := base; r.ReceivedHeightHint = 0; return signReceipt(t, c.key, r) }(), "", codes.InvalidArgument},
-		{"hint ahead of the block", func() types.SignedMaterialReceiptV1 { r := base; r.ReceivedHeightHint = 16; return signReceipt(t, c.key, r) }(), "", codes.InvalidArgument},
-		{"short fingerprint", func() types.SignedMaterialReceiptV1 { r := signReceipt(t, c.key, base); r.AuditKeyFingerprint = []byte{1}; return r }(), "", codes.InvalidArgument},
+		{"another chain", func() types.SignedMaterialReceiptV1 {
+			r := base
+			r.ChainId = "trueopen-other"
+			return signReceipt(t, c.key, r)
+		}(), "", codes.InvalidArgument},
+		{"zero hint", func() types.SignedMaterialReceiptV1 {
+			r := base
+			r.ReceivedHeightHint = 0
+			return signReceipt(t, c.key, r)
+		}(), "", codes.InvalidArgument},
+		{"hint ahead of the block", func() types.SignedMaterialReceiptV1 {
+			r := base
+			r.ReceivedHeightHint = 16
+			return signReceipt(t, c.key, r)
+		}(), "", codes.InvalidArgument},
+		{"short fingerprint", func() types.SignedMaterialReceiptV1 {
+			r := signReceipt(t, c.key, base)
+			r.AuditKeyFingerprint = []byte{1}
+			return r
+		}(), "", codes.InvalidArgument},
 		{"unsigned", base, "", codes.InvalidArgument},
 		{"signed by another key", signReceipt(t, other, base), "", codes.Unauthenticated},
-		{"field changed after signing", func() types.SignedMaterialReceiptV1 { r := signReceipt(t, c.key, base); r.MaterialBundleHash = bytes32(0xa9); return r }(), "", codes.Unauthenticated},
-		{"key fingerprint changed after signing", func() types.SignedMaterialReceiptV1 { r := signReceipt(t, c.key, base); r.AuditKeyFingerprint = bytes32(0x4c); return r }(), "", codes.Unauthenticated},
-		{"version id changed after signing", func() types.SignedMaterialReceiptV1 { r := signReceipt(t, c.key, base); r.LockedVersionId = "forged"; return r }(), "", codes.Unauthenticated},
-		{"another nonce", func() types.SignedMaterialReceiptV1 { r := base; r.ServiceAuthorizationNonce = c4Nonce + 1; return signReceipt(t, c.key, r) }(), "", codes.PermissionDenied},
-		{"not a Task Builder of the task", func() types.SignedMaterialReceiptV1 { r := base; r.BuilderOperatorAddress = v1TestAddress(0xbb); return signReceipt(t, c.key, r) }(), "", codes.PermissionDenied},
+		{"field changed after signing", func() types.SignedMaterialReceiptV1 {
+			r := signReceipt(t, c.key, base)
+			r.MaterialBundleHash = bytes32(0xa9)
+			return r
+		}(), "", codes.Unauthenticated},
+		{"key fingerprint changed after signing", func() types.SignedMaterialReceiptV1 {
+			r := signReceipt(t, c.key, base)
+			r.AuditKeyFingerprint = bytes32(0x4c)
+			return r
+		}(), "", codes.Unauthenticated},
+		{"version id changed after signing", func() types.SignedMaterialReceiptV1 {
+			r := signReceipt(t, c.key, base)
+			r.LockedVersionId = "forged"
+			return r
+		}(), "", codes.Unauthenticated},
+		{"another nonce", func() types.SignedMaterialReceiptV1 {
+			r := base
+			r.ServiceAuthorizationNonce = c4Nonce + 1
+			return signReceipt(t, c.key, r)
+		}(), "", codes.PermissionDenied},
+		{"not a Task Builder of the task", func() types.SignedMaterialReceiptV1 {
+			r := base
+			r.BuilderOperatorAddress = v1TestAddress(0xbb)
+			return signReceipt(t, c.key, r)
+		}(), "", codes.PermissionDenied},
 		{"submitted by the Worker's operator, not its service address", signReceipt(t, c.key, base), c.worker, codes.PermissionDenied},
 		{"submitted by a stranger", signReceipt(t, c.key, base), v1TestAddress(0xee), codes.PermissionDenied},
 	}

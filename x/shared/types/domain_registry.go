@@ -196,11 +196,13 @@ const (
 	DomainV1HeightSeedDegradedV1  = "TRUEOPEN_V1_HEIGHT_SEED_DEGRADED_V1"
 	DomainV1HeightSeedForcedV1    = "TRUEOPEN_V1_HEIGHT_SEED_FORCED_V1"
 	DomainV1TaskDrawSeedV1        = "TRUEOPEN_V1_TASK_DRAW_SEED_V1"
-	// V1 protocol audit material (C4): the receipt a Task Builder signs for the
-	// Worker, verified on chain by MsgSubmitSignedMaterialReceipt.
-	DomainSignedMaterialReceiptV1 = "TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1"
 	DomainWorkerValueCommitmentV3 = "TRUEOPEN_WORKER_VALUE_COMMITMENT_V3"
 )
+
+// DomainSignedMaterialReceiptV1 is the V1 protocol audit material receipt a
+// Task Builder signs for the Worker (C4), verified on chain by
+// MsgSubmitSignedMaterialReceipt.
+const DomainSignedMaterialReceiptV1 = "TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1"
 
 const (
 	BatchResultKindModelSupport   = "MODEL_SUPPORT"
