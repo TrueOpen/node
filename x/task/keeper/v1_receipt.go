@@ -233,7 +233,8 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 	if err != nil || meta.ReceiptHeight == 0 {
 		return 0, errorsmod.Wrap(types.ErrInvalidBillingCheck, "task has no V1 receipt")
 	}
-	if meta.HasBuilderAttestation {
+	if meta.HasBuilderAttestation || meta.ForceClosedHeight != 0 {
+		// Checked already, or closed after its lifecycle in quarantine.
 		return shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, nil
 	}
 	infer, err := k.ReadInferReceipt(ctx, taskKey)
@@ -506,14 +507,16 @@ func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndex
 			return errorsmod.Wrap(types.ErrInvariantBroken, "slow receipt check window overflows")
 		}
 		// The turn succeeded: the failure count starts afresh.
-		meta.SlowDueHeight, meta.QueueFailures = next, 0
+		meta.SlowDueHeight = next
+		v1ResetQueueProgress(&meta)
 		if err := k.V1.SlowReceiptDue.Set(ctx, types.NewDeadlineIndexKey(next, taskKey)); err != nil {
 			return err
 		}
 		return k.V1.AuditMeta.Set(ctx, taskKey, meta)
 	}
 	meta.BillingStatus = types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING
-	meta.SlowDueHeight, meta.QueueFailures = 0, 0
+	meta.SlowDueHeight = 0
+	v1ResetQueueProgress(&meta)
 	if err := k.v1EnqueueDraw(ctx, taskKey, &meta, height); err != nil {
 		return err
 	}
@@ -541,7 +544,7 @@ func (k Keeper) v1ExpireBillingHolds(ctx context.Context, height uint64, limit u
 			}
 			continue
 		}
-		meta.QueueFailures = 0
+		v1ResetQueueProgress(&meta)
 		err = k.v1ReleaseBillingHold(cache, taskKey, &meta, 0, height)
 		if err == nil {
 			err = emitTypedEvent(cache, &types.EventBillingHoldExpiredRefunded{

@@ -79,7 +79,7 @@ func TestV1SwitchIsCheckedAgainstTheHub(t *testing.T) {
 // A Hub keeper without the V1 capabilities cannot switch the protocol on.
 func TestV1SwitchNeedsAHubThatSupportsTheDraw(t *testing.T) {
 	f := initInternalFixture(t)
-	f.keeper.MarkV1AuditWired()
+	requireV1Wired(t, f.keeper)
 	authority, err := f.keeper.addressCodec.BytesToString(f.keeper.authority)
 	require.NoError(t, err)
 	next := types.DefaultTaskParams().WithV1Recommended(2)

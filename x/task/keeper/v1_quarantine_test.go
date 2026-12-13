@@ -1,9 +1,13 @@
 package keeper
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"testing"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -21,9 +25,26 @@ func (f *v1Fixture) retry(height uint64, queue types.V1QueueKindV1, taskID []byt
 
 func (f *v1Fixture) quarantined(t *testing.T, queue types.V1QueueKindV1) bool {
 	t.Helper()
-	has, err := f.keeper.V1.Quarantine.Has(f.ctx, collections.Join(uint32(queue), f.taskKey))
+	return v1QuarantineListed(t, f.ctx, f.keeper, queue, f.taskKey)
+}
+
+// v1QuarantineListed reports whether the quarantine lists the task under
+// queue, whatever its retry height.
+func v1QuarantineListed(t *testing.T, ctx context.Context, k Keeper, queue types.V1QueueKindV1, taskKey types.TaskKey) bool {
+	t.Helper()
+	iter, err := k.V1.Quarantine.Iterate(ctx, nil)
 	require.NoError(t, err)
-	return has
+	defer iter.Close()
+	found := false
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		require.NoError(t, err)
+		if key.K2() == uint32(queue) && bytes.Equal(key.K3(), taskKey) {
+			require.False(t, found, "a task is listed once")
+			found = true
+		}
+	}
+	return found
 }
 
 // ---- wiring -------------------------------------------------------------------------
@@ -46,7 +67,14 @@ func TestV1CannotBeEnabledBeforeTheAuditIsWired(t *testing.T) {
 	stored, err := f.keeper.Params.Get(f.ctx)
 	require.NoError(t, err)
 	require.False(t, stored.Verification.V1ProtocolEnabled, "the refused update wrote nothing")
-	// Binding hooks is not enough: C2 alone gives no conclusion either.
+	// The no-op hooks cannot be declared wired, nor can a set that does not
+	// conclude every sampled task (C2's alone).
+	require.ErrorIs(t, f.keeper.MarkV1AuditWired(), types.ErrV1AuditNotWired)
+	f.keeper.SetV1AuditHooks(v1PartialHooks{})
+	require.ErrorIs(t, f.keeper.MarkV1AuditWired(), types.ErrV1AuditNotWired)
+	require.False(t, f.keeper.V1AuditWired())
+	require.ErrorContains(t, f.updateParams(f.v1Params), types.ErrV1AuditNotWired.Error())
+	// Binding the full set is not enough either until it is declared.
 	f.keeper.SetV1AuditHooks(&v1TestHooks{})
 	require.ErrorContains(t, f.updateParams(f.v1Params), types.ErrV1AuditNotWired.Error())
 	// A parameter update that leaves V1 off is unaffected.
@@ -62,12 +90,20 @@ func TestV1CannotBeEnabledBeforeTheAuditIsWired(t *testing.T) {
 	require.NoError(t, fresh.keeper.initV1Genesis(fresh.ctx, types.GenesisState{Params: other}), "a genesis with V1 off is accepted")
 
 	// Once C3 declares the audit wired, both are accepted.
-	f.keeper.MarkV1AuditWired()
+	require.NoError(t, f.keeper.MarkV1AuditWired())
+	require.True(t, f.keeper.V1AuditWired())
 	require.NoError(t, f.updateParams(func() types.TaskParamsV1 { p := f.v1Params; p.Verification.MaxDrawsPerBlock = 64; return p }()))
 	wired := newAnchorOnlyFixture(t, 1_000_000, false)
-	wired.keeper.MarkV1AuditWired()
+	requireV1Wired(t, wired.keeper)
 	require.NoError(t, wired.keeper.initV1Genesis(wired.ctx, types.GenesisState{Params: f.v1Params}))
+	// Binding a partial set later withdraws the declaration.
+	f.keeper.SetV1AuditHooks(v1PartialHooks{})
+	require.False(t, f.keeper.V1AuditWired())
 }
+
+// v1PartialHooks implements the hooks without concluding audits, as C2's
+// consequences alone would.
+type v1PartialHooks struct{ noopV1AuditHooks }
 
 // ---- draw queue ---------------------------------------------------------------------
 
@@ -121,9 +157,10 @@ func TestV1DrawThatKeepsFailingIsQuarantinedAndCanBeRetried(t *testing.T) {
 	require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
 	restarted := newAnchorOnlyFixture(t, 1_000_000, false)
 	require.NoError(t, restarted.keeper.initV1Genesis(restarted.ctx, exported))
-	has, err := restarted.keeper.V1.Quarantine.Has(restarted.ctx, collections.Join(uint32(types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW), f.taskKey))
+	require.True(t, v1QuarantineListed(t, restarted.ctx, restarted.keeper, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW, f.taskKey))
+	has, err := restarted.keeper.V1.Quarantine.Has(restarted.ctx, collections.Join3(meta.QuarantineRetryHeight, uint32(types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW), f.taskKey))
 	require.NoError(t, err)
-	require.True(t, has)
+	require.True(t, has, "under its retry height")
 	queued, err = v1AnyDue(restarted.ctx, restarted.keeper.V1.PendingDraw)
 	require.NoError(t, err)
 	require.False(t, queued)
@@ -414,4 +451,319 @@ func TestV1ArrearsArePaidAfterTheTaskIsCleanedUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, arrears)
 	require.NoError(t, f.keeper.EnsureAuditPoolCustodyInvariant(f.ctx, true))
+}
+
+// ---- backoff and lifecycle ------------------------------------------------------------
+
+// v1EventAttr returns the value of one attribute of the first event of a kind.
+func v1EventAttr(events sdk.Events, kind, key string) (string, bool) {
+	for _, event := range events {
+		if event.Type != kind {
+			continue
+		}
+		for _, attr := range event.Attributes {
+			if attr.Key == key {
+				return attr.Value, true
+			}
+		}
+	}
+	return "", false
+}
+
+// failingDraw queues the fixture task for a draw that fails in every block
+// (the escalation lookup errs) and runs blocks until it is quarantined. It
+// returns the height of the quarantine.
+func (f *v1Fixture) failingDraw(t *testing.T) uint64 {
+	t.Helper()
+	f.seedPriorReceipt(t, 0, types.RecommendedDefaultFloorTierAmount)
+	f.dispatch(t, 5)
+	f.verifiedReceipt(t, 10)
+	f.hooks.escalationErr = errors.New("escalation table unreadable")
+	f.setBeacon(12, "valcons-a", bytes32(1))
+	f.setBeacon(13, "valcons-b", bytes32(2))
+	quarantined := 13 + uint64(types.V1QueueFailureQuarantineThreshold) - 1
+	f.quietBlocks(t, 10, quarantined)
+	require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW))
+	return quarantined
+}
+
+// batchWithOtherIncome gives the fixture task's batch the held pay of another
+// member that settled normally, and ends the batch's period: the batch then
+// waits for the fixture task alone.
+func (f *v1Fixture) batchWithOtherIncome(t *testing.T, income int64, height uint64) collections.Pair[types.AddrKey, uint64] {
+	t.Helper()
+	key := collections.Join(f.workerKey(t), uint64(0))
+	batch, err := f.keeper.WorkerBatch.Get(f.ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), batch.OpenTaskCount)
+	batch.TaskCount++
+	batch.WorkerDue = shared.NewAmount(uint64(income))
+	require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, key, batch))
+	f.bank.fund(shared.TaskChallengeEffectModuleName, income)
+	f.total = f.bank.total()
+	_, err = f.keeper.processWorkerBatchCloses(f.at(int64(height)), height, 16)
+	require.NoError(t, err)
+	batch, err = f.keeper.WorkerBatch.Get(f.ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, batchClosing, batch.Status, "the period is over; the batch waits for the quarantined task")
+	return key
+}
+
+// requireBatchPaid pays the queued batches and checks that the batch paid its
+// Worker the other member's income.
+func (f *v1Fixture) requireBatchPaid(t *testing.T, key collections.Pair[types.AddrKey, uint64], income int64, height uint64) {
+	t.Helper()
+	member, batch, _, found, err := f.keeper.workerBatchOfTask(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, member.Final)
+	require.Equal(t, shared.NewAmount(0), member.WorkerNet, "the Worker is paid nothing for the closed task")
+	require.Zero(t, batch.OpenTaskCount)
+	require.Equal(t, batchQueued, batch.Status, "nothing holds the batch up any more")
+	before := f.st.earnings[f.worker]
+	_, err = f.keeper.processWorkerBatchQueue(f.at(int64(height)), height, 16)
+	require.NoError(t, err)
+	batch, err = f.keeper.WorkerBatch.Get(f.ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, batchSettled, batch.Status)
+	require.Equal(t, before+uint64(income), f.st.earnings[f.worker], "the rest of the batch is paid")
+	require.Zero(t, f.bank.module(shared.TaskChallengeEffectModuleName))
+}
+
+// A quarantined task is sent back to its queue when its wait is over, without
+// governance. Each further quarantine waits twice as long; once its turn
+// succeeds, the record starts afresh.
+func TestV1QuarantinedDrawIsSentBackWithGrowingWaits(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	first := f.failingDraw(t)
+	threshold := uint64(types.V1QueueFailureQuarantineThreshold)
+	meta := f.meta(t)
+	require.Equal(t, uint32(1), meta.QuarantineCount)
+	require.Equal(t, first, meta.FirstQuarantinedHeight)
+	require.Equal(t, first+types.V1QuarantineBackoffBaseBlocks, meta.QuarantineRetryHeight)
+
+	// Nothing happens before the wait is over.
+	f.quietBlocks(t, first+1, meta.QuarantineRetryHeight-1)
+	require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW))
+	require.Equal(t, types.V1QueueFailureQuarantineThreshold, f.meta(t).QueueFailures)
+
+	// The wait is over: back in the queue, where it fails again.
+	retry := meta.QuarantineRetryHeight
+	events := f.block(t, retry)
+	automatic, found := v1EventAttr(events, "task.v1.EventV1QuarantineRetried", "automatic")
+	require.True(t, found)
+	require.Equal(t, "true", automatic)
+	require.False(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW))
+	meta = f.meta(t)
+	require.Equal(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED, meta.QuarantinedQueue)
+	require.Equal(t, uint32(1), meta.QueueFailures, "it took its turn in the same block")
+	require.Equal(t, first, meta.FirstQuarantinedHeight, "the lifecycle keeps running")
+
+	// The second quarantine waits twice as long.
+	second := retry + threshold - 1
+	f.quietBlocks(t, retry+1, second)
+	meta = f.meta(t)
+	require.Equal(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW, meta.QuarantinedQueue)
+	require.Equal(t, uint32(2), meta.QuarantineCount)
+	require.Equal(t, second+2*types.V1QuarantineBackoffBaseBlocks, meta.QuarantineRetryHeight)
+
+	// The cause is fixed; at the end of the second wait the task is drawn and
+	// its record starts afresh.
+	f.hooks.escalationErr = nil
+	f.quietBlocks(t, second+1, meta.QuarantineRetryHeight)
+	meta = f.meta(t)
+	require.Equal(t, second+2*types.V1QuarantineBackoffBaseBlocks, meta.DrawHeight)
+	require.Zero(t, meta.QueueFailures)
+	require.Zero(t, meta.QuarantineCount)
+	require.Zero(t, meta.FirstQuarantinedHeight)
+	require.Zero(t, meta.QuarantineRetryHeight)
+	require.Zero(t, meta.ForceClosedHeight)
+	f.requireConserved(t)
+}
+
+// The wait doubles up to about a day.
+func TestV1QuarantineBackoffDoublesUpToADay(t *testing.T) {
+	require.Equal(t, uint64(256), types.V1QuarantineBackoff(0))
+	require.Equal(t, uint64(256), types.V1QuarantineBackoff(1))
+	require.Equal(t, uint64(512), types.V1QuarantineBackoff(2))
+	require.Equal(t, uint64(131_072), types.V1QuarantineBackoff(10))
+	require.Equal(t, types.V1QuarantineBackoffMaxBlocks, types.V1QuarantineBackoff(11))
+	require.Equal(t, types.V1QuarantineBackoffMaxBlocks, types.V1QuarantineBackoff(^uint32(0)))
+}
+
+// runQuarantineCycles lets a task that keeps failing go through its retries
+// until its next look is the end of its lifecycle, checking that each wait
+// is twice the one before. It returns that height.
+func (f *v1Fixture) runQuarantineCycles(t *testing.T, queue types.V1QueueKindV1) uint64 {
+	t.Helper()
+	threshold := uint64(types.V1QueueFailureQuarantineThreshold)
+	meta := f.meta(t)
+	end := meta.FirstQuarantinedHeight + types.V1QuarantineLifecycleBlocks
+	quarantinedAt := meta.FirstQuarantinedHeight
+	for cycle := uint32(1); ; cycle++ {
+		meta = f.meta(t)
+		require.Equal(t, queue, meta.QuarantinedQueue)
+		require.Equal(t, cycle, meta.QuarantineCount)
+		require.Equal(t, min(quarantinedAt+types.V1QuarantineBackoff(cycle), end), meta.QuarantineRetryHeight)
+		if meta.QuarantineRetryHeight == end {
+			return end
+		}
+		require.Less(t, cycle, uint32(32), "the lifecycle ends the retries")
+		retry := meta.QuarantineRetryHeight
+		quarantinedAt = retry + threshold - 1
+		f.quietBlocks(t, retry, quarantinedAt)
+	}
+}
+
+// A draw task that is still failing in quarantine at the end of its lifecycle
+// is closed: the user is refunded in full, the Worker is paid nothing for it
+// and is not faulted, and the rest of its batch is paid.
+func TestV1TaskStillQuarantinedAtTheEndOfItsLifecycleIsRefunded(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	first := f.failingDraw(t)
+	key := f.batchWithOtherIncome(t, 77, v1PeriodBlocks)
+	end := f.runQuarantineCycles(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW)
+	require.Equal(t, first+types.V1QuarantineLifecycleBlocks, end)
+	_, frozen := f.sessionBalance(t)
+	require.Equal(t, v1Reserved, frozen, "the reservation waits until the end")
+
+	events := f.block(t, end)
+	refunded, found := v1EventAttr(events, "task.v1.EventV1QuarantinedTaskClosed", "refunded")
+	require.True(t, found)
+	require.Equal(t, "true", refunded)
+	require.False(t, hasEvent(events, "task.v1.EventTaskAuditConcluded"), "nothing about the Worker is concluded")
+	meta := f.meta(t)
+	require.Equal(t, end, meta.ForceClosedHeight)
+	require.Equal(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED, meta.QuarantinedQueue)
+	require.Zero(t, meta.QuarantineRetryHeight)
+	require.Zero(t, meta.DrawHeight, "it was never drawn")
+	require.Zero(t, meta.SettledUnits)
+	require.False(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW))
+	queued, err := v1AnyDue(f.ctx, f.keeper.V1.PendingDraw)
+	require.NoError(t, err)
+	require.False(t, queued)
+	_, found = f.drawState(t, 10)
+	require.False(t, found, "the draw height no longer waits for it")
+
+	settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(v1Reserved), settlement.RefundAmount)
+	require.Equal(t, shared.NewAmount(0), settlement.WorkerNet)
+	balance, frozen := f.sessionBalance(t)
+	require.Equal(t, v1Reserved, balance, "the reservation is free session balance again")
+	require.Zero(t, frozen)
+	require.Empty(t, *f.faults, "the Worker is not faulted")
+	require.Empty(t, f.hooks.concluded, "the audit hooks are not called")
+	f.requireConserved(t)
+	f.requireBatchPaid(t, key, 77, end+1)
+	f.requireConserved(t)
+
+	// A late check, a conclusion and a retry change nothing.
+	response, err := f.server.AttestSlowReceipts(f.at(int64(end+2)), &types.MsgAttestSlowReceipts{
+		SubmitterAddress: f.builders[0],
+		Items: []types.SlowReceiptAttestationV1{{
+			TaskId: f.taskID, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, AttestedBillingUnits: anchorOnlyGenerated,
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, response.Results[0].Status)
+	require.Error(t, f.conclude(t, end+2, V1AuditOutcome{Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS}))
+	require.ErrorIs(t, f.retry(end+2, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW, f.taskID, 0), types.ErrInvalidQuarantineRetry)
+
+	// The closed task survives an export and an import without being queued again.
+	var exported types.GenesisState
+	require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
+	require.NoError(t, types.ValidateV1Genesis(exported))
+	restarted := newAnchorOnlyFixture(t, 1_000_000, false)
+	require.NoError(t, restarted.keeper.initV1Genesis(restarted.ctx, exported))
+	queued, err = v1AnyDue(restarted.ctx, restarted.keeper.V1.PendingDraw)
+	require.NoError(t, err)
+	require.False(t, queued)
+}
+
+// When even the refund cannot be settled (here a held settlement whose round
+// is unreadable), the closed task is still taken out of its batch so that the
+// rest of the batch is paid; its reservation stays in escrow, and no money
+// moves.
+func TestV1QuarantinedTaskWhoseRefundFailsStillReleasesItsBatch(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	held := f.heldTask(t)
+	expire := held + types.RecommendedBillingAttestMaxHoldBlocks
+	windowKey := types.NewVerifyRoundKey(f.taskKey, types.VerifyRoundV1)
+	require.NoError(t, f.keeper.VerifierCandidateWindow.Remove(f.ctx, windowKey))
+	threshold := uint64(types.V1QueueFailureQuarantineThreshold)
+	f.quietBlocks(t, expire, expire+threshold-1)
+	require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD))
+	key := f.batchWithOtherIncome(t, 41, expire+threshold)
+	end := f.runQuarantineCycles(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD)
+
+	before := f.balances()
+	events := f.block(t, end)
+	refunded, found := v1EventAttr(events, "task.v1.EventV1QuarantinedTaskClosed", "refunded")
+	require.True(t, found)
+	require.Equal(t, "false", refunded)
+	meta := f.meta(t)
+	require.Equal(t, end, meta.ForceClosedHeight)
+	require.False(t, meta.SettlementHeldForBilling)
+	require.False(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD))
+	due, err := v1AnyDue(f.ctx, f.keeper.V1.BillingHoldDue)
+	require.NoError(t, err)
+	require.False(t, due)
+	_, frozen := f.sessionBalance(t)
+	require.Equal(t, v1Reserved, frozen, "without a settlement the reservation stays where it is")
+	require.Equal(t, before, f.balances(), "no money moves")
+	require.Empty(t, *f.faults)
+	f.requireConserved(t)
+	f.requireBatchPaid(t, key, 41, end+1)
+	f.requireConserved(t)
+	var exported types.GenesisState
+	require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
+	require.NoError(t, types.ValidateV1Genesis(exported))
+}
+
+// An arrears row is retried when its wait is over, with doubling waits, and
+// is never closed: it is paid once the cause is fixed.
+func TestV1QuarantinedArrearsRowIsRetriedAutomatically(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	ctx := f.at(100)
+	bad := f.verifiers[0]
+	require.NoError(t, f.keeper.v1PoolPayFees(ctx, f.taskID, bytes32(0x61), []V1VerifierFee{
+		{Verifier: bad, Beneficiary: bad, Gross: 40},
+	}, 500, 100))
+	f.bank.fund(types.AuditPoolModuleName, 500)
+	f.total = f.bank.total()
+	ledger, _, arrears, err := f.keeper.v1PoolLedger(ctx)
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.v1SetPoolLedger(ctx, ledger, 500, arrears))
+	require.NoError(t, f.keeper.v1EnsureClock(ctx, 100))
+	f.st.failEarnings = bad
+	threshold := uint64(types.V1QueueFailureQuarantineThreshold)
+	first := 100 + threshold
+	f.quietBlocks(t, 101, first)
+	row, err := f.keeper.V1.ArrearsQuarantine.Get(f.ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), row.QuarantineCount)
+	require.Equal(t, first+types.V1QuarantineBackoffBaseBlocks, row.QuarantineRetryHeight)
+
+	// Sent back when the wait is over; it fails again and waits twice as long.
+	f.quietBlocks(t, first+1, row.QuarantineRetryHeight+threshold-1)
+	second := row.QuarantineRetryHeight + threshold - 1
+	row, err = f.keeper.V1.ArrearsQuarantine.Get(f.ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, uint32(2), row.QuarantineCount)
+	require.Equal(t, second+2*types.V1QuarantineBackoffBaseBlocks, row.QuarantineRetryHeight)
+	require.NoError(t, f.keeper.EnsureAuditPoolCustodyInvariant(f.ctx, true))
+
+	// Fixed: paid in the block it is sent back in.
+	f.st.failEarnings = ""
+	f.quietBlocks(t, second+1, row.QuarantineRetryHeight)
+	require.Equal(t, uint64(38), f.st.earnings[bad])
+	_, err = f.keeper.V1.ArrearsQuarantine.Get(f.ctx, 1)
+	require.True(t, errIsNotFound(err))
+	ledger, _, arrears, err = f.keeper.v1PoolLedger(f.ctx)
+	require.NoError(t, err)
+	require.Zero(t, arrears)
+	require.Equal(t, shared.NewAmount(0), ledger.QuarantinedTotal)
+	require.NoError(t, f.keeper.EnsureAuditPoolCustodyInvariant(f.ctx, true))
+	require.Equal(t, f.total, f.bank.total())
 }

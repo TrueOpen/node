@@ -29,6 +29,7 @@ var (
 	V1SettlementPeriodBaseKey  = MustVersionedStorePrefix("settlement_period_base", CurrentStoreSchemaVersion)
 	V1QuarantineKey            = MustVersionedStorePrefix("v1_quarantine", CurrentStoreSchemaVersion)
 	V1ArrearsQuarantineKey     = MustVersionedStorePrefix("verifier_arrears_quarantine", CurrentStoreSchemaVersion)
+	V1ArrearsQuarantineDueKey  = MustVersionedStorePrefix("verifier_arrears_quarantine_due", CurrentStoreSchemaVersion)
 	V1WorkerPeriodPruneDueKey  = MustVersionedStorePrefix("worker_period_prune_due", CurrentStoreSchemaVersion)
 )
 
