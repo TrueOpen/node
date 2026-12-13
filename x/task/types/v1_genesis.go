@@ -92,6 +92,9 @@ func ValidateV1Genesis(gs GenesisState) error {
 		if meta.AuditRateBps > BasisPointsMaximum {
 			return fmt.Errorf("task_audit_metas[%d].audit_rate_bps exceeds %d", index, BasisPointsMaximum)
 		}
+		if err := validateV1GenesisMetaBilling(meta); err != nil {
+			return fmt.Errorf("task_audit_metas[%d]: %w", index, err)
+		}
 	}
 	for index, state := range gs.DrawHeightStates {
 		ready := state.Status == DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY
@@ -126,4 +129,37 @@ func validateArrearsRow(row VerifierArrearsState, nextSeq uint64) (uint64, error
 		return 0, fmt.Errorf("arrears row is malformed")
 	}
 	return net + maint, nil
+}
+
+func validateV1GenesisMetaBilling(meta TaskAuditMetaState) error {
+	if !meta.HasBuilderAttestation {
+		if meta.BillingAnomalyClass != BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED ||
+			len(meta.AttestedBillingDigest) != 0 {
+			return fmt.Errorf("unattested task carries C6 billing anomaly metadata")
+		}
+		return nil
+	}
+	switch meta.BillingStatus {
+	case BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED:
+		if meta.BillingAnomalyClass != BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED ||
+			len(meta.AttestedBillingDigest) != 0 {
+			return fmt.Errorf("verified task carries non-empty billing anomaly metadata")
+		}
+	case BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING:
+		switch meta.BillingAnomalyClass {
+		case BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED:
+			if len(meta.AttestedBillingDigest) != 0 {
+				return fmt.Errorf("RULE_UNCOVERED task must not store attested_billing_digest (N-11)")
+			}
+		case BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH:
+			if len(meta.AttestedBillingDigest) != Hash32Len || isZeroHash32Bytes(meta.AttestedBillingDigest) {
+				return fmt.Errorf("SUSPECTED_MISMATCH task requires a non-zero 32-byte attested_billing_digest")
+			}
+		default:
+			return fmt.Errorf("attested pending task requires billing_anomaly_class SUSPECTED_MISMATCH or RULE_UNCOVERED")
+		}
+	default:
+		return fmt.Errorf("attested task has invalid billing_status %s", meta.BillingStatus)
+	}
+	return nil
 }

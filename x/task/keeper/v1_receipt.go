@@ -26,23 +26,21 @@ import (
 
 // v1ReceiptAttestation is the Task Builder billing check of one receipt.
 type v1ReceiptAttestation struct {
-	status   types.BillingCheckStatusV1
-	opsForce bool
-	units    uint64
+	status       types.BillingCheckStatusV1
+	opsForce     bool
+	units        uint64
+	digest       []byte
+	anomalyClass types.BillingAnomalyClassV1
 	// builder is the Task Builder operator the submitter is the service of.
 	builder string
 }
 
-func (a v1ReceiptAttestation) validate(receiptUnits uint64) error {
-	switch a.status {
-	case types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED:
-		if a.units != receiptUnits {
-			return errorsmod.Wrap(types.ErrInvalidBillingCheck, "a verified billing check must attest the receipt's own quantity")
-		}
-	case types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING:
-	default:
-		return errorsmod.Wrap(types.ErrInvalidBillingCheck, "billing_status must be VERIFIED or PENDING")
+func (a *v1ReceiptAttestation) validate(receiptUnits uint64) error {
+	normalizedDigest, err := types.ValidateV1BillingAttestationFields(a.status, a.units, receiptUnits, a.anomalyClass, a.digest)
+	if err != nil {
+		return errorsmod.Wrap(types.ErrInvalidBillingCheck, err.Error())
 	}
+	a.digest = normalizedDigest
 	return nil
 }
 
@@ -206,6 +204,7 @@ func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, 
 	}
 	meta.BillingStatus, meta.HasBuilderAttestation = attest.status, true
 	meta.AttestedBillingUnits, meta.OpsForceAudit, meta.AttestingBuilder = attest.units, attest.opsForce, attest.builder
+	meta.AttestedBillingDigest, meta.BillingAnomalyClass = attest.digest, attest.anomalyClass
 	revenue := uint64(0)
 	if attest.status == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED {
 		revenue = gross
@@ -248,6 +247,7 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 		return 0, err
 	}
 	meta.HasBuilderAttestation, meta.AttestedBillingUnits, meta.AttestingBuilder = true, attest.units, attest.builder
+	meta.AttestedBillingDigest, meta.BillingAnomalyClass = attest.digest, attest.anomalyClass
 	// The receipt came through the slow channel and is unchecked no longer.
 	if err := k.v1AddSlowCount(ctx, meta.Worker, meta.DispatchPeriod, -1); err != nil {
 		return 0, err
@@ -347,6 +347,7 @@ func (m msgServer) BatchSubmitInferReceipts(ctx context.Context, req *types.MsgB
 	for index, entry := range req.Entries {
 		attest := v1ReceiptAttestation{
 			status: entry.BillingStatus, opsForce: entry.OpsForceAudit, units: entry.AttestedBillingUnits,
+			digest: entry.AttestedBillingDigest, anomalyClass: entry.BillingAnomalyClass,
 			builder: authority.Binding.OperatorAddress,
 		}
 		if err := attest.validate(entry.Receipt.GeneratedTokenCount); err != nil {
@@ -416,6 +417,7 @@ func (m msgServer) AttestSlowReceipts(ctx context.Context, req *types.MsgAttestS
 		}
 		mutation, err := m.k.v1ApplyAttestation(cache, taskKey, v1ReceiptAttestation{
 			status: item.BillingStatus, opsForce: item.OpsForceAudit, units: item.AttestedBillingUnits,
+			digest: item.AttestedBillingDigest, anomalyClass: item.BillingAnomalyClass,
 			builder: authority.Binding.OperatorAddress,
 		}, height)
 		if err != nil {

@@ -423,6 +423,8 @@ func TestV1BillingHoldReleasedByALateCheckSettlesTheSmallerQuantity(t *testing.T
 		SubmitterAddress: f.builders[0],
 		Items: []types.SlowReceiptAttestationV1{{
 			TaskId: f.taskID, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, AttestedBillingUnits: 4,
+			AttestedBillingDigest: f.c6Digest(t, 4),
+			BillingAnomalyClass:   types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH,
 		}},
 	})
 	require.NoError(t, err)

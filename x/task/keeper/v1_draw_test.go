@@ -468,14 +468,21 @@ func TestV1EventsDoNotRevealWhyATaskIsAudited(t *testing.T) {
 		f.hooks.uploadDeadline = 500
 		f.hooks.escalate = trigger == v1TriggerEscalation
 		status, units := types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, anchorOnlyGenerated
+		var (
+			anomaly types.BillingAnomalyClassV1
+			digest  []byte
+		)
 		if trigger == v1TriggerBillingAttested {
 			status, units = types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, v1BillingAttested
+			anomaly = types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH
+			digest = f.c6Digest(t, units)
 		}
 		receiptCtx := sdk.UnwrapSDKContext(f.at(10)).WithEventManager(sdk.NewEventManager())
 		_, err := f.server.BatchSubmitInferReceipts(sdk.WrapSDKContext(receiptCtx), &types.MsgBatchSubmitInferReceipts{
 			SubmitterAddress: f.builders[0],
 			Entries: []types.BatchReceiptEntryV1{{
 				Receipt: f.receiptMsg(t).Receipt, OpsForceAudit: trigger == v1TriggerOpsForce, BillingStatus: status, AttestedBillingUnits: units,
+				AttestedBillingDigest: digest, BillingAnomalyClass: anomaly,
 			}},
 		})
 		require.NoError(t, err)
