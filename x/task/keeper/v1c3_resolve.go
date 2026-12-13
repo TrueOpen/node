@@ -243,7 +243,7 @@ func (k Keeper) v1PanelMaybeResolve(ctx context.Context, taskKey types.TaskKey, 
 		if revealed[index].IsReference {
 			continue
 		}
-		if err := k.v1FaultWrongVote(ctx, revealed[index].Verifier, panel.TaskId, revealed[index].RevealHeight, params, height); err != nil {
+		if err := k.v1FaultWrongVote(ctx, revealed[index].Verifier, panel.TaskId, revealed[index].CommitHeight, params, height); err != nil {
 			return err
 		}
 	}

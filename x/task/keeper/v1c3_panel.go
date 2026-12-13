@@ -102,7 +102,11 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 	}
 	if panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT {
 		// The queue has not reached the task yet: draw it now; the draw sees
-		// the lock and opens the verify window itself.
+		// the lock and opens the verify window itself. A task without its
+		// frozen class stays in the queue (L4).
+		if _, hasFrozen, err := k.v1FrozenTaskEnv(ctx, taskKey); err != nil || !hasFrozen {
+			return err
+		}
 		return k.v1PanelAssign(ctx, taskKey, height)
 	}
 	oldDue := panel.NextDueHeight

@@ -253,13 +253,17 @@ func (k Keeper) v1EscalateUnrevealed(ctx context.Context, verifier string,
 //
 //   - wrong votes judged in one settlement period are one finding: only the
 //     first is charged (the same rule as R3-01 (a));
-//   - a finding costs 100% and a tombstone only when the vote was revealed
+//   - a finding costs 100% and a tombstone only when the vote was committed
 //     after an earlier finding inside the wrong-vote window was judged (the
-//     Verifier was told and voted wrong again); otherwise it costs the first
-//     tier and a suspension.
+//     Verifier was told and fixed a wrong value again; the value is fixed at
+//     the commit, N2); otherwise it costs the first tier and a suspension.
+//
+// A cancelled penalty takes its whole finding with it: wrong votes merged
+// into the cancelled period's finding are forgiven with it and not charged
+// again (L6; the review authority must know this when it cancels).
 //
 // A finding whose penalty was cancelled is removed from the ledger.
-func (k Keeper) v1FaultWrongVote(ctx context.Context, verifier string, taskID []byte, revealHeight uint64, params types.TaskParamsV1, height uint64) error {
+func (k Keeper) v1FaultWrongVote(ctx context.Context, verifier string, taskID []byte, commitHeight uint64, params types.TaskParamsV1, height uint64) error {
 	v := params.Verification
 	raw, err := k.v1C3AddrKey("verifier", verifier)
 	if err != nil {
@@ -287,7 +291,7 @@ func (k Keeper) v1FaultWrongVote(ctx context.Context, verifier string, taskID []
 			// Merged into the period's finding.
 			return k.V1C3.Standing.Set(ctx, raw, standing)
 		}
-		if entry.JudgedHeight < revealHeight {
+		if entry.JudgedHeight < commitHeight {
 			second = true
 		}
 	}
