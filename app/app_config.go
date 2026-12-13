@@ -109,6 +109,10 @@ var (
 		{Account: tasktypes.ModuleName},
 		{Account: tasktypes.EscrowModuleName},
 		{Account: tasktypes.ChallengeEffectModuleName},
+		// V1 protocol (C1): the verification fee pass-through account and the
+		// security fund. Neither mints nor burns.
+		{Account: tasktypes.AuditPoolModuleName},
+		{Account: hubtypes.SecurityFundModuleName},
 		// shield-owned accounts
 		{Account: shieldtypes.ModuleName},
 		{Account: shieldtypes.PoolModuleName},
@@ -132,6 +136,8 @@ var (
 		tasktypes.ModuleName,
 		tasktypes.EscrowModuleName,
 		tasktypes.ChallengeEffectModuleName,
+		tasktypes.AuditPoolModuleName,
+		hubtypes.SecurityFundModuleName,
 		shieldtypes.ModuleName,
 		shieldtypes.PoolModuleName,
 		// The warp account must be blocked: an ordinary MsgSend into

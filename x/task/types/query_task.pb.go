@@ -900,7 +900,6 @@ type TaskCleanupProgressViewV1 struct {
 	TaskId []byte            `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	Status TaskCleanupStatus `protobuf:"varint,2,opt,name=status,proto3,enum=task.v1.TaskCleanupStatus" json:"status,omitempty"`
 	// Types that are valid to be assigned to XPhase:
-	//
 	//	*TaskCleanupProgressViewV1_Phase
 	XPhase       isTaskCleanupProgressViewV1_XPhase `protobuf_oneof:"_phase"`
 	VisitedCount uint64                             `protobuf:"varint,4,opt,name=visited_count,json=visitedCount,proto3" json:"visited_count,omitempty"`

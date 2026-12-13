@@ -238,6 +238,11 @@ type Keeper struct {
 	BlockTimestampHorizon    collections.Item[internaltypes.BlockTimestampHorizonRecord]
 	WorkerEpochAuditDueIndex collections.KeySet[types.WorkerEpochDueKey]
 	FivePartySegmentAudit    collections.Map[types.SegmentAuditKey, internaltypes.FivePartySegmentAuditRecord]
+
+	// V1 holds the stores of the V1 protocol audit draw (C1); v1HookSlot is the
+	// shared slot the later V1 tasks bind their hooks into.
+	V1         v1Stores
+	v1HookSlot *v1HookSlot
 }
 
 func NewKeeper(storeService corestore.KVStoreService, transientStoreService corestore.TransientStoreService, cdc codec.Codec, addressCodec address.Codec, authority []byte, authKeeper types.AuthKeeper, bankKeeper types.BankKeeper, hubKeeper types.HubKeeper) Keeper {
@@ -453,6 +458,9 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		WorkerEpochAuditDueIndex: collections.NewKeySet(sb, types.WorkerEpochAuditDueIndexKey, "adr0047_worker_epoch_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
 		FivePartySegmentAudit:    collections.NewMap(sb, types.FivePartySegmentAuditKey, "adr0047_five_party_audit", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.FivePartySegmentAuditRecord](cdc)),
 	}
+
+	k.V1 = newV1Stores(sb, cdc)
+	k.v1HookSlot = &v1HookSlot{}
 
 	schema, err := sb.Build()
 	if err != nil {

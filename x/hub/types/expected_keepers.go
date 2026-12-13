@@ -154,6 +154,10 @@ type TaskSafetyWindows struct {
 	VerifyOpenDeadlineBlocks     uint64
 	SelfRescueMarginBlocks       uint64
 	MinimumBuilderSetLeadBlocks  uint64
+	// V1ProtocolEnabled and V1MaxVrfWaitBlocks carry the Task V1 switch of the
+	// parameters in force, for the two-way check against the Hub parameters.
+	V1ProtocolEnabled  bool
+	V1MaxVrfWaitBlocks uint64
 }
 
 type MsgServerDependencies struct {

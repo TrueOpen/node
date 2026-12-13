@@ -639,10 +639,12 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 		})
 }
 
-func (k Keeper) BeginBlocker(_ context.Context) error {
+func (k Keeper) BeginBlocker(ctx context.Context) error {
 	// ADR-0047 consensus timestamp tracking is disabled pending design
 	// finalization and a dedicated governance upgrade plan (F-05).
-	return nil
+	//
+	// V1 protocol: the outage clock ticks. A no-op until the clock exists.
+	return k.v1BeginBlock(ctx)
 }
 
 func (k Keeper) EndBlocker(ctx context.Context) error {
@@ -682,7 +684,9 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	if err := k.hubKeeper.ConsumeEndBlockBudget(ctx, currentHeight, sharedVisited, serializedBytes); err != nil {
 		return err
 	}
-	return nil
+	// V1 protocol: the audit draw and its queues. A no-op until the outage
+	// clock exists.
+	return k.v1EndBlock(ctx)
 }
 
 // RunEndBlockDeadlineSweeps is the fixed EndBlock schedule. `maxPerBlock` is the

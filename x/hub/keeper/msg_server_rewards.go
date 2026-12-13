@@ -152,6 +152,9 @@ func (m msgServer) validateCrossModuleSafetyWindows(ctx context.Context, params 
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
+	if err := validateV1SwitchAgainstHubParams(windows, params); err != nil {
+		return err
+	}
 	if err := shared.ValidateVerifyOpenClock(windows.VerifyOpenDeadlineBlocks, windows.SelfRescueMarginBlocks, params.Epoch.DeltaWBlocks, params.Builder.OpenVerifyBuilderProposalWindowBlocks); err != nil {
 		return err
 	}

@@ -306,7 +306,10 @@ func (k Keeper) loadSettlementInputs(ctx context.Context, taskKey types.TaskKey,
 	// An anchor-only task carries a round-1 assignment with no
 	// Verifier, and only on a receipt that committed the anchor.
 	anchorOnly := isAnchorOnlyAssignment(round1Assignment)
-	if anchorOnly && (!receiptIsAnchorOnly(infer.RequiredEvidenceCommitments) || effectiveRound != types.VerifyRoundV1) {
+	// V1 protocol: the round-1 assignment of a V1 task has the same shape and
+	// carries the draw marker; its receipt need not commit an anchor.
+	v1Draw := isV1DrawAssignment(round1Assignment)
+	if anchorOnly && ((!v1Draw && !receiptIsAnchorOnly(infer.RequiredEvidenceCommitments)) || effectiveRound != types.VerifyRoundV1) {
 		return settlementInputs{}, errorsmod.Wrap(types.ErrInvariantBroken, "anchor-only assignment does not match its task")
 	}
 	if (!anchorOnly && round1Assignment.SelectedVerifierCount == 0) ||
@@ -365,6 +368,7 @@ func (k Keeper) loadSettlementInputs(ctx context.Context, taskKey types.TaskKey,
 		round1SelectedVerifierCount: round1Assignment.SelectedVerifierCount,
 		DisqualifiedOperators:       disqualified,
 		AnchorOnly:                  anchorOnly,
+		V1Draw:                      v1Draw,
 	}, nil
 }
 
@@ -434,6 +438,14 @@ func (k Keeper) rebuildClosedRound(
 	assignment, err := k.ReadVerifierAssignment(ctx, types.NewVerifyRoundKey(taskKey, verifyRound))
 	if err != nil {
 		return types.VerificationRoundState{}, roundCloseResult{}, errorsmod.Wrap(types.ErrInvalidTaskStatus, "verifier assignment is unavailable")
+	}
+	if isV1DrawAssignment(assignment) {
+		// V1 protocol: the round was closed by the audit conclusion.
+		result, err := v1RoundResult(closed)
+		if err != nil {
+			return types.VerificationRoundState{}, roundCloseResult{}, err
+		}
+		return closed, result, nil
 	}
 	if isAnchorOnlyAssignment(assignment) {
 		// Anchor-only: no Verifier sampled this round. It is PASS on the Worker's
@@ -773,8 +785,18 @@ func (k Keeper) applySettlementPlan(
 	if maintenance, err := shared.ParseAmount(plan.MaintenanceFee); err != nil {
 		return types.TaskSettlementState{}, err
 	} else if maintenance != 0 {
-		if err := k.hubKeeper.CreditTaskMaintenance(ctx, settlementID, plan.MaintenanceFee, height); err != nil {
-			return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		treasuryMaintenance := plan.MaintenanceFee
+		if inputs.V1Draw {
+			// V1 protocol: only the Treasury's part is credited to it; the rest
+			// is moved to the audit pool when the escrow is drained.
+			if treasuryMaintenance, err = k.v1TreasuryMaintenance(ctx, inputs, plan); err != nil {
+				return types.TaskSettlementState{}, err
+			}
+		}
+		if treasuryMaintenance.AtomicUnits != "0" {
+			if err := k.hubKeeper.CreditTaskMaintenance(ctx, settlementID, treasuryMaintenance, height); err != nil {
+				return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+			}
 		}
 	}
 	if err := k.finalizeSettledBudget(ctx, inputs, plan); err != nil {
@@ -1021,6 +1043,13 @@ func (k Keeper) finalizeSettledBudget(ctx context.Context, inputs settlementInpu
 	}
 	if err := k.sendFromTaskEscrow(ctx, shared.TaskChallengeEffectModuleName, inputs.BatchHeldWorkerNet); err != nil {
 		return err
+	}
+	if inputs.V1Draw {
+		// V1 protocol: the user's verify share and the pool's share of the
+		// Worker's network fee leave the escrow for the audit pool.
+		if maintenance, err = k.v1FundAuditPool(ctx, inputs, plan, maintenance); err != nil {
+			return err
+		}
 	}
 	if err := k.sendFromTaskEscrow(ctx, hubtypes.TreasuryModuleName, maintenance); err != nil {
 		return err

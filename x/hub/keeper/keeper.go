@@ -68,6 +68,10 @@ type Keeper struct {
 	BuilderCompensationBalance          collections.Item[uint64]
 	RewardsEarningsBalance              collections.Item[uint64]
 	ServiceBondCustodyBalance           collections.Item[uint64]
+	// V1 protocol (C1): per-model audit configuration and the security fund
+	// ledger. Both are empty on a chain that never enabled the V1 protocol.
+	ModelAuditConfig collections.Map[shared.Hash32Key, types.ModelAuditConfigState]
+	SecurityFund     collections.Item[types.SecurityFundState]
 	BuilderCompensationAccount          collections.Map[string, internaltypes.BuilderCompensationAccountStoreState]
 	DispatchFault                       collections.Map[types.DispatchFaultKeyPair, internaltypes.DispatchFaultStoreState]
 	DispatchFaultPruneIndex             collections.KeySet[types.DispatchFaultPruneKeyTriple]
@@ -561,6 +565,9 @@ func NewKeeper(
 		RewardsEarningsBalance:    collections.NewItem(sb, types.RewardsEarningsBalanceKey, "rewards_earnings_balance", collections.Uint64Value),
 		ServiceBondCustodyBalance: collections.NewItem(sb, types.ServiceBondCustodyBalanceKey, "service_bond_custody_balance", collections.Uint64Value),
 	}
+
+	k.ModelAuditConfig = collections.NewMap(sb, types.ModelAuditConfigKey, "model_audit_config", shared.Hash32KeyCodec, codec.CollValue[types.ModelAuditConfigState](cdc))
+	k.SecurityFund = collections.NewItem(sb, types.SecurityFundStateKey, "security_fund_state", codec.CollValue[types.SecurityFundState](cdc))
 
 	schema, err := sb.Build()
 	if err != nil {

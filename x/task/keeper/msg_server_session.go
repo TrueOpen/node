@@ -52,6 +52,9 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if group, changed := types.RuntimeImmutableTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, group)
 	}
+	if err := m.k.validateV1Switch(ctx, req.Params); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
 	hubParams := m.k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx))
 	windows, err := m.k.GetTaskSafetyWindows(ctx)
 	if err != nil {

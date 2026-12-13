@@ -26,6 +26,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgRegisterModelProfile{}, "trueopen/x/hub/MsgRegisterModelProfile"},
 	{&MsgSetModelStatus{}, "trueopen/x/hub/MsgSetModelStatus"},
 	{&MsgSetProfileStatus{}, "trueopen/x/hub/MsgSetProfileStatus"},
+	{&MsgSetModelAuditConfig{}, "trueopen/x/hub/MsgSetModelAuditConfig"},
 	{&MsgStakeService{}, "trueopen/x/hub/MsgStakeService"},
 	{&MsgBeginServiceUnstake{}, "trueopen/x/hub/MsgBeginServiceUnstake"},
 	{&MsgWithdrawServiceUnbonded{}, "trueopen/x/hub/MsgWithdrawServiceUnbonded"},

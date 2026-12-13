@@ -1053,7 +1053,7 @@
       "type": "object"
     },
     "hub.v1.DispatchWeightParamsV1": {
-      "description": "DispatchWeightParamsV1 governs candidate weights, method-version-2\nperformance scores, per-duty penalty factors and admission without a bond.\nweight_rule_version only moves from 1 to 2 and stakeless_admission only from\nfalse to true; stakeless_admission true requires weight_rule_version 2. Both\nare frozen into each candidate pool snapshot header on activation.\n\nThe group has no unset state: counting runs from the upgrade under rule 1,\nso the scores have history before rule 2 is switched on. The values the\nupgrade writes are starting points that governance calibrates, not fixed\nnetwork constants.",
+      "description": "DispatchWeightParamsV1 governs candidate weights, method-version-2\nperformance scores, per-duty penalty factors and admission without a bond.\nweight_rule_version only moves from 1 to 2 and stakeless_admission only from\nfalse to true; stakeless_admission true requires weight_rule_version 2. Both\nare frozen into each candidate pool snapshot header on activation.\n\nV1 protocol: TaskParamsV1.verification.v1_protocol_enabled requires\nstakeless_admission == false, and stakeless_admission cannot be switched on\nwhile the V1 protocol is enabled. A chain that already switched\nstakeless_admission on cannot enable the V1 protocol by a parameter update,\nbecause the false-to-true rule above forbids switching it back; such a chain\nneeds an upgrade handler that rewrites the Hub parameter body.\n\nThe group has no unset state: counting runs from the upgrade under rule 1,\nso the scores have history before rule 2 is switched on. The values the\nupgrade writes are starting points that governance calibrates, not fixed\nnetwork constants.",
       "properties": {
         "anchor_verifier_effective_week_min_settled": {
           "format": "int64",
@@ -5539,6 +5539,15 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_batch_receipt_bytes": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_batch_receipt_items": {
+          "description": "V1 protocol, C1; framed only when TaskParamsV1.schema_version \u003e= 3.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_batch_result_bytes": {
           "format": "uint64",
           "type": "string"
@@ -8747,6 +8756,11 @@
     "task.v1.TaskCleanupParamsV1": {
       "description": "TaskCleanupParamsV1 bounds terminal Task cleanup and summary retention.",
       "properties": {
+        "max_arrears_payouts_per_block": {
+          "description": "Fields 9-11 are assigned to C2 in the tag registry.\nVerifier arrears EndBlock pays per block.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_epoch_task_summary_bytes": {
           "format": "uint64",
           "type": "string"
@@ -8756,6 +8770,11 @@
           "type": "integer"
         },
         "max_epoch_task_summary_support_candidates": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_fenwick_prune_nodes_per_block": {
+          "description": "V1 protocol, C1; framed only when TaskParamsV1.schema_version \u003e= 3.\nRevenue tree nodes EndBlock removes per block.",
           "format": "int64",
           "type": "integer"
         },
@@ -9233,7 +9252,7 @@
         },
         "isolated_session": {
           "$ref": "#/definitions/task.v1.IsolatedSessionParamsV1",
-          "description": "Present and framed in TRUEOPEN_TASK_PARAMS_V1 only when schema_version \u003e= 2.\nHistorical schema_version 1 bodies frame fields 1-13 and leave these values\ndisabled/empty/zero so their published parameter commitments stay unchanged."
+          "description": "schema_version 3 additionally frames the V1 protocol fields of\nVerificationParamsV1, TaskCleanupParamsV1 and BatchParamsV1.\n\nPresent and framed in TRUEOPEN_TASK_PARAMS_V1 only when schema_version \u003e= 2.\nHistorical schema_version 1 bodies frame fields 1-13 and leave these values\ndisabled/empty/zero so their published parameter commitments stay unchanged."
         },
         "proposals": {
           "$ref": "#/definitions/task.v1.TaskProposalParamsV1"
@@ -10023,6 +10042,23 @@
           "format": "int64",
           "type": "integer"
         },
+        "audit_pool_auto_topup_max_per_block": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most the Treasury tops the audit pool up by in one block."
+        },
+        "audit_pool_network_fee_share_bps": {
+          "description": "Share of the Worker network fee routed to the audit pool.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "audit_pool_target_reserve": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Audit pool balance the automatic top-up restores."
+        },
+        "audit_pool_treasury_min_reserve": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Treasury balance the automatic audit pool top-up never draws below."
+        },
         "batch_settlement_max_workers_per_block": {
           "format": "int64",
           "type": "integer"
@@ -10032,9 +10068,28 @@
           "format": "uint64",
           "type": "string"
         },
+        "billing_attest_max_hold_blocks": {
+          "description": "Longest a settlement is held for a missing Task Builder billing check; at\nexpiry the task is refunded to the user in full.",
+          "format": "uint64",
+          "type": "string"
+        },
         "builder_fault_slash_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "builder_heartbeat_interval_blocks": {
+          "description": "Interval at which an idle Task Builder sends MsgBuilderHeartbeat.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "builder_silent_outage_threshold_blocks": {
+          "description": "Blocks without any Task Builder transaction after which the outage clock\npauses by itself. Greater than twice builder_heartbeat_interval_blocks.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "default_floor_tier_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Floor tier threshold of a model without its own override."
         },
         "input_token_tolerance": {
           "description": "Tolerance of the signed input token count: a receipt whose prompt token\ncount is below the attested count minus this value is refused. Zero means\nthe attestation is ignored.",
@@ -10050,9 +10105,53 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_draws_per_block": {
+          "description": "Draws EndBlock performs per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_unattested_slow_receipts_per_period": {
+          "description": "Unchecked slow-channel receipts one Worker may hold per settlement period.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_vrf_wait_blocks": {
+          "description": "Longest wait, counted from receipt height + 2, for the proposer beacons\nthat seed a draw.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "min_distinct_vrf_proposers": {
+          "description": "Distinct block proposers whose beacons are combined: 2, or 1 only on a\nchain with a single bonded validator.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outage_extension_max_blocks": {
+          "description": "Cap on the outage extension one task may use, shared by C1, C2 and C3.",
+          "format": "uint64",
+          "type": "string"
+        },
         "result_reveal_missing_slash_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "slow_receipt_check_window_blocks": {
+          "description": "Blocks a slow-channel receipt waits for the Task Builder billing check.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "tier2_audit_rate_bps": {
+          "description": "Audit rate before the Worker's period revenue reaches its floor tier.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tier3_audit_rate_bps": {
+          "description": "Steady-state audit rate.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "v1_protocol_enabled": {
+          "description": "Master switch of the V1 protocol. While false the chain behaves exactly as\nbefore these fields existed. True requires schema_version \u003e= 3 and\nHubParamsV2.dispatch_weight.stakeless_admission == false.",
+          "type": "boolean"
         },
         "worker_infer_timeout_slash_bps": {
           "format": "int64",

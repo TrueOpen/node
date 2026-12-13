@@ -1038,6 +1038,8 @@ func (k Keeper) removeCompactedTaskDetails(ctx context.Context, taskKey types.Ta
 		return err
 	}
 	for _, remove := range []func(context.Context, types.TaskKey) error{
+		// V1 protocol: the audit record goes with the task's details.
+		k.V1.AuditMeta.Remove,
 		k.InferReceipt.Remove,
 		k.TaskRoundSummary.Remove,
 		k.TaskSettlement.Remove,

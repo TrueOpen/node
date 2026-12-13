@@ -119,6 +119,15 @@ func TestTaskParamsHashCoversEveryField(t *testing.T) {
 			SessionFunderKindV1_SESSION_FUNDER_KIND_V1_ACCOUNT,
 		}
 		params.IsolatedSession.IsolatedSessionAdminReserve = shared.NewAmount(50_000)
+		// The V1 protocol fields are framed from schema version 3 on.
+		params.SchemaVersion = TaskParamsSchemaVersionV3
+		for _, amount := range []**shared.Amount{
+			&params.Verification.DefaultFloorTierAmount, &params.Verification.AuditPoolTargetReserve,
+			&params.Verification.AuditPoolAutoTopupMaxPerBlock, &params.Verification.AuditPoolTreasuryMinReserve,
+		} {
+			zero := shared.NewAmount(0)
+			*amount = &zero
+		}
 		return params
 	}
 	unmutated := taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, makeBase())

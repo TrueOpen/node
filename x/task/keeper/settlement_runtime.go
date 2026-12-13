@@ -50,6 +50,10 @@ type settlementInputs struct {
 	// AnchorOnly marks a task verified by the anchor audit alone: its
 	// round 1 has no Verifier, so the verify share of the price is the Worker's.
 	AnchorOnly bool
+	// V1Draw marks a task of the V1 protocol: its round 1 was closed by the
+	// audit conclusion, and the verify share of the price goes to the audit
+	// pool instead of the Worker. AnchorOnly is set with it.
+	V1Draw bool
 }
 
 // BuildSettlementFacts derives every non-amount settlement field from
@@ -221,10 +225,24 @@ func (k Keeper) BuildSettlementPlan(
 		if !ok {
 			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("anchor-only verify share overflows")
 		}
-		workerPayableGross, ok = checkedAddU64(workerPayableGross, verifyShare)
-		if !ok {
-			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("anchor-only worker gross overflows")
+		if !inputs.V1Draw {
+			workerPayableGross, ok = checkedAddU64(workerPayableGross, verifyShare)
+			if !ok {
+				return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("anchor-only worker gross overflows")
+			}
 		}
+	}
+	// V1 protocol: the user pays the same verify share whether or not the task
+	// is audited, and it goes to the audit pool, which pays the Verifiers of
+	// the audited tasks. It is carried in the plan as an unpaid seat (a verify
+	// fee no seat of this task collects) inside the maintenance total; the
+	// keeper routes it to the pool when the escrow is drained.
+	v1PoolVerifyShare := uint64(0)
+	if inputs.V1Draw {
+		if !feeRule3 {
+			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("a V1 task settles under fee rule 3")
+		}
+		v1PoolVerifyShare, verifyShare = verifyShare, 0
 	}
 	verifyTotalGross := uint64(0)
 	if len(inputs.Round1Cluster) > 0 {
@@ -279,6 +297,11 @@ func (k Keeper) BuildSettlementPlan(
 	workerNet := workerPayableGross - workerMaintenance
 
 	totalNet, totalMaintenance := workerNet, workerMaintenance
+	if v1PoolVerifyShare != 0 {
+		if totalMaintenance, ok = checkedAddU64(totalMaintenance, v1PoolVerifyShare); !ok {
+			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("settlement maintenance total overflows")
+		}
+	}
 	payouts := make([]types.VerifierPayoutV1, 0, len(inputs.Round1Cluster))
 	for _, member := range inputs.Round1Cluster {
 		if inputs.isDisqualified(member.VerifierOperatorAddress) {
@@ -398,7 +421,7 @@ func (k Keeper) BuildSettlementPlan(
 	if feeRule3 {
 		plan.WorkerVerifyShareGross = shared.NewAmount(verifyShare)
 		plan.WorkerVerifyShareMaintenance = shared.NewAmount(verifyShareMaintenance)
-		plan.UnpaidSeatTotal = shared.NewAmount(unpaidSeatTotal)
+		plan.UnpaidSeatTotal = shared.NewAmount(unpaidSeatTotal + v1PoolVerifyShare)
 		setPlanFeeSnapshots(&plan, inputs.Budget, routingFee, modelRevenue)
 	}
 	return plan, bill, nil

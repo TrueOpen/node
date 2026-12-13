@@ -1,0 +1,105 @@
+package types
+
+import (
+	"fmt"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
+
+// ValidateV1Genesis checks the V1 protocol rows of a genesis on their own.
+// Cross-row checks that need the stores are done at import.
+func ValidateV1Genesis(gs GenesisState) error {
+	if gs.SettlementPeriodBase != nil && len(gs.SettlementPeriodBase.Epochs) != 0 {
+		var previous SettlementPeriodEpochV1
+		for index, epoch := range gs.SettlementPeriodBase.Epochs {
+			if epoch.PeriodBlocks == 0 || (index > 0 && (epoch.BaseHeight <= previous.BaseHeight || epoch.BasePeriod <= previous.BasePeriod)) {
+				return fmt.Errorf("settlement_period_base.epochs[%d] is not a strictly increasing schedule", index)
+			}
+			previous = epoch
+		}
+	}
+	if clock := gs.OutagePauseClock; clock != nil {
+		if len(clock.RecentPausedBitmap_300) != V1OutageBitmapWords {
+			return fmt.Errorf("outage_pause_clock bitmap must have %d words", V1OutageBitmapWords)
+		}
+		if clock.ManualOutageActive != (clock.ManualOutageExpiresHeight != 0) {
+			return fmt.Errorf("outage_pause_clock manual outage and its expiry disagree")
+		}
+	}
+	if ledger := gs.AuditPoolLedger; ledger != nil {
+		if _, err := shared.ParseAmount(ledger.BalanceTotal); err != nil {
+			return fmt.Errorf("audit_pool_ledger.balance_total: %w", err)
+		}
+		arrears, err := shared.ParseAmount(ledger.ArrearsTotal)
+		if err != nil {
+			return fmt.Errorf("audit_pool_ledger.arrears_total: %w", err)
+		}
+		if ledger.HeadSeq == 0 || ledger.HeadSeq > ledger.NextSeq {
+			return fmt.Errorf("audit_pool_ledger sequences are invalid")
+		}
+		sum := uint64(0)
+		for index, row := range gs.VerifierArrears {
+			net, err := shared.ParseAmount(row.NetDue)
+			if err != nil {
+				return fmt.Errorf("verifier_arrears[%d].net_due: %w", index, err)
+			}
+			maint, err := shared.ParseAmount(row.MaintDue)
+			if err != nil {
+				return fmt.Errorf("verifier_arrears[%d].maint_due: %w", index, err)
+			}
+			if row.Seq < ledger.HeadSeq || row.Seq >= ledger.NextSeq || len(row.TaskId) != Hash32Len || len(row.SessionId) != Hash32Len ||
+				(index > 0 && row.Seq <= gs.VerifierArrears[index-1].Seq) {
+				return fmt.Errorf("verifier_arrears[%d] is out of sequence or malformed", index)
+			}
+			sum += net + maint
+		}
+		if sum != arrears {
+			return fmt.Errorf("verifier arrears rows sum to %d, the ledger records %d", sum, arrears)
+		}
+	} else if len(gs.VerifierArrears) != 0 {
+		return fmt.Errorf("verifier_arrears require audit_pool_ledger")
+	}
+	seenTask := make(map[string]struct{}, len(gs.TaskAuditMetas))
+	for index, meta := range gs.TaskAuditMetas {
+		if len(meta.TaskId) != Hash32Len || meta.DispatchSeq == 0 || meta.DispatchSeq >= uint64(V1FenwickCapacity) || meta.Worker == "" {
+			return fmt.Errorf("task_audit_metas[%d] is malformed", index)
+		}
+		if _, duplicate := seenTask[string(meta.TaskId)]; duplicate {
+			return fmt.Errorf("task_audit_metas[%d] duplicates a task", index)
+		}
+		seenTask[string(meta.TaskId)] = struct{}{}
+		if _, err := shared.ParseAmount(meta.ReceiptGrossAmount); err != nil {
+			return fmt.Errorf("task_audit_metas[%d].receipt_gross_amount: %w", index, err)
+		}
+		if _, err := shared.ParseAmount(meta.FenwickRevenue); err != nil {
+			return fmt.Errorf("task_audit_metas[%d].fenwick_revenue: %w", index, err)
+		}
+		if meta.DrawHeight != 0 && len(meta.DrawSeed) != Hash32Len {
+			return fmt.Errorf("task_audit_metas[%d] is drawn without a seed", index)
+		}
+		if meta.SettlementHeldForBilling && (meta.HoldExpireHeight == 0 || meta.Conclusion != AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT) {
+			return fmt.Errorf("task_audit_metas[%d] holds a settlement without an expiry", index)
+		}
+		if meta.AuditRateBps > BasisPointsMaximum {
+			return fmt.Errorf("task_audit_metas[%d].audit_rate_bps exceeds %d", index, BasisPointsMaximum)
+		}
+	}
+	for index, state := range gs.DrawHeightStates {
+		ready := state.Status == DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY
+		if state.AnchorHeight == 0 || (!ready && state.Status != DrawSeedStatusV1_DRAW_SEED_STATUS_V1_COLLECTING) ||
+			(ready && len(state.HeightSeed) != Hash32Len) || (index > 0 && state.AnchorHeight <= gs.DrawHeightStates[index-1].AnchorHeight) {
+			return fmt.Errorf("draw_height_states[%d] is malformed or out of order", index)
+		}
+	}
+	for index, node := range gs.WorkerPeriodFenwicks {
+		if node.TreeIndex == 0 || node.TreeIndex >= V1FenwickCapacity || node.Worker == "" {
+			return fmt.Errorf("worker_period_fenwicks[%d] is malformed", index)
+		}
+	}
+	for index, row := range gs.WorkerPeriodFloors {
+		if _, err := shared.ParseAmount(row.FloorAmount); err != nil || row.Worker == "" {
+			return fmt.Errorf("worker_period_floors[%d] is malformed", index)
+		}
+	}
+	return nil
+}

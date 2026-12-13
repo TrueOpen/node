@@ -242,6 +242,17 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	if err := k.joinWorkerBatch(ctx, taskKey, admission.assignment.WinnerWorker, height, params); err != nil {
 		return err
 	}
+	if v1TaskEnabled(params) {
+		// V1 protocol: every penalty is a share of the Worker's bond, so a
+		// snapshot frozen under admission without a bond takes no V1 task.
+		if pool.StakelessAdmission {
+			return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+				fmt.Errorf("the V1 protocol does not admit a candidate pool frozen under stakeless admission"))
+		}
+		if err := k.v1OnDispatchRecorded(ctx, taskKey, admission.assignment.WinnerWorker, admission.core.ModelId, height, params); err != nil {
+			return err
+		}
+	}
 	if err := k.StoreTaskBuilderSelection(ctx, taskKey, admission.selection); err != nil {
 		return err
 	}

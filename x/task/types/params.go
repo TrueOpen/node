@@ -501,8 +501,11 @@ func (p TaskParamsV1) WithFeeRuleV3() TaskParamsV1 {
 // (ValidateHistoricalTaskParams). recorded admits a fee rule 2 body, which
 // only a history row may carry.
 func (p TaskParamsV1) validate(anchorLife uint64, recorded bool) error {
-	if p.SchemaVersion != TaskParamsSchemaVersion && p.SchemaVersion != TaskParamsSchemaVersionV2 {
-		return fmt.Errorf("schema_version must be %d or %d", TaskParamsSchemaVersion, TaskParamsSchemaVersionV2)
+	if p.SchemaVersion != TaskParamsSchemaVersion && p.SchemaVersion != TaskParamsSchemaVersionV2 && p.SchemaVersion != TaskParamsSchemaVersionV3 {
+		return fmt.Errorf("schema_version must be %d, %d or %d", TaskParamsSchemaVersion, TaskParamsSchemaVersionV2, TaskParamsSchemaVersionV3)
+	}
+	if err := p.validateV1Params(); err != nil {
+		return err
 	}
 	if err := validateSessionParams(p.Session); err != nil {
 		return err
@@ -1285,6 +1288,29 @@ func canonicalTaskParamsStringList(values []string) shared.CanonicalFieldV1 {
 // Schema version 1 frames fields 2..13; schema version 2 appends field 14
 // (isolated_session).
 func canonicalTaskParamsSectionFields(p TaskParamsV1, beforeVerifierPanel bool) [][]shared.CanonicalFieldV1 {
+	verification := verificationParamsCanonicalFields(p.Verification, beforeVerifierPanel)
+	cleanup := shared.RawCanonicalFieldsV1(
+		shared.Uint32BE(p.Cleanup.MaxTaskCleanupItemsPerBlock),
+		shared.Uint64BE(p.Cleanup.TaskTerminalSummaryRetentionBlocks),
+		shared.Uint32BE(p.Cleanup.MaxTaskTerminalSummaryPruneItemsPerBlock),
+		shared.Uint32BE(p.Cleanup.MaxEpochTaskSummaryItemsPerBlock),
+		shared.Uint32BE(p.Cleanup.MaxEpochTaskSummarySupportCandidates),
+		shared.Uint64BE(p.Cleanup.MaxEpochTaskSummaryBytes),
+		shared.Uint32BE(p.Cleanup.MaxTaskFailureClassPruneItemsPerBlock),
+	)
+	batch := shared.RawCanonicalFieldsV1(
+		shared.Uint32BE(p.Batch.MaxBatchCommitItems),
+		shared.Uint32BE(p.Batch.MaxBatchResultItems),
+		shared.Uint64BE(p.Batch.MaxBatchCommitBytes),
+		shared.Uint64BE(p.Batch.MaxBatchResultBytes),
+	)
+	if p.SchemaVersion >= TaskParamsSchemaVersionV3 {
+		// Schema version 3 frames the V1 protocol fields at the end of their
+		// own groups, in field-number order. Older bodies keep their frames.
+		verification = append(verification, v1VerificationCanonicalFields(p.Verification)...)
+		cleanup = append(cleanup, v1CleanupCanonicalFields(p.Cleanup)...)
+		batch = append(batch, v1BatchCanonicalFields(p.Batch)...)
+	}
 	sections := [][]shared.CanonicalFieldV1{
 		// field 2: SessionParamsV1
 		append(shared.RawCanonicalFieldsV1(
@@ -1335,7 +1361,7 @@ func canonicalTaskParamsSectionFields(p TaskParamsV1, beforeVerifierPanel bool) 
 			shared.Uint32BE(p.Weights.MaxWeightedDrawAttemptsPerSelection),
 		),
 		// field 6: VerificationParamsV1
-		verificationParamsCanonicalFields(p.Verification, beforeVerifierPanel),
+		verification,
 		// field 7: EvidenceLimitParamsV1, whose fields 7 and 8 are repeated.
 		append(
 			shared.RawCanonicalFieldsV1(
@@ -1356,22 +1382,9 @@ func canonicalTaskParamsSectionFields(p TaskParamsV1, beforeVerifierPanel bool) 
 			shared.RawCanonicalFieldV1(shared.Uint64BE(p.Evidence.MaxVerifierValueEvidenceBytes)),
 		),
 		// field 8: TaskCleanupParamsV1
-		shared.RawCanonicalFieldsV1(
-			shared.Uint32BE(p.Cleanup.MaxTaskCleanupItemsPerBlock),
-			shared.Uint64BE(p.Cleanup.TaskTerminalSummaryRetentionBlocks),
-			shared.Uint32BE(p.Cleanup.MaxTaskTerminalSummaryPruneItemsPerBlock),
-			shared.Uint32BE(p.Cleanup.MaxEpochTaskSummaryItemsPerBlock),
-			shared.Uint32BE(p.Cleanup.MaxEpochTaskSummarySupportCandidates),
-			shared.Uint64BE(p.Cleanup.MaxEpochTaskSummaryBytes),
-			shared.Uint32BE(p.Cleanup.MaxTaskFailureClassPruneItemsPerBlock),
-		),
+		cleanup,
 		// field 9: BatchParamsV1
-		shared.RawCanonicalFieldsV1(
-			shared.Uint32BE(p.Batch.MaxBatchCommitItems),
-			shared.Uint32BE(p.Batch.MaxBatchResultItems),
-			shared.Uint64BE(p.Batch.MaxBatchCommitBytes),
-			shared.Uint64BE(p.Batch.MaxBatchResultBytes),
-		),
+		batch,
 		// field 10: GenerationLimitParamsV1
 		shared.RawCanonicalFieldsV1(
 			shared.Uint32BE(p.Generation.StopSequenceMaxItems),
