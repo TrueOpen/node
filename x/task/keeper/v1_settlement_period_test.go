@@ -268,8 +268,9 @@ func TestV1ScheduleStaysInForceAfterV1IsSwitchedOff(t *testing.T) {
 }
 
 // Under the schedule a batch found under the period's number but closing at
-// another height is not the period's batch, and takes no task; the batch of
-// the running period takes its tasks whatever its status, as it always did.
+// another height is not the period's batch, and takes no task. Under V1 the
+// running period's own batch takes tasks only while it is open; with V1 off it
+// takes them whatever its status, as it always did.
 func TestV1BatchOfAnotherPeriodTakesNoTask(t *testing.T) {
 	f := newV1FixtureUndispatched(t, false)
 	worker := f.workerKey(t)
@@ -288,14 +289,45 @@ func TestV1BatchOfAnotherPeriodTakesNoTask(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, member, name)
 	}
-	// The running period's own batch, forfeited mid-period, still takes the
-	// period's later tasks (which earn the Worker nothing): unchanged.
+	// Under V1 the running period's own batch takes no task once it is no
+	// longer open: forfeited mid-period, a later task would earn its Worker
+	// nothing although the user pays for it.
+	for _, status := range []types.WorkerBatchStatusV1{
+		types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT,
+		types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT,
+		types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_CLOSING,
+		types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_SETTLED,
+	} {
+		require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, collections.Join(worker, uint64(0)), types.WorkerBatchState{
+			OperatorAddress: f.worker, Period: 0, Status: status, TaskCount: 3,
+			CloseHeight: v1PeriodBlocks, WorkerDue: shared.NewAmount(0), ForfeitedAmount: shared.NewAmount(0),
+		}))
+		err := f.keeper.joinWorkerBatch(f.at(750), bytes32(0x09), f.worker, 750, f.v1Params)
+		require.ErrorContains(t, err, "no longer open", status.String())
+		batch, err := f.keeper.WorkerBatch.Get(f.ctx, collections.Join(worker, uint64(0)))
+		require.NoError(t, err)
+		require.Equal(t, uint32(3), batch.TaskCount)
+	}
+	// The open batch of the running period takes it.
 	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, collections.Join(worker, uint64(0)), types.WorkerBatchState{
-		OperatorAddress: f.worker, Period: 0, Status: types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT, TaskCount: 3,
+		OperatorAddress: f.worker, Period: 0, Status: batchOpen, TaskCount: 3,
 		CloseHeight: v1PeriodBlocks, WorkerDue: shared.NewAmount(0), ForfeitedAmount: shared.NewAmount(0),
 	}))
 	require.NoError(t, f.keeper.joinWorkerBatch(f.at(750), bytes32(0x09), f.worker, 750, f.v1Params))
 	batch, err := f.keeper.WorkerBatch.Get(f.ctx, collections.Join(worker, uint64(0)))
+	require.NoError(t, err)
+	require.Equal(t, uint32(4), batch.TaskCount)
+
+	// With V1 switched off (the schedule stays), the running period's
+	// forfeited batch still takes the period's later tasks, as before V1.
+	off := f.v1Params
+	off.Verification.V1ProtocolEnabled = false
+	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, collections.Join(worker, uint64(0)), types.WorkerBatchState{
+		OperatorAddress: f.worker, Period: 0, Status: types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT, TaskCount: 3,
+		CloseHeight: v1PeriodBlocks, WorkerDue: shared.NewAmount(0), ForfeitedAmount: shared.NewAmount(0),
+	}))
+	require.NoError(t, f.keeper.joinWorkerBatch(f.at(750), bytes32(0x0a), f.worker, 750, off))
+	batch, err = f.keeper.WorkerBatch.Get(f.ctx, collections.Join(worker, uint64(0)))
 	require.NoError(t, err)
 	require.Equal(t, uint32(4), batch.TaskCount)
 }
@@ -336,7 +368,7 @@ func TestV1BatchCloseHeightSurvivesImport(t *testing.T) {
 // length from height zero.
 func TestV1GenesisWithV1OnStartsTheSchedule(t *testing.T) {
 	f := newAnchorOnlyFixture(t, 1_000_000, false)
-	f.keeper.MarkV1AuditWired()
+	requireV1Wired(t, f.keeper)
 	params := types.DefaultTaskParams().WithV1Recommended(2)
 	require.NoError(t, f.keeper.initV1Genesis(f.ctx, types.GenesisState{Params: params}))
 	schedule, err := f.keeper.V1.PeriodBase.Get(f.ctx)

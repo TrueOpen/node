@@ -184,6 +184,9 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 		if err := k.V1.ArrearsQuarantine.Set(ctx, row.Seq, row); err != nil {
 			return err
 		}
+		if err := k.V1.ArrearsRetryDue.Set(ctx, collections.Join(row.QuarantineRetryHeight, row.Seq)); err != nil {
+			return err
+		}
 	}
 	pending := make(map[uint64]uint64)
 	for _, meta := range genesis.TaskAuditMetas {
@@ -194,7 +197,7 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 		// A quarantined task is out of its queue; it is listed instead.
 		quarantined := meta.QuarantinedQueue
 		if quarantined != types.V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED {
-			if err := k.V1.Quarantine.Set(ctx, collections.Join(uint32(quarantined), taskKey)); err != nil {
+			if err := k.V1.Quarantine.Set(ctx, v1QuarantineKey(meta.QuarantineRetryHeight, quarantined, taskKey)); err != nil {
 				return err
 			}
 		}
@@ -209,8 +212,9 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 				return err
 			}
 		}
-		if meta.ReceiptHeight != 0 && meta.AnchorHeight != 0 && meta.DrawHeight == 0 {
-			// A task quarantined from the draw still counts on its draw
+		if meta.ReceiptHeight != 0 && meta.AnchorHeight != 0 && meta.DrawHeight == 0 && meta.ForceClosedHeight == 0 {
+			// A task closed in quarantine before its draw has left its draw
+			// height. A task quarantined from the draw still counts on its draw
 			// height, which keeps the seed for its retry.
 			if quarantined != types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW {
 				if err := k.V1.PendingDraw.Set(ctx, types.NewDeadlineIndexKey(meta.AnchorHeight, taskKey)); err != nil {

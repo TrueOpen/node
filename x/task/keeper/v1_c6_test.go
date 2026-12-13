@@ -482,7 +482,7 @@ func TestTC6GenesisExportImportRoundTrip(t *testing.T) {
 	freshBank.fund(types.AuditPoolModuleName, 5_000)
 	fresh.keeper.bankKeeper = freshBank
 	fresh.keeper.hubKeeper = f.hub
-	fresh.keeper.MarkV1AuditWired()
+	requireV1Wired(t, fresh.keeper)
 	require.NoError(t, fresh.keeper.Params.Set(fresh.ctx, exported1.Params))
 	require.NoError(t, fresh.keeper.initV1Genesis(fresh.ctx, exported1))
 

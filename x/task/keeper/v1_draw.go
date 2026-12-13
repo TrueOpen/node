@@ -287,7 +287,7 @@ func (k Keeper) v1DrawTask(ctx context.Context, taskKey types.TaskKey, anchor, h
 	if err != nil {
 		return err
 	}
-	meta.QueueFailures = 0
+	v1ResetQueueProgress(&meta)
 	meta.DrawHeight, meta.Sampled, meta.AuditRateBps = height, decision.sampled, decision.rateBps
 	meta.TriggerKind, meta.EscalationId = decision.trigger, decision.escalationID
 	meta.DrawSeed, meta.BeaconDegraded = taskSeed, state.BeaconDegraded

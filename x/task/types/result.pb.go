@@ -72,9 +72,13 @@ func (MetricSampleVerdictV1) EnumDescriptor() ([]byte, []int) {
 // BillingCheckVerdictV1 is the Verifier's billing quantity check outcome under
 // the V1 protocol (C3, C6). Value 3 (DIGEST_CLUE_REFER_ARB) is registered to C6
 // per ruling N-11: when the audit material bundle is internally consistent but
-// its recomputed canonical content digest differs from
+// its recomputed canonical content digest (TRUEOPEN_BILLING_ATTEST_V2, with
+// billing_rule_version > 0; 0 is disallowed) differs from
 // TaskAuditMetaState.attested_billing_digest, the mismatch is never a direct
 // single-sample hard reject; it escalates the panel to reference arbitration.
+// For audio tasks (TTS and ASR, unit_kind == 2), both receipt
+// generated_token_count and attested_billing_units are measured in milliseconds
+// (ms).
 type BillingCheckVerdictV1 int32
 
 const (

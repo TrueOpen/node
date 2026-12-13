@@ -74,7 +74,33 @@ const (
 	// V1 block queue may fail in before it is moved to quarantine.
 	V1QueueFailureQuarantineThreshold = uint32(16)
 	V1DueItemsPerBlock                = 512
+	// V1QuarantineItemsPerBlock bounds the quarantine step: items sent back
+	// to their queue or closed at the end of their lifecycle, per block. A
+	// close is a full settlement, so the bound is kept well below the queues'.
+	V1QuarantineItemsPerBlock = uint32(64)
+	// V1QuarantineBackoffBaseBlocks is the wait of an item's first quarantine
+	// before it is sent back to its queue; every further quarantine waits
+	// twice as long, up to V1QuarantineBackoffMaxBlocks (about a day).
+	V1QuarantineBackoffBaseBlocks = uint64(256)
+	V1QuarantineBackoffMaxBlocks  = uint64(172_800)
+	// V1QuarantineLifecycleBlocks is how long after its first quarantine a
+	// draw, slow receipt or billing hold task that still fails is closed with
+	// a full refund. It equals the Recommended max_audit_lifecycle_blocks of
+	// C2; when C2 is merged the parameter replaces this constant.
+	V1QuarantineLifecycleBlocks = uint64(195_000)
 )
+
+// V1QuarantineBackoff is the wait of an item's count-th quarantine.
+func V1QuarantineBackoff(count uint32) uint64 {
+	if count <= 1 {
+		return V1QuarantineBackoffBaseBlocks
+	}
+	wait := V1QuarantineBackoffBaseBlocks
+	for i := uint32(1); i < count && wait < V1QuarantineBackoffMaxBlocks; i++ {
+		wait *= 2
+	}
+	return min(wait, V1QuarantineBackoffMaxBlocks)
+}
 
 // WithV1Recommended returns the body with every C1 field at its Recommended
 // value, the V1 protocol switched on and the schema version raised to 3. It

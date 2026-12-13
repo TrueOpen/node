@@ -298,12 +298,14 @@ type BatchReceiptEntryV1 struct {
 	// VERIFIED or PENDING.
 	BillingStatus BillingCheckStatusV1 `protobuf:"varint,3,opt,name=billing_status,json=billingStatus,proto3,enum=task.v1.BillingCheckStatusV1" json:"billing_status,omitempty"`
 	// VERIFIED: equals receipt.generated_token_count. PENDING: the quantity the
-	// Task Builder measured.
+	// Task Builder measured. For audio tasks (TTS and ASR, unit_kind == 2), both
+	// receipt.generated_token_count and attested_billing_units are measured in
+	// milliseconds (ms).
 	AttestedBillingUnits uint64 `protobuf:"varint,4,opt,name=attested_billing_units,json=attestedBillingUnits,proto3" json:"attested_billing_units,omitempty"`
 	// C6 (tags 5-6): 32-byte canonical content billing attestation digest
-	// (TRUEOPEN_BILLING_ATTEST_V2) when billing_anomaly_class is
-	// SUSPECTED_MISMATCH; empty or all-zero 32 bytes when VERIFIED or
-	// RULE_UNCOVERED (N-11).
+	// (TRUEOPEN_BILLING_ATTEST_V2, where billing_rule_version MUST be > 0; 0 is
+	// disallowed) when billing_anomaly_class is SUSPECTED_MISMATCH; empty or
+	// all-zero 32 bytes when VERIFIED or RULE_UNCOVERED (N-11).
 	AttestedBillingDigest []byte `protobuf:"bytes,5,opt,name=attested_billing_digest,json=attestedBillingDigest,proto3" json:"attested_billing_digest,omitempty"`
 	// C6: 0 when billing_status is VERIFIED; SUSPECTED_MISMATCH (1) or
 	// RULE_UNCOVERED (2) when billing_status is PENDING.
@@ -489,11 +491,14 @@ func (m *MsgBatchSubmitInferReceiptsResponse) GetResults() []BatchItemResultV1 {
 type SlowReceiptAttestationV1 struct {
 	TaskId []byte `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	// VERIFIED or PENDING.
-	BillingStatus        BillingCheckStatusV1 `protobuf:"varint,2,opt,name=billing_status,json=billingStatus,proto3,enum=task.v1.BillingCheckStatusV1" json:"billing_status,omitempty"`
-	OpsForceAudit        bool                 `protobuf:"varint,3,opt,name=ops_force_audit,json=opsForceAudit,proto3" json:"ops_force_audit,omitempty"`
-	AttestedBillingUnits uint64               `protobuf:"varint,4,opt,name=attested_billing_units,json=attestedBillingUnits,proto3" json:"attested_billing_units,omitempty"`
-	// C6 (tags 10-11): same canonical content digest and anomaly class rules as
-	// BatchReceiptEntryV1.
+	BillingStatus BillingCheckStatusV1 `protobuf:"varint,2,opt,name=billing_status,json=billingStatus,proto3,enum=task.v1.BillingCheckStatusV1" json:"billing_status,omitempty"`
+	OpsForceAudit bool                 `protobuf:"varint,3,opt,name=ops_force_audit,json=opsForceAudit,proto3" json:"ops_force_audit,omitempty"`
+	// For audio tasks (TTS and ASR, unit_kind == 2), both
+	// receipt.generated_token_count and attested_billing_units are measured in
+	// milliseconds (ms).
+	AttestedBillingUnits uint64 `protobuf:"varint,4,opt,name=attested_billing_units,json=attestedBillingUnits,proto3" json:"attested_billing_units,omitempty"`
+	// C6 (tags 10-11): same canonical content digest (billing_rule_version > 0)
+	// and anomaly class rules as BatchReceiptEntryV1.
 	AttestedBillingDigest []byte                `protobuf:"bytes,10,opt,name=attested_billing_digest,json=attestedBillingDigest,proto3" json:"attested_billing_digest,omitempty"`
 	BillingAnomalyClass   BillingAnomalyClassV1 `protobuf:"varint,11,opt,name=billing_anomaly_class,json=billingAnomalyClass,proto3,enum=task.v1.BillingAnomalyClassV1" json:"billing_anomaly_class,omitempty"`
 }

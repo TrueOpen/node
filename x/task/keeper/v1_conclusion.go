@@ -161,8 +161,23 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 }
 
 // v1SettleConcluded closes round 1 on the conclusion, settles the task in
-// this block and finishes the audit record.
+// this block, finishes the audit record and hands the conclusion to the hooks.
 func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units, height uint64) error {
+	if err := k.v1SettleTask(ctx, taskKey, meta, pay, units, height); err != nil {
+		return err
+	}
+	if err := emitTypedEvent(ctx, &types.EventTaskAuditConcluded{
+		TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker, Conclusion: meta.Conclusion, SettledUnits: meta.SettledUnits,
+	}); err != nil {
+		return err
+	}
+	return k.v1Hooks().OnAuditConcluded(ctx, *meta)
+}
+
+// v1SettleTask closes round 1, settles the task in this block and writes the
+// audit record. With pay false the user is refunded in full and the Worker is
+// paid nothing, without a fault.
+func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units, height uint64) error {
 	if err := k.v1CloseRoundOne(ctx, taskKey, *meta, pay, units, height); err != nil {
 		return err
 	}
@@ -191,15 +206,7 @@ func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, me
 			return err
 		}
 	}
-	if err := k.V1.AuditMeta.Set(ctx, taskKey, *meta); err != nil {
-		return err
-	}
-	if err := emitTypedEvent(ctx, &types.EventTaskAuditConcluded{
-		TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker, Conclusion: meta.Conclusion, SettledUnits: meta.SettledUnits,
-	}); err != nil {
-		return err
-	}
-	return k.v1Hooks().OnAuditConcluded(ctx, *meta)
+	return k.V1.AuditMeta.Set(ctx, taskKey, *meta)
 }
 
 // v1BackfillRevenue enters the verified revenue of a billing-pending task in
@@ -256,10 +263,16 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 worker assignment is unavailable")
 	}
-	if len(meta.DrawSeed) != types.Hash32Len {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no draw seed")
-	}
 	zero := make([]byte, types.Hash32Len)
+	beacon := meta.DrawSeed
+	if len(beacon) != types.Hash32Len {
+		if meta.ForceClosedHeight == 0 {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no draw seed")
+		}
+		// A task closed in quarantine before its draw has no seed; the round
+		// it is refunded through selects nobody.
+		beacon = zero
+	}
 	commitDeadline, overflowCommit := checkedHeightAdd(height, 1)
 	verifyDeadline, overflowVerify := checkedHeightAdd(height, 2)
 	if overflowCommit || overflowVerify {
@@ -271,7 +284,7 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 		VerifierLegalSetHash:        append([]byte(nil), types.V1DrawRoundMarker...),
 		SelectedVerifiersHash:       append([]byte(nil), zero...),
 		SelectionRandomnessHeight:   min(window.SelectionRandomnessHeight, height),
-		SelectionRandomnessBeacon:   append([]byte(nil), meta.DrawSeed...),
+		SelectionRandomnessBeacon:   append([]byte(nil), beacon...),
 		CommitDeadlineHeight:        commitDeadline, VerifyDeadlineHeight: verifyDeadline,
 	}
 	if exists, err := k.VerifierAssignment.Has(ctx, assignmentKey); err != nil || exists {
@@ -385,6 +398,10 @@ func (k Keeper) v1ReleaseBillingHold(ctx context.Context, taskKey types.TaskKey,
 		return errorsmod.Wrap(types.ErrInvalidBillingCheck, "task settlement is not held")
 	}
 	if err := k.V1.BillingHoldDue.Remove(ctx, types.NewDeadlineIndexKey(meta.HoldExpireHeight, taskKey)); err != nil {
+		return err
+	}
+	// A late check may release a hold whose expiry was quarantined.
+	if err := k.v1LeaveTaskQueue(ctx, taskKey, meta, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD); err != nil {
 		return err
 	}
 	return k.v1SettleConcluded(ctx, taskKey, meta, units > 0, units, height)
