@@ -147,6 +147,33 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 		dispatchTestHub: f.hub,
 		beacons:         map[uint64]hubtypes.BeaconState{},
 	}
+	modelID := bytes.Repeat([]byte{0x55}, types.Hash32Len)
+	baseProfile, _ := f.hub.GetProfileState(sdk.UnwrapSDKContext(f.ctx), modelID, 1)
+	baseProfile.ModelID = modelID
+	baseProfile.ProfileVersion = 1
+	baseProfile.ExecutionSnapshot.TokenizerHash = bytes32(0x41)
+	baseProfile.ExecutionSnapshot.SchemaHash = bytes32(0x42)
+	baseProfile.ExecutionSnapshot.RequiredTopK = 16
+	baseProfile.ExecutionSnapshot.GenerationType = shared.GenerationType_GENERATION_TYPE_SAMPLED
+	vp := baseProfile.ExecutionSnapshot.VerificationProfile
+	vp.EvidenceSchema = shared.NewPhase0WorkerEvidenceSchemaV1(1<<30, 1<<26)
+	vp.EvidenceSchemaHash = nil
+	evSchemaHash, err := hubtypes.EvidenceSchemaHash(shared.ModelProfileProjection{
+		ModelId:             modelID,
+		ProfileVersion:      1,
+		TokenizerHash:       baseProfile.ExecutionSnapshot.TokenizerHash,
+		RequiredTopK:        baseProfile.ExecutionSnapshot.RequiredTopK,
+		GenerationType:      baseProfile.ExecutionSnapshot.GenerationType,
+		VerificationProfile: vp,
+		SchemaHash:          baseProfile.ExecutionSnapshot.SchemaHash,
+	})
+	require.NoError(t, err)
+	vp.EvidenceSchemaHash = evSchemaHash
+	baseProfile.ExecutionSnapshot.VerificationProfile = vp
+	execSnapHash, err := hubtypes.ProfileExecutionSnapshotHash(baseProfile.ExecutionSnapshot)
+	require.NoError(t, err)
+	baseProfile.ExecutionSnapshotHash = execSnapHash
+	f.hub.profile = &baseProfile
 	f.keeper.hubKeeper = realHub
 	requireV1Wired(t, f.keeper)
 	params, err := f.keeper.Params.Get(f.ctx)
