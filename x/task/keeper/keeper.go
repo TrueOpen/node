@@ -245,6 +245,8 @@ type Keeper struct {
 	v1HookSlot *v1HookSlot
 	// V1C2 holds the stores of the consequences of a V1 conclusion (C2).
 	V1C2 v1C2Stores
+	// V1C3 holds the stores of the Verifier panel and the reference group (C3).
+	V1C3 v1C3Stores
 }
 
 func NewKeeper(storeService corestore.KVStoreService, transientStoreService corestore.TransientStoreService, cdc codec.Codec, addressCodec address.Codec, authority []byte, authKeeper types.AuthKeeper, bankKeeper types.BankKeeper, hubKeeper types.HubKeeper) Keeper {
@@ -464,6 +466,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 	k.V1 = newV1Stores(sb, cdc)
 	k.v1HookSlot = &v1HookSlot{}
 	k.V1C2 = newV1C2Stores(sb, cdc)
+	k.V1C3 = newV1C3Stores(sb, cdc)
 
 	schema, err := sb.Build()
 	if err != nil {

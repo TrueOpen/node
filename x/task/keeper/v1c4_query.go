@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 
 	"google.golang.org/grpc/codes"
@@ -44,7 +45,65 @@ func (q *queryServer) V1AuditMaterial(ctx context.Context, req *types.QueryV1Aud
 	case !errIsNotFound(err):
 		return nil, status.Error(codes.Internal, err.Error())
 	}
+	panel, err := q.k.V1C3.Panel.Get(ctx, taskKey)
+	switch {
+	case err == nil:
+		view.Panel = &panel
+		refs, err := q.k.v1C4ReferenceVerifiersFor(ctx, panel.ModelId, panel.RequiredEnvClassId, v1C4MaxReferenceVerifiersInView)
+		if err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		view.ReferenceVerifiers = refs
+	case !errIsNotFound(err):
+		return nil, status.Error(codes.Internal, err.Error())
+	}
 	return &types.QueryV1AuditMaterialResponse{View: view}, nil
+}
+
+// v1C4MaxReferenceVerifiersInView bounds the reference Verifiers one material
+// view lists.
+const v1C4MaxReferenceVerifiersInView = 64
+
+// v1C4ReferenceVerifiersFor lists, in key order and at most limit, the active
+// reference Verifiers registered for a model and environment class. The
+// registry is governance-maintained and small; the walk stops at limit
+// matches (query only, never in a transaction).
+func (k Keeper) v1C4ReferenceVerifiersFor(ctx context.Context, modelID []byte, envClass string, limit int) ([]string, error) {
+	iter, err := k.V1C3.Reference.Iterate(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer iter.Close()
+	var out []string
+	for ; iter.Valid() && len(out) < limit; iter.Next() {
+		ref, err := iter.Value()
+		if err != nil {
+			return nil, err
+		}
+		if !ref.Active || !containsBytes(ref.ModelIds, modelID) || !containsString(ref.EnvClassIds, envClass) {
+			continue
+		}
+		out = append(out, ref.OperatorAddress)
+	}
+	return out, nil
+}
+
+func containsBytes(list [][]byte, want []byte) bool {
+	for _, item := range list {
+		if bytes.Equal(item, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
 
 // V1DrawHeightSeed returns the V1 audit draw seed of one anchor height (C4 §2.4

@@ -11,6 +11,8 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/gogoproto/proto"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -24,6 +26,13 @@ func (m msgServer) SubmitVerifierHandraises(ctx context.Context, msg *types.MsgS
 	}
 	if len(msg.Handraises) == 0 {
 		return nil, errorsmod.Wrap(types.ErrInvalidOpenVerify, "verifier proposal must contain a handraise")
+	}
+	// V1 protocol, C3: a V1 task's Verifiers are drawn from the active pool;
+	// the post-receipt handraise is closed for it.
+	if isV1, err := m.k.V1.AuditMeta.Has(ctx, types.NewTaskKey(msg.TaskId)); err != nil {
+		return nil, err
+	} else if isV1 {
+		return nil, status.Error(codes.FailedPrecondition, "the V1 protocol draws Verifiers from the active pool; the post-receipt handraise is closed")
 	}
 	if _, _, err := m.k.canonicalAddress("submitter_address", msg.SubmitterAddress); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidOpenVerify, err.Error())

@@ -202,7 +202,15 @@ func validateV1SwitchAgainstHubParams(windows types.TaskSafetyWindows, params ty
 	if params.Beacon.VrfRequiredFromHeight == 0 {
 		return errorsmod.Wrap(types.ErrV1ParamsConflict, "beacon.vrf_required_from_height cannot be cleared while the Task V1 protocol is enabled")
 	}
-	return validateV1C2ServiceParams(windows, params)
+	if err := validateV1C2ServiceParams(windows, params); err != nil {
+		return err
+	}
+	// C3: schema version 3, the third-party validator separation, a resume
+	// cooldown and an entity cap.
+	if err := types.ValidateV1C3HubParamsForV1(params); err != nil {
+		return errorsmod.Wrap(types.ErrV1ParamsConflict, err.Error())
+	}
+	return nil
 }
 
 // validateV1C2ServiceParams is the Hub half of the C2 calibration (§4.2): a

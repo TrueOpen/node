@@ -669,11 +669,11 @@ func (f domainGoldenField) encode(t *testing.T, where string) []byte {
 // locally generated digest into a cross-language release vector. These entries
 // therefore remain visible until the Wire vector gap is closed.
 var domainVectorCoverageAllowlistV1 = map[string]string{
-	shared.DomainV1HeightSeedDegradedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
-	shared.DomainV1HeightSeedDualV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
-	shared.DomainV1HeightSeedForcedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
-	shared.DomainV1HeightSeedSingleV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
-	shared.DomainV1TaskDrawSeedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1HeightSeedDegradedV1:   "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1HeightSeedDualV1:       "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1HeightSeedForcedV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1HeightSeedSingleV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1TaskDrawSeedV1:         "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainBeaconVRFInputV1:         "no released cross-language input vector",
 	shared.DomainBeginBridgeCutoverV1:     "Wire bridge action vectors missing",
 	shared.DomainBridgeInflightManifestV1: "Wire bridge manifest vectors missing",
@@ -700,8 +700,8 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 	"TRUEOPEN_SDK_BODY_RESUME_OUTPUT_V1":       "Wire testdata/v1/task/sdk_request_body_v1.json; Nexus owns this request body",
 	"TRUEOPEN_VERIFIER_VALUE_EVIDENCE_V1":      "Wire testdata/v1/task/value_evidence_v1.json; Node uses the pinned shared digest and tests funded attribution separately",
 
-	shared.DomainBridgeDeploymentManifestV1: "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
-	shared.DomainOrderInputTokensV1:         "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
+	shared.DomainBridgeDeploymentManifestV1:    "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
+	shared.DomainOrderInputTokensV1:            "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
 	"TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2": "Wire testdata/v1/task/builder_confirmation_v1.json",
 	"TRUEOPEN_OUTPUT_STREAM_HEADER_V1":         "Wire testdata/v1/task/output_stream_header_v1.json",
 	"TRUEOPEN_PREFILL_TOKEN_METRIC_LEAF_V3":    "Wire testdata/v1/task/metric_leaf_v3.json",
@@ -728,9 +728,10 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 	shared.DomainOutputChunkV1:                     "Wire testdata/v1/task/output_chunk_equivocation_v1.json; TestOutputChunkEquivocationPublishedVector executes signing and proof producers",
 	// Neither domain has a producer here: the stream terminator is signed by the
 	// selected Worker's service key.
-	"TRUEOPEN_OUTPUT_FIN_V1": "Wire testdata/v1/task/output_mmr_v1.json",
-	shared.DomainUSDCRouteV1: "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
-	shared.DomainVRFKeyPoPV1: "Wire testdata/v1/hub/bridge_vrf_v1.json; TestVrfKeyPoPDigestMatchesPinnedWireForBothRoles executes both roles",
+	"TRUEOPEN_OUTPUT_FIN_V1":     "Wire testdata/v1/task/output_mmr_v1.json",
+	shared.DomainUSDCRouteV1:     "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
+	shared.DomainV1PanelResultV1: "Wire testdata/v1/task/v1_panel_result_v1.json; TestV1PanelValueRootMatchesWireVectors in x/task/types/v1c3_judge_test.go executes the producer",
+	shared.DomainVRFKeyPoPV1:     "Wire testdata/v1/hub/bridge_vrf_v1.json; TestVrfKeyPoPDigestMatchesPinnedWireForBothRoles executes both roles",
 }
 
 // domainsCoveredWithoutFieldOrder is the gap between "a fixture names this domain"

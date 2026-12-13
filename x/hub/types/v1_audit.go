@@ -47,7 +47,7 @@ func (s ModelAuditConfigState) Validate() error {
 	if s.PanelVerifyRatioBps > ModelAuditPanelVerifyRatioMaxBps {
 		return fmt.Errorf("panel_verify_ratio_bps must be at most %d", ModelAuditPanelVerifyRatioMaxBps)
 	}
-	return nil
+	return s.validateV1C3()
 }
 
 // Validate checks the security fund ledger.

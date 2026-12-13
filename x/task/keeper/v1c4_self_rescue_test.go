@@ -662,3 +662,32 @@ func TestV1C4SelfRescueGasThroughTheConclusion(t *testing.T) {
 		})
 	}
 }
+
+// The material view carries the C3 panel and the reference Verifiers of its
+// model and environment class, which the Task Builder's download
+// authorization reads.
+func TestV1C4AuditMaterialQueryCarriesThePanel(t *testing.T) {
+	c := newC4Fixture(t)
+	c.sample(t)
+	q := &queryServer{k: c.keeper}
+	panel := types.V1PanelAssignmentState{TaskId: append([]byte(nil), c.taskID...), ModelId: c.modelID, RequiredEnvClassId: "env-a",
+		SeatOccupants: []string{c.verifiers[0], c.verifiers[1], c.verifiers[2]}, AwaitingReferenceArb: true}
+	require.NoError(t, c.keeper.V1C3.Panel.Set(c.ctx, c.taskKey, panel))
+	refs := []types.ReferenceVerifierState{
+		{OperatorAddress: v1TestAddress(0xa1), Active: true, ModelIds: [][]byte{c.modelID}, EnvClassIds: []string{"env-a"}},
+		{OperatorAddress: v1TestAddress(0xa2), Active: false, ModelIds: [][]byte{c.modelID}, EnvClassIds: []string{"env-a"}},
+		{OperatorAddress: v1TestAddress(0xa3), Active: true, ModelIds: [][]byte{bytes32(0x77)}, EnvClassIds: []string{"env-a"}},
+		{OperatorAddress: v1TestAddress(0xa4), Active: true, ModelIds: [][]byte{c.modelID}, EnvClassIds: []string{"env-b"}},
+	}
+	for _, ref := range refs {
+		key, err := c.keeper.sessionAddressToStore("reference", ref.OperatorAddress)
+		require.NoError(t, err)
+		require.NoError(t, c.keeper.V1C3.Reference.Set(c.ctx, key, ref))
+	}
+	response, err := q.V1AuditMaterial(c.ctx, &types.QueryV1AuditMaterialRequest{TaskId: c.taskID})
+	require.NoError(t, err)
+	require.NotNil(t, response.View.Panel)
+	require.True(t, response.View.Panel.AwaitingReferenceArb)
+	require.Equal(t, panel.SeatOccupants, response.View.Panel.SeatOccupants)
+	require.Equal(t, []string{v1TestAddress(0xa1)}, response.View.ReferenceVerifiers)
+}

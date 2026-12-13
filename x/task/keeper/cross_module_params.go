@@ -77,6 +77,8 @@ func taskSafetyWindowsFromParams(params types.TaskParamsV1) (hubtypes.TaskSafety
 		V1DefaultGrayWindowTrigger:     params.Verification.DefaultGrayWindowTriggerCount,
 		V1DefaultGrayProbeTrigger:      params.Verification.DefaultGrayProbeTriggerCount,
 		V1DefaultGrayWatchTrigger:      params.Verification.DefaultGrayWatchTriggerCount,
+		// C3.
+		V1MaxVerifierInflightCap: params.Verification.MaxVerifierInflightCap,
 	}, nil
 }
 

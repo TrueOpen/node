@@ -171,6 +171,9 @@ type TaskSafetyWindows struct {
 	V1DefaultGrayWindowTrigger     uint32
 	V1DefaultGrayProbeTrigger      uint32
 	V1DefaultGrayWatchTrigger      uint32
+	// V1 protocol, C3: the cap a Verifier's declared in-flight count is
+	// checked against.
+	V1MaxVerifierInflightCap uint32
 }
 
 type MsgServerDependencies struct {

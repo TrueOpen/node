@@ -308,8 +308,10 @@ func (p TaskParamsV1) validateV1C2Params() error {
 	// The life cap must cover the worst audit path (§6.1 第 3、4 条):
 	// upload + re-upload + 2 verify + reference + outage cap + late window
 	// (192,825 at the Recommended values).
-	floor, overflow := shared.CheckedSumUint64(V1C3UploadWindowBlocks, V1C3ReuploadWindowBlocks, 2*V1C3VerifyWindowBlocks,
-		V1C3ReferenceWindowBlocks, v.OutageExtensionMaxBlocks, v.AnchorLateWindowBlocks)
+	// C3: the windows are VerificationParamsV1 88-93 (ValidateV1C3Lifecycle
+	// checks the same sum).
+	floor, overflow := shared.CheckedSumUint64(v.UploadWindowBlocks, v.ReuploadWindowBlocks, v.VerifyWindowBlocks, v.VerifyWindowBlocks,
+		v.ReferenceWindowBlocks, v.OutageExtensionMaxBlocks, v.AnchorLateWindowBlocks)
 	if overflow || v.MaxAuditLifecycleBlocks < floor {
 		return fmt.Errorf("verification.max_audit_lifecycle_blocks must cover the worst audit path of %d blocks", floor)
 	}

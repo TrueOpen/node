@@ -149,7 +149,11 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 			DueHeight: key.K1(), Worker: address, Period: key.K3(), Builder: builder})
 	}
 	// C2: consequences and the Worker-side state machine.
-	return k.exportV1C2Genesis(ctx, genesis)
+	if err := k.exportV1C2Genesis(ctx, genesis); err != nil {
+		return err
+	}
+	// C3: the Verifier panel and the reference group.
+	return k.exportV1C3Genesis(ctx, genesis)
 }
 
 func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) error {
@@ -322,7 +326,11 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 		}
 	}
 	// C2: consequences and the Worker-side state machine.
-	return k.initV1C2Genesis(ctx, genesis)
+	if err := k.initV1C2Genesis(ctx, genesis); err != nil {
+		return err
+	}
+	// C3: the Verifier panel and the reference group.
+	return k.initV1C3Genesis(ctx, genesis)
 }
 
 // EnsureAuditPoolCustodyInvariant checks that the audit pool ledger equals the

@@ -454,6 +454,10 @@ func paramsMessageDescriptor(t *testing.T, fullName string) protoreflect.Message
 // schema version 3.
 var (
 	paramsTaskSchemaVersion uint64
+	// paramsHubSchemaVersion is the schema_version of the HubParamsV2 body
+	// being walked: ServiceParamsV1 fields 30-32 (V1 protocol, C3) are framed
+	// only at Hub schema version 3.
+	paramsHubSchemaVersion  uint64
 	paramsV1NestedLastField = map[protoreflect.FullName]protoreflect.FieldNumber{
 		"task.v1.VerificationParamsV1": 43,
 		"task.v1.TaskCleanupParamsV1":  7,
@@ -465,6 +469,9 @@ func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescri
 	t.Helper()
 	if descriptor.FullName() == "task.v1.TaskParamsV1" {
 		paramsTaskSchemaVersion = message.Get(descriptor.Fields().ByName("schema_version")).Uint()
+	}
+	if descriptor.FullName() == "hub.v1.HubParamsV2" {
+		paramsHubSchemaVersion = message.Get(descriptor.Fields().ByName("schema_version")).Uint()
 	}
 	fields := descriptor.Fields()
 	framed := paramsFramedFieldCount(descriptor, message)
@@ -612,6 +619,15 @@ func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message p
 		count := 0
 		for i := 0; i < descriptor.Fields().Len(); i++ {
 			if descriptor.Fields().Get(i).Number() <= last {
+				count++
+			}
+		}
+		return count
+	}
+	if descriptor.FullName() == "hub.v1.ServiceParamsV1" && paramsHubSchemaVersion < uint64(hubtypes.HubParamsSchemaVersionV3) {
+		count := 0
+		for i := 0; i < descriptor.Fields().Len(); i++ {
+			if descriptor.Fields().Get(i).Number() <= 29 {
 				count++
 			}
 		}

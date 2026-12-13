@@ -177,7 +177,7 @@ func ResultReceiptSigningDigest(receipt ResultReceiptV3) ([32]byte, error) {
 	if err != nil {
 		return [32]byte{}, err
 	}
-	digest, err := shared.NewCanonicalHashBuilderV1(shared.MustDomain(shared.DomainResultV3)).Raw(
+	builder := shared.NewCanonicalHashBuilderV1(shared.MustDomain(shared.DomainResultV3)).Raw(
 		shared.Uint32BE(receipt.SchemaVersion),
 		chainID,
 		taskID,
@@ -195,7 +195,13 @@ func ResultReceiptSigningDigest(receipt ResultReceiptV3) ([32]byte, error) {
 		receipt.VerifierValueRoot,
 		shared.Uint32BE(receipt.MetricLeafCount),
 		receipt.VerifierEvidenceKeyCommitment,
-	).Sum()
+	)
+	// V1 protocol, C3: a schema_version 4 receipt (a V1 panel reveal) frames
+	// fields 21 and 22 after field 18; schema_version 3 frames neither.
+	if receipt.SchemaVersion == ResultReceiptSchemaVersionV1Panel {
+		builder = builder.Raw(shared.Uint32BE(uint32(receipt.BillingCheckVerdict)), shared.Uint64BE(receipt.VerifiedBillingUnits))
+	}
+	digest, err := builder.Sum()
 	if err != nil {
 		return [32]byte{}, err
 	}

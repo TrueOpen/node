@@ -2443,7 +2443,7 @@
       "event": "17 result_accepted field 5",
       "query": "QueryResultReceipt",
       "contract_section": "Public wire domain TRUEOPEN_RESULT_V3",
-      "note": "Canonical metric_summary is a required nested MetricSummaryV1 frame. ResultReceiptV3 field 15 service_signature stays out of the preimage; fields 16-18 bind the Verifier value root, metric leaf count and plaintext zero32 reservation. Protobuf marshal bytes must never be hashed.",
+      "note": "Canonical metric_summary is a required nested MetricSummaryV1 frame. ResultReceiptV3 field 15 service_signature stays out of the preimage; fields 16-18 bind the Verifier value root, metric leaf count and plaintext zero32 reservation. A schema_version 4 receipt (a V1 audit panel reveal, C3) frames fields 21 (uint32_be) and 22 (uint64_be) after field 18; a schema_version 3 receipt frames neither, so its digest is unchanged. Protobuf marshal bytes must never be hashed.",
       "registration_review": "https://github.com/TrueOpen/wire/pull/14",
       "supersedes": {
         "domain": "TRUEOPEN_RESULT_V2",
@@ -3872,6 +3872,30 @@
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
       "note": "Height seed on a chain with a single bonded validator (min_distinct_vrf_proposers 1): the first verified proposer beacon from anchor_height + 2 on."
+    },
+    {
+      "domain": "TRUEOPEN_V1_PANEL_RESULT_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "task_id",
+        "verify_round",
+        "verifier_operator_address",
+        "metric_summary_hash",
+        "primary_metrics",
+        "isolated_position_breach",
+        "billing_check_verdict",
+        "verified_billing_units"
+      ],
+      "producer": "a Verifier of a V1 audit panel (C3); the Task Keeper recomputes it from the revealed ResultReceiptV3 (schema_version 4)",
+      "consumers": "ResultReceiptV3.verifier_value_root of a V1 panel reveal, and through it TRUEOPEN_RESULT_COMMITMENT_V3",
+      "store": "V1PanelVoteState (the revealed fields)",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_V1_PANEL_RESULT_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "The operator address is a decoded raw20 account address; verify_round, isolated_position_breach (0 or 1) and billing_check_verdict are uint32_be, verified_billing_units uint64_be. metric_summary_hash is the TRUEOPEN_METRIC_SUMMARY_V1 digest of the revealed metric summary (of the empty summary on a step-sampled profile). primary_metrics is one field: uint32_be(count) followed by uint32_be(value) per slot in slot order. The V1 panel draw uses plain SHA-256 values that are not framed digests. Independent seats go, in rank order, to the entities of the pool snapshot with the smallest entity score SHA-256(ascii('TRUEOPEN_V1_ENTITY_DRAW_V1') || task_draw_seed || entity_id) (compared as 32-byte big-endian numbers, ties by entity_id) that have a live node, each to its live node with the smallest node score SHA-256(ascii('TRUEOPEN_V1_ENTITY_NODE_V1') || task_draw_seed || entity_id || ascii(bech32 operator address)). The reference draw is SHA-256(ascii('TRUEOPEN_V1_REFERENCE_DRAW_V1') || task_draw_seed || uint32_be(step)), where step counts every hash of that prefix for the task from 0; each value is read as BigEndian.Uint64 of its first 8 bytes and accepted below the largest multiple of the candidate count (rejection sampling); after 64 rejections the last value is taken modulo the count. entity_id is SHA-256(ascii('TRUEOPEN_V1_ENTITY_V1') || the smallest bech32 operator address of the entity)."
     },
     {
       "domain": "TRUEOPEN_V1_TASK_DRAW_SEED_V1",
