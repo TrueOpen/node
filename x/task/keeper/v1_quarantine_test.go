@@ -212,6 +212,91 @@ func TestV1BillingHoldExpiryThatKeepsFailingIsQuarantined(t *testing.T) {
 	f.requireConserved(t)
 }
 
+// A Task Builder check that arrives while the hold's expiry is quarantined
+// releases the hold itself. The quarantine goes with it: nothing is left to
+// retry, and no stale entry survives the task.
+func TestV1LateBillingCheckLiftsAQuarantinedHold(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	held := f.heldTask(t)
+	expire := held + types.RecommendedBillingAttestMaxHoldBlocks
+	windowKey := types.NewVerifyRoundKey(f.taskKey, types.VerifyRoundV1)
+	window, err := f.keeper.VerifierCandidateWindow.Get(f.ctx, windowKey)
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.VerifierCandidateWindow.Remove(f.ctx, windowKey))
+	threshold := uint64(types.V1QueueFailureQuarantineThreshold)
+	f.blocks(t, expire, expire+threshold-1)
+	require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD))
+	require.NoError(t, f.keeper.VerifierCandidateWindow.Set(f.ctx, windowKey, window))
+
+	height := expire + threshold + 5
+	response, err := f.server.AttestSlowReceipts(f.at(int64(height)), &types.MsgAttestSlowReceipts{
+		SubmitterAddress: f.builders[0],
+		Items: []types.SlowReceiptAttestationV1{{
+			TaskId: f.taskID, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, AttestedBillingUnits: 4,
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Results[0].Status)
+	meta := f.meta(t)
+	require.False(t, meta.SettlementHeldForBilling)
+	require.Equal(t, uint64(4), meta.SettledUnits)
+	require.Equal(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED, meta.QuarantinedQueue)
+	require.Zero(t, meta.QueueFailures)
+	require.False(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD))
+	require.ErrorIs(t, f.retry(height, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD, f.taskID, 0), types.ErrInvalidQuarantineRetry)
+	f.requireConserved(t)
+	var exported types.GenesisState
+	require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
+	require.NoError(t, types.ValidateV1Genesis(exported))
+}
+
+// ---- slow receipt -------------------------------------------------------------------
+
+// A slow receipt whose window expiry is quarantined is still checked by the
+// Task Builder: the check lifts the quarantine, the failure count starts
+// afresh, and the task is drawn as any checked receipt is.
+func TestV1LateBillingCheckLiftsAQuarantinedSlowReceipt(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	f.seedPriorReceipt(t, 0, 0)
+	f.dispatch(t, 5)
+	f.slowReceipt(t, 10)
+	meta := f.meta(t)
+	due := types.NewDeadlineIndexKey(meta.SlowDueHeight, f.taskKey)
+	// The expiry has failed in all but one block; the next failure quarantines it.
+	meta.QueueFailures = types.V1QueueFailureQuarantineThreshold - 1
+	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, f.taskKey, meta))
+	require.NoError(t, f.keeper.v1NoteTaskQueueFailure(f.at(int64(meta.SlowDueHeight)), types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT, due, meta.SlowDueHeight))
+	require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT))
+	queued, err := v1AnyDue(f.ctx, f.keeper.V1.SlowReceiptDue)
+	require.NoError(t, err)
+	require.False(t, queued)
+	var exported types.GenesisState
+	require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
+	require.NoError(t, types.ValidateV1Genesis(exported))
+
+	response, err := f.server.AttestSlowReceipts(f.at(40), &types.MsgAttestSlowReceipts{
+		SubmitterAddress: f.builders[0],
+		Items: []types.SlowReceiptAttestationV1{{
+			TaskId: f.taskID, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, AttestedBillingUnits: anchorOnlyGenerated,
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Results[0].Status)
+	meta = f.meta(t)
+	require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, meta.BillingStatus)
+	require.Equal(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED, meta.QuarantinedQueue)
+	require.Zero(t, meta.QueueFailures, "the draw queue counts its own failures")
+	require.Equal(t, uint64(40), meta.AnchorHeight)
+	require.False(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT))
+	require.ErrorIs(t, f.retry(41, types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT, f.taskID, 0), types.ErrInvalidQuarantineRetry)
+
+	f.setBeacon(42, "valcons-a", bytes32(1))
+	f.setBeacon(43, "valcons-b", bytes32(2))
+	f.blocks(t, 40, 60)
+	require.Equal(t, uint64(43), f.meta(t).DrawHeight)
+	f.requireConserved(t)
+}
+
 // ---- arrears ------------------------------------------------------------------------
 
 // An arrears row that cannot be paid although the pool covers it is skipped:

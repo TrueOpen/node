@@ -67,6 +67,20 @@ func (k Keeper) v1NoteTaskQueueFailure(ctx context.Context, queue types.V1QueueK
 	})
 }
 
+// v1LeaveTaskQueue is called when a task leaves the queue named by queue
+// other than by its own turn there: a late Task Builder check settles a held
+// settlement or ends the slow receipt window. The failure count starts afresh
+// for the next queue, and a quarantine from this queue is lifted, since there
+// is nothing left in it to retry. The caller writes meta.
+func (k Keeper) v1LeaveTaskQueue(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, queue types.V1QueueKindV1) error {
+	meta.QueueFailures = 0
+	if meta.QuarantinedQueue != queue {
+		return nil
+	}
+	meta.QuarantinedQueue = types.V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED
+	return k.V1.Quarantine.Remove(ctx, collections.Join(uint32(queue), taskKey))
+}
+
 func (k Keeper) v1TaskQueue(queue types.V1QueueKindV1) (collections.KeySet[types.DeadlineIndexKey], bool) {
 	switch queue {
 	case types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW:

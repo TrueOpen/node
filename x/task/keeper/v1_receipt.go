@@ -259,6 +259,11 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 			return 0, err
 		}
 		meta.SlowDueHeight = 0
+		// The check ends the slow receipt window, also for a task that was
+		// quarantined from its expiry queue.
+		if err := k.v1LeaveTaskQueue(ctx, taskKey, &meta, types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT); err != nil {
+			return 0, err
+		}
 		if attest.status == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED {
 			gross, err := shared.ParseAmount(meta.ReceiptGrossAmount)
 			if err != nil {
@@ -500,7 +505,8 @@ func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndex
 		if overflow {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "slow receipt check window overflows")
 		}
-		meta.SlowDueHeight = next
+		// The turn succeeded: the failure count starts afresh.
+		meta.SlowDueHeight, meta.QueueFailures = next, 0
 		if err := k.V1.SlowReceiptDue.Set(ctx, types.NewDeadlineIndexKey(next, taskKey)); err != nil {
 			return err
 		}

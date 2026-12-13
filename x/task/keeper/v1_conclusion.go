@@ -387,6 +387,10 @@ func (k Keeper) v1ReleaseBillingHold(ctx context.Context, taskKey types.TaskKey,
 	if err := k.V1.BillingHoldDue.Remove(ctx, types.NewDeadlineIndexKey(meta.HoldExpireHeight, taskKey)); err != nil {
 		return err
 	}
+	// A late check may release a hold whose expiry was quarantined.
+	if err := k.v1LeaveTaskQueue(ctx, taskKey, meta, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD); err != nil {
+		return err
+	}
 	return k.v1SettleConcluded(ctx, taskKey, meta, units > 0, units, height)
 }
 

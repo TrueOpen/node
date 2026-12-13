@@ -54,11 +54,20 @@ func ValidateV1Genesis(gs GenesisState) error {
 				return fmt.Errorf("audit_pool_ledger.quarantined_total: %w", err)
 			}
 		}
+		queued := make(map[uint64]struct{}, len(gs.VerifierArrears))
+		for _, row := range gs.VerifierArrears {
+			queued[row.Seq] = struct{}{}
+		}
 		held := uint64(0)
 		for index, row := range gs.QuarantinedVerifierArrears {
 			due, err := validateArrearsRow(row, ledger.NextSeq)
 			if err != nil || (index > 0 && row.Seq <= gs.QuarantinedVerifierArrears[index-1].Seq) {
 				return fmt.Errorf("quarantined_verifier_arrears[%d] is out of sequence or malformed", index)
+			}
+			// A row is either queued or quarantined: a retry puts it back
+			// under its own sequence.
+			if _, both := queued[row.Seq]; both {
+				return fmt.Errorf("quarantined_verifier_arrears[%d] is also queued", index)
 			}
 			held += due
 		}
@@ -92,6 +101,9 @@ func ValidateV1Genesis(gs GenesisState) error {
 		if meta.AuditRateBps > BasisPointsMaximum {
 			return fmt.Errorf("task_audit_metas[%d].audit_rate_bps exceeds %d", index, BasisPointsMaximum)
 		}
+		if !v1QuarantineMatchesMeta(meta) {
+			return fmt.Errorf("task_audit_metas[%d].quarantined_queue does not match where the task stands", index)
+		}
 	}
 	for index, state := range gs.DrawHeightStates {
 		ready := state.Status == DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY
@@ -111,6 +123,24 @@ func ValidateV1Genesis(gs GenesisState) error {
 		}
 	}
 	return nil
+}
+
+// v1QuarantineMatchesMeta reports whether a task's quarantine names a task
+// queue the task still stands in, so that a retry has a row to put back.
+func v1QuarantineMatchesMeta(meta TaskAuditMetaState) bool {
+	switch meta.QuarantinedQueue {
+	case V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED:
+		return true
+	case V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW:
+		return meta.ReceiptHeight != 0 && meta.AnchorHeight != 0 && meta.DrawHeight == 0
+	case V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD:
+		return meta.SettlementHeldForBilling && meta.HoldExpireHeight != 0
+	case V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT:
+		return meta.BillingStatus == BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW && meta.SlowDueHeight != 0
+	default:
+		// The arrears queue holds rows, not tasks.
+		return false
+	}
 }
 
 func validateArrearsRow(row VerifierArrearsState, nextSeq uint64) (uint64, error) {
