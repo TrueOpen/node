@@ -215,6 +215,20 @@ func TestV1GenesisRoundTrip(t *testing.T) {
 
 			restarted := newAnchorOnlyFixture(t, 1_000_000, false)
 			require.Zero(t, v1CountRows(t, restarted.ctx, restarted.keeper))
+			if exported.AuditPoolLedger != nil {
+				// An import whose pool account does not hold what the ledger
+				// records is refused; with the account funded it is accepted.
+				pool, err := shared.ParseAmount(exported.AuditPoolLedger.BalanceTotal)
+				require.NoError(t, err)
+				bank := newV1TestBank()
+				restarted.keeper.bankKeeper = bank
+				if pool != 0 {
+					refused := newAnchorOnlyFixture(t, 1_000_000, false)
+					refused.keeper.bankKeeper = newV1TestBank()
+					require.ErrorContains(t, refused.keeper.initV1Genesis(refused.ctx, exported), "does not match its ledger")
+				}
+				bank.fund(types.AuditPoolModuleName, int64(pool))
+			}
 			require.NoError(t, restarted.keeper.initV1Genesis(restarted.ctx, exported))
 			var again types.GenesisState
 			require.NoError(t, restarted.keeper.exportV1Genesis(restarted.ctx, &again))

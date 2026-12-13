@@ -275,6 +275,12 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 			return err
 		}
 	}
+	if genesis.AuditPoolLedger != nil {
+		// The ledger and the pool account must agree from the first block.
+		if err := k.EnsureAuditPoolCustodyInvariant(ctx, true); err != nil {
+			return err
+		}
+	}
 	for _, row := range genesis.BuilderHeartbeats {
 		key, err := actor("builder", row.Builder)
 		if err != nil {
@@ -299,6 +305,9 @@ func (k Keeper) EnsureAuditPoolCustodyInvariant(ctx context.Context, withRows bo
 	denom := k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).BusinessDenom
 	if denom != "" {
 		actual := k.bankKeeper.GetBalance(ctx, authtypes.NewModuleAddress(types.AuditPoolModuleName), denom).Amount
+		if actual.IsNil() {
+			actual = sdkmath.ZeroInt()
+		}
 		if !actual.Equal(sdkmath.NewIntFromUint64(balance)) {
 			return errorsmod.Wrapf(types.ErrInvariantBroken, "audit pool balance %s does not match its ledger %d", actual, balance)
 		}
@@ -325,4 +334,13 @@ func (k Keeper) EnsureAuditPoolCustodyInvariant(ctx context.Context, withRows bo
 		return errorsmod.Wrapf(types.ErrInvariantBroken, "verifier arrears rows sum to %d, the ledger records %d", sum, arrears)
 	}
 	return nil
+}
+
+// ensureAuditPoolCustodyIfPresent is the registered form of the custody
+// invariant: it has nothing to check before the ledger exists.
+func (k Keeper) ensureAuditPoolCustodyIfPresent(ctx context.Context) error {
+	if has, err := k.V1.PoolLedger.Has(ctx); err != nil || !has {
+		return err
+	}
+	return k.EnsureAuditPoolCustodyInvariant(ctx, false)
 }

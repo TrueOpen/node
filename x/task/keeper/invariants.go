@@ -37,6 +37,11 @@ const (
 	// InvariantDeadlineIndexNonZeroHeight covers every height-keyed Task deadline
 	// index.
 	InvariantDeadlineIndexNonZeroHeight = "deadline_index_nonzero_height"
+
+	// InvariantAuditPoolCustody checks, in O(1), that the audit pool module
+	// account holds exactly what the audit pool ledger records (V1 protocol).
+	// It passes trivially on a chain whose ledger does not exist.
+	InvariantAuditPoolCustody = "audit_pool_custody"
 )
 
 // The fresh V1 store has no migration surface. The former
@@ -57,6 +62,7 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 		{InvariantEscrowReservedLedger, "tracked escrow balance total equals a full recount of Session balances", k.EnsureEscrowReservedInvariant},
 		{InvariantSessionOpenPending, "every stream open_pending_count equals its RESERVED task budget count", k.EnsureSessionOpenPendingInvariant},
 		{InvariantDeadlineIndexNonZeroHeight, "no deadline index row sits at height 0", k.EnsureDeadlineIndexNonZeroHeightInvariant},
+		{InvariantAuditPoolCustody, "audit pool account balance equals the audit pool ledger", k.ensureAuditPoolCustodyIfPresent},
 	}
 }
 
