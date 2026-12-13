@@ -111,7 +111,7 @@ func (p TaskParamsV1) WithV1Recommended(distinctProposers uint32) TaskParamsV1 {
 	p.Batch.MaxBatchReceiptBytes = RecommendedMaxBatchReceiptBytes
 	p.Cleanup.MaxFenwickPruneNodesPerBlock = RecommendedMaxFenwickPruneNodesPerBlock
 	p.Cleanup.MaxArrearsPayoutsPerBlock = RecommendedMaxArrearsPayoutsPerBlock
-	return p
+	return p.withV1C2Recommended()
 }
 
 func v1AmountPtr(value uint64) *shared.Amount {
@@ -146,6 +146,14 @@ func (p TaskParamsV1) v1FieldsUnset() bool {
 // frame them, so it must leave all of them unset; a schema version 3 body must
 // carry canonical amounts, and every range applies once the switch is on.
 func (p TaskParamsV1) validateV1Params() error {
+	if err := p.validateV1C1Params(); err != nil {
+		return err
+	}
+	return p.validateV1C2Params()
+}
+
+// validateV1C1Params checks the C1 fields.
+func (p TaskParamsV1) validateV1C1Params() error {
 	if p.SchemaVersion < TaskParamsSchemaVersionV3 {
 		if !p.v1FieldsUnset() {
 			return fmt.Errorf("V1 protocol parameters require schema_version %d", TaskParamsSchemaVersionV3)
@@ -313,17 +321,23 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	fields = append(fields, shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(v.BuilderSilentOutageThresholdBlocks),
 		shared.Uint64BE(v.OutageExtensionMaxBlocks),
+	)...)
+	// C2: fields 58-85, between 57 and 150.
+	fields = append(fields, v1C2VerificationCanonicalFields(v)...)
+	fields = append(fields, shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(v.BuilderHeartbeatIntervalBlocks),
 		shared.Uint64BE(v.BillingAttestMaxHoldBlocks),
 	)...)
-	return append(fields, canonicalTaskParamsAmountFields(V1Amount(v.AuditPoolTreasuryMinReserve))...)
+	fields = append(fields, canonicalTaskParamsAmountFields(V1Amount(v.AuditPoolTreasuryMinReserve))...)
+	// C2: fields 170 and 171, after 152.
+	return append(fields, v1C2VerificationTailCanonicalFields(v)...)
 }
 
 func v1CleanupCanonicalFields(p TaskCleanupParamsV1) []shared.CanonicalFieldV1 {
-	return shared.RawCanonicalFieldsV1(
-		shared.Uint32BE(p.MaxFenwickPruneNodesPerBlock),
-		shared.Uint32BE(p.MaxArrearsPayoutsPerBlock),
-	)
+	fields := shared.RawCanonicalFieldsV1(shared.Uint32BE(p.MaxFenwickPruneNodesPerBlock))
+	// C2: fields 9-11, between 8 and 12.
+	fields = append(fields, v1C2CleanupCanonicalFields(p)...)
+	return append(fields, shared.RawCanonicalFieldV1(shared.Uint32BE(p.MaxArrearsPayoutsPerBlock)))
 }
 
 func v1BatchCanonicalFields(p BatchParamsV1) []shared.CanonicalFieldV1 {

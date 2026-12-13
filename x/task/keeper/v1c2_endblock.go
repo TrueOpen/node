@@ -1,0 +1,312 @@
+package keeper
+
+import (
+	"context"
+
+	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+// v1C2RetryBlocks is how far a deadline item that failed is pushed back: it
+// stays scheduled but never holds the head of its queue.
+const v1C2RetryBlocks = uint64(16)
+
+// v1C2EndBlock is the C2 part of the V1 EndBlock. It runs only on a chain whose
+// V1 outage clock exists (v1EndBlock returns before it otherwise). Per block it
+// handles at most:
+//
+//	batch publication ends     V1C2DueItemsPerBlock
+//	material window deadlines  V1C2DueItemsPerBlock
+//	audit life caps            V1C2DueItemsPerBlock
+//	escalation deadlines       V1C2DueItemsPerBlock
+//	gray review deadlines      V1C2DueItemsPerBlock
+//	gray watch ends            V1C2DueItemsPerBlock
+//	pending effects executed   V1MaxPendingEffectsPerBlock
+//	V1 stops ended             V1C2DueItemsPerBlock
+//	probe roots and salts      max_probe_root_prune_per_block
+//	recent late windows        V1C2DueItemsPerBlock
+//	fault ledgers pruned       max_v1_fault_ledger_prune_per_block
+//
+// Every item runs in a cache of its own: a failing item is pushed back by
+// v1C2RetryBlocks and never blocks the items behind it or the block.
+func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.TaskParamsV1) {
+	limit := types.V1C2DueItemsPerBlock
+	k.v1Step(ctx, "c2_batch_publication", func(c context.Context) error { return k.v1ProcessBatchPublications(c, height, limit) })
+	k.v1Step(ctx, "c2_material_windows", func(c context.Context) error {
+		return k.v1RunTaskDue(c, k.V1C2.MaterialDue, height, limit, k.v1MaterialWindowDue)
+	})
+	k.v1Step(ctx, "c2_lifecycle_cap", func(c context.Context) error {
+		return k.v1RunTaskDue(c, k.V1C2.LifecycleCapDue, height, limit, func(cc context.Context, key types.DeadlineIndexKey, _ uint64) error {
+			return k.v1LifecycleCapDue(cc, key)
+		})
+	})
+	k.v1Step(ctx, "c2_escalation", func(c context.Context) error { return k.v1RunEscalationDue(c, height, limit) })
+	k.v1Step(ctx, "c2_gray_review", func(c context.Context) error {
+		return k.v1RunModelDue(c, k.V1C2.GrayReviewDue, height, limit, func(cc context.Context, worker types.AddrKey, model []byte, due uint64) error {
+			return k.v1GrayReviewDeadline(cc, worker, model, due, height)
+		})
+	})
+	k.v1Step(ctx, "c2_gray_watch", func(c context.Context) error {
+		return k.v1RunModelDue(c, k.V1C2.GrayWatchDue, height, limit, func(cc context.Context, worker types.AddrKey, model []byte, due uint64) error {
+			return k.v1GrayWatchDeadline(cc, worker, model, due)
+		})
+	})
+	k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {
+		return k.v1ProcessPendingEffects(c, height, types.V1MaxPendingEffectsPerBlock)
+	})
+	k.v1Step(ctx, "c2_jail_ends", func(c context.Context) error { return k.v1ProcessJailEnds(c, height, limit) })
+	probePrune := int(params.Cleanup.MaxProbeRootPrunePerBlock)
+	if probePrune == 0 {
+		probePrune = int(types.RecommendedMaxProbeRootPrunePerBlock)
+	}
+	k.v1Step(ctx, "c2_probe_roots", func(c context.Context) error { return k.v1PruneProbeRoots(c, height, probePrune) })
+	k.v1Step(ctx, "c2_recent_late", func(c context.Context) error { return k.v1PruneRecentLate(c, height, limit) })
+	ledgerPrune := int(params.Cleanup.MaxV1FaultLedgerPrunePerBlock)
+	if ledgerPrune == 0 {
+		ledgerPrune = int(types.RecommendedMaxV1FaultLedgerPrunePerBlock)
+	}
+	k.v1Step(ctx, "c2_fault_ledgers", func(c context.Context) error { return k.v1PruneFaultLedgers(c, height, ledgerPrune, params) })
+}
+
+// v1RunTaskDue runs fn on each due (height, task) item in its own cache; a
+// failing item is moved v1C2RetryBlocks later.
+func (k Keeper) v1RunTaskDue(ctx context.Context, set collections.KeySet[types.DeadlineIndexKey], height uint64, limit int,
+	fn func(context.Context, types.DeadlineIndexKey, uint64) error,
+) error {
+	keys, err := v1DueTasks(ctx, set, height, uint32(limit))
+	if err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range keys {
+		cacheCtx, write := sdkCtx.CacheContext()
+		if err := fn(sdk.WrapSDKContext(cacheCtx), key, height); err != nil {
+			sdkCtx.Logger().Error("V1 C2 deadline item failed", "task_id", key.K2(), "due", key.K1(), "error", err.Error())
+			retry, writeRetry := sdkCtx.CacheContext()
+			if set.Remove(sdk.WrapSDKContext(retry), key) == nil &&
+				set.Set(sdk.WrapSDKContext(retry), types.NewDeadlineIndexKey(height+v1C2RetryBlocks, key.K2())) == nil {
+				writeRetry()
+			}
+			continue
+		}
+		write()
+	}
+	return nil
+}
+
+func (k Keeper) v1RunEscalationDue(ctx context.Context, height uint64, limit int) error {
+	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, types.AddrKey]], error) {
+		return k.V1C2.EscalationDue.Iterate(c, nil)
+	}, func(key collections.Pair[uint64, types.AddrKey]) uint64 { return key.K1() },
+		func(key collections.Pair[uint64, types.AddrKey]) collections.Pair[uint64, types.AddrKey] {
+			return collections.Join(key.K1(), types.AddrKey(v1CloneBytes(key.K2())))
+		}, height, limit)
+	if err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range keys {
+		cacheCtx, write := sdkCtx.CacheContext()
+		cache := sdk.WrapSDKContext(cacheCtx)
+		err := k.V1C2.EscalationDue.Remove(cache, key)
+		if err == nil {
+			err = k.v1EscalationDeadline(cache, key.K2(), key.K1(), height)
+		}
+		if err != nil {
+			sdkCtx.Logger().Error("V1 escalation deadline failed", "due", key.K1(), "error", err.Error())
+			retry, writeRetry := sdkCtx.CacheContext()
+			r := sdk.WrapSDKContext(retry)
+			if k.V1C2.EscalationDue.Remove(r, key) == nil && k.V1C2.EscalationDue.Set(r, collections.Join(height+v1C2RetryBlocks, key.K2())) == nil {
+				if escalation, gerr := k.V1C2.Escalation.Get(r, key.K2()); gerr == nil && escalation.PhaseDeadlineHeight == key.K1() {
+					escalation.PhaseDeadlineHeight = height + v1C2RetryBlocks
+					if k.V1C2.Escalation.Set(r, key.K2(), escalation) == nil {
+						writeRetry()
+					}
+				}
+			}
+			continue
+		}
+		write()
+	}
+	return nil
+}
+
+func (k Keeper) v1RunModelDue(ctx context.Context, set collections.KeySet[collections.Triple[uint64, types.AddrKey, types.Hash32Key]], height uint64, limit int,
+	fn func(context.Context, types.AddrKey, []byte, uint64) error,
+) error {
+	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Triple[uint64, types.AddrKey, types.Hash32Key]], error) {
+		return set.Iterate(c, nil)
+	}, func(key collections.Triple[uint64, types.AddrKey, types.Hash32Key]) uint64 { return key.K1() },
+		func(key collections.Triple[uint64, types.AddrKey, types.Hash32Key]) collections.Triple[uint64, types.AddrKey, types.Hash32Key] {
+			return collections.Join3(key.K1(), types.AddrKey(v1CloneBytes(key.K2())), types.Hash32Key(v1CloneBytes(key.K3())))
+		}, height, limit)
+	if err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range keys {
+		cacheCtx, write := sdkCtx.CacheContext()
+		cache := sdk.WrapSDKContext(cacheCtx)
+		if err := fn(cache, key.K2(), key.K3(), key.K1()); err != nil {
+			sdkCtx.Logger().Error("V1 gray deadline failed", "due", key.K1(), "error", err.Error())
+			// The row's own deadline is unchanged; the stale index entry is
+			// dropped so it never holds the queue. The row is reached again
+			// through its next dispatch or declaration.
+			drop, writeDrop := sdkCtx.CacheContext()
+			if set.Remove(sdk.WrapSDKContext(drop), key) == nil {
+				writeDrop()
+			}
+			continue
+		}
+		// A deadline the handler did not consume (a stale entry) is removed.
+		_ = set.Remove(cache, key)
+		write()
+	}
+	return nil
+}
+
+// v1WorkerHasOpenObligations is the C2 part of WorkerHasOpenObligations.
+func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
+	for _, iterate := range []func() (bool, error){
+		func() (bool, error) {
+			iter, err := k.V1C2.WorkerPendingIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
+			if err != nil {
+				return false, err
+			}
+			defer iter.Close()
+			return iter.Valid(), nil
+		},
+		func() (bool, error) {
+			iter, err := k.V1C2.WorkerLateIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
+			if err != nil {
+				return false, err
+			}
+			defer iter.Close()
+			return iter.Valid(), nil
+		},
+		func() (bool, error) {
+			_, active, err := k.v1Escalation(ctx, worker)
+			return active, err
+		},
+		func() (bool, error) {
+			iter, err := k.V1C2.GrayReview.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
+			if err != nil {
+				return false, err
+			}
+			defer iter.Close()
+			for visited := 0; iter.Valid() && visited < 1024; iter.Next() {
+				visited++
+				review, err := iter.Value()
+				if err != nil {
+					return false, err
+				}
+				if !review.UnbondGateReleased {
+					return true, nil
+				}
+			}
+			return false, nil
+		},
+	} {
+		open, err := iterate()
+		if err != nil || open {
+			return open, err
+		}
+	}
+	return false, nil
+}
+
+// v1ScheduleFaultLedgerPrune schedules a look at the Worker's fault ledgers
+// once an entry written now leaves its window.
+func (k Keeper) v1ScheduleFaultLedgerPrune(ctx context.Context, worker types.AddrKey, height, window uint64) error {
+	if window == 0 {
+		return nil
+	}
+	due, overflow := checkedHeightAdd(height, window)
+	if overflow {
+		return nil
+	}
+	return k.V1C2.FaultLedgerPruneDue.Set(ctx, collections.Join(due, worker))
+}
+
+// v1PruneFaultLedgers drops the entries of a Worker's sporadic hits, cheat
+// history and late ledger that left their windows, and the rows left empty.
+// The rows outlive the Worker's bond exit until then (N-24).
+func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit int, params types.TaskParamsV1) error {
+	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, types.AddrKey]], error) {
+		return k.V1C2.FaultLedgerPruneDue.Iterate(c, nil)
+	}, func(key collections.Pair[uint64, types.AddrKey]) uint64 { return key.K1() },
+		func(key collections.Pair[uint64, types.AddrKey]) collections.Pair[uint64, types.AddrKey] {
+			return collections.Join(key.K1(), types.AddrKey(v1CloneBytes(key.K2())))
+		}, height, limit)
+	if err != nil {
+		return err
+	}
+	v := params.Verification
+	inWindow := func(at, window uint64) bool { return window == 0 || height-min(height, at) < window }
+	for _, key := range keys {
+		if err := k.V1C2.FaultLedgerPruneDue.Remove(ctx, key); err != nil {
+			return err
+		}
+		worker := key.K2()
+		if hits, err := k.V1C2.SporadicHits.Get(ctx, worker); err == nil {
+			kept := hits.Hits[:0:0]
+			for _, hit := range hits.Hits {
+				if inWindow(hit.Height, v.CheatRollingWindowBlocks) {
+					kept = append(kept, hit)
+				}
+			}
+			if len(kept) == 0 {
+				err = k.V1C2.SporadicHits.Remove(ctx, worker)
+			} else {
+				hits.Hits = kept
+				err = k.V1C2.SporadicHits.Set(ctx, worker, hits)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if history, err := k.V1C2.CheatHistory.Get(ctx, worker); err == nil {
+			kept := history.Entries[:0:0]
+			for _, entry := range history.Entries {
+				if inWindow(entry.Height, v.CheatRollingWindowBlocks) {
+					kept = append(kept, entry)
+				}
+			}
+			if len(kept) == 0 {
+				err = k.V1C2.CheatHistory.Remove(ctx, worker)
+			} else {
+				history.Entries = kept
+				err = k.V1C2.CheatHistory.Set(ctx, worker, history)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if ledger, err := k.V1C2.LateLedger.Get(ctx, worker); err == nil {
+			late := ledger.LatePeriods[:0:0]
+			for _, entry := range ledger.LatePeriods {
+				if inWindow(entry.Height, v.AnchorTimeoutRollingWindowBlocks) {
+					late = append(late, entry)
+				}
+			}
+			unsubmitted := ledger.Unsubmitted[:0:0]
+			for _, entry := range ledger.Unsubmitted {
+				if inWindow(entry.Height, v.LateUnsubmittedWindowBlocks) {
+					unsubmitted = append(unsubmitted, entry)
+				}
+			}
+			if len(late) == 0 && len(unsubmitted) == 0 {
+				err = k.V1C2.LateLedger.Remove(ctx, worker)
+			} else {
+				ledger.LatePeriods, ledger.Unsubmitted = late, unsubmitted
+				err = k.V1C2.LateLedger.Set(ctx, worker, ledger)
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

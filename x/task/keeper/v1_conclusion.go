@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 
+	"cosmossdk.io/collections"
+
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -152,12 +154,64 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		}
 		// The Verifiers that revealed before the timeout are paid now; the
 		// task's own funds stay in escrow until the hold is released.
-		return k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height)
+		if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
+			return err
+		}
+		return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0)
 	}
 	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, height); err != nil {
 		return err
 	}
-	return k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height)
+	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
+		return err
+	}
+	// C2: what the pool paid for this audit beyond the user's verify share is
+	// the period's subsidy, which a later cheat slash pays back.
+	verifyIn := uint64(0)
+	if pay && units > 0 {
+		gross, err := v1ReceiptGross(units, budget)
+		if err != nil {
+			return err
+		}
+		share, ok := mulDivFloorRound(gross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
+		if !ok {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "verify share overflows")
+		}
+		verifyIn = share
+	}
+	return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, verifyIn)
+}
+
+// v1RecordAuditSubsidy adds max(0, fees paid - verify share in) to the
+// Worker's subsidy of the task's period (C2 §3.1, WorkerPeriodAuditSubsidyState).
+func (k Keeper) v1RecordAuditSubsidy(ctx context.Context, meta types.TaskAuditMetaState, fees []V1VerifierFee, verifyIn uint64) error {
+	paid := uint64(0)
+	for _, fee := range fees {
+		paid = v1SaturatingAdd(paid, fee.Gross)
+	}
+	if paid <= verifyIn || meta.Worker == "" {
+		return nil
+	}
+	worker, err := k.v1WorkerKey(meta.Worker)
+	if err != nil {
+		return err
+	}
+	key := collections.Join(worker, meta.DispatchPeriod)
+	subsidy, err := k.V1C2.AuditSubsidy.Get(ctx, key)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	if errIsNotFound(err) {
+		subsidy = types.WorkerPeriodAuditSubsidyState{
+			Worker: meta.Worker, Period: meta.DispatchPeriod, PoolSubsidyPaid: shared.NewAmount(0), PoolSubsidyReimbursed: shared.NewAmount(0),
+		}
+	}
+	before, err := shared.ParseAmount(subsidy.PoolSubsidyPaid)
+	if err != nil {
+		return err
+	}
+	subsidy.PoolSubsidyPaid = shared.NewAmount(v1SaturatingAdd(before, paid-verifyIn))
+	return k.V1C2.AuditSubsidy.Set(ctx, key, subsidy)
 }
 
 // v1SettleConcluded closes round 1 on the conclusion, settles the task in

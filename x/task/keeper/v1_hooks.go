@@ -162,6 +162,9 @@ func (k Keeper) validateV1Switch(ctx context.Context, params types.TaskParamsV1)
 	}); err != nil {
 		return err
 	}
+	if err := k.v1C2ValidateSwitch(ctx, params); err != nil {
+		return err
+	}
 	if k.v1HookSlot != nil {
 		for _, check := range k.v1HookSlot.paramsChecks {
 			if err := check(params); err != nil {

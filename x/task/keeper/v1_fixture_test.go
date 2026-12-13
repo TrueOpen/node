@@ -91,6 +91,9 @@ type v1HubState struct {
 	maxQuotaPeriod uint64
 	// failEarnings makes every earnings credit to this beneficiary fail.
 	failEarnings string
+	// c2 is the Hub state the C2 consequences use (bonds, security fund,
+	// pause reasons); see v1c2_fixture_test.go.
+	c2 *v1C2HubState
 }
 
 type v1HubStub struct {
@@ -279,6 +282,7 @@ func newV1FixtureUndispatched(t *testing.T, anchorSchema bool) *v1Fixture {
 	st := &v1HubState{
 		beacons: map[uint64]hubtypes.BeaconState{}, configs: map[string]hubtypes.ModelAuditConfigState{},
 		builders: aof.builders, retention: 100_000, vrfFrom: 1, earnings: map[string]uint64{},
+		c2: newV1C2HubState(),
 	}
 	bank := newV1TestBank()
 	hooks := &v1TestHooks{escalationID: 77}

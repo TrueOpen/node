@@ -167,6 +167,17 @@ func (m msgServer) SetModelAuditConfig(ctx context.Context, req *types.MsgSetMod
 	if _, err := m.k.GetModel(ctx, req.Config.ModelId); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidModel, "model is not registered")
 	}
+	if m.taskSafetyWindows != nil {
+		// C2: with the V1 protocol on, the model's gray values must fit the
+		// false-trigger budgets of the Task parameters in force.
+		windows, err := m.taskSafetyWindows.GetTaskSafetyWindows(ctx)
+		if err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		}
+		if err := validateModelGrayConfig(windows, req.Config); err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+		}
+	}
 	if err := m.k.ModelAuditConfig.Set(sdk.UnwrapSDKContext(ctx), req.Config.ModelId, req.Config); err != nil {
 		return nil, err
 	}
@@ -191,5 +202,50 @@ func validateV1SwitchAgainstHubParams(windows types.TaskSafetyWindows, params ty
 	if params.Beacon.VrfRequiredFromHeight == 0 {
 		return errorsmod.Wrap(types.ErrV1ParamsConflict, "beacon.vrf_required_from_height cannot be cleared while the Task V1 protocol is enabled")
 	}
+	return validateV1C2ServiceParams(windows, params)
+}
+
+// validateV1C2ServiceParams is the Hub half of the C2 calibration (§4.2): a
+// penalised bond must not leave before its batch's publication window ends.
+func validateV1C2ServiceParams(windows types.TaskSafetyWindows, params types.HubParamsV2) error {
+	cover, overflow := shared.CheckedHeightAddV1(windows.V1BatchSettlementPeriodBlocks, windows.V1BatchPublicationWindowBlocks)
+	if overflow || params.Service.ServiceUnbondingPeriodBlocks < cover {
+		return errorsmod.Wrap(types.ErrV1ParamsConflict, "service.service_unbonding_period_blocks must cover the Task settlement period and publication window while the Task V1 protocol is enabled")
+	}
+	if !params.Service.StopDispatchOnUnbondRequest || !params.Service.UnbondRequiresNoOpenTasks || !params.Service.MinValidatorSeparation {
+		return errorsmod.Wrap(types.ErrV1ParamsConflict, "service.stop_dispatch_on_unbond_request, unbond_requires_no_open_tasks and min_validator_separation must stay true while the Task V1 protocol is enabled")
+	}
 	return nil
+}
+
+// validateModelGrayConfig checks a model audit configuration's gray values
+// against the Task parameters in force while the V1 protocol is on (C2
+// §3.3); zero values inherit the Task defaults.
+func validateModelGrayConfig(windows types.TaskSafetyWindows, config types.ModelAuditConfigState) error {
+	if !windows.V1ProtocolEnabled {
+		return nil
+	}
+	pick := func(model, global uint32) uint32 {
+		if model != 0 {
+			return model
+		}
+		return global
+	}
+	return shared.ValidateV1GrayTriggers(windows.V1GrayWindowSize, windows.V1GrayProbeOrders, windows.V1GrayWatchMaxBatches,
+		windows.V1MaxGrayFalseTriggerPpm, pick(config.GrayRateHonestBps, windows.V1DefaultGrayRateHonestBps),
+		pick(config.GrayWindowTriggerCount, windows.V1DefaultGrayWindowTrigger),
+		pick(config.GrayProbeTriggerCount, windows.V1DefaultGrayProbeTrigger),
+		pick(config.GrayWatchTriggerCount, windows.V1DefaultGrayWatchTrigger))
+}
+
+// V1ModelAuditConfigs lists every model audit configuration, for the Task
+// module's re-check when its gray parameters change. One row per registered
+// model.
+func (k Keeper) V1ModelAuditConfigs(ctx context.Context) ([]types.ModelAuditConfigState, error) {
+	var out []types.ModelAuditConfigState
+	err := k.ModelAuditConfig.Walk(ctx, nil, func(_ shared.Hash32Key, config types.ModelAuditConfigState) (bool, error) {
+		out = append(out, config)
+		return false, nil
+	})
+	return out, err
 }
