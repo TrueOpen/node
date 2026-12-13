@@ -24,39 +24,59 @@ func (f *v1Fixture) openAudit(t *testing.T) bool {
 	return has
 }
 
-// 问题 1: the material receipt follows the task's frozen parameters; the V1
-// switch cannot be turned off while an audit is open.
-func TestV1C2SwitchOffIsRefusedWhileAuditsAreOpenAndFrozenTasksAreServed(t *testing.T) {
+// 问题 1 (round 2, 裁定 1): the V1 switch can be turned off while audits are
+// open; the open tasks keep to their frozen parameters and run to their end.
+func TestV1C2SwitchOffLeavesOpenTasksOnTheirFrozenParameters(t *testing.T) {
 	f, _ := newV1C2Fixture(t)
 	require.True(t, f.openAudit(t), "the audit is open from its dispatch record")
 	require.True(t, f.c2Obligations(t), "an open audit keeps the bond in")
 	f.sample(t)
+	// The task is frozen on a V1 body (version 999 stands for the version in
+	// force at its acceptance).
+	require.NoError(t, f.keeper.ParamsHistory.Set(f.ctx, 999, types.TaskParamsHistoryState{ParamsVersion: 999, Params: f.v1Params}))
+	require.NoError(t, f.keeper.TaskParamsVersion.Set(f.ctx, f.taskKey, 999))
 
 	off := f.v1Params
 	off.Verification.V1ProtocolEnabled = false
-	err := f.updateParams(off)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "cannot be switched off while a V1 audit is open")
+	require.NoError(t, f.updateParams(off), "governance turns V1 off with an audit open")
 
-	// Even with the switch off in the parameters in force (a past body, say),
-	// the sampled task's receipt is accepted: its frozen parameters (here
-	// version 999, pinned to the task) decide, not the ones in force.
-	require.NoError(t, f.keeper.ParamsHistory.Set(f.ctx, 999, types.TaskParamsHistoryState{ParamsVersion: 999, Params: f.v1Params}))
-	require.NoError(t, f.keeper.TaskParamsVersion.Set(f.ctx, f.taskKey, 999))
-	require.NoError(t, f.keeper.Params.Set(f.ctx, off))
+	// The sampled task's receipt is still accepted: its frozen parameters
+	// decide, not the ones in force.
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
-	// Without the pin the current (off) body applies and the receipt is refused.
+	require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED, f.lock(t).Phase)
+	// Without the pin the current (off) body would apply and refuse it.
 	require.NoError(t, f.keeper.TaskParamsVersion.Remove(f.ctx, f.taskKey))
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, f.attest(t, 16, 0xa1, false))
-	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+	require.NoError(t, f.keeper.TaskParamsVersion.Set(f.ctx, f.taskKey, 999))
+
+	// The V1 block steps still run: the C2 items of the Worker use the V1
+	// fields the off body kept.
+	running, err := f.keeper.v1C2Params(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, f.v1Params.Verification.GrayReviewMaxBlocks, running.Verification.GrayReviewMaxBlocks)
+	cleared := off
+	cleared.Verification.DefaultGrayProbeTriggerCount, cleared.Verification.GrayReviewMaxBlocks = 0, 0
+	require.NoError(t, f.keeper.Params.Set(f.ctx, cleared))
+	running, err = f.keeper.v1C2Params(f.ctx)
+	require.NoError(t, err)
+	require.False(t, running.Verification.V1ProtocolEnabled)
+	require.Equal(t, uint64(types.RecommendedGrayReviewMaxBlocks), running.Verification.GrayReviewMaxBlocks,
+		"an off body that cleared the V1 fields runs the open items on the recommended ones")
+	require.NoError(t, f.keeper.Params.Set(f.ctx, off))
 
 	require.NoError(t, f.conclude(t, 40, V1AuditOutcome{Conclusion: pass}))
 	require.False(t, f.openAudit(t), "the conclusion closes the audit")
 	has, err := f.keeper.V1C2.MaterialLock.Has(f.ctx, f.taskKey)
 	require.NoError(t, err)
 	require.False(t, has, "the material record goes with the conclusion")
+	// The probe gate of the Worker is judged after V1 is off as well.
+	until, err := f.keeper.V1C2.Gate.Get(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	f.block(t, until)
+	has, err = f.keeper.V1C2.Gate.Has(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	require.False(t, has)
 	require.False(t, f.c2Obligations(t))
-	require.NoError(t, f.keeper.v1RefuseSwitchOffWithOpenAudits(f.ctx))
 }
 
 // 疑点 1: a gray watch whose batches are not declared keeps the bond in.

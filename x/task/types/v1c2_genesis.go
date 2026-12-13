@@ -64,6 +64,13 @@ func ValidateV1C2Genesis(gs V1ConsequenceGenesisState) error {
 			return fmt.Errorf("miner escalation counters are inconsistent")
 		}
 	}
+	seenGate := map[string]bool{}
+	for _, gate := range gs.MinerV1Gates {
+		if gate.Worker == "" || seenGate[gate.Worker] || gate.GateUntilHeight == 0 {
+			return fmt.Errorf("miner V1 gate of %s is invalid or repeated", gate.Worker)
+		}
+		seenGate[gate.Worker] = true
+	}
 	for _, hits := range gs.MinerSporadicHits {
 		for _, hit := range hits.Hits {
 			if err := incidentBelow(hit.IncidentId, "sporadic hit"); err != nil {
@@ -90,7 +97,7 @@ func ValidateV1C2Genesis(gs V1ConsequenceGenesisState) error {
 		}
 	}
 	for _, retry := range gs.DeadlineRetries {
-		if retry.Kind == 0 || retry.Kind > 5 || len(retry.ItemKey) == 0 || retry.Failures == 0 {
+		if retry.Kind == 0 || retry.Kind > 6 || len(retry.ItemKey) == 0 || retry.Failures == 0 {
 			return fmt.Errorf("deadline retry row is malformed")
 		}
 	}

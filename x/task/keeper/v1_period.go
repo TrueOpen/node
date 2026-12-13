@@ -152,6 +152,9 @@ func (k Keeper) v1OnDispatchRecorded(ctx context.Context, taskKey types.TaskKey,
 	if err := k.v1NoteOpenAudit(ctx, worker, taskKey); err != nil {
 		return err
 	}
+	if err := k.v1NoteV1Dispatch(ctx, workerKey, height, params); err != nil {
+		return err
+	}
 	// C2: a gray review of the Worker and model resumes, or turns into the
 	// gray watch, when the Worker takes the model's orders again.
 	return k.v1OnDispatchForGrayReview(ctx, params, workerKey, modelID, height)

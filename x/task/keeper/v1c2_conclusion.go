@@ -118,14 +118,7 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 		return nil
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
 		if bound && meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION {
-			if escalation.Phase == types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN {
-				return k.v1AdvanceEscalation(ctx, worker, escalation, params, height)
-			}
-			// The order was never verified: its slot goes back to be drawn again.
-			if escalation.DrawnOrders > 0 {
-				escalation.DrawnOrders--
-			}
-			return k.V1C2.Escalation.Set(ctx, worker, escalation)
+			return k.v1EscalationUnverified(ctx, worker, escalation, params, height)
 		}
 		return nil
 	default:
@@ -302,7 +295,7 @@ func (k Keeper) v1EscalationDeadline(ctx context.Context, worker types.AddrKey, 
 	if err != nil || !active || escalation.PhaseDeadlineHeight != due {
 		return err
 	}
-	params, err := k.Params.Get(ctx)
+	params, err := k.v1C2Params(ctx)
 	if err != nil {
 		return err
 	}
@@ -647,7 +640,7 @@ func (k Keeper) v1GrayReviewDeadline(ctx context.Context, worker types.AddrKey, 
 	if err != nil || review.DeadlineHeight != due || review.UnbondGateReleased {
 		return err
 	}
-	params, err := k.Params.Get(ctx)
+	params, err := k.v1C2Params(ctx)
 	if err != nil {
 		return err
 	}
@@ -711,4 +704,17 @@ func (k Keeper) v1GrayWatchDeadline(ctx context.Context, worker types.AddrKey, m
 		return err
 	}
 	return k.v1CloseGrayWatch(ctx, worker, watch)
+}
+
+// v1EscalationUnverified applies the UNVERIFIED_TIMEOUT rule to an escalation
+// order: in DRAIN it is resolved; otherwise its slot goes back to be drawn
+// again.
+func (k Keeper) v1EscalationUnverified(ctx context.Context, worker types.AddrKey, escalation types.MinerEscalationState, params types.TaskParamsV1, height uint64) error {
+	if escalation.Phase == types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN {
+		return k.v1AdvanceEscalation(ctx, worker, escalation, params, height)
+	}
+	if escalation.DrawnOrders > 0 {
+		escalation.DrawnOrders--
+	}
+	return k.V1C2.Escalation.Set(ctx, worker, escalation)
 }

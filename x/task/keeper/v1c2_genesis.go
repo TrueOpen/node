@@ -160,6 +160,17 @@ func (k Keeper) exportV1C2Genesis(ctx context.Context, genesis *types.GenesisSta
 		return err
 	}
 	collect(len(out.BatchPrunes))
+	if err := k.V1C2.Gate.Walk(ctx, nil, func(worker types.AddrKey, until uint64) (bool, error) {
+		address, err := k.v1Address(worker)
+		if err != nil {
+			return true, err
+		}
+		out.MinerV1Gates = append(out.MinerV1Gates, types.MinerV1GateState{Worker: address, GateUntilHeight: until})
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	collect(len(out.MinerV1Gates))
 	if !empty {
 		genesis.V1Consequences = &out
 	}
@@ -407,6 +418,18 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 			return err
 		}
 		if err := k.V1C2.BatchPruneDue.Set(ctx, collections.Join3(prune.DueHeight, key, prune.Period)); err != nil {
+			return err
+		}
+	}
+	for _, gate := range in.MinerV1Gates {
+		key, err := worker(gate.Worker)
+		if err != nil {
+			return err
+		}
+		if err := k.V1C2.Gate.Set(ctx, key, gate.GateUntilHeight); err != nil {
+			return err
+		}
+		if err := k.V1C2.GateDue.Set(ctx, collections.Join(gate.GateUntilHeight, key)); err != nil {
 			return err
 		}
 	}

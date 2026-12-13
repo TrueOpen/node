@@ -818,7 +818,7 @@ func (m msgServer) ResolvePendingCheatEffect(ctx context.Context, req *types.Msg
 	}
 	governance := bytes.Equal(authority, m.k.authority)
 	if !governance {
-		params, err := m.k.Params.Get(ctx)
+		params, err := m.k.v1C2Params(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -994,7 +994,7 @@ func (k Keeper) v1ApplyPenalty(ctx context.Context, hub V1ConsequenceHubKeeper, 
 	if err != nil || result.Replayed {
 		return result, err
 	}
-	params, err := k.Params.Get(ctx)
+	params, err := k.v1C2Params(ctx)
 	if err != nil {
 		return result, err
 	}

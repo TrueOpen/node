@@ -55,12 +55,6 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if err := m.k.validateV1Switch(ctx, req.Params); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
-	if v1TaskEnabled(current) && !v1TaskEnabled(req.Params) {
-		// C2: no switch-off while a V1 audit or a pending effect is open.
-		if err := m.k.v1RefuseSwitchOffWithOpenAudits(ctx); err != nil {
-			return nil, err
-		}
-	}
 	hubParams := m.k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx))
 	windows, err := m.k.GetTaskSafetyWindows(ctx)
 	if err != nil {

@@ -69,6 +69,11 @@ type v1C2Stores struct {
 	// BatchPruneDue schedules the removal of an ended V1 batch with its
 	// subsidy and dispute rows.
 	BatchPruneDue collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
+	// Gate is the last V1 dispatch height of a Worker; GateDue is the
+	// (last + probe_root_ttl + max_audit_lifecycle, worker) index at which the
+	// chain judges the Worker's reviews and watches and stops gating its bond.
+	Gate    collections.Map[types.AddrKey, uint64]
+	GateDue collections.KeySet[collections.Pair[uint64, types.AddrKey]]
 }
 
 func newV1C2Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C2Stores {
@@ -111,6 +116,8 @@ func newV1C2Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C2Stores {
 		OpenAudit:           collections.NewKeySet(sb, types.V1C2OpenAuditKey, "v1_worker_open_audit", addrModel),
 		PenaltyPruneDue:     collections.NewKeySet(sb, types.V1C2PenaltyPruneDueKey, "v1_penalty_summary_prune_due", heightTask),
 		DeadlineRetry:       collections.NewMap(sb, types.V1C2DeadlineRetryKey, "v1_deadline_retry", collections.PairKeyCodec(collections.Uint32Key, collections.BytesKey), collections.Uint32Value),
+		Gate:                collections.NewMap(sb, types.V1C2GateKey, "v1_miner_gate", types.AddrKeyCodec, collections.Uint64Value),
+		GateDue:             collections.NewKeySet(sb, types.V1C2GateDueKey, "v1_miner_gate_due", heightAddr),
 		BatchPruneDue:       collections.NewKeySet(sb, types.V1C2BatchPruneDueKey, "v1_batch_prune_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
 	}
 }

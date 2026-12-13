@@ -91,7 +91,7 @@ func TestV1C2GrayReviewDeadlineOnlyReleasesTheGate(t *testing.T) {
 	review, open := f.grayReview(t)
 	require.True(t, open, "the review is never deleted at its deadline")
 	require.True(t, review.UnbondGateReleased)
-	require.False(t, f.c2Obligations(t), "a Worker that really leaves can unbond")
+	require.True(t, f.c2Obligations(t), "the released review holds the bond until the Worker's gate is judged")
 	// Back within gray_review_max_blocks: the review resumes.
 	back := review.DeadlineHeight + 10
 	require.NoError(t, f.keeper.v1OnDispatchForGrayReview(f.at(int64(back)), f.v1Params, f.workerKey(t), f.modelID, back))

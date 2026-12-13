@@ -10,7 +10,8 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-// V1 protocol, C2 code audit round 1: open audits, the switch-off guard, the
+// V1 protocol, C2 code audit rounds 1-2: open audits, the unbonding gate of
+// reviews and watches, the
 // C2 deadline retry with the C1 quarantine backoff, and the bounded removal
 // of ended batches, their period rows and the Hub penalty summaries.
 
@@ -59,34 +60,28 @@ func v1AuditIsOpen(meta types.TaskAuditMetaState) bool {
 		meta.SettlementHeldForBilling
 }
 
-func v1AnyKey[K any](ctx context.Context, set collections.KeySet[K]) (bool, error) {
-	iter, err := set.Iterate(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer iter.Close()
-	return iter.Valid(), nil
-}
+// ---- after the switch is turned off (code audit round 2, 裁定 1) -------------
 
-// v1RefuseSwitchOffWithOpenAudits is the switch-off guard: the V1 protocol
-// cannot be switched off while any V1 audit is open or any pending effect
-// waits. One key probe per store.
-func (k Keeper) v1RefuseSwitchOffWithOpenAudits(ctx context.Context) error {
-	if open, err := v1AnyKey(ctx, k.V1C2.OpenAudit); err != nil || open {
-		if err != nil {
-			return err
-		}
-		return errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, "the V1 protocol cannot be switched off while a V1 audit is open")
+// v1C2Params returns the parameters of the C2 items kept per Worker or per
+// batch (escalations, gray reviews and watches, gates, pending effects, batch
+// prunes). While the V1 protocol is on it is the body in force. Turning the
+// switch off does not end the items already open: they run to their end on
+// the V1 fields the off body kept (an off body that would validate with the
+// switch on), or, when the off body cleared them, on the recommended V1
+// fields. The items bound to a task read the task's frozen parameters.
+func (k Keeper) v1C2Params(ctx context.Context) (types.TaskParamsV1, error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil || params.Verification.V1ProtocolEnabled {
+		return params, err
 	}
-	iter, err := k.V1C2.PendingEffect.Iterate(ctx, nil)
-	if err != nil {
-		return err
+	on := params
+	on.Verification.V1ProtocolEnabled = true
+	if on.Validate() == nil {
+		return params, nil
 	}
-	defer iter.Close()
-	if iter.Valid() {
-		return errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, "the V1 protocol cannot be switched off while a pending cheat effect waits")
-	}
-	return nil
+	recommended := params.WithV1Recommended(max(params.Verification.MinDistinctVrfProposers, 1))
+	recommended.Verification.V1ProtocolEnabled = false
+	return recommended, nil
 }
 
 // ---- deadline retries (问题 6) ------------------------------------------------
@@ -97,6 +92,7 @@ const (
 	v1DeadlineEscalation = uint32(3)
 	v1DeadlineGrayReview = uint32(4)
 	v1DeadlineGrayWatch  = uint32(5)
+	v1DeadlineGate       = uint32(6)
 )
 
 // v1DeferDeadline counts one more failed turn of a deadline item and returns
@@ -130,12 +126,16 @@ func (k Keeper) v1ClearDeadlineRetry(ctx context.Context, kind uint32, itemKey [
 
 // v1ForceCloseStuckAudit is the last resort of an audit whose life cap keeps
 // failing: the C1 quarantine close (full refund to the user, nothing to the
-// Worker, no fault, no hooks), and the C2 rows of the audit go with it.
+// Worker, no fault), and the C2 rows of the audit go with it. Its escalation
+// order and its panel are settled as an UNVERIFIED_TIMEOUT conclusion would.
 func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKey, height uint64) error {
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil {
 		return err
 	}
+	// A concluded audit has had its conclusion hook (escalation and panel)
+	// already; C1's close runs it again only for such an audit.
+	unconcluded := meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED
 	if err := k.v1CloseQuarantinedTask(ctx, taskKey, meta, height); err != nil {
 		return err
 	}
@@ -146,7 +146,35 @@ func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKe
 	if err := k.v1CloseMaterial(ctx, taskKey, meta, height); err != nil {
 		return err
 	}
-	return k.v1ForgetOpenAudit(ctx, meta.Worker, taskKey)
+	if err := k.v1ForgetOpenAudit(ctx, meta.Worker, taskKey); err != nil {
+		return err
+	}
+	// The escalation order it carried is settled like an UNVERIFIED_TIMEOUT
+	// (slot returned, or resolved in DRAIN), and the panel releases the task
+	// (code audit round 2, 新 2).
+	if !unconcluded {
+		return nil
+	}
+	if meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION && meta.EscalationId != 0 && meta.Worker != "" {
+		workerKey, err := k.v1WorkerKey(meta.Worker)
+		if err != nil {
+			return err
+		}
+		escalation, active, err := k.v1Escalation(ctx, workerKey)
+		if err != nil {
+			return err
+		}
+		if active && escalation.EscalationId == meta.EscalationId {
+			params, err := k.ParamsForTask(ctx, taskKey)
+			if err != nil {
+				return err
+			}
+			if err := k.v1EscalationUnverified(ctx, workerKey, escalation, params, height); err != nil {
+				return err
+			}
+		}
+	}
+	return k.v1PanelOf().OnAuditClosed(ctx, meta)
 }
 
 // ---- ended batches and their rows (问题 2) ------------------------------------
@@ -156,7 +184,7 @@ func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKe
 // cheat_rolling_window_blocks + batch_publication_window_blocks after it
 // ended.
 func (k Keeper) v1ScheduleBatchPrune(ctx context.Context, key collections.Pair[types.AddrKey, uint64], height uint64) error {
-	params, err := k.Params.Get(ctx)
+	params, err := k.v1C2Params(ctx)
 	if err != nil {
 		return err
 	}
@@ -203,7 +231,11 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			if err := members.Close(); err != nil {
 				return err
 			}
-			if !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 || hasMembers {
+			pending, err := k.v1PeriodHasPendingEffect(ctx, key.K1(), key.K2())
+			if err != nil {
+				return err
+			}
+			if !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 || hasMembers || pending {
 				later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
 				if overflow {
 					continue
@@ -268,4 +300,33 @@ func (k Keeper) v1PrunePenaltySummaries(ctx context.Context, height uint64, limi
 		}
 	}
 	return nil
+}
+
+// v1PeriodHasPendingEffect reports whether a pending effect of the Worker
+// targets the period (a paid batch carries no hold count, but a held effect
+// still needs it for the claw-back; code audit round 2, 新 1). It reads the
+// Worker's pending effects, a short list.
+func (k Keeper) v1PeriodHasPendingEffect(ctx context.Context, worker types.AddrKey, period uint64) (bool, error) {
+	iter, err := k.V1C2.WorkerPendingIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			return false, err
+		}
+		effect, err := k.V1C2.PendingEffect.Get(ctx, key.K2())
+		if errIsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if effect.TriggerPeriod == period {
+			return true, nil
+		}
+	}
+	return false, nil
 }

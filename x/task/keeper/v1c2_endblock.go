@@ -19,6 +19,7 @@ import (
 //	escalation deadlines       V1C2DueItemsPerBlock
 //	gray review deadlines      V1C2DueItemsPerBlock
 //	gray watch ends            V1C2DueItemsPerBlock
+//	review/watch gates judged  V1C2DueItemsPerBlock (each <= 1024 rows per kind)
 //	pending effects executed   V1MaxPendingEffectsPerBlock
 //	V1 stops ended             V1C2DueItemsPerBlock
 //	probe roots and salts      max_probe_root_prune_per_block
@@ -31,6 +32,15 @@ import (
 // Every item runs in a cache of its own: a failing item is deferred with the
 // C1 quarantine backoff and never blocks the items behind it or the block.
 func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.TaskParamsV1) {
+	if !params.Verification.V1ProtocolEnabled {
+		// Switched off: the open items run to their end (v1C2Params).
+		off, err := k.v1C2Params(ctx)
+		if err != nil {
+			sdk.UnwrapSDKContext(ctx).Logger().Error("V1 C2 parameters unavailable", "error", err.Error())
+			return
+		}
+		params = off
+	}
 	limit := types.V1C2DueItemsPerBlock
 	k.v1Step(ctx, "c2_batch_publication", func(c context.Context) error { return k.v1ProcessBatchPublications(c, height, limit) })
 	k.v1Step(ctx, "c2_material_windows", func(c context.Context) error {
@@ -56,6 +66,7 @@ func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.Ta
 				return k.v1GrayWatchDeadline(cc, worker, model, due)
 			})
 	})
+	k.v1Step(ctx, "c2_gates", func(c context.Context) error { return k.v1ProcessGates(c, height, limit) })
 	k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {
 		return k.v1ProcessPendingEffects(c, height, types.V1MaxPendingEffectsPerBlock)
 	})
@@ -304,15 +315,6 @@ func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.Add
 			return iter.Valid(), nil
 		},
 		func() (bool, error) {
-			// A gray watch whose batches are still to be declared.
-			iter, err := k.V1C2.GrayWatch.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
-			if err != nil {
-				return false, err
-			}
-			defer iter.Close()
-			return iter.Valid(), nil
-		},
-		func() (bool, error) {
 			iter, err := k.V1C2.WorkerLateIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
 			if err != nil {
 				return false, err
@@ -325,19 +327,33 @@ func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.Add
 			return active, err
 		},
 		func() (bool, error) {
-			iter, err := k.V1C2.GrayReview.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
-			if err != nil {
+			// A gray review (gate released or not) or a gray watch holds the
+			// bond until the gate: the Worker's last V1 dispatch + probe root
+			// validity + audit life cap (code audit round 2, 裁定 2).
+			holds, err := k.v1GateHolds(ctx, worker)
+			if err != nil || !holds {
 				return false, err
 			}
-			defer iter.Close()
-			for visited := 0; iter.Valid() && visited < 1024; iter.Next() {
-				visited++
-				review, err := iter.Value()
-				if err != nil {
-					return false, err
-				}
-				if !review.UnbondGateReleased {
-					return true, nil
+			for _, rows := range []func() (bool, error){
+				func() (bool, error) {
+					iter, err := k.V1C2.GrayReview.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
+					if err != nil {
+						return false, err
+					}
+					defer iter.Close()
+					return iter.Valid(), nil
+				},
+				func() (bool, error) {
+					iter, err := k.V1C2.GrayWatch.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
+					if err != nil {
+						return false, err
+					}
+					defer iter.Close()
+					return iter.Valid(), nil
+				},
+			} {
+				if has, err := rows(); err != nil || has {
+					return has, err
 				}
 			}
 			return false, nil

@@ -69,13 +69,10 @@ func TestV1SwitchIsCheckedAgainstTheHub(t *testing.T) {
 	long.Verification.BuilderSilentOutageThresholdBlocks = 225
 	require.ErrorContains(t, f.updateParams(long), "upload window")
 
-	// Switching V1 off is not checked against the Hub. (C2: it is refused
-	// while a V1 audit is open; the fixture's dispatched task is one, so its
-	// entry is closed first.)
+	// Switching V1 off is not checked against the Hub.
 	f.st.stakeless = true
 	off := single
 	off.Verification.V1ProtocolEnabled = false
-	require.NoError(t, f.keeper.V1C2.OpenAudit.Clear(f.ctx, nil))
 	require.NoError(t, f.updateParams(off))
 }
 

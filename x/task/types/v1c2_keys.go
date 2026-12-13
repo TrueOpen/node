@@ -41,6 +41,8 @@ var (
 	V1C2PenaltyPruneDueKey     = MustVersionedStorePrefix("v1_penalty_summary_prune_due", CurrentStoreSchemaVersion)
 	V1C2DeadlineRetryKey       = MustVersionedStorePrefix("v1_deadline_retry", CurrentStoreSchemaVersion)
 	V1C2BatchPruneDueKey       = MustVersionedStorePrefix("v1_batch_prune_due", CurrentStoreSchemaVersion)
+	V1C2GateKey                = MustVersionedStorePrefix("miner_v1_gate", CurrentStoreSchemaVersion)
+	V1C2GateDueKey             = MustVersionedStorePrefix("miner_v1_gate_due", CurrentStoreSchemaVersion)
 )
 
 // Probe commitment domains.
