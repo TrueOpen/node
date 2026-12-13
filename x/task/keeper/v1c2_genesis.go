@@ -359,7 +359,7 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 		if err := k.V1C2.ProbeRoot.Set(ctx, root.RootId, root); err != nil {
 			return err
 		}
-		prune, overflow := checkedHeightAdd(root.ValidUntilHeight, genesis.Params.Verification.MaxAuditLifecycleBlocks)
+		prune, overflow := v1ProbeRootPruneHeight(root.ValidUntilHeight, genesis.Params)
 		if overflow {
 			return fmt.Errorf("probe root prune height overflows")
 		}

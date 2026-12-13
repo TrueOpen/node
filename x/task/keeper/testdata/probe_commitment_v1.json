@@ -1,0 +1,350 @@
+{
+  "schema": "trueopen-probe-commitment-v1",
+  "contract_section": "Public wire domains TRUEOPEN_PROBE_LEAF_V2, TRUEOPEN_PROBE_NODE_V1 and TRUEOPEN_PROBE_BATCH_SET_V1",
+  "notes": [
+    "A probe leaf is H_FIELDS_V1(TRUEOPEN_PROBE_LEAF_V2, chain_id, probe_salt, input_hash, target_worker, model_id, uint32_be(probe_kind)). target_worker is the UTF-8 bytes of the Worker's bech32 operator address, not the decoded raw20 address. probe_kind is the ProbeKindV1 number.",
+    "A probe tree node is H_FIELDS_V1(TRUEOPEN_PROBE_NODE_V1, min(a, b), max(a, b)) with the two Hash32 children ordered as raw bytes, so a Merkle path is a plain list of sibling hashes with no left/right bits. The Task Keeper folds a leaf up its path with that node and compares the result with the committed root.",
+    "probe_tree shows the tree the Task Builder builds: leaves in the order given, adjacent nodes paired left to right on every level, an unpaired last node promoted unchanged. Any tree shape verifies, since the chain only folds paths; this one is what the Builder is expected to use. proofs_hex[i] is the path of leaf i.",
+    "empty_root is the blinded root a Task Builder commits for a slot with no probe: SHA-256(ascii('TRUEOPEN_EMPTY_PROBE_ROOT_V1') || ascii(chain_id) || uint64_be(slot_height) || blinding_nonce), a plain concatenation, not a framed digest. The chain stores it like any other root.",
+    "leaf_set_root of MsgDeclareProbeBatch is H_FIELDS_V1(TRUEOPEN_PROBE_BATCH_SET_V1, chain_id, worker, model_id, uint32_be(probe_kind), uint64_be(batch_ref), uint32_be(declared_total), merkle_root) where merkle_root is the probe tree (same node and shape) over the batch's leaves in dispatch order and worker is the UTF-8 bech32 operator address. The chain stores it and does not open it.",
+    "All salts, input hashes and the model id are SHA-256 of the UTF-8 strings 'trueopen wire test vector: probe <label>'."
+  ],
+  "vectors": [
+    {
+      "name": "probe_leaf_0_kind_2",
+      "domain": "TRUEOPEN_PROBE_LEAF_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-wire-vectors-1"
+        },
+        {
+          "name": "probe_salt",
+          "type": "bytes",
+          "hex": "a68e798d5ec70821a70ac4708a27799c5854daa02a553ecbdd4b8b392b17acd9"
+        },
+        {
+          "name": "input_hash",
+          "type": "bytes",
+          "hex": "afee54a4706843b21c0e0d2f2be932d85fe0a460dafc2d15910e1513054cc9ea"
+        },
+        {
+          "name": "target_worker",
+          "type": "string",
+          "utf8": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
+        },
+        {
+          "name": "model_id",
+          "type": "bytes",
+          "hex": "001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2"
+        },
+        {
+          "name": "probe_kind",
+          "type": "enum",
+          "value": 2
+        }
+      ],
+      "preimage_hex": "0000000000000016545255454f50454e5f50524f42455f4c4541465f56320000000000000017747275656f70656e2d776972652d766563746f72732d310000000000000020a68e798d5ec70821a70ac4708a27799c5854daa02a553ecbdd4b8b392b17acd90000000000000020afee54a4706843b21c0e0d2f2be932d85fe0a460dafc2d15910e1513054cc9ea000000000000002f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a0000000000000020001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2000000000000000400000002",
+      "digest_hex": "e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee"
+    },
+    {
+      "name": "probe_leaf_1_kind_4",
+      "domain": "TRUEOPEN_PROBE_LEAF_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-wire-vectors-1"
+        },
+        {
+          "name": "probe_salt",
+          "type": "bytes",
+          "hex": "7ef3d10afddbdacfd5d9011d561a4afc9410f942eb959f9a1afd797ab8748407"
+        },
+        {
+          "name": "input_hash",
+          "type": "bytes",
+          "hex": "1140c29a5c08744c9ec74f4c906a6324c0ea8dc24787857cd7cab169225b4163"
+        },
+        {
+          "name": "target_worker",
+          "type": "string",
+          "utf8": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
+        },
+        {
+          "name": "model_id",
+          "type": "bytes",
+          "hex": "001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2"
+        },
+        {
+          "name": "probe_kind",
+          "type": "enum",
+          "value": 4
+        }
+      ],
+      "preimage_hex": "0000000000000016545255454f50454e5f50524f42455f4c4541465f56320000000000000017747275656f70656e2d776972652d766563746f72732d3100000000000000207ef3d10afddbdacfd5d9011d561a4afc9410f942eb959f9a1afd797ab874840700000000000000201140c29a5c08744c9ec74f4c906a6324c0ea8dc24787857cd7cab169225b4163000000000000002f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a0000000000000020001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2000000000000000400000004",
+      "digest_hex": "95b3a55184071898e17f46826bb17effe8a6e28ae38b286f3b690f04f10ade56"
+    },
+    {
+      "name": "probe_leaf_2_kind_3",
+      "domain": "TRUEOPEN_PROBE_LEAF_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-wire-vectors-1"
+        },
+        {
+          "name": "probe_salt",
+          "type": "bytes",
+          "hex": "67b8dbd5d2b6ef02366d9aa1aa79f33063049741a5d7ccd24f9547a71bfc9e41"
+        },
+        {
+          "name": "input_hash",
+          "type": "bytes",
+          "hex": "e17aaa780db7e54e7fc252d00e724168df15d77c693c8fec43d0304075f62f58"
+        },
+        {
+          "name": "target_worker",
+          "type": "string",
+          "utf8": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
+        },
+        {
+          "name": "model_id",
+          "type": "bytes",
+          "hex": "001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2"
+        },
+        {
+          "name": "probe_kind",
+          "type": "enum",
+          "value": 3
+        }
+      ],
+      "preimage_hex": "0000000000000016545255454f50454e5f50524f42455f4c4541465f56320000000000000017747275656f70656e2d776972652d766563746f72732d31000000000000002067b8dbd5d2b6ef02366d9aa1aa79f33063049741a5d7ccd24f9547a71bfc9e410000000000000020e17aaa780db7e54e7fc252d00e724168df15d77c693c8fec43d0304075f62f58000000000000002f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a0000000000000020001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2000000000000000400000003",
+      "digest_hex": "7aea18b4853b29b8cb4384d4493e0ebe20a85bb6c6e3c4edad955d163c60c2e7"
+    },
+    {
+      "name": "probe_leaf_3_kind_1",
+      "domain": "TRUEOPEN_PROBE_LEAF_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-wire-vectors-1"
+        },
+        {
+          "name": "probe_salt",
+          "type": "bytes",
+          "hex": "2236d308fc926f62ccb6e39d8fce2b248826629235f68850d44d199c7626fa23"
+        },
+        {
+          "name": "input_hash",
+          "type": "bytes",
+          "hex": "080cfc49ec273bfe68f39ec43c75232390b572ec3c71bd06a43a2c6bd682dcd4"
+        },
+        {
+          "name": "target_worker",
+          "type": "string",
+          "utf8": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
+        },
+        {
+          "name": "model_id",
+          "type": "bytes",
+          "hex": "001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2"
+        },
+        {
+          "name": "probe_kind",
+          "type": "enum",
+          "value": 1
+        }
+      ],
+      "preimage_hex": "0000000000000016545255454f50454e5f50524f42455f4c4541465f56320000000000000017747275656f70656e2d776972652d766563746f72732d3100000000000000202236d308fc926f62ccb6e39d8fce2b248826629235f68850d44d199c7626fa230000000000000020080cfc49ec273bfe68f39ec43c75232390b572ec3c71bd06a43a2c6bd682dcd4000000000000002f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a0000000000000020001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2000000000000000400000001",
+      "digest_hex": "9df2e7385bd1f72467743096f1fa60ad40562ca6dfedaa667aa3b68415d97378"
+    },
+    {
+      "name": "probe_leaf_4_kind_2",
+      "domain": "TRUEOPEN_PROBE_LEAF_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-wire-vectors-1"
+        },
+        {
+          "name": "probe_salt",
+          "type": "bytes",
+          "hex": "c7b601261b67fcd352a0c0452af2cc49829a5f9f3b5b3238eb154c90789ce1de"
+        },
+        {
+          "name": "input_hash",
+          "type": "bytes",
+          "hex": "f81d0cc0c4aed2f34093dd5915b667f78932ef6436c0e562b6b1626bbf74b74e"
+        },
+        {
+          "name": "target_worker",
+          "type": "string",
+          "utf8": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
+        },
+        {
+          "name": "model_id",
+          "type": "bytes",
+          "hex": "001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2"
+        },
+        {
+          "name": "probe_kind",
+          "type": "enum",
+          "value": 2
+        }
+      ],
+      "preimage_hex": "0000000000000016545255454f50454e5f50524f42455f4c4541465f56320000000000000017747275656f70656e2d776972652d766563746f72732d310000000000000020c7b601261b67fcd352a0c0452af2cc49829a5f9f3b5b3238eb154c90789ce1de0000000000000020f81d0cc0c4aed2f34093dd5915b667f78932ef6436c0e562b6b1626bbf74b74e000000000000002f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a0000000000000020001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2000000000000000400000002",
+      "digest_hex": "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+    },
+    {
+      "name": "probe_node_leaf0_leaf1",
+      "domain": "TRUEOPEN_PROBE_NODE_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "lower_child",
+          "type": "bytes",
+          "hex": "95b3a55184071898e17f46826bb17effe8a6e28ae38b286f3b690f04f10ade56"
+        },
+        {
+          "name": "upper_child",
+          "type": "bytes",
+          "hex": "e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee"
+        }
+      ],
+      "preimage_hex": "0000000000000016545255454f50454e5f50524f42455f4e4f44455f5631000000000000002095b3a55184071898e17f46826bb17effe8a6e28ae38b286f3b690f04f10ade560000000000000020e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee",
+      "digest_hex": "437b3c3ee2875e82164aadb958f805125bfa12e468753774d3bd8bfb37d2931c"
+    },
+    {
+      "name": "probe_node_swapped_children_same_digest",
+      "domain": "TRUEOPEN_PROBE_NODE_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "lower_child",
+          "type": "bytes",
+          "hex": "95b3a55184071898e17f46826bb17effe8a6e28ae38b286f3b690f04f10ade56"
+        },
+        {
+          "name": "upper_child",
+          "type": "bytes",
+          "hex": "e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee"
+        }
+      ],
+      "preimage_hex": "0000000000000016545255454f50454e5f50524f42455f4e4f44455f5631000000000000002095b3a55184071898e17f46826bb17effe8a6e28ae38b286f3b690f04f10ade560000000000000020e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee",
+      "digest_hex": "437b3c3ee2875e82164aadb958f805125bfa12e468753774d3bd8bfb37d2931c"
+    },
+    {
+      "name": "probe_batch_set_gray_review",
+      "domain": "TRUEOPEN_PROBE_BATCH_SET_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-wire-vectors-1"
+        },
+        {
+          "name": "worker",
+          "type": "string",
+          "utf8": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
+        },
+        {
+          "name": "model_id",
+          "type": "bytes",
+          "hex": "001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b2"
+        },
+        {
+          "name": "probe_kind",
+          "type": "enum",
+          "value": 2
+        },
+        {
+          "name": "batch_ref",
+          "type": "uint64",
+          "value": 7
+        },
+        {
+          "name": "declared_total",
+          "type": "uint32",
+          "value": 2
+        },
+        {
+          "name": "merkle_root",
+          "type": "bytes",
+          "hex": "4b178efa9cdb99da772356b56072551c37573e0145d42cb03f9acbf98dc01632"
+        }
+      ],
+      "preimage_hex": "000000000000001b545255454f50454e5f50524f42455f42415443485f5345545f56310000000000000017747275656f70656e2d776972652d766563746f72732d31000000000000002f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a0000000000000020001fca0753c5cbedb89f833c6beeecb73221b06c607f6c483a5d3a0c9993e8b20000000000000004000000020000000000000008000000000000000700000000000000040000000200000000000000204b178efa9cdb99da772356b56072551c37573e0145d42cb03f9acbf98dc01632",
+      "digest_hex": "78b3c7bfd92c976aff9b2eb3ed657821cb006e305c2c4e2935a1c6e4f401f331"
+    }
+  ],
+  "probe_tree": {
+    "name": "probe_tree_five_leaves",
+    "leaf_digests_hex": [
+      "e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee",
+      "95b3a55184071898e17f46826bb17effe8a6e28ae38b286f3b690f04f10ade56",
+      "7aea18b4853b29b8cb4384d4493e0ebe20a85bb6c6e3c4edad955d163c60c2e7",
+      "9df2e7385bd1f72467743096f1fa60ad40562ca6dfedaa667aa3b68415d97378",
+      "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+    ],
+    "probe_root_hex": "4ebdb7fb552e5c281e2562408a44d25a3d68e8077b4066ac1d4ffbc5b9bd2a1b",
+    "proofs_hex": [
+      [
+        "95b3a55184071898e17f46826bb17effe8a6e28ae38b286f3b690f04f10ade56",
+        "12f90928f26d49b9d91c41f2fdf3d1d81fe8ec985cf72a843d2e9f44052fe939",
+        "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+      ],
+      [
+        "e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee",
+        "12f90928f26d49b9d91c41f2fdf3d1d81fe8ec985cf72a843d2e9f44052fe939",
+        "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+      ],
+      [
+        "9df2e7385bd1f72467743096f1fa60ad40562ca6dfedaa667aa3b68415d97378",
+        "437b3c3ee2875e82164aadb958f805125bfa12e468753774d3bd8bfb37d2931c",
+        "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+      ],
+      [
+        "7aea18b4853b29b8cb4384d4493e0ebe20a85bb6c6e3c4edad955d163c60c2e7",
+        "437b3c3ee2875e82164aadb958f805125bfa12e468753774d3bd8bfb37d2931c",
+        "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+      ],
+      [
+        "61bea3e6304763094cfad95aa936b6f799e6404972e99be9495def2fbcff83ac"
+      ]
+    ]
+  },
+  "batch_tree": {
+    "name": "probe_batch_tree_two_leaves",
+    "leaf_digests_hex": [
+      "e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee",
+      "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+    ],
+    "probe_root_hex": "4b178efa9cdb99da772356b56072551c37573e0145d42cb03f9acbf98dc01632",
+    "proofs_hex": [
+      [
+        "a4f3f6f686545ffb7b821fec7ecbc1bedb7ea71ff35908f74a9441784b453c8a"
+      ],
+      [
+        "e8d348b7f3d6e139c09f138c45ec56bcef413dd28544f44dba6701cf0d46d9ee"
+      ]
+    ]
+  },
+  "empty_root": {
+    "name": "probe_empty_root",
+    "chain_id": "trueopen-wire-vectors-1",
+    "slot_height": 1234567,
+    "blinding_nonce_hex": "5eabaa1d8e825ce04f4b83daca4cc798a54b3abd1084a741a45681479c0a13e4",
+    "expected_hex": "65703df85de417dd93c3f11f2e12912c79cad0a069773c9187b914b1d9744b44"
+  }
+}

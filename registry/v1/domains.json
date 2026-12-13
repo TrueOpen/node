@@ -2051,6 +2051,72 @@
       "preimage_diverges_from_contract": false
     },
     {
+      "domain": "TRUEOPEN_PROBE_BATCH_SET_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "worker",
+        "model_id",
+        "probe_kind",
+        "batch_ref",
+        "declared_total",
+        "merkle_root"
+      ],
+      "producer": "the Task Builder (nexus) declaring a gray review or gray watch probe batch (C5)",
+      "consumers": "MsgDeclareProbeBatch.leaf_set_root; a later review that asks the Task Builder to open the batch",
+      "store": "-",
+      "event": "EventProbeBatchDeclared.leaf_set_root",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_PROBE_BATCH_SET_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "worker is the UTF-8 bytes of the Worker's bech32 operator address; probe_kind (the ProbeKindV1 number) and declared_total are uint32_be, batch_ref uint64_be (review_id for GRAY_REVIEW, the batch_incident_id for GRAY_WATCH). merkle_root is the probe tree over the batch's TRUEOPEN_PROBE_LEAF_V2 leaves in dispatch order: nodes are TRUEOPEN_PROBE_NODE_V1, adjacent nodes paired left to right, an unpaired last node promoted unchanged. The Task Keeper stores the digest and never opens it. Vectors: testdata/v1/task/probe_commitment_v1.json."
+    },
+    {
+      "domain": "TRUEOPEN_PROBE_LEAF_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "probe_salt",
+        "input_hash",
+        "target_worker",
+        "model_id",
+        "probe_kind"
+      ],
+      "registration_review": "https://github.com/TrueOpen/wire/pull/PENDING-C5-probe-domains",
+      "supersedes": {
+        "domain": "TRUEOPEN_PROBE_LEAF_V1",
+        "registered": false,
+        "reason": "The V1 leaf of the C2 design draft bound task_id and with it the session order sequence; it was replaced by this sequence-free leaf before any implementation, so it was never registered."
+      },
+      "producer": "the Task Builder (nexus) committing a probe order before it is issued (C2 §6.3, C5 §3.1)",
+      "consumers": "Task Keeper MsgRevealProbeTask (from the task's accepted input hash, winner and model) and MsgReportProbeRefusal (from the signed probe order and the ticket target)",
+      "store": "ProbeBatchRootState.commitment_root (through the probe tree)",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_PROBE_LEAF_V2",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "probe_salt is a fresh 32-byte random value per leaf, input_hash and model_id raw Hash32, target_worker the UTF-8 bytes of the Worker's bech32 operator address (not the decoded raw20 address), probe_kind the ProbeKindV1 number as uint32_be. The leaf carries no task id and no order sequence, so a Builder can commit it before it takes a sequence of a shared session. A leaf salt is consumed per (root_id, salt) by the first accepted reveal or refusal report. Vectors: testdata/v1/task/probe_commitment_v1.json."
+    },
+    {
+      "domain": "TRUEOPEN_PROBE_NODE_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "lower_child",
+        "upper_child"
+      ],
+      "producer": "the Task Builder (nexus) building a probe tree; the Task Keeper folding a Merkle path",
+      "consumers": "ProbeBatchRootState.commitment_root, TRUEOPEN_PROBE_BATCH_SET_V1.merkle_root",
+      "store": "-",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_PROBE_NODE_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "The two Hash32 children ordered as raw bytes (lower first), so a Merkle path is a plain list of sibling hashes with no left/right bits; the Task Keeper folds a leaf with each sibling in turn and accepts at most 32 siblings. A blinded empty root for a slot with no probe is SHA-256(ascii('TRUEOPEN_EMPTY_PROBE_ROOT_V1') || ascii(chain_id) || uint64_be(slot_height) || blinding_nonce_32), a plain SHA-256 that is not a framed digest; the chain stores it like any other root. Vectors: testdata/v1/task/probe_commitment_v1.json."
+    },
+    {
       "domain": "TRUEOPEN_PROFILE_VERIFICATION_SNAPSHOT_V1",
       "framing": "H_FIELDS_V1",
       "fields": [

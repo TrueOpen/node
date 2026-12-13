@@ -153,7 +153,11 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 		return err
 	}
 	// C3: the Verifier panel and the reference group.
-	return k.exportV1C3Genesis(ctx, genesis)
+	if err := k.exportV1C3Genesis(ctx, genesis); err != nil {
+		return err
+	}
+	// C5: the probe refusal ledgers and the probe root holds.
+	return k.exportV1C5Genesis(ctx, genesis)
 }
 
 func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) error {
@@ -330,7 +334,11 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 		return err
 	}
 	// C3: the Verifier panel and the reference group.
-	return k.initV1C3Genesis(ctx, genesis)
+	if err := k.initV1C3Genesis(ctx, genesis); err != nil {
+		return err
+	}
+	// C5: the probe refusal ledgers and the probe root holds.
+	return k.initV1C5Genesis(ctx, genesis)
 }
 
 // EnsureAuditPoolCustodyInvariant checks that the audit pool ledger equals the

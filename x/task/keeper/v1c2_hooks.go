@@ -140,6 +140,10 @@ func (h v1ConsequenceHooks) OnTaskSampled(ctx context.Context, meta types.TaskAu
 	if err != nil {
 		return 0, err
 	}
+	// C5: the probe gate and the probe roots of the task outlast its life cap.
+	if err := h.k.v1C5OnTaskSampled(ctx, meta); err != nil {
+		return 0, err
+	}
 	if err := h.panel.OnTaskSampled(ctx, meta); err != nil {
 		return 0, err
 	}

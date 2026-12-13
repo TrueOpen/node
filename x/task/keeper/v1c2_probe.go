@@ -117,7 +117,7 @@ func (m msgServer) CommitProbeBatchRoot(ctx context.Context, req *types.MsgCommi
 	if err := m.k.V1C2.ProbeRoot.Set(ctx, id, root); err != nil {
 		return nil, err
 	}
-	prune, overflow := checkedHeightAdd(validUntil, params.Verification.MaxAuditLifecycleBlocks)
+	prune, overflow := v1ProbeRootPruneHeight(validUntil, params)
 	if overflow {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "probe root prune height overflows")
 	}
@@ -466,6 +466,14 @@ func (k Keeper) v1PruneProbeRoots(ctx context.Context, height uint64, limit int)
 	for _, key := range keys {
 		if budget <= 0 {
 			return nil
+		}
+		// C5: a root that covers the issue height of a task drawn late stays
+		// until that task can no longer be revealed.
+		if deferred, err := k.v1DeferHeldProbeRoot(ctx, key, height); err != nil {
+			return err
+		} else if deferred {
+			budget--
+			continue
 		}
 		iter, err := k.V1C2.ProbeUsedSalt.Iterate(ctx, collections.NewPrefixedPairRange[uint64, types.Hash32Key](key.K2()))
 		if err != nil {

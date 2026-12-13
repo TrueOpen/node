@@ -76,6 +76,7 @@ func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.Ta
 		probePrune = int(types.RecommendedMaxProbeRootPrunePerBlock)
 	}
 	k.v1Step(ctx, "c2_probe_roots", func(c context.Context) error { return k.v1PruneProbeRoots(c, height, probePrune) })
+	k.v1Step(ctx, "c5_probe_root_holds", func(c context.Context) error { return k.v1PruneProbeRootHolds(c, height, probePrune) })
 	k.v1Step(ctx, "c2_recent_late", func(c context.Context) error { return k.v1PruneRecentLate(c, height, limit) })
 	ledgerPrune := int(params.Cleanup.MaxV1FaultLedgerPrunePerBlock)
 	if ledgerPrune == 0 {
@@ -433,6 +434,10 @@ func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit in
 			if err != nil {
 				return err
 			}
+		}
+		// C5: the probe refusal ledger shares the fault ledger schedule.
+		if err := k.v1PruneProbeRefusals(ctx, worker, height, params); err != nil {
+			return err
 		}
 		if ledger, err := k.V1C2.LateLedger.Get(ctx, worker); err == nil {
 			late := ledger.LatePeriods[:0:0]

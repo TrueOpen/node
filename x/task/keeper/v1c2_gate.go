@@ -15,8 +15,10 @@ import (
 //
 // A review (gate released or not) and a watch keep the Worker's bond in only
 // until gate_until = its last V1 dispatch record height + probe_root_ttl_blocks
-// + max_audit_lifecycle_blocks. After that no probe of the Worker can be
-// revealed: every probe root it could fall under is pruned. At that height the
+// + max_audit_lifecycle_blocks, and (C5) at least until the draw height of its
+// last sampled task + max_audit_lifecycle_blocks + probe_root_ttl_blocks. After
+// that no probe of the Worker can be revealed: the reveal needs the gate, and
+// C5 keeps every probe root until no gate that needs it can still be open. At that height the
 // chain judges what the Worker holds (a review over its probe trigger, a
 // watch batch over its watch trigger, each records one sporadic hit) and the
 // gate stops holding the bond. A probe reveal needs the gate of the Worker
@@ -31,6 +33,12 @@ func (k Keeper) v1NoteV1Dispatch(ctx context.Context, workerKey types.AddrKey, h
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "gate height overflows")
 	}
+	return k.v1PushGate(ctx, workerKey, until)
+}
+
+// v1PushGate moves the Worker's gate to until when that is later (C5: also
+// from the draw of a sampled task, C2 代码审计第三轮保留事项「新 2」).
+func (k Keeper) v1PushGate(ctx context.Context, workerKey types.AddrKey, until uint64) error {
 	current, err := k.V1C2.Gate.Get(ctx, workerKey)
 	if err != nil && !errIsNotFound(err) {
 		return err
