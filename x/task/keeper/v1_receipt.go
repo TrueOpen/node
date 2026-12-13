@@ -467,6 +467,9 @@ func (k Keeper) v1ExpireSlowReceipts(ctx context.Context, height uint64, limit u
 		cacheCtx, write := sdkCtx.CacheContext()
 		if err := k.v1ExpireSlowReceipt(sdk.WrapSDKContext(cacheCtx), key, height); err != nil {
 			sdkCtx.Logger().Error("V1 slow receipt expiry failed", "task_id", hex.EncodeToString(key.K2()), "error", err.Error())
+			if err := k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT, key, height); err != nil {
+				return err
+			}
 			continue
 		}
 		write()
@@ -504,7 +507,7 @@ func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndex
 		return k.V1.AuditMeta.Set(ctx, taskKey, meta)
 	}
 	meta.BillingStatus = types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING
-	meta.SlowDueHeight = 0
+	meta.SlowDueHeight, meta.QueueFailures = 0, 0
 	if err := k.v1EnqueueDraw(ctx, taskKey, &meta, height); err != nil {
 		return err
 	}
@@ -532,17 +535,21 @@ func (k Keeper) v1ExpireBillingHolds(ctx context.Context, height uint64, limit u
 			}
 			continue
 		}
-		if err := k.v1ReleaseBillingHold(cache, taskKey, &meta, 0, height); err == nil {
+		meta.QueueFailures = 0
+		err = k.v1ReleaseBillingHold(cache, taskKey, &meta, 0, height)
+		if err == nil {
 			err = emitTypedEvent(cache, &types.EventBillingHoldExpiredRefunded{
 				TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker, HoldExpireHeight: key.K1(),
 			})
-			if err == nil {
-				write()
-				continue
-			}
-		} else {
-			sdkCtx.Logger().Error("V1 billing hold expiry failed", "task_id", hex.EncodeToString(taskKey), "error", err.Error())
 		}
+		if err != nil {
+			sdkCtx.Logger().Error("V1 billing hold expiry failed", "task_id", hex.EncodeToString(taskKey), "error", err.Error())
+			if err := k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD, key, height); err != nil {
+				return err
+			}
+			continue
+		}
+		write()
 	}
 	return nil
 }

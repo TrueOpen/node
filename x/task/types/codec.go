@@ -35,6 +35,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgAttestSlowReceipts{}, "trueopen/x/task/MsgAttestSlowReceipts"},
 	{&MsgBuilderHeartbeat{}, "trueopen/x/task/MsgBuilderHeartbeat"},
 	{&MsgSetInfraOutage{}, "trueopen/x/task/MsgSetInfraOutage"},
+	{&MsgRetryV1Quarantined{}, "trueopen/x/task/MsgRetryV1Quarantined"},
 	{&MsgSubmitWorkerEvidence{}, "trueopen/x/task/MsgSubmitWorkerEvidence"},
 	{&MsgSubmitVerifierHandraises{}, "trueopen/x/task/MsgSubmitVerifierHandraises"},
 	{&MsgReportDataUnavailable{}, "trueopen/x/task/MsgReportDataUnavailable"},

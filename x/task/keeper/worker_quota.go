@@ -54,7 +54,7 @@ func (k Keeper) reserveWorkerQuota(ctx context.Context, operator string, orderVa
 // order value. The period is the one the record height fell in under the
 // task's own frozen parameters, so a later parameter change cannot move it.
 func (k Keeper) settleWorkerQuota(ctx context.Context, params types.TaskParamsV1, core types.TaskCoreState, worker string, actual, height uint64) error {
-	period, ok, err := k.periodOf(ctx, core.CreatedHeight, params)
+	period, ok, err := k.taskSettlementPeriod(ctx, types.NewTaskKey(core.TaskId), core.CreatedHeight, params)
 	if err != nil {
 		return err
 	}

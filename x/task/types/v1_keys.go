@@ -27,6 +27,8 @@ var (
 	V1BuilderPeriodOpsCntKey   = MustVersionedStorePrefix("builder_period_ops_cnt", CurrentStoreSchemaVersion)
 	V1WorkerPeriodFenwickKey   = MustVersionedStorePrefix("worker_period_fenwick", CurrentStoreSchemaVersion)
 	V1SettlementPeriodBaseKey  = MustVersionedStorePrefix("settlement_period_base", CurrentStoreSchemaVersion)
+	V1QuarantineKey            = MustVersionedStorePrefix("v1_quarantine", CurrentStoreSchemaVersion)
+	V1ArrearsQuarantineKey     = MustVersionedStorePrefix("verifier_arrears_quarantine", CurrentStoreSchemaVersion)
 	V1WorkerPeriodPruneDueKey  = MustVersionedStorePrefix("worker_period_prune_due", CurrentStoreSchemaVersion)
 )
 
@@ -68,4 +70,6 @@ var (
 	ErrInvalidInfraOutage       = errors.Register(ModuleName, 1167, "ERR_INVALID_INFRA_OUTAGE")
 	ErrInvalidAuditConclusion   = errors.Register(ModuleName, 1168, "ERR_INVALID_AUDIT_CONCLUSION")
 	ErrInvalidBillingCheck      = errors.Register(ModuleName, 1169, "ERR_INVALID_BILLING_CHECK")
+	ErrV1AuditNotWired          = errors.Register(ModuleName, 1170, "ERR_V1_AUDIT_NOT_WIRED")
+	ErrInvalidQuarantineRetry   = errors.Register(ModuleName, 1171, "ERR_INVALID_QUARANTINE_RETRY")
 )

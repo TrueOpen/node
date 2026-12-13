@@ -188,3 +188,30 @@ func TestWorkerDeclaredInferenceModels(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, models)
 }
+
+// Crediting task earnings needs no session or task row: the audit pool pays
+// verifier arrears through it after the task has been cleaned up.
+func TestTaskEarningsCreditNeedsNoTaskOrSessionRow(t *testing.T) {
+	f := initFixture(t)
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *types.DefaultGenesis()))
+	beneficiary := sdk.AccAddress(bytes.Repeat([]byte{0x41}, 20)).String()
+	// Identifiers of a session and a task the Hub has never seen.
+	session, task := bytes.Repeat([]byte{0x51}, 32), bytes.Repeat([]byte{0x52}, 32)
+	require.NoError(t, f.keeper.CreditTaskSettlementEarnings(f.ctx, session, task,
+		[]types.TaskEarningsCredit{{Beneficiary: beneficiary, Amount: shared.NewAmount(29)}}, 77))
+	require.NoError(t, f.keeper.CreditTaskMaintenance(f.ctx, task, shared.NewAmount(1), 77))
+	// The coins the two ledgers stand for (the audit pool moves them).
+	f.bank.seedModule(types.RewardsModuleName, 29)
+	f.bank.seedModule(types.TreasuryModuleName, 1)
+	exported, err := f.keeper.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	found := false
+	for _, earnings := range exported.Earnings {
+		if earnings.Address == beneficiary {
+			found = true
+			require.Equal(t, shared.NewAmount(29), earnings.ClaimableAmount)
+		}
+	}
+	require.True(t, found)
+	require.Equal(t, shared.NewAmount(1), exported.Treasury.Balance)
+}

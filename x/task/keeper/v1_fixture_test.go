@@ -89,6 +89,8 @@ type v1HubState struct {
 	declaredScans  int
 	treasuryDebits uint64
 	maxQuotaPeriod uint64
+	// failEarnings makes every earnings credit to this beneficiary fail.
+	failEarnings string
 }
 
 type v1HubStub struct {
@@ -159,6 +161,9 @@ func (s v1HubStub) GetBuilderDispatchAuthority(_ context.Context, operator strin
 
 func (s v1HubStub) CreditTaskSettlementEarnings(_ context.Context, _, _ []byte, credits []hubtypes.TaskEarningsCredit, _ uint64) error {
 	for _, credit := range credits {
+		if s.st.failEarnings != "" && credit.Beneficiary == s.st.failEarnings {
+			return fmt.Errorf("earnings ledger refuses %s", credit.Beneficiary)
+		}
 		value, err := shared.ParseAmount(credit.Amount)
 		if err != nil {
 			return err
@@ -280,6 +285,7 @@ func newV1FixtureUndispatched(t *testing.T, anchorSchema bool) *v1Fixture {
 	aof.keeper.hubKeeper = v1HubStub{anchorOnlyHubStub: aof.keeper.hubKeeper.(anchorOnlyHubStub), st: st, bank: bank}
 	aof.keeper.bankKeeper = bank
 	aof.keeper = aof.keeper.WithV1AuditHooks(hooks)
+	aof.keeper.MarkV1AuditWired()
 	aof.server = msgServer{k: aof.keeper}
 
 	params, err := aof.keeper.Params.Get(aof.ctx)

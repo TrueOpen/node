@@ -12,8 +12,8 @@ func ValidateV1Genesis(gs GenesisState) error {
 	if gs.SettlementPeriodBase != nil && len(gs.SettlementPeriodBase.Epochs) != 0 {
 		var previous SettlementPeriodEpochV1
 		for index, epoch := range gs.SettlementPeriodBase.Epochs {
-			if epoch.PeriodBlocks == 0 || (index > 0 && (epoch.BaseHeight <= previous.BaseHeight || epoch.BasePeriod <= previous.BasePeriod)) {
-				return fmt.Errorf("settlement_period_base.epochs[%d] is not a strictly increasing schedule", index)
+			if epoch.PeriodBlocks == 0 || (index > 0 && (epoch.BaseHeight < previous.BaseHeight || epoch.BasePeriod <= previous.BasePeriod)) {
+				return fmt.Errorf("settlement_period_base.epochs[%d] does not continue the schedule", index)
 			}
 			previous = epoch
 		}
@@ -39,24 +39,33 @@ func ValidateV1Genesis(gs GenesisState) error {
 		}
 		sum := uint64(0)
 		for index, row := range gs.VerifierArrears {
-			net, err := shared.ParseAmount(row.NetDue)
-			if err != nil {
-				return fmt.Errorf("verifier_arrears[%d].net_due: %w", index, err)
-			}
-			maint, err := shared.ParseAmount(row.MaintDue)
-			if err != nil {
-				return fmt.Errorf("verifier_arrears[%d].maint_due: %w", index, err)
-			}
-			if row.Seq < ledger.HeadSeq || row.Seq >= ledger.NextSeq || len(row.TaskId) != Hash32Len || len(row.SessionId) != Hash32Len ||
-				(index > 0 && row.Seq <= gs.VerifierArrears[index-1].Seq) {
+			due, err := validateArrearsRow(row, ledger.NextSeq)
+			if err != nil || row.Seq < ledger.HeadSeq || (index > 0 && row.Seq <= gs.VerifierArrears[index-1].Seq) {
 				return fmt.Errorf("verifier_arrears[%d] is out of sequence or malformed", index)
 			}
-			sum += net + maint
+			sum += due
 		}
 		if sum != arrears {
 			return fmt.Errorf("verifier arrears rows sum to %d, the ledger records %d", sum, arrears)
 		}
-	} else if len(gs.VerifierArrears) != 0 {
+		quarantined := uint64(0)
+		if ledger.QuarantinedTotal.AtomicUnits != "" {
+			if quarantined, err = shared.ParseAmount(ledger.QuarantinedTotal); err != nil {
+				return fmt.Errorf("audit_pool_ledger.quarantined_total: %w", err)
+			}
+		}
+		held := uint64(0)
+		for index, row := range gs.QuarantinedVerifierArrears {
+			due, err := validateArrearsRow(row, ledger.NextSeq)
+			if err != nil || (index > 0 && row.Seq <= gs.QuarantinedVerifierArrears[index-1].Seq) {
+				return fmt.Errorf("quarantined_verifier_arrears[%d] is out of sequence or malformed", index)
+			}
+			held += due
+		}
+		if held != quarantined {
+			return fmt.Errorf("quarantined arrears rows sum to %d, the ledger records %d", held, quarantined)
+		}
+	} else if len(gs.VerifierArrears) != 0 || len(gs.QuarantinedVerifierArrears) != 0 {
 		return fmt.Errorf("verifier_arrears require audit_pool_ledger")
 	}
 	seenTask := make(map[string]struct{}, len(gs.TaskAuditMetas))
@@ -102,4 +111,19 @@ func ValidateV1Genesis(gs GenesisState) error {
 		}
 	}
 	return nil
+}
+
+func validateArrearsRow(row VerifierArrearsState, nextSeq uint64) (uint64, error) {
+	net, err := shared.ParseAmount(row.NetDue)
+	if err != nil {
+		return 0, err
+	}
+	maint, err := shared.ParseAmount(row.MaintDue)
+	if err != nil {
+		return 0, err
+	}
+	if row.Seq == 0 || row.Seq >= nextSeq || len(row.TaskId) != Hash32Len || len(row.SessionId) != Hash32Len {
+		return 0, fmt.Errorf("arrears row is malformed")
+	}
+	return net + maint, nil
 }

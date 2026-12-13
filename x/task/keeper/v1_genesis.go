@@ -62,6 +62,12 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 	}); err != nil {
 		return err
 	}
+	if err := v1CollectMap(ctx, k.V1.ArrearsQuarantine, func(_ uint64, row types.VerifierArrearsState) error {
+		genesis.QuarantinedVerifierArrears = append(genesis.QuarantinedVerifierArrears, row)
+		return nil
+	}); err != nil {
+		return err
+	}
 	if err := v1CollectMap(ctx, k.V1.AuditMeta, func(_ types.TaskKey, row types.TaskAuditMetaState) error {
 		genesis.TaskAuditMetas = append(genesis.TaskAuditMetas, row)
 		return nil
@@ -149,6 +155,9 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 	if err := types.ValidateV1Genesis(genesis); err != nil {
 		return err
 	}
+	if genesis.Params.Verification.V1ProtocolEnabled && !k.V1AuditWired() {
+		return errorsmod.Wrap(types.ErrV1AuditNotWired, "a genesis cannot start with the V1 protocol enabled before the audit conclusion hooks (C2, C3) are bound")
+	}
 	if genesis.SettlementPeriodBase != nil {
 		if err := k.V1.PeriodBase.Set(ctx, *genesis.SettlementPeriodBase); err != nil {
 			return err
@@ -171,25 +180,42 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 			return err
 		}
 	}
+	for _, row := range genesis.QuarantinedVerifierArrears {
+		if err := k.V1.ArrearsQuarantine.Set(ctx, row.Seq, row); err != nil {
+			return err
+		}
+	}
 	pending := make(map[uint64]uint64)
 	for _, meta := range genesis.TaskAuditMetas {
 		taskKey := types.NewTaskKey(meta.TaskId)
 		if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 			return err
 		}
-		if meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW && meta.SlowDueHeight != 0 {
+		// A quarantined task is out of its queue; it is listed instead.
+		quarantined := meta.QuarantinedQueue
+		if quarantined != types.V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED {
+			if err := k.V1.Quarantine.Set(ctx, collections.Join(uint32(quarantined), taskKey)); err != nil {
+				return err
+			}
+		}
+		if meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW && meta.SlowDueHeight != 0 &&
+			quarantined != types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT {
 			if err := k.V1.SlowReceiptDue.Set(ctx, types.NewDeadlineIndexKey(meta.SlowDueHeight, taskKey)); err != nil {
 				return err
 			}
 		}
-		if meta.SettlementHeldForBilling {
+		if meta.SettlementHeldForBilling && quarantined != types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD {
 			if err := k.V1.BillingHoldDue.Set(ctx, types.NewDeadlineIndexKey(meta.HoldExpireHeight, taskKey)); err != nil {
 				return err
 			}
 		}
 		if meta.ReceiptHeight != 0 && meta.AnchorHeight != 0 && meta.DrawHeight == 0 {
-			if err := k.V1.PendingDraw.Set(ctx, types.NewDeadlineIndexKey(meta.AnchorHeight, taskKey)); err != nil {
-				return err
+			// A task quarantined from the draw still counts on its draw
+			// height, which keeps the seed for its retry.
+			if quarantined != types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW {
+				if err := k.V1.PendingDraw.Set(ctx, types.NewDeadlineIndexKey(meta.AnchorHeight, taskKey)); err != nil {
+					return err
+				}
 			}
 			pending[meta.AnchorHeight]++
 		}
@@ -332,6 +358,32 @@ func (k Keeper) EnsureAuditPoolCustodyInvariant(ctx context.Context, withRows bo
 	}
 	if sum != arrears {
 		return errorsmod.Wrapf(types.ErrInvariantBroken, "verifier arrears rows sum to %d, the ledger records %d", sum, arrears)
+	}
+	ledger, _, _, err := k.v1PoolLedger(ctx)
+	if err != nil {
+		return err
+	}
+	quarantined, err := shared.ParseAmount(v1AmountOrZero(ledger.QuarantinedTotal))
+	if err != nil {
+		return err
+	}
+	held := uint64(0)
+	if err := v1CollectMap(ctx, k.V1.ArrearsQuarantine, func(_ uint64, row types.VerifierArrearsState) error {
+		net, err := shared.ParseAmount(row.NetDue)
+		if err != nil {
+			return err
+		}
+		maint, err := shared.ParseAmount(row.MaintDue)
+		if err != nil {
+			return err
+		}
+		held += net + maint
+		return nil
+	}); err != nil {
+		return err
+	}
+	if held != quarantined {
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "quarantined arrears rows sum to %d, the ledger records %d", held, quarantined)
 	}
 	return nil
 }

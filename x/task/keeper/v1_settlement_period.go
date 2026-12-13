@@ -16,13 +16,16 @@ import (
 // Before V1 a settlement period is height / batch_settlement_period_blocks.
 // That numbering restarts from an unrelated number whenever the period length
 // changes, and a period number met again would reuse the batch, quota and
-// brake rows of the earlier period. Under V1 the numbering follows an
-// append-only schedule: every change of the length, and the switch to V1
-// itself, opens a segment whose first period is one above every period number
+// brake rows of the earlier period. The schedule replaces it: an append-only
+// list of segments in which every change of the length, and the first switch
+// to V1, opens a segment whose first period is one above every period number
 // in use, so no number is ever met twice.
 //
-// A task whose frozen parameters do not enable V1 keeps the old rule, and no
-// call below reads the schedule for it.
+// The schedule is created when V1 is first switched on and stays in force
+// from then on, whether V1 is on or off: going back to height / length would
+// meet the numbers of earlier batches again. A chain that never switched V1 on
+// has no schedule, and a parameter body below schema version 3, which is all
+// such a chain has, never reads one.
 
 // v1LegacyPeriod is the pre-V1 rule.
 func v1LegacyPeriod(height, length uint64) (period, closeHeight uint64, ok bool) {
@@ -57,26 +60,24 @@ func v1ScheduledPeriod(schedule types.SettlementPeriodBaseState, height uint64) 
 	return period, closeHeight, true
 }
 
-// settlementPeriodAt is the settlement period of height for a task with the
-// given frozen parameters, and the height that period closes at. ok is false
-// when the parameters set no settlement period. scheduled is false when a V1
-// body finds no segment of the schedule for the height: that is the block in
-// which the schedule changed, and nothing may be dispatched into it.
+// settlementPeriodAt is the settlement period of height and the height that
+// period closes at. ok is false when the parameters set no settlement period.
+// scheduled says the numbers come from the schedule rather than from
+// height / length.
 func (k Keeper) settlementPeriodAt(ctx context.Context, height uint64, params types.TaskParamsV1) (period, closeHeight uint64, ok, scheduled bool, err error) {
 	length := params.Verification.BatchSettlementPeriodBlocks
-	if !v1TaskEnabled(params) {
-		period, closeHeight, ok = v1LegacyPeriod(height, length)
-		return period, closeHeight, ok, true, nil
+	if length == 0 {
+		return 0, 0, false, false, nil
 	}
-	schedule, err := k.V1.PeriodBase.Get(ctx)
-	if err != nil && !errIsNotFound(err) {
-		return 0, 0, false, false, err
+	if params.SchemaVersion >= types.TaskParamsSchemaVersionV3 {
+		schedule, err := k.V1.PeriodBase.Get(ctx)
+		if err != nil && !errIsNotFound(err) {
+			return 0, 0, false, false, err
+		}
+		if period, closeHeight, ok = v1ScheduledPeriod(schedule, height); ok {
+			return period, closeHeight, true, true, nil
+		}
 	}
-	if period, closeHeight, ok = v1ScheduledPeriod(schedule, height); ok {
-		return period, closeHeight, true, true, nil
-	}
-	// No segment: a task recorded before the schedule existed keeps the
-	// numbering it was recorded under.
 	period, closeHeight, ok = v1LegacyPeriod(height, length)
 	return period, closeHeight, ok, false, nil
 }
@@ -85,6 +86,23 @@ func (k Keeper) settlementPeriodAt(ctx context.Context, height uint64, params ty
 func (k Keeper) periodOf(ctx context.Context, height uint64, params types.TaskParamsV1) (uint64, bool, error) {
 	period, _, ok, _, err := k.settlementPeriodAt(ctx, height, params)
 	return period, ok, err
+}
+
+// taskSettlementPeriod is the settlement period a task was recorded in. Under
+// the schedule it is read from the task's batch membership, which stores the
+// number the record was given: recomputing it from the record height would be
+// wrong for a record that shares its block with a change of the schedule.
+func (k Keeper) taskSettlementPeriod(ctx context.Context, taskKey types.TaskKey, recordHeight uint64, params types.TaskParamsV1) (uint64, bool, error) {
+	if params.Verification.BatchSettlementPeriodBlocks != 0 && params.SchemaVersion >= types.TaskParamsSchemaVersionV3 {
+		member, err := k.WorkerBatchTask.Get(ctx, taskKey)
+		if err == nil {
+			return member.Period, true, nil
+		}
+		if !errIsNotFound(err) {
+			return 0, false, err
+		}
+	}
+	return k.periodOf(ctx, recordHeight, params)
 }
 
 // CurrentWorkerSettlementPeriod is the settlement period of height under the
@@ -146,48 +164,52 @@ func (k Keeper) v1MaxPeriodInUse(ctx context.Context) (uint64, error) {
 const v1MaxSettlementSegments = 32
 
 // v1OnParamsUpdate opens a new segment of the schedule when a parameter
-// update switches the V1 protocol on or changes the period length under it.
-// The segment starts at the next block: the rest of this block belongs to no
-// segment, and no V1 dispatch is admitted in it. Every batch still open under
-// the old numbering is closed now.
+// update first switches the V1 protocol on, or changes the period length
+// while a schedule exists (with V1 on or off). The segment starts in this
+// block: a dispatch recorded later in the block is numbered by it, and every
+// batch still open under the earlier numbering is closed now. Two changes in
+// one block leave two segments with the same base height, of which the later
+// applies.
 func (k Keeper) v1OnParamsUpdate(ctx context.Context, current, next types.TaskParamsV1, height uint64) error {
-	if !v1TaskEnabled(next) {
+	length := next.Verification.BatchSettlementPeriodBlocks
+	if next.SchemaVersion < types.TaskParamsSchemaVersionV3 || length == 0 {
 		return nil
 	}
-	length := next.Verification.BatchSettlementPeriodBlocks
 	schedule, err := k.V1.PeriodBase.Get(ctx)
 	if err != nil && !errIsNotFound(err) {
 		return err
 	}
-	if count := len(schedule.Epochs); count > 0 && v1TaskEnabled(current) && schedule.Epochs[count-1].PeriodBlocks == length {
+	count := len(schedule.Epochs)
+	if count == 0 && !v1TaskEnabled(next) {
+		// V1 was never on: there is no schedule to keep.
 		return nil
 	}
-	if len(schedule.Epochs) >= v1MaxSettlementSegments {
+	if count > 0 && schedule.Epochs[count-1].PeriodBlocks == length {
+		return nil
+	}
+	if count >= v1MaxSettlementSegments {
 		return fmt.Errorf("the settlement period schedule already has %d segments", v1MaxSettlementSegments)
 	}
 	highest, err := k.v1MaxPeriodInUse(ctx)
 	if err != nil {
 		return err
 	}
-	// Numbers the running rule could still hand out in this block.
+	// The number the running rule hands out in this block.
 	if period, _, ok, _, err := k.settlementPeriodAt(ctx, height, current); err != nil {
 		return err
 	} else if ok {
 		highest = max(highest, period)
 	}
-	if count := len(schedule.Epochs); count > 0 {
+	if count > 0 {
+		if period, _, ok := v1ScheduledPeriod(schedule, height); ok {
+			highest = max(highest, period)
+		}
 		highest = max(highest, schedule.Epochs[count-1].BasePeriod)
 	}
-	base, overflow := checkedHeightAdd(height, 1)
-	if overflow || highest == ^uint64(0) {
+	if highest == ^uint64(0) {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "settlement period schedule overflows")
 	}
-	if count := len(schedule.Epochs); count > 0 && schedule.Epochs[count-1].BaseHeight >= base {
-		// Two changes in one block: the later one replaces the segment the
-		// earlier one opened, which has not started yet.
-		schedule.Epochs = schedule.Epochs[:count-1]
-	}
-	schedule.Epochs = append(schedule.Epochs, types.SettlementPeriodEpochV1{BaseHeight: base, BasePeriod: highest + 1, PeriodBlocks: length})
+	schedule.Epochs = append(schedule.Epochs, types.SettlementPeriodEpochV1{BaseHeight: height, BasePeriod: highest + 1, PeriodBlocks: length})
 	if err := k.V1.PeriodBase.Set(ctx, schedule); err != nil {
 		return err
 	}

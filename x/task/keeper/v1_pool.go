@@ -29,7 +29,9 @@ func (k Keeper) v1PoolLedger(ctx context.Context) (types.AuditPoolLedgerState, u
 		if !errIsNotFound(err) {
 			return ledger, 0, 0, err
 		}
-		ledger = types.AuditPoolLedgerState{BalanceTotal: shared.NewAmount(0), ArrearsTotal: shared.NewAmount(0), NextSeq: 1, HeadSeq: 1}
+		ledger = types.AuditPoolLedgerState{
+			BalanceTotal: shared.NewAmount(0), ArrearsTotal: shared.NewAmount(0), QuarantinedTotal: shared.NewAmount(0), NextSeq: 1, HeadSeq: 1,
+		}
 	}
 	balance, err := shared.ParseAmount(ledger.BalanceTotal)
 	if err != nil {
@@ -44,6 +46,7 @@ func (k Keeper) v1PoolLedger(ctx context.Context) (types.AuditPoolLedgerState, u
 
 func (k Keeper) v1SetPoolLedger(ctx context.Context, ledger types.AuditPoolLedgerState, balance, arrears uint64) error {
 	ledger.BalanceTotal, ledger.ArrearsTotal = shared.NewAmount(balance), shared.NewAmount(arrears)
+	ledger.QuarantinedTotal = v1AmountOrZero(ledger.QuarantinedTotal)
 	return k.V1.PoolLedger.Set(ctx, ledger)
 }
 
@@ -91,24 +94,23 @@ type V1VerifierFee struct {
 // v1PoolDisburse pays net to the beneficiary's earnings and maint to the
 // Treasury out of the pool. The caller has checked that the pool covers both.
 func (k Keeper) v1PoolDisburse(ctx context.Context, taskID, sessionID []byte, beneficiary string, net, maint, height uint64) error {
+	// The Hub ledgers are credited before the coins move; both happen in the
+	// caller's transaction, so a failure of either leaves neither.
 	if net > 0 {
-		if err := k.v1SendModule(ctx, types.AuditPoolModuleName, hubtypes.RewardsModuleName, net); err != nil {
-			return err
-		}
 		if err := k.hubKeeper.CreditTaskSettlementEarnings(ctx, sessionID, taskID,
 			[]hubtypes.TaskEarningsCredit{{Beneficiary: beneficiary, Amount: shared.NewAmount(net)}}, height); err != nil {
 			return err
 		}
 	}
 	if maint > 0 {
-		if err := k.v1SendModule(ctx, types.AuditPoolModuleName, hubtypes.TreasuryModuleName, maint); err != nil {
-			return err
-		}
 		if err := k.hubKeeper.CreditTaskMaintenance(ctx, taskID, shared.NewAmount(maint), height); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := k.v1SendModule(ctx, types.AuditPoolModuleName, hubtypes.RewardsModuleName, net); err != nil {
+		return err
+	}
+	return k.v1SendModule(ctx, types.AuditPoolModuleName, hubtypes.TreasuryModuleName, maint)
 }
 
 // v1PoolPayFees pays the verification fees of one task. A fee the pool cannot
@@ -242,23 +244,34 @@ func (k Keeper) v1PoolTopUp(ctx context.Context, height uint64, params types.Tas
 }
 
 // v1PoolPayArrears pays arrears first in, first out while the pool covers the
-// head row: at most limit rows per block.
+// row at the head: at most limit rows per block. A row whose payment fails
+// although the pool covers it is skipped, so the rows behind it are still
+// paid; its failures are counted and at V1QueueFailureQuarantineThreshold it
+// is moved to quarantine.
 func (k Keeper) v1PoolPayArrears(ctx context.Context, height uint64, limit uint32) error {
 	ledger, balance, arrears, err := k.v1PoolLedger(ctx)
 	if err != nil || arrears == 0 {
 		return err
 	}
-	changed := false
-	for visited := uint32(0); visited < limit && ledger.HeadSeq < ledger.NextSeq; visited++ {
-		row, err := k.V1.Arrears.Get(ctx, ledger.HeadSeq)
+	iter, err := k.V1.Arrears.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	rows := make([]types.VerifierArrearsState, 0, limit)
+	for ; iter.Valid() && uint32(len(rows)) < limit; iter.Next() {
+		row, err := iter.Value()
 		if err != nil {
-			if errIsNotFound(err) {
-				ledger.HeadSeq++
-				changed = true
-				continue
-			}
+			_ = iter.Close()
 			return err
 		}
+		rows = append(rows, row)
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	changed := false
+	for _, row := range rows {
 		net, err := shared.ParseAmount(row.NetDue)
 		if err != nil {
 			return err
@@ -272,27 +285,57 @@ func (k Keeper) v1PoolPayArrears(ctx context.Context, height uint64, limit uint3
 			return errorsmod.Wrap(types.ErrInvariantBroken, "verifier arrears row exceeds the arrears total")
 		}
 		if balance < due {
+			// The queue waits for funds; nobody behind this row is paid first.
 			break
 		}
-		if err := k.v1PoolDisburse(ctx, row.TaskId, row.SessionId, row.Beneficiary, net, maint, height); err != nil {
-			return err
+		cacheCtx, write := sdkCtx.CacheContext()
+		cache := sdk.WrapSDKContext(cacheCtx)
+		payErr := k.v1PoolDisburse(cache, row.TaskId, row.SessionId, row.Beneficiary, net, maint, height)
+		if payErr == nil {
+			payErr = emitTypedEvent(cache, &types.EventVerifierFeePaid{
+				TaskId: append([]byte(nil), row.TaskId...), Verifier: row.Verifier, Beneficiary: row.Beneficiary,
+				Net: row.NetDue, Maintenance: row.MaintDue, ArrearsSeq: row.Seq,
+			})
 		}
+		changed = true
+		if payErr != nil {
+			sdkCtx.Logger().Error("V1 arrears payment failed; the row is skipped", "seq", row.Seq, "error", payErr.Error())
+			if row.Failures < ^uint32(0) {
+				row.Failures++
+			}
+			if row.Failures >= types.V1QueueFailureQuarantineThreshold {
+				if err := k.v1QuarantineArrears(ctx, &ledger, row, due, height); err != nil {
+					return err
+				}
+				arrears -= due
+			} else if err := k.V1.Arrears.Set(ctx, row.Seq, row); err != nil {
+				return err
+			}
+			continue
+		}
+		write()
 		if err := k.V1.Arrears.Remove(ctx, row.Seq); err != nil {
 			return err
 		}
 		balance -= due
 		arrears -= due
-		ledger.HeadSeq++
-		changed = true
-		if err := emitTypedEvent(ctx, &types.EventVerifierFeePaid{
-			TaskId: append([]byte(nil), row.TaskId...), Verifier: row.Verifier, Beneficiary: row.Beneficiary,
-			Net: row.NetDue, Maintenance: row.MaintDue, ArrearsSeq: row.Seq,
-		}); err != nil {
-			return err
-		}
 	}
 	if !changed {
 		return nil
+	}
+	// head_seq is the lowest sequence still queued.
+	ledger.HeadSeq = ledger.NextSeq
+	if head, err := k.V1.Arrears.Iterate(ctx, nil); err != nil {
+		return err
+	} else {
+		if head.Valid() {
+			if seq, err := head.Key(); err == nil {
+				ledger.HeadSeq = seq
+			}
+		}
+		if err := head.Close(); err != nil {
+			return err
+		}
 	}
 	return k.v1SetPoolLedger(ctx, ledger, balance, arrears)
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
 	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"google.golang.org/grpc/codes"
@@ -179,12 +180,9 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 	if err != nil {
 		return err
 	}
-	v1 := v1TaskEnabled(params)
-	if v1 && !scheduled {
-		// The settlement period schedule changed in this block; its new
-		// segment starts with the next one.
-		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
-			fmt.Errorf("the settlement period schedule starts with the next block"))
+	if v1TaskEnabled(params) && !scheduled {
+		// A V1 chain always has a schedule: the switch creates it.
+		return errorsmod.Wrap(types.ErrInvariantBroken, "the V1 protocol is enabled without a settlement period schedule")
 	}
 	key := collections.Join(types.AddrKey(raw), period)
 	batch, err := k.WorkerBatch.Get(ctx, key)
@@ -197,7 +195,7 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 		if end == 0 {
 			return nil
 		}
-		if v1 {
+		if scheduled {
 			batch.CloseHeight = end
 		}
 		if err := k.WorkerBatchCloseIndex.Set(ctx, collections.Join3(end, types.AddrKey(raw), period)); err != nil {
@@ -205,11 +203,16 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 		}
 	case err != nil:
 		return err
-	case v1 && batch.Status != batchOpen:
-		// Under the schedule a period number is never met twice, so a batch
-		// that is no longer open cannot be this period's.
+	case scheduled && batch.CloseHeight != end:
+		// Under the schedule every period has its own number and its batch
+		// carries the period's close height. A batch found under this number
+		// with another close height, or with none, belongs to an earlier
+		// period: joining it would pay the task outside its period, or
+		// forfeit it with a batch it has nothing to do with. (A batch of the
+		// running period that was forfeited still takes the period's later
+		// tasks, as before; that is not this case.)
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
-			fmt.Errorf("the Worker batch of the settlement period is closed"))
+			fmt.Errorf("the Worker batch under this settlement period number belongs to an earlier period"))
 	}
 	if batch.TaskCount == ^uint32(0) {
 		return nil

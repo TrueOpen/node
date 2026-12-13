@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -95,6 +96,27 @@ func (noopV1AuditHooks) OnRetroactiveOutage(context.Context, uint64, uint64, uin
 type v1HookSlot struct {
 	hooks        V1AuditHooks
 	paramsChecks []V1ParamsCheck
+	// wired is set once the tasks that conclude an audit are bound.
+	wired bool
+}
+
+// MarkV1AuditWired declares that the hooks which give every sampled task a
+// conclusion are bound: C2's consequences and C3's Verifier panel, including
+// its deadlines. C3 calls it when it wires itself into the app.
+//
+// Until then the V1 protocol cannot be switched on, by a parameter update or
+// by a genesis: with the no-op hooks a sampled task is never concluded, its
+// reservation stays in escrow, and its Worker's whole batch waits for it.
+func (k Keeper) MarkV1AuditWired() {
+	if k.v1HookSlot == nil {
+		panic("task keeper v1HookSlot is nil")
+	}
+	k.v1HookSlot.wired = true
+}
+
+// V1AuditWired reports whether MarkV1AuditWired was called.
+func (k Keeper) V1AuditWired() bool {
+	return k.v1HookSlot != nil && k.v1HookSlot.wired
 }
 
 // V1ParamsCheck is an extra rule a later V1 task places on a Task parameter
@@ -117,6 +139,9 @@ func (k Keeper) AddV1ParamsCheck(check V1ParamsCheck) {
 func (k Keeper) validateV1Switch(ctx context.Context, params types.TaskParamsV1) error {
 	if !params.Verification.V1ProtocolEnabled {
 		return nil
+	}
+	if !k.V1AuditWired() {
+		return errorsmod.Wrap(types.ErrV1AuditNotWired, "the V1 protocol cannot be enabled before the audit conclusion hooks (C2, C3) are bound")
 	}
 	hub, ok := k.v1Hub()
 	if !ok {

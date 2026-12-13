@@ -67,9 +67,10 @@ const (
 	v1MaxArrearsPayoutsMinimum                    = uint32(8)
 	v1MaxArrearsPayoutsMaximum                    = uint32(1_024)
 	v1SilentOutageThresholdMaximum                = uint64(100_000)
-	V1DrawQueueScanHeightsPerBlock                = 64
-	V1CollectingHeightsPerBlock                   = 512
-	V1DueItemsPerBlock                            = 512
+	// V1QueueFailureQuarantineThreshold is the number of blocks an item of a
+	// V1 block queue may fail in before it is moved to quarantine.
+	V1QueueFailureQuarantineThreshold = uint32(16)
+	V1DueItemsPerBlock                = 512
 )
 
 // WithV1Recommended returns the body with every C1 field at its Recommended

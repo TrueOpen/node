@@ -39,6 +39,11 @@ type v1Stores struct {
 	PruneDue collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
 	// PeriodBase is the append-only settlement period schedule.
 	PeriodBase collections.Item[types.SettlementPeriodBaseState]
+	// Quarantine lists the tasks moved out of a block queue after failing too
+	// often, by (queue kind, task_id); ArrearsQuarantine holds the arrears
+	// rows moved out of the arrears queue.
+	Quarantine        collections.KeySet[collections.Pair[uint32, types.TaskKey]]
+	ArrearsQuarantine collections.Map[uint64, types.VerifierArrearsState]
 }
 
 func newV1Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1Stores {
@@ -61,6 +66,8 @@ func newV1Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1Stores {
 		BuilderOpsCnt:     collections.NewMap(sb, types.V1BuilderPeriodOpsCntKey, "v1_builder_period_ops_cnt", actorPeriod, collections.Uint64Value),
 		Fenwick:           collections.NewMap(sb, types.V1WorkerPeriodFenwickKey, "v1_worker_period_fenwick", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, collections.Uint32Key), codec.CollValue[types.WorkerPeriodFenwickNodeState](cdc)),
 		PeriodBase:        collections.NewItem(sb, types.V1SettlementPeriodBaseKey, "v1_settlement_period_base", codec.CollValue[types.SettlementPeriodBaseState](cdc)),
+		Quarantine:        collections.NewKeySet(sb, types.V1QuarantineKey, "v1_quarantine", collections.PairKeyCodec(collections.Uint32Key, types.Hash32KeyCodec)),
+		ArrearsQuarantine: collections.NewMap(sb, types.V1ArrearsQuarantineKey, "v1_verifier_arrears_quarantine", collections.Uint64Key, codec.CollValue[types.VerifierArrearsState](cdc)),
 		PruneDue:          collections.NewKeySet(sb, types.V1WorkerPeriodPruneDueKey, "v1_worker_period_prune_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
 	}
 }

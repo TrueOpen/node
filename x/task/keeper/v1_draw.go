@@ -88,8 +88,12 @@ func (k Keeper) v1CollectBeacons(ctx context.Context, height uint64, params type
 	if err != nil {
 		return err
 	}
+	// Each anchor height is settled at the latest wait + 2 blocks after it,
+	// so no more than that many are ever collecting; the cap makes the bound
+	// explicit and holds if the wait was lowered while heights were waiting.
+	maxAnchors := wait + 3
 	var anchors []uint64
-	for ; iter.Valid(); iter.Next() {
+	for ; iter.Valid() && uint64(len(anchors)) < maxAnchors; iter.Next() {
 		anchor, err := iter.Key()
 		if err != nil {
 			_ = iter.Close()
@@ -282,6 +286,7 @@ func (k Keeper) v1DrawTask(ctx context.Context, taskKey types.TaskKey, anchor, h
 	if err != nil {
 		return err
 	}
+	meta.QueueFailures = 0
 	meta.DrawHeight, meta.Sampled, meta.AuditRateBps = height, decision.sampled, decision.rateBps
 	meta.TriggerKind, meta.EscalationId = decision.trigger, decision.escalationID
 	meta.DrawSeed, meta.BeaconDegraded = taskSeed, state.BeaconDegraded
@@ -332,7 +337,9 @@ func (k Keeper) v1DrawTask(ctx context.Context, taskKey types.TaskKey, anchor, h
 // monotone in the anchor height (a beacon that seeds a later height also seeds
 // every earlier one still collecting), so the scan stops at the first height
 // that is not ready. A task whose draw fails stays queued and is retried; the
-// failure costs that one task's turn and never the block.
+// failure costs that one task's turn and never the block, and after
+// V1QueueFailureQuarantineThreshold failures the task is quarantined, which
+// frees its place in the queue. Its draw height keeps its seed for a retry.
 func (k Keeper) v1ProcessDraws(ctx context.Context, height uint64, limit uint32) error {
 	iter, err := k.V1.PendingDraw.Iterate(ctx, nil)
 	if err != nil {
@@ -368,6 +375,10 @@ func (k Keeper) v1ProcessDraws(ctx context.Context, height uint64, limit uint32)
 		if err := k.v1DrawTask(sdk.WrapSDKContext(cacheCtx), item.task, item.anchor, height); err != nil {
 			sdkCtx.Logger().Error("V1 audit draw failed; the task stays queued",
 				"task_id", hex.EncodeToString(item.task), "anchor_height", item.anchor, "error", err.Error())
+			if err := k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW,
+				types.NewDeadlineIndexKey(item.anchor, item.task), height); err != nil {
+				return err
+			}
 			continue
 		}
 		write()
