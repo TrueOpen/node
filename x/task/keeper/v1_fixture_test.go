@@ -135,7 +135,9 @@ func (s v1HubStub) V1BeaconFacts(context.Context) (uint64, uint64, error) {
 	return s.st.retention, s.st.vrfFrom, nil
 }
 
-func (s v1HubStub) MaxWorkerQuotaPeriod(context.Context) (uint64, error) { return s.st.maxQuotaPeriod, nil }
+func (s v1HubStub) MaxWorkerQuotaPeriod(context.Context) (uint64, error) {
+	return s.st.maxQuotaPeriod, nil
+}
 
 func (s v1HubStub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 	params := s.anchorOnlyHubStub.GetHubParams(ctx)

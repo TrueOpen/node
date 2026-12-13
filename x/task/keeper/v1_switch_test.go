@@ -304,14 +304,20 @@ func TestV1PeriodCountersArePrunedAfterTheBatchEnds(t *testing.T) {
 	next := due + v1PeriodBlocks/8 + 1
 	f.quietBlocks(t, due+1, next)
 	nodes := 0
-	require.NoError(t, v1CollectMap(f.ctx, f.keeper.V1.Fenwick, func(_ collections.Triple[types.AddrKey, uint64, uint32], _ types.WorkerPeriodFenwickNodeState) error { nodes++; return nil }))
+	require.NoError(t, v1CollectMap(f.ctx, f.keeper.V1.Fenwick, func(_ collections.Triple[types.AddrKey, uint64, uint32], _ types.WorkerPeriodFenwickNodeState) error {
+		nodes++
+		return nil
+	}))
 	require.Greater(t, nodes, 0, "at most 32 nodes go per block")
 	live, err = f.keeper.v1PeriodCountersLive(f.ctx, worker, 0)
 	require.NoError(t, err)
 	require.True(t, live)
 	f.quietBlocks(t, next+1, next+10)
 	nodes = 0
-	require.NoError(t, v1CollectMap(f.ctx, f.keeper.V1.Fenwick, func(_ collections.Triple[types.AddrKey, uint64, uint32], _ types.WorkerPeriodFenwickNodeState) error { nodes++; return nil }))
+	require.NoError(t, v1CollectMap(f.ctx, f.keeper.V1.Fenwick, func(_ collections.Triple[types.AddrKey, uint64, uint32], _ types.WorkerPeriodFenwickNodeState) error {
+		nodes++
+		return nil
+	}))
 	require.Zero(t, nodes)
 	live, err = f.keeper.v1PeriodCountersLive(f.ctx, worker, 0)
 	require.NoError(t, err)

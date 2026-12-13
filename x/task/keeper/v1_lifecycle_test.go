@@ -79,7 +79,7 @@ func TestV1ReceiptReplayAndConflict(t *testing.T) {
 	require.ErrorContains(t, err, "conflicting infer receipt")
 	response, err := f.server.BatchSubmitInferReceipts(f.at(11), &types.MsgBatchSubmitInferReceipts{
 		SubmitterAddress: f.builders[0],
-		Entries: []types.BatchReceiptEntryV1{{Receipt: conflicting.Receipt, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, AttestedBillingUnits: anchorOnlyGenerated}},
+		Entries:          []types.BatchReceiptEntryV1{{Receipt: conflicting.Receipt, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, AttestedBillingUnits: anchorOnlyGenerated}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, response.Results[0].Status)
