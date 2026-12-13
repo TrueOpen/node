@@ -1,0 +1,64 @@
+package keeper
+
+import (
+	"context"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+// V1AuditMaterial is the material view of one task's V1 audit (C4 §2.4 第 3
+// 项). It is a projection of C1's TaskAuditMetaState and C2's
+// MaterialLockState; the trigger kind and audit rate are deliberately left out
+// (C4-C7 third-round ruling 3). A task without a core is NotFound; a task
+// without a V1 audit answers audit_known false.
+func (q *queryServer) V1AuditMaterial(ctx context.Context, req *types.QueryV1AuditMaterialRequest) (*types.QueryV1AuditMaterialResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	taskKey, err := requireQueryHash32("task_id", req.TaskId)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := q.k.TaskCore.Get(ctx, taskKey); err != nil {
+		if errIsNotFound(err) {
+			return nil, status.Error(codes.NotFound, "task is unknown")
+		}
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	view := &types.V1AuditMaterialViewV1{TaskId: append([]byte(nil), req.TaskId...)}
+	meta, err := q.k.V1.AuditMeta.Get(ctx, taskKey)
+	switch {
+	case err == nil:
+		view.AuditKnown, view.Sampled, view.Conclusion = true, meta.Sampled, meta.Conclusion
+		view.DrawHeight, view.AnchorHeight, view.Worker = meta.DrawHeight, meta.AnchorHeight, meta.Worker
+	case !errIsNotFound(err):
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	lock, err := q.k.V1C2.MaterialLock.Get(ctx, taskKey)
+	switch {
+	case err == nil:
+		view.MaterialKnown, view.Material = true, &lock
+	case !errIsNotFound(err):
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryV1AuditMaterialResponse{View: view}, nil
+}
+
+// V1DrawHeightSeed returns the V1 audit draw seed of one anchor height (C4 §2.4
+// 第 3 项), so that a Worker or Task Builder can recompute the draw.
+func (q *queryServer) V1DrawHeightSeed(ctx context.Context, req *types.QueryV1DrawHeightSeedRequest) (*types.QueryV1DrawHeightSeedResponse, error) {
+	if req == nil || req.AnchorHeight == 0 {
+		return nil, status.Error(codes.InvalidArgument, "anchor_height must be positive")
+	}
+	seed, err := q.k.V1.DrawHeight.Get(ctx, req.AnchorHeight)
+	if err != nil {
+		if errIsNotFound(err) {
+			return nil, status.Error(codes.NotFound, "no draw seed row at this anchor height")
+		}
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryV1DrawHeightSeedResponse{Seed: &seed}, nil
+}

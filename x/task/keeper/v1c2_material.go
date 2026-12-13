@@ -522,18 +522,6 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 	return &types.MsgBatchAttestMaterialReceiptsResponse{Results: results}, nil
 }
 
-// SubmitSignedMaterialReceipt is the Worker's self-rescue lock (§6.2). Its
-// signature is a Task Builder service signature under the C4 receipt domain
-// TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1, which is not registered yet: until C4
-// registers the domain and its canonical encoding, the chain cannot verify the
-// receipt and refuses every self-rescue (see IMPL_REPORT, "not done").
-func (m msgServer) SubmitSignedMaterialReceipt(ctx context.Context, req *types.MsgSubmitSignedMaterialReceipt) (*types.MsgSubmitSignedMaterialReceiptResponse, error) {
-	if req == nil {
-		return nil, status.Error(codes.InvalidArgument, "signed material receipt is required")
-	}
-	return nil, errorsmod.Wrap(types.ErrInvalidMaterialReceipt, "self-rescue material receipts are not accepted until the C4 receipt signing domain is registered")
-}
-
 // ResolveMaterialDispute is the Task Builder's ruling on a report that the
 // locked material is unusable (§6.1 第 3 条). The chain cannot fetch the
 // object; it checks the ruling against the facts it states and refuses an

@@ -5531,6 +5531,20 @@
       ],
       "type": "string"
     },
+    "task.v1.AuditConclusionV1": {
+      "default": "AUDIT_CONCLUSION_V1_UNSPECIFIED",
+      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.",
+      "enum": [
+        "AUDIT_CONCLUSION_V1_UNSPECIFIED",
+        "AUDIT_CONCLUSION_V1_UNSELECTED_PASS",
+        "AUDIT_CONCLUSION_V1_PASS",
+        "AUDIT_CONCLUSION_V1_GRAY",
+        "AUDIT_CONCLUSION_V1_HARD_REJECT",
+        "AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED",
+        "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT"
+      ],
+      "type": "string"
+    },
     "task.v1.BatchParamsV1": {
       "description": "BatchParamsV1 bounds verification batch item counts and canonical bytes.",
       "properties": {
@@ -6536,6 +6550,74 @@
       },
       "type": "object"
     },
+    "task.v1.DrawHeightSeedState": {
+      "description": "DrawHeightSeedState is the draw seed every receipt anchored at one height\nshares. Queueing a task later never changes the seed.",
+      "properties": {
+        "anchor_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "beacon_degraded": {
+          "type": "boolean"
+        },
+        "force_sample_all": {
+          "type": "boolean"
+        },
+        "h1": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "h2": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "height_seed": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pending_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposer1_bech32": {
+          "type": "string"
+        },
+        "proposer2_bech32": {
+          "type": "string"
+        },
+        "rand1": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "rand2": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.DrawSeedStatusV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.DrawSeedStatusV1": {
+      "default": "DRAW_SEED_STATUS_V1_UNSPECIFIED",
+      "description": "DrawSeedStatusV1 is the state of one receipt height's shared draw seed.\n\n - DRAW_SEED_STATUS_V1_UNSPECIFIED: Never written.\n - DRAW_SEED_STATUS_V1_COLLECTING: Still waiting for the proposer beacons of later heights.\n - DRAW_SEED_STATUS_V1_READY: height_seed is final; queued tasks are drawn in key order.",
+      "enum": [
+        "DRAW_SEED_STATUS_V1_UNSPECIFIED",
+        "DRAW_SEED_STATUS_V1_COLLECTING",
+        "DRAW_SEED_STATUS_V1_READY"
+      ],
+      "type": "string"
+    },
     "task.v1.EpochTaskSummaryReceiptState": {
       "description": "EpochTaskSummaryReceiptState prevents replay from dispatching an epoch twice\nand retains the bounded payload plus its complete source commitment.\nEpochTaskSummaryReceiptState defines the EpochTaskSummaryReceiptState wire type.",
       "properties": {
@@ -6864,6 +6946,97 @@
             "$ref": "#/definitions/task.v1.SessionFunderKindV1"
           },
           "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.MaterialLockState": {
+      "description": "MaterialLockState is the audit material record of one sampled task. Fields\n1-12 are the design's MaterialLockState; 13-20 carry the window the Worker\nis in before a material receipt is locked.",
+      "properties": {
+        "awaiting_reupload_receipt": {
+          "description": "A re-upload (or the late submission that followed an unusable re-upload)\nis awaited.",
+          "type": "boolean"
+        },
+        "bundle_hash": {
+          "description": "SHA-256 of the locked ciphertext object; empty until the first lock.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "bundle_verified_fetched": {
+          "description": "A Verifier revealed on the locked material, or a dispute found it intact:\nfrom then on the Worker cannot be blamed for it.",
+          "type": "boolean"
+        },
+        "dispatch_period": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "due_height": {
+          "description": "Deadline of the current Worker-side window; zero while LOCKED or CLOSED.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "key_fingerprint": {
+          "description": "Fingerprint of the per-object audit key the locking receipt names.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "late_opened_height": {
+          "description": "Height the late window opened; zero when it never did.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_period": {
+          "description": "Settlement period the late submission of this task was counted in; zero\nwhen the task never went late.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_recovery_used": {
+          "description": "The late window was opened once; it is never opened again.",
+          "type": "boolean"
+        },
+        "locked_height": {
+          "description": "Height of the latest lock; zero until the first lock.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/definitions/task.v1.V1MaterialPhaseV1"
+        },
+        "reupload_deadline_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reupload_requested_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reupload_used": {
+          "type": "boolean"
+        },
+        "sampled_height": {
+          "description": "Height the audit was sampled at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "size_bytes": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
         }
       },
       "type": "object"
@@ -7512,6 +7685,24 @@
       "properties": {
         "stage": {
           "$ref": "#/definitions/task.v1.TaskStageViewV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1AuditMaterialResponse": {
+      "description": "QueryV1AuditMaterialResponse answers QueryV1AuditMaterialRequest. An unknown\ntask is NotFound; a known task without a V1 audit has audit_known false.",
+      "properties": {
+        "view": {
+          "$ref": "#/definitions/task.v1.V1AuditMaterialViewV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1DrawHeightSeedResponse": {
+      "description": "QueryV1DrawHeightSeedResponse returns the draw seed row of one anchor height.\nA height without a row (nothing anchored there, or already pruned) is\nNotFound.",
+      "properties": {
+        "seed": {
+          "$ref": "#/definitions/task.v1.DrawHeightSeedState"
         }
       },
       "type": "object"
@@ -9339,7 +9530,7 @@
     },
     "task.v1.TaskReimbursementKindV1": {
       "default": "TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED",
-      "description": "TaskReimbursementKindV1 identifies an accepted Task maintenance action whose\npost-handler may record gas reimbursement.\nTaskReimbursementKindV1 defines the TaskReimbursementKindV1 wire type.\n\n - TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED: Unset; rejected.\nTASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD: Gas for an accepted dispatch record entry.\n - TASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT: Gas for an infer receipt submission.\nTASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE: Gas for a Verifier handraise submission, in either round.\nTASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT: Gas for a data unavailability report.\nTASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT: Gas for a verify commit, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT: Gas for a verify result, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT identifies the corresponding protocol value.",
+      "description": "TaskReimbursementKindV1 identifies an accepted Task maintenance action whose\npost-handler may record gas reimbursement.\nTaskReimbursementKindV1 defines the TaskReimbursementKindV1 wire type.\n\n - TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED: Unset; rejected.\nTASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD: Gas for an accepted dispatch record entry.\n - TASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT: Gas for an infer receipt submission.\nTASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE: Gas for a Verifier handraise submission, in either round.\nTASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT: Gas for a data unavailability report.\nTASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT: Gas for a verify commit, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT: Gas for a verify result, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE: Gas for a Worker's self-rescue material receipt (V1, C4); recorded only\nwhen the receipt changed the material lock (never for a NOOP).",
       "enum": [
         "TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED",
         "TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD",
@@ -9347,7 +9538,8 @@
         "TASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE",
         "TASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT",
         "TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT",
-        "TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT"
+        "TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT",
+        "TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE"
       ],
       "type": "string"
     },
@@ -9926,6 +10118,65 @@
       },
       "type": "object"
     },
+    "task.v1.V1AuditMaterialViewV1": {
+      "description": "V1AuditMaterialViewV1 is the material-relevant part of one task's V1 audit.",
+      "properties": {
+        "anchor_height": {
+          "description": "Anchor height whose beacons seed the draw; zero before the task is queued.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "audit_known": {
+          "description": "True when the task has a V1 audit record at all.",
+          "type": "boolean"
+        },
+        "conclusion": {
+          "$ref": "#/definitions/task.v1.AuditConclusionV1",
+          "description": "UNSPECIFIED while the audit is open."
+        },
+        "draw_height": {
+          "description": "Height the task was drawn at; zero before the draw.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "material": {
+          "$ref": "#/definitions/task.v1.MaterialLockState",
+          "description": "The material row, when material_known."
+        },
+        "material_known": {
+          "description": "True when a material row exists (sampled V1 audits only).",
+          "type": "boolean"
+        },
+        "sampled": {
+          "description": "True when the draw sampled the task.",
+          "type": "boolean"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1MaterialPhaseV1": {
+      "default": "V1_MATERIAL_PHASE_V1_UNSPECIFIED",
+      "description": "V1MaterialPhaseV1 is where a sampled task's audit material stands.\n\n - V1_MATERIAL_PHASE_V1_UNSPECIFIED: Never written.\n - V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD: Waiting for the first material receipt (upload window).\n - V1_MATERIAL_PHASE_V1_AWAITING_REUPLOAD: Waiting for the single re-upload (re-upload window).\n - V1_MATERIAL_PHASE_V1_AWAITING_LATE: Waiting for a late submission (late window); the Worker is paused.\n - V1_MATERIAL_PHASE_V1_LOCKED: A material receipt is locked; the Verifiers work on it.\n - V1_MATERIAL_PHASE_V1_CLOSED: The audit concluded.",
+      "enum": [
+        "V1_MATERIAL_PHASE_V1_UNSPECIFIED",
+        "V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD",
+        "V1_MATERIAL_PHASE_V1_AWAITING_REUPLOAD",
+        "V1_MATERIAL_PHASE_V1_AWAITING_LATE",
+        "V1_MATERIAL_PHASE_V1_LOCKED",
+        "V1_MATERIAL_PHASE_V1_CLOSED"
+      ],
+      "type": "string"
+    },
     "task.v1.VerificationParamsV1": {
       "description": "VerificationParamsV1 defines registered timeout and fault consequences.",
       "properties": {
@@ -10187,6 +10438,16 @@
           "description": "Randomly drawn audits per gray window of one Worker and model.",
           "format": "int64",
           "type": "integer"
+        },
+        "inline_input_max_bytes": {
+          "description": "Largest input (bytes) pushed inline with the dispatch instead of through\npresigned storage. Read by Nexus and Cortex; the chain only checks its range.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "inline_output_max_bytes": {
+          "description": "V1 protocol, C4 (106, 107; 108-115 reserved for C4).\nLargest output (bytes) the Task Builder relays inline instead of through\nthe output bucket. Read by Nexus and Cortex; the chain only checks its range.",
+          "format": "uint64",
+          "type": "string"
         },
         "input_token_tolerance": {
           "description": "Tolerance of the signed input token count: a receipt whose prompt token\ncount is below the attested count minus this value is refused. Zero means\nthe attestation is ignored.",
@@ -14600,6 +14861,41 @@
         ]
       }
     },
+    "/TrueOpen/task/v1/task/{task_id}/v1_audit_material": {
+      "get": {
+        "operationId": "Query_V1AuditMaterial",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1AuditMaterialResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1AuditMaterial returns the material view of one task's V1 audit (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/task/{task_id}/verification_round/{verify_round}": {
       "get": {
         "operationId": "Query_VerificationRound",
@@ -14834,6 +15130,38 @@
           }
         },
         "summary": "WorkerEvidence returns one compact objective-evidence receipt.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_draw_height_seed/{anchor_height}": {
+      "get": {
+        "operationId": "Query_V1DrawHeightSeed",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "anchor_height",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1DrawHeightSeedResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1DrawHeightSeed returns the V1 audit draw seed of one anchor height (C4).",
         "tags": [
           "Query"
         ]

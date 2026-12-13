@@ -3566,6 +3566,296 @@
       "preimage_hex": "0000000000000019545255454f50454e5f57454947485445445f445241575f56310000000000000018747275656f70656e2d7068617365312d766563746f722d31000000000000000f574f524b45525f44495350415443480000000000000020888888888888888888888888888888888888888888888888888888888888888800000000000000080000000000000000",
       "producer": "DrawOrder",
       "variant": "purpose=WORKER_DISPATCH"
+    },
+    {
+      "contract_section": "V1 audit material (C4) signing projections",
+      "digest_hex": "9d2cb630ae2e3b49164f734336c6be3cf843b91f05ea0711697e8184fb86a4de",
+      "domain": "TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-phase1-vector-1"
+        },
+        {
+          "hex": "14bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf",
+          "name": "task_id",
+          "type": "bytes"
+        },
+        {
+          "hex": "03196f64a39170db2efb7a367b71f74b023af4e6ca8653a5446300414f802b4c",
+          "name": "material_bundle_hash",
+          "type": "bytes"
+        },
+        {
+          "name": "material_size_bytes",
+          "type": "uint64",
+          "value": 65559
+        },
+        {
+          "name": "dc_id",
+          "type": "string",
+          "utf8": "eu-ams-dc1"
+        },
+        {
+          "name": "received_height_hint",
+          "type": "uint64",
+          "value": 1000
+        },
+        {
+          "name": "builder_unix_ms",
+          "type": "uint64",
+          "value": 1765700000000
+        },
+        {
+          "bool": true,
+          "name": "is_reupload",
+          "type": "bool"
+        },
+        {
+          "bech32": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz",
+          "hex": "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+          "name": "builder_operator_address",
+          "type": "address"
+        },
+        {
+          "name": "service_authorization_nonce",
+          "type": "uint64",
+          "value": 1
+        },
+        {
+          "name": "locked_version_id",
+          "type": "string",
+          "utf8": "3a1f0c"
+        },
+        {
+          "hex": "6e64d86fff7851dc0fe97257b3720d94314d9929955cfe0e5205e25351e17068",
+          "name": "audit_key_fingerprint",
+          "type": "bytes"
+        }
+      ],
+      "message_name": "task.v1.SignedMaterialReceiptV1",
+      "name": "task_v1_signedmaterialreceiptv1",
+      "preimage_hex": "0000000000000023545255454f50454e5f5349474e45445f4d4154455249414c5f524543454950545f56310000000000000004000000010000000000000018747275656f70656e2d7068617365312d766563746f722d31000000000000002014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf000000000000002003196f64a39170db2efb7a367b71f74b023af4e6ca8653a5446300414f802b4c00000000000000080000000000010017000000000000000a65752d616d732d646331000000000000000800000000000003e800000000000000080000019b1bebd90000000000000000010100000000000000141a642f0e3c3af545e7acbd38b07251b3990914f100000000000000080000000000000001000000000000000633613166306300000000000000206e64d86fff7851dc0fe97257b3720d94314d9929955cfe0e5205e25351e17068",
+      "protobuf_hex": "08011218747275656f70656e2d7068617365312d766563746f722d311a2014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf222003196f64a39170db2efb7a367b71f74b023af4e6ca8653a5446300414f802b4c28978004320a65752d616d732d64633138e8074080b2afdfb1334801522f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a580162409b9222d7cced42fcd716d5f2772455248bc0b390fecd807cda8950cc731df18a2846c5e0a8b028820a83a41ff962e61e48b131daf7e052c97942e2898bea82076a0633613166306372206e64d86fff7851dc0fe97257b3720d94314d9929955cfe0e5205e25351e17068",
+      "public_key_hex": "02aec9c7abec7544d48f9e11524f4edf408eda31a557be0c5b50896f41289b4977",
+      "signature_field": "builder_service_signature",
+      "signature_hex": "9b9222d7cced42fcd716d5f2772455248bc0b390fecd807cda8950cc731df18a2846c5e0a8b028820a83a41ff962e61e48b131daf7e052c97942e2898bea8207"
+    },
+    {
+      "contract_section": "V1 audit material (C4) signing projections",
+      "digest_hex": "b32ad64807ff2f392313ff5c59a1af26e589cd4009bb5a7696b639d33e850146",
+      "domain": "TRUEOPEN_C4_UPLOAD_TICKET_REQUEST_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-phase1-vector-1"
+        },
+        {
+          "hex": "14bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf",
+          "name": "task_id",
+          "type": "bytes"
+        },
+        {
+          "bech32": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz",
+          "hex": "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+          "name": "worker_operator_address",
+          "type": "address"
+        },
+        {
+          "hex": "03196f64a39170db2efb7a367b71f74b023af4e6ca8653a5446300414f802b4c",
+          "name": "bundle_cipher_sha256",
+          "type": "bytes"
+        },
+        {
+          "name": "bundle_size_bytes",
+          "type": "uint64",
+          "value": 65559
+        },
+        {
+          "bool": false,
+          "name": "is_reupload",
+          "type": "bool"
+        },
+        {
+          "name": "issued_unix_ms",
+          "type": "uint64",
+          "value": 1765700000000
+        },
+        {
+          "name": "service_authorization_nonce",
+          "type": "uint64",
+          "value": 1
+        }
+      ],
+      "message_name": "nexus.v1.AuditUploadTicketRequestV1",
+      "name": "nexus_v1_audituploadticketrequestv1",
+      "preimage_hex": "0000000000000024545255454f50454e5f43345f55504c4f41445f5449434b45545f524551554553545f56310000000000000004000000010000000000000018747275656f70656e2d7068617365312d766563746f722d31000000000000002014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf00000000000000141a642f0e3c3af545e7acbd38b07251b3990914f1000000000000002003196f64a39170db2efb7a367b71f74b023af4e6ca8653a5446300414f802b4c0000000000000008000000000001001700000000000000010000000000000000080000019b1bebd90000000000000000080000000000000001",
+      "protobuf_hex": "08011218747275656f70656e2d7068617365312d766563746f722d311a2014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf222f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a2a2003196f64a39170db2efb7a367b71f74b023af4e6ca8653a5446300414f802b4c309780044080b2afdfb133480152405cb4911d9a429cea2aa4617112f656162926ca363e3e948b5da31556a8ad4a52562c56bb496ecdfb9e11c85fe5b8a4b95ca9a753f031006fc7272de0815ac674",
+      "public_key_hex": "02aec9c7abec7544d48f9e11524f4edf408eda31a557be0c5b50896f41289b4977",
+      "signature_field": "service_signature",
+      "signature_hex": "5cb4911d9a429cea2aa4617112f656162926ca363e3e948b5da31556a8ad4a52562c56bb496ecdfb9e11c85fe5b8a4b95ca9a753f031006fc7272de0815ac674"
+    },
+    {
+      "contract_section": "V1 audit material (C4) signing projections",
+      "digest_hex": "036016ade6468722b2654c0eee8f70acc394a5c654e3482c2595f435ae814f7b",
+      "domain": "TRUEOPEN_C4_UPLOAD_CONFIRM_REQUEST_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-phase1-vector-1"
+        },
+        {
+          "hex": "14bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf",
+          "name": "task_id",
+          "type": "bytes"
+        },
+        {
+          "bech32": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz",
+          "hex": "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+          "name": "worker_operator_address",
+          "type": "address"
+        },
+        {
+          "hex": "cf160ee91ce803a792771ea0ea0a16cdea149e0f3cef4951e3d4fd313f5ca785",
+          "name": "upload_nonce",
+          "type": "bytes"
+        },
+        {
+          "hex": "00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d",
+          "name": "audit_key",
+          "type": "bytes"
+        },
+        {
+          "name": "issued_unix_ms",
+          "type": "uint64",
+          "value": 1765700000000
+        },
+        {
+          "name": "service_authorization_nonce",
+          "type": "uint64",
+          "value": 1
+        }
+      ],
+      "message_name": "nexus.v1.AuditUploadConfirmRequestV1",
+      "name": "nexus_v1_audituploadconfirmrequestv1",
+      "preimage_hex": "0000000000000025545255454f50454e5f43345f55504c4f41445f434f4e4649524d5f524551554553545f56310000000000000004000000010000000000000018747275656f70656e2d7068617365312d766563746f722d31000000000000002014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf00000000000000141a642f0e3c3af545e7acbd38b07251b3990914f10000000000000020cf160ee91ce803a792771ea0ea0a16cdea149e0f3cef4951e3d4fd313f5ca785000000000000002c00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d00000000000000080000019b1bebd90000000000000000080000000000000001",
+      "protobuf_hex": "08011218747275656f70656e2d7068617365312d766563746f722d311a2014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf222f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a2a20cf160ee91ce803a792771ea0ea0a16cdea149e0f3cef4951e3d4fd313f5ca785322c00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d3880b2afdfb13340014a409a89c0adc3376b737c11096a4719a5d16f1a145696c8383d56a9b7c10f7c085d4238a7bbe96d28b760748ced6473086e60dfa40116840cea2713ae8872ab9074",
+      "public_key_hex": "02aec9c7abec7544d48f9e11524f4edf408eda31a557be0c5b50896f41289b4977",
+      "signature_field": "service_signature",
+      "signature_hex": "9a89c0adc3376b737c11096a4719a5d16f1a145696c8383d56a9b7c10f7c085d4238a7bbe96d28b760748ced6473086e60dfa40116840cea2713ae8872ab9074"
+    },
+    {
+      "contract_section": "V1 audit material (C4) signing projections",
+      "digest_hex": "6649483f204fa24dfb87bd650dac9176f2152cfb205465e35b4bbb113ca3ca1c",
+      "domain": "TRUEOPEN_C4_DOWNLOAD_REQUEST_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-phase1-vector-1"
+        },
+        {
+          "hex": "14bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf",
+          "name": "task_id",
+          "type": "bytes"
+        },
+        {
+          "bech32": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz",
+          "hex": "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+          "name": "verifier_operator_address",
+          "type": "address"
+        },
+        {
+          "name": "verify_round",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "issued_unix_ms",
+          "type": "uint64",
+          "value": 1765700000000
+        },
+        {
+          "name": "service_authorization_nonce",
+          "type": "uint64",
+          "value": 1
+        }
+      ],
+      "message_name": "nexus.v1.AuditDownloadRequestV1",
+      "name": "nexus_v1_auditdownloadrequestv1",
+      "preimage_hex": "000000000000001f545255454f50454e5f43345f444f574e4c4f41445f524551554553545f56310000000000000004000000010000000000000018747275656f70656e2d7068617365312d766563746f722d31000000000000002014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf00000000000000141a642f0e3c3af545e7acbd38b07251b3990914f100000000000000040000000100000000000000080000019b1bebd90000000000000000080000000000000001",
+      "protobuf_hex": "08011218747275656f70656e2d7068617365312d766563746f722d311a2014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf222f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a28013080b2afdfb133380142403bb27d091398b4fc7d7baa4082da71c35bbe3c10f34b3b42f0993090af3162fa7350346ea84dbdd61b21f71f613b97cadee7198829056d34bb0bab9d768af9ad",
+      "public_key_hex": "02aec9c7abec7544d48f9e11524f4edf408eda31a557be0c5b50896f41289b4977",
+      "signature_field": "service_signature",
+      "signature_hex": "3bb27d091398b4fc7d7baa4082da71c35bbe3c10f34b3b42f0993090af3162fa7350346ea84dbdd61b21f71f613b97cadee7198829056d34bb0bab9d768af9ad"
+    },
+    {
+      "contract_section": "V1 audit material (C4) signing projections",
+      "digest_hex": "4491b13c6b9731cacdc6aa8bb09c6e08b99dce128803dc69ccaf77971a0b38a0",
+      "domain": "TRUEOPEN_C4_FETCH_KEY_REQUEST_V1",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "uint32",
+          "value": 1
+        },
+        {
+          "name": "chain_id",
+          "type": "string",
+          "utf8": "trueopen-phase1-vector-1"
+        },
+        {
+          "hex": "14bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf",
+          "name": "task_id",
+          "type": "bytes"
+        },
+        {
+          "bech32": "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz",
+          "hex": "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+          "name": "builder_operator_address",
+          "type": "address"
+        },
+        {
+          "name": "issued_unix_ms",
+          "type": "uint64",
+          "value": 1765700000000
+        },
+        {
+          "name": "service_authorization_nonce",
+          "type": "uint64",
+          "value": 1
+        }
+      ],
+      "message_name": "cortex.v1.FetchAuditKeyRequestV1",
+      "name": "cortex_v1_fetchauditkeyrequestv1",
+      "preimage_hex": "0000000000000020545255454f50454e5f43345f46455443485f4b45595f524551554553545f56310000000000000004000000010000000000000018747275656f70656e2d7068617365312d766563746f722d31000000000000002014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf00000000000000141a642f0e3c3af545e7acbd38b07251b3990914f100000000000000080000019b1bebd90000000000000000080000000000000001",
+      "protobuf_hex": "08011218747275656f70656e2d7068617365312d766563746f722d311a2014bc7aeea995cfb037517220d0e981df255def7318b07ac0cba6ad82e3ac7ccf222f747275656f70656e3172666a7a3772337538743635746561766835757471756a336b7776736a39383370336a636c7a2880b2afdfb13330013a404228bb5eaf0f058cb6fd8350c70d0c45509b218d9d691ad089d95cc2544e889d1e3508457c59169270dd9d23de5d0c50e78c30cabb2dfc95fca84a848bf0d867",
+      "public_key_hex": "02aec9c7abec7544d48f9e11524f4edf408eda31a557be0c5b50896f41289b4977",
+      "signature_field": "service_signature",
+      "signature_hex": "4228bb5eaf0f058cb6fd8350c70d0c45509b218d9d691ad089d95cc2544e889d1e3508457c59169270dd9d23de5d0c50e78c30cabb2dfc95fca84a848bf0d867"
     }
   ],
   "vrf": {

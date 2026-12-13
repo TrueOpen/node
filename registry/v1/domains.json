@@ -372,6 +372,96 @@
       "note": "target_address_raw is the canonical Bech32-decoded account address. An exact locator replay must compare this digest; BurnBondV1 carries no caller-selected amount."
     },
     {
+      "domain": "TRUEOPEN_C4_DOWNLOAD_REQUEST_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "task_id",
+        "verifier_operator_address",
+        "verify_round",
+        "issued_unix_ms",
+        "service_authorization_nonce"
+      ],
+      "producer": "Verifier current Cortex service key",
+      "consumers": "Task Builder (Nexus AuditMaterialService)",
+      "store": "not persisted (off-chain request authentication)",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_C4_DOWNLOAD_REQUEST_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Projection of every field but service_signature, in field-number order (dispatch.SigningDigest); the receiver checks chain_id, the signer's current ACTIVE service key and nonce, and its issued_unix_ms replay window. Off-chain only; the chain never sees it."
+    },
+    {
+      "domain": "TRUEOPEN_C4_FETCH_KEY_REQUEST_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "task_id",
+        "builder_operator_address",
+        "issued_unix_ms",
+        "service_authorization_nonce"
+      ],
+      "producer": "Task Builder current service key",
+      "consumers": "Winner Worker (Cortex AuditKeyService)",
+      "store": "not persisted (off-chain request authentication)",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_C4_FETCH_KEY_REQUEST_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Projection of every field but service_signature, in field-number order (dispatch.SigningDigest); the receiver checks chain_id, the signer's current ACTIVE service key and nonce, and its issued_unix_ms replay window. Off-chain only; the chain never sees it."
+    },
+    {
+      "domain": "TRUEOPEN_C4_UPLOAD_CONFIRM_REQUEST_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "task_id",
+        "worker_operator_address",
+        "upload_nonce",
+        "audit_key",
+        "issued_unix_ms",
+        "service_authorization_nonce"
+      ],
+      "producer": "Winner Worker current Cortex service key",
+      "consumers": "Task Builder (Nexus AuditMaterialService)",
+      "store": "not persisted (off-chain request authentication)",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_C4_UPLOAD_CONFIRM_REQUEST_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Projection of every field but service_signature, in field-number order (dispatch.SigningDigest); the receiver checks chain_id, the signer's current ACTIVE service key and nonce, and its issued_unix_ms replay window. Off-chain only; the chain never sees it."
+    },
+    {
+      "domain": "TRUEOPEN_C4_UPLOAD_TICKET_REQUEST_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "task_id",
+        "worker_operator_address",
+        "bundle_cipher_sha256",
+        "bundle_size_bytes",
+        "is_reupload",
+        "issued_unix_ms",
+        "service_authorization_nonce"
+      ],
+      "producer": "Winner Worker current Cortex service key",
+      "consumers": "Task Builder (Nexus AuditMaterialService)",
+      "store": "not persisted (off-chain request authentication)",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_C4_UPLOAD_TICKET_REQUEST_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Projection of every field but service_signature, in field-number order (dispatch.SigningDigest); the receiver checks chain_id, the signer's current ACTIVE service key and nonce, and its issued_unix_ms replay window. Off-chain only; the chain never sees it."
+    },
+    {
       "domain": "TRUEOPEN_CANDIDATE_ACTIVE_BITMAP_V1",
       "framing": "H_FIELDS_V1",
       "fields": [
@@ -3122,6 +3212,34 @@
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
       "note": "schema_version is uint32_be(1). circuit_version is uint32_be. signer_address and recipient_address are 20-byte canonical addresses. withdraw_amount and relay_fee are uint64_be. change_commitment is raw32 canonical BN254 Fr (zero32 if no change). change_encrypted_memo is raw ciphertext bytes (empty when omitted). Projected into BN254 Fr via bytes32_to_fr_253."
+    },
+    {
+      "domain": "TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "schema_version",
+        "chain_id",
+        "task_id",
+        "material_bundle_hash",
+        "material_size_bytes",
+        "dc_id",
+        "received_height_hint",
+        "builder_unix_ms",
+        "is_reupload",
+        "builder_operator_address",
+        "service_authorization_nonce",
+        "locked_version_id",
+        "audit_key_fingerprint"
+      ],
+      "producer": "Task Builder current service key (Nexus, after the five bundle checks and the WAL fsync)",
+      "consumers": "Worker (Cortex) self-rescue, Task Keeper MsgSubmitSignedMaterialReceipt",
+      "store": "not persisted; the receipt's bundle hash, size and key fingerprint enter MaterialLockState",
+      "event": "EventV1MaterialLocked",
+      "query": "QueryV1AuditMaterial",
+      "contract_section": "Public wire domain TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "SignedMaterialReceiptV1 fields 1-11, 13 and 14 in field-number order; builder_service_signature (12) is the proof and never enters it. Integers are u32_be (schema_version) or u64_be, is_reupload is one byte 0 or 1, builder_operator_address is the 20 raw account bytes, strings are UTF-8. The same projection is dispatch.SigningDigest(\"task.v1.SignedMaterialReceiptV1\", raw)."
     },
     {
       "domain": "TRUEOPEN_STANDING_HANDRAISE_V1",
