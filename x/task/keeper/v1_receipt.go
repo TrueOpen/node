@@ -36,6 +36,9 @@ type v1ReceiptAttestation struct {
 }
 
 func (a *v1ReceiptAttestation) validate(receiptUnits uint64) error {
+	// For audio tasks (TTS and ASR, unit_kind == 2), both
+	// receipt.GeneratedTokenCount and AttestedBillingUnits are measured in
+	// milliseconds (ms), so VERIFIED equality compares identical ms units.
 	normalizedDigest, err := types.ValidateV1BillingAttestationFields(a.status, a.units, receiptUnits, a.anomalyClass, a.digest)
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvalidBillingCheck, err.Error())
@@ -247,6 +250,12 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 	if err != nil {
 		return 0, err
 	}
+	wasUncheckedSlow := meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW
+	// Synchronously transition BillingStatus to attest.status even when the
+	// slow-channel check window already expired into PENDING, so a late valid
+	// VERIFIED check records VERIFIED (satisfying ValidateV1Genesis invariants)
+	// while still settling according to min(receipt, builder_attested).
+	meta.BillingStatus = attest.status
 	meta.HasBuilderAttestation, meta.AttestedBillingUnits, meta.AttestingBuilder = true, attest.units, attest.builder
 	meta.AttestedBillingDigest, meta.BillingAnomalyClass = attest.digest, attest.anomalyClass
 	// The receipt came through the slow channel and is unchecked no longer.
@@ -254,8 +263,8 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 		return 0, err
 	}
 	switch {
-	case meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW:
-		meta.BillingStatus, meta.OpsForceAudit = attest.status, attest.opsForce
+	case wasUncheckedSlow:
+		meta.OpsForceAudit = attest.opsForce
 		if err := k.V1.SlowReceiptDue.Remove(ctx, types.NewDeadlineIndexKey(meta.SlowDueHeight, taskKey)); err != nil {
 			return 0, err
 		}
@@ -288,6 +297,13 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 			return 0, err
 		}
 		return shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, nil
+	default:
+		if meta.DrawHeight == 0 && attest.opsForce && !meta.OpsForceAudit {
+			meta.OpsForceAudit = true
+			if err := k.v1NoteOpsForce(ctx, attest.builder, meta.DispatchPeriod, height, params); err != nil {
+				return 0, err
+			}
+		}
 	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return 0, err

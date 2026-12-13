@@ -37,6 +37,43 @@ func (q *queryServer) InferReceipt(ctx context.Context, req *types.QueryInferRec
 	return &types.QueryInferReceiptResponse{Receipt: receipt}, nil
 }
 
+// TaskBillingAttestation returns the public V1 billing check attestation fields
+// of one task that has an accepted V1 receipt (C6). Per ruling R3-N3, audit
+// draw trigger reasons (trigger_kind / ops_force_audit) are strictly excluded.
+// For audio tasks (TTS and ASR, unit_kind == 2), builder_attested_billing_units
+// and InferReceiptV3.generated_token_count are both measured in milliseconds.
+func (q *queryServer) TaskBillingAttestation(ctx context.Context, req *types.QueryTaskBillingAttestationRequest) (*types.QueryTaskBillingAttestationResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	taskKey, err := requireQueryHash32("task_id", req.TaskId)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := q.k.V1.AuditMeta.Get(ctx, types.TaskKey(taskKey))
+	if err != nil {
+		return nil, queryVerificationStoreError(err, "task billing attestation")
+	}
+	if !bytes.Equal(meta.TaskId, req.TaskId) {
+		return nil, status.Error(codes.Internal, "task audit metadata primary key does not match task_id")
+	}
+	if meta.ReceiptHeight == 0 {
+		return nil, status.Error(codes.NotFound, "task billing attestation not found")
+	}
+	var digest []byte
+	if len(meta.AttestedBillingDigest) > 0 {
+		digest = append([]byte(nil), meta.AttestedBillingDigest...)
+	}
+	return &types.QueryTaskBillingAttestationResponse{
+		TaskId:                       append([]byte(nil), meta.TaskId...),
+		BillingCheckStatus:           meta.BillingStatus,
+		HasBuilderBillingAttestation: meta.HasBuilderAttestation,
+		BuilderAttestedBillingUnits:  meta.AttestedBillingUnits,
+		AttestedBillingDigest:        digest,
+		BillingAnomalyClass:          meta.BillingAnomalyClass,
+	}, nil
+}
+
 // VerifierCandidateWindow: SOURCE_FROZEN must be
 // FailedPrecondition, READY must return exactly window_size members in rank
 // order, PRUNED must return the header with empty members.

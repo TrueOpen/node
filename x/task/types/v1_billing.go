@@ -19,7 +19,10 @@ const (
 	// V1BillingAttestDomain is the registered Wire domain for C6 billing digests.
 	V1BillingAttestDomain = shared.DomainBillingAttestV2
 
-	V1BillingUnitKindTextOutputTokens   = uint32(1)
+	V1BillingUnitKindTextOutputTokens = uint32(1)
+	// V1BillingUnitKindAudioDurationUnits identifies audio tasks (TTS and ASR);
+	// both InferReceiptV3.generated_token_count and attested_billing_units MUST
+	// be measured in milliseconds (ms).
 	V1BillingUnitKindAudioDurationUnits = uint32(2)
 	V1BillingUnitKindMediaSpecUnits     = uint32(3)
 
@@ -27,11 +30,13 @@ const (
 	// paired with audio_duration_header_tolerance_bps (C6 §2.3 & §3.2).
 	V1AudioDurationFloorMs = uint64(500)
 
-	// V1InputTokenExactTolerance is the exact prompt-token boundary tolerance
-	// (|N_miner_in - N_ver_in| <= 2) when decoded prompt text matches input.bin
-	// (C6 §3.2 / C6-03).
+	// V1InputTokenExactTolerance is the exact prompt-token over-reporting
+	// tolerance (minerReportedInputTokens <= verifierInputTokens + 2) when
+	// decoded prompt text matches input.bin (C6 §3.2 / C6-03).
 	V1InputTokenExactTolerance = uint64(2)
 )
+
+var v1UTF8ReplacementChar = []byte{0xef, 0xbf, 0xbd}
 
 // V1ToolCallContent holds one canonical tool call's function name and raw UTF-8
 // arguments in stream order.
@@ -65,9 +70,29 @@ func CanonicalV1ToolCallsBytes(calls []V1ToolCallContent) []byte {
 // CanonicalV1TextContentHash computes canonical_content_sha256 for text
 // inference (unit_kind == 1), completely free of SSE framing and timestamps:
 //
-//	SHA-256(FieldFrame(canonical_visible_utf8, canonical_reasoning_utf8, canonical_tool_calls_utf8))
+//	SHA-256(FieldFrame(norm_visible_utf8, norm_reasoning_utf8, canonical_tool_calls_utf8))
+//
+// Both visibleUTF8 and reasoningUTF8 are normalized via
+// NormalizeCanonicalV1UTF8Tail before framing, and toolCalls frames flat
+// (name, raw_arguments_utf8) pairs without server-random tool-call IDs, indices
+// or type tags, matching wire/billingattest byte-for-byte.
 func CanonicalV1TextContentHash(visibleUTF8, reasoningUTF8 []byte, toolCalls []V1ToolCallContent) [32]byte {
-	return sha256.Sum256(v1FieldFrame(visibleUTF8, reasoningUTF8, CanonicalV1ToolCallsBytes(toolCalls)))
+	normVisible, _ := NormalizeCanonicalV1UTF8Tail(visibleUTF8)
+	normReasoning, _ := NormalizeCanonicalV1UTF8Tail(reasoningUTF8)
+	return sha256.Sum256(v1FieldFrame(normVisible, normReasoning, CanonicalV1ToolCallsBytes(toolCalls)))
+}
+
+// NormalizeCanonicalV1UTF8Tail strips a single trailing U+FFFD replacement
+// character when the preceding prefix is valid UTF-8, or else strips 1..3
+// incomplete trailing UTF-8 prefix bytes via StripDanglingTrailingUTF8.
+func NormalizeCanonicalV1UTF8Tail(raw []byte) (clean []byte, stripped int) {
+	if len(raw) >= 3 && bytes.HasSuffix(raw, v1UTF8ReplacementChar) {
+		prefix := raw[:len(raw)-3]
+		if utf8.Valid(prefix) {
+			return prefix, 3
+		}
+	}
+	return StripDanglingTrailingUTF8(raw)
 }
 
 // CanonicalV1MediaContentHash computes canonical_content_sha256 for audio and
@@ -165,6 +190,10 @@ func isZeroHash32Bytes(b []byte) bool {
 //	H_FIELDS_V1("TRUEOPEN_BILLING_ATTEST_V2",
 //	  chain_id, task_id, u32(unit_kind), u64(attested_billing_units),
 //	  canonical_content_sha256, u32(billing_rule_version))
+//
+// billingRuleVersion MUST be > 0 (0 is disallowed). For audio tasks (TTS / ASR,
+// unit_kind == 2), both receipt generated_token_count and attestedBillingUnits
+// are measured in milliseconds (ms).
 func ComputeBillingAttestDigestV2(
 	chainID string,
 	taskID []byte,
@@ -186,6 +215,9 @@ func ComputeBillingAttestDigestV2(
 	}
 	if len(canonicalContentSHA256) != Hash32Len {
 		return nil, fmt.Errorf("canonical_content_sha256 must be 32 bytes")
+	}
+	if billingRuleVersion == 0 {
+		return nil, fmt.Errorf("billing_rule_version must be > 0")
 	}
 	return shared.NewCanonicalHashBuilderV1(shared.MustDomain(V1BillingAttestDomain)).Raw(
 		[]byte(chainID),
@@ -362,14 +394,14 @@ func AudioDurationWithinHeaderTolerance(minerDurationMs, scannedDurationMs uint6
 }
 
 // InputTokensWithinV1AuditTolerance checks the C6 §3.2 (C6-03) Verifier prompt
-// token rule: when decoded text equals input.bin, |minerInputTokens - verifiedInputTokens| <= 2
-// passes; an excess above 2 tokens is MISMATCH -> HARD_REJECT.
-func InputTokensWithinV1AuditTolerance(minerInputTokens, verifiedInputTokens uint64) bool {
-	var diff uint64
-	if minerInputTokens >= verifiedInputTokens {
-		diff = minerInputTokens - verifiedInputTokens
-	} else {
-		diff = verifiedInputTokens - minerInputTokens
+// token rule: when decoded text equals input.bin, only over-reporting by more
+// than V1InputTokenExactTolerance (2 tokens) fails (MISMATCH -> HARD_REJECT);
+// any minerReportedInputTokens <= verifierInputTokens + 2 (including
+// under-reporting by 3 or more tokens) passes.
+// Note: library helper awaiting C3 panel wiring.
+func InputTokensWithinV1AuditTolerance(minerReportedInputTokens, verifierInputTokens uint64) bool {
+	if minerReportedInputTokens <= verifierInputTokens {
+		return true
 	}
-	return diff <= V1InputTokenExactTolerance
+	return minerReportedInputTokens-verifierInputTokens <= V1InputTokenExactTolerance
 }

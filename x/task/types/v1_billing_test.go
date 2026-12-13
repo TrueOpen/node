@@ -1,13 +1,83 @@
 package types
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestCrossRepoFixedGoldenVectorsV2AndTokenIDsV1(t *testing.T) {
+	// Vector 0: TRUEOPEN_GENERATED_TOKEN_IDS_V1 (H_FIELDS_V1) over [2, 257, 65535].
+	vec0Digest, rawSize, err := GeneratedTokenIDsHashV1([]uint32{2, 257, 65535})
+	require.NoError(t, err)
+	require.Equal(t, uint64(16), rawSize)
+	require.Equal(t,
+		"057a76f605b3ba2fa26a92e379b5f0f802d97e379d4efc3a34e287f8e9e05efd",
+		hex.EncodeToString(vec0Digest[:]),
+	)
+
+	const chainID = "trueopen-devnet-1"
+	taskID := bytes.Repeat([]byte{0x11}, Hash32Len)
+
+	// Vector 1: thinking_and_tool_calls (tool calls exclude id, index, type).
+	v1Content := CanonicalV1TextContentHash(
+		[]byte("Here is the weather query."),
+		[]byte("User asked for Tokyo weather; call get_weather first."),
+		[]V1ToolCallContent{
+			{Name: []byte("get_weather"), RawArgumentsUTF8: []byte(`{"city":"Tokyo","unit":"celsius"}`)},
+			{Name: []byte("get_time"), RawArgumentsUTF8: []byte(`{"tz":"Asia/Tokyo"}`)},
+		},
+	)
+	require.Equal(t,
+		"b4f2819337818fba64d7a9862829186d7114525a9670042565e14cba6e832367",
+		hex.EncodeToString(v1Content[:]),
+	)
+	v1Digest, err := ComputeBillingAttestDigestV2(chainID, taskID, V1BillingUnitKindTextOutputTokens, 42, v1Content[:], 1)
+	require.NoError(t, err)
+	require.Equal(t,
+		"f53c4e714dacb5759634fd152f2a1c01b79d2daf0b79cfa97f2561d57414a37a",
+		hex.EncodeToString(v1Digest),
+	)
+
+	// Vector 2: thinking_only.
+	v2Content := CanonicalV1TextContentHash([]byte("42"), []byte("6 * 7 = 42"), nil)
+	require.Equal(t,
+		"5dd65911c9c5a7edcdd5ea90b43b2a3546df647a46c74bdc65bda8236a5411ae",
+		hex.EncodeToString(v2Content[:]),
+	)
+	v2Digest, err := ComputeBillingAttestDigestV2(chainID, taskID, V1BillingUnitKindTextOutputTokens, 9, v2Content[:], 1)
+	require.NoError(t, err)
+	require.Equal(t,
+		"9d6851e3a4afce040797504da018d2d5956d2dc03c7af4f527432f16ca5652e8",
+		hex.EncodeToString(v2Digest),
+	)
+
+	// Vector 3: truncation_dangling_utf8_and_ufffd (all three visible inputs must match).
+	for idx, vis := range [][]byte{
+		[]byte("你好"),
+		append([]byte("你好"), 0xe4, 0xb8),
+		append([]byte("你好"), 0xef, 0xbf, 0xbd),
+	} {
+		v3Content := CanonicalV1TextContentHash(vis, []byte(""), nil)
+		require.Equal(t,
+			"077fc51d4f42a171c1eb602bee88c86c3d29d318c3313e0801672aabca3e63d7",
+			hex.EncodeToString(v3Content[:]),
+			"variant %d content_sha256", idx,
+		)
+		v3Digest, err := ComputeBillingAttestDigestV2(chainID, taskID, V1BillingUnitKindTextOutputTokens, 3, v3Content[:], 1)
+		require.NoError(t, err)
+		require.Equal(t,
+			"add0a173a2fc5bdb7aa249090710a3ceca75f871cc831ee0007ee45e80176a1c",
+			hex.EncodeToString(v3Digest),
+			"variant %d attested_billing_digest", idx,
+		)
+	}
+}
 
 func TestBillingAttestDigestV2GoldenVector(t *testing.T) {
 	visible := []byte("你好，世界🌍！")
@@ -53,7 +123,7 @@ func TestBillingAttestDigestV2GoldenVector(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, d1, d2)
 
-	// Negative input checks.
+	// Negative input checks (including billing_rule_version == 0 disallowed).
 	_, err = ComputeBillingAttestDigestV2("", taskID, V1BillingUnitKindTextOutputTokens, 42, contentHash[:], 1)
 	require.ErrorContains(t, err, "chain_id")
 	_, err = ComputeBillingAttestDigestV2("trueopen-1", make([]byte, 32), V1BillingUnitKindTextOutputTokens, 42, contentHash[:], 1)
@@ -64,6 +134,8 @@ func TestBillingAttestDigestV2GoldenVector(t *testing.T) {
 	require.ErrorContains(t, err, "unit_kind")
 	_, err = ComputeBillingAttestDigestV2("trueopen-1", taskID, V1BillingUnitKindTextOutputTokens, 42, []byte{1, 2, 3}, 1)
 	require.ErrorContains(t, err, "canonical_content_sha256")
+	_, err = ComputeBillingAttestDigestV2("trueopen-1", taskID, V1BillingUnitKindTextOutputTokens, 42, contentHash[:], 0)
+	require.ErrorContains(t, err, "billing_rule_version")
 }
 
 func TestStripDanglingTrailingUTF8HalfCharBoundary(t *testing.T) {
@@ -77,7 +149,15 @@ func TestStripDanglingTrailingUTF8HalfCharBoundary(t *testing.T) {
 		clean, stripped := StripDanglingTrailingUTF8(trunc)
 		require.Equal(t, 4-cut, stripped)
 		require.Equal(t, []byte("中文"), clean)
+
+		norm, normStripped := NormalizeCanonicalV1UTF8Tail(trunc)
+		require.Equal(t, 4-cut, normStripped)
+		require.Equal(t, []byte("中文"), norm)
 	}
+	withReplacement := append([]byte("中文"), 0xef, 0xbf, 0xbd)
+	norm, stripped := NormalizeCanonicalV1UTF8Tail(withReplacement)
+	require.Equal(t, 3, stripped)
+	require.Equal(t, []byte("中文"), norm)
 }
 
 func TestValidateV1BillingAttestationFields(t *testing.T) {
@@ -261,8 +341,17 @@ func TestAudioDurationHeaderToleranceAndInputTokenTolerance(t *testing.T) {
 	_, err = AudioDurationWithinHeaderTolerance(10_000, 10_000, 2_001)
 	require.Error(t, err)
 
-	// Input token exact audit <= 2 tolerance (C6-03).
-	require.True(t, InputTokensWithinV1AuditTolerance(512, 510))
-	require.True(t, InputTokensWithinV1AuditTolerance(508, 510))
-	require.False(t, InputTokensWithinV1AuditTolerance(513, 510))
+	// Input token audit tolerance (Issue 10): only over-reporting by > 2 fails;
+	// under-reporting by 0, 2, 3, 10+ tokens all pass!
+	require.True(t, InputTokensWithinV1AuditTolerance(510, 510), "under-report by 0")
+	require.True(t, InputTokensWithinV1AuditTolerance(508, 510), "under-report by 2")
+	require.True(t, InputTokensWithinV1AuditTolerance(507, 510), "under-report by 3 must pass")
+	require.True(t, InputTokensWithinV1AuditTolerance(500, 510), "under-report by 10 must pass")
+	require.True(t, InputTokensWithinV1AuditTolerance(0, 510), "under-report to 0 must pass")
+	require.True(t, InputTokensWithinV1AuditTolerance(511, 510), "over-report by 1")
+	require.True(t, InputTokensWithinV1AuditTolerance(512, 510), "over-report by 2")
+	require.False(t, InputTokensWithinV1AuditTolerance(513, 510), "over-report by 3 must fail")
+	require.False(t, InputTokensWithinV1AuditTolerance(520, 510), "over-report by 10 must fail")
+	require.True(t, InputTokensWithinV1AuditTolerance(math.MaxUint64, math.MaxUint64-2), "max uint64 +2 boundary")
+	require.False(t, InputTokensWithinV1AuditTolerance(math.MaxUint64, math.MaxUint64-3), "max uint64 +3 boundary")
 }
