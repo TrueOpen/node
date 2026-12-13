@@ -425,3 +425,31 @@ func TestV1C2AuditLifeCapForcesAConclusion(t *testing.T) {
 }
 
 var _ = sdk.Context{}
+
+// A back-dated infrastructure outage that covers the expiry of an upload
+// window gives the window back: the late window it opened is rolled back.
+func TestV1C2BackDatedOutageRollsBackTheLateWindow(t *testing.T) {
+	f, _ := newV1C2Fixture(t)
+	f.sample(t)
+	due := f.lock(t).DueHeight
+	f.blocks(t, 14, due)
+	require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, f.lock(t).Phase)
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonLateSubmission))
+	at := due + 7
+	response, err := f.setOutage(at, types.MsgSetInfraOutage{
+		Active: true, RetroactiveFromHeight: due - 3, MaxDurationBlocks: 100, SubmitterAddress: f.builders[0], Reason: "store down",
+	})
+	require.NoError(t, err)
+	require.NotZero(t, response.RetroactiveBlocksAdded)
+	lock := f.lock(t)
+	require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD, lock.Phase)
+	require.False(t, lock.LateRecoveryUsed)
+	require.Equal(t, at+response.RetroactiveBlocksAdded, lock.DueHeight)
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonLateSubmission), "the outage was not the Worker's fault")
+	require.Equal(t, response.RetroactiveBlocksAdded, f.meta(t).OutageExtUsed, "the allowance pays for it")
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, at+1, 0xa1, false))
+	ledger, err := f.keeper.V1C2.LateLedger.Get(f.ctx, f.workerKey(t))
+	if err == nil {
+		require.Empty(t, ledger.LatePeriods, "no late period is booked")
+	}
+}

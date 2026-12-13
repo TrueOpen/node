@@ -33,7 +33,7 @@ func TestV1PenaltyWaterfallConservesFunds(t *testing.T) {
 	request := types.V1WorkerPenaltyRequest{
 		OperatorAddress: operator, TaskID: taskID, SourceID: bytes.Repeat([]byte{0xb7}, 32), Requested: 100_000, Height: 30,
 		Destination: types.SlashDestination_SLASH_DESTINATION_V1_CHEAT_WATERFALL,
-		Payouts: []types.V1PenaltyPayout{{Beneficiary: payee, Amount: 2}, {ToAuditPool: true, Amount: 50}},
+		Payouts:     []types.V1PenaltyPayout{{Beneficiary: payee, Amount: 2}, {ToAuditPool: true, Amount: 50}},
 	}
 	beforeBond := f.bank.moduleBalance(types.ServiceBondModuleName)
 	result, err := f.keeper.ApplyV1WorkerPenalty(f.ctx, request)
