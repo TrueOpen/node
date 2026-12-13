@@ -41,7 +41,7 @@ import (
 //
 // The per-block bounds do not change: a failure costs the one turn it used,
 // one counter write, and at most one move to quarantine; the quarantine step
-// handles at most V1DueItemsPerBlock due items per block.
+// handles at most V1QuarantineItemsPerBlock (64) due items per block.
 
 // v1ResetQueueProgress clears what a task's turns in its current queue left
 // on its record, once the task has left that queue.
@@ -468,10 +468,23 @@ func (k Keeper) v1PostponeQuarantinedArrears(ctx context.Context, key collection
 // v1CloseQuarantinedTask closes a task that is still in quarantine at the end
 // of its lifecycle. It is settled as an expired billing hold is: the round is
 // closed without a fault, the user is refunded in full and the Worker is paid
-// nothing for the task, which also ends its place in the Worker batch. The
-// audit hooks are not called: nothing about the Worker is concluded. Should
+// nothing for the task, which also ends its place in the Worker batch. Should
 // even that settlement fail, the task is still taken out of its batch so that
 // the rest of the batch is paid, and its reservation stays in escrow.
+//
+// A task closed that way can only ever be settled as a refund. An upgrade
+// that repairs it must not settle it as paid to the Worker: its batch member
+// row is already final, so a payment would never reach the batch's due amount
+// and would stay in the task_challenge_effect account.
+//
+// A draw or slow receipt task was never sampled and has no conclusion: the
+// audit hooks are not called for it. A billing hold task was sampled and
+// concluded UNVERIFIED_TIMEOUT, whose hook call waits for the hold to end; it
+// is made here, once, whether or not the refund settled, so that C2 and C3
+// can finish what they track for the task. UNVERIFIED_TIMEOUT is no fault of
+// the Worker's. The hook runs in a cache of its own: should it fail, the close
+// stands and the failure is logged, since the hook may be what kept the hold
+// from expiring in the first place.
 func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, height uint64) error {
 	queue, first := meta.QuarantinedQueue, meta.FirstQuarantinedHeight
 	if err := k.V1.Quarantine.Remove(ctx, v1QuarantineKey(meta.QuarantineRetryHeight, queue, taskKey)); err != nil {
@@ -511,10 +524,23 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return err
 	}
-	return emitTypedEvent(ctx, &types.EventV1QuarantinedTaskClosed{
+	if err := emitTypedEvent(ctx, &types.EventV1QuarantinedTaskClosed{
 		Queue: queue, TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker,
 		FirstQuarantinedHeight: first, Height: height, Refunded: refunded,
-	})
+	}); err != nil {
+		return err
+	}
+	if !meta.Sampled || meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
+		return nil
+	}
+	hookCtx, hookWrite := sdkCtx.CacheContext()
+	if err := k.v1Hooks().OnAuditConcluded(sdk.WrapSDKContext(hookCtx), meta); err != nil {
+		sdkCtx.Logger().Error("V1 audit hooks failed on a quarantined task closed after its conclusion; the close stands",
+			"task_id", hex.EncodeToString(taskKey), "error", err.Error())
+		return nil
+	}
+	hookWrite()
+	return nil
 }
 
 // v1LeaveDrawHeight takes one task off the pending count of its draw height,

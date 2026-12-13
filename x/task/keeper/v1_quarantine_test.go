@@ -698,10 +698,17 @@ func TestV1QuarantinedTaskWhoseRefundFailsStillReleasesItsBatch(t *testing.T) {
 	end := f.runQuarantineCycles(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD)
 
 	before := f.balances()
+	calls := len(f.hooks.concluded)
 	events := f.block(t, end)
 	refunded, found := v1EventAttr(events, "task.v1.EventV1QuarantinedTaskClosed", "refunded")
 	require.True(t, found)
 	require.Equal(t, "false", refunded)
+	// The task was sampled and concluded: the hooks hear of it once.
+	require.Len(t, f.hooks.concluded, calls+1)
+	closed := f.hooks.concluded[calls]
+	require.True(t, closed.Sampled)
+	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, closed.Conclusion)
+	require.Equal(t, end, closed.ForceClosedHeight)
 	meta := f.meta(t)
 	require.Equal(t, end, meta.ForceClosedHeight)
 	require.False(t, meta.SettlementHeldForBilling)
@@ -766,4 +773,55 @@ func TestV1QuarantinedArrearsRowIsRetriedAutomatically(t *testing.T) {
 	require.Equal(t, shared.NewAmount(0), ledger.QuarantinedTotal)
 	require.NoError(t, f.keeper.EnsureAuditPoolCustodyInvariant(f.ctx, true))
 	require.Equal(t, f.total, f.bank.total())
+}
+
+// A billing hold task was sampled and concluded UNVERIFIED_TIMEOUT before it
+// was held; the hook call of that conclusion waits for the hold to end. When
+// the task is closed in quarantine and refunded, the hooks hear of it exactly
+// once, with no fault for the Worker. Here the hook itself is what kept the
+// hold from expiring; the close stands even if it still fails.
+func TestV1ClosedBillingHoldTaskIsHandedToTheHooksOnce(t *testing.T) {
+	for _, hookStillFails := range []bool{false, true} {
+		f := newV1FixtureUndispatched(t, false)
+		held := f.heldTask(t)
+		expire := held + types.RecommendedBillingAttestMaxHoldBlocks
+		f.hooks.concludeErr = errors.New("panel state unreadable")
+		threshold := uint64(types.V1QueueFailureQuarantineThreshold)
+		f.quietBlocks(t, expire, expire+threshold-1)
+		require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD))
+		key := f.batchWithOtherIncome(t, 23, expire+threshold)
+		end := f.runQuarantineCycles(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD)
+		if !hookStillFails {
+			f.hooks.concludeErr = nil
+		}
+
+		calls := len(f.hooks.concluded)
+		events := f.block(t, end)
+		refunded, found := v1EventAttr(events, "task.v1.EventV1QuarantinedTaskClosed", "refunded")
+		require.True(t, found)
+		require.Equal(t, "true", refunded)
+		require.Len(t, f.hooks.concluded, calls+1, "the hooks are called once")
+		closed := f.hooks.concluded[calls]
+		require.True(t, closed.Sampled)
+		require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, closed.Conclusion)
+		require.Equal(t, end, closed.ForceClosedHeight)
+		require.Zero(t, closed.SettledUnits)
+		meta := f.meta(t)
+		require.Equal(t, end, meta.ForceClosedHeight, "the close stands")
+		require.False(t, meta.SettlementHeldForBilling)
+		settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+		require.NoError(t, err)
+		require.Equal(t, shared.NewAmount(v1Reserved), settlement.RefundAmount)
+		require.Equal(t, shared.NewAmount(0), settlement.WorkerNet)
+		balance, frozen := f.sessionBalance(t)
+		require.Equal(t, v1Reserved, balance)
+		require.Zero(t, frozen)
+		require.Empty(t, *f.faults, "UNVERIFIED_TIMEOUT is no fault of the Worker's")
+		f.requireConserved(t)
+		f.requireBatchPaid(t, key, 23, end+1)
+		f.requireConserved(t)
+		// Later blocks do not call the hooks again.
+		f.quietBlocks(t, end+1, end+20)
+		require.Len(t, f.hooks.concluded, calls+1)
+	}
 }
