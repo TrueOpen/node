@@ -10042,6 +10042,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "audio_duration_header_tolerance_bps": {
+          "description": "Allowed deviation, in basis points (with a 500 ms floor), between the audio\ncontainer/frame-header duration scanned by the Task Builder and the\nduration reported on the Worker's receipt (C6, tag 126). 10..2000 when the\nV1 protocol is enabled.",
+          "format": "int64",
+          "type": "integer"
+        },
         "audit_pool_auto_topup_max_per_block": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Most the Treasury tops the audit pool up by in one block."

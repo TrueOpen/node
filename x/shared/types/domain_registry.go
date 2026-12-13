@@ -196,6 +196,7 @@ const (
 	DomainV1HeightSeedDegradedV1  = "TRUEOPEN_V1_HEIGHT_SEED_DEGRADED_V1"
 	DomainV1HeightSeedForcedV1    = "TRUEOPEN_V1_HEIGHT_SEED_FORCED_V1"
 	DomainV1TaskDrawSeedV1        = "TRUEOPEN_V1_TASK_DRAW_SEED_V1"
+	DomainBillingAttestV2         = "TRUEOPEN_BILLING_ATTEST_V2"
 	DomainWorkerValueCommitmentV3 = "TRUEOPEN_WORKER_VALUE_COMMITMENT_V3"
 )
 

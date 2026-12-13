@@ -29,6 +29,7 @@ func TestV1RecommendedParamsAreValidAndDefaultsAreUntouched(t *testing.T) {
 	require.Equal(t, uint64(40), recommended.BuilderSilentOutageThresholdBlocks)
 	require.Equal(t, uint64(15), recommended.BuilderHeartbeatIntervalBlocks)
 	require.Equal(t, uint64(14_400), recommended.OutageExtensionMaxBlocks)
+	require.Equal(t, uint32(200), recommended.AudioDurationHeaderToleranceBps)
 	require.Equal(t, uint64(172_800), recommended.BillingAttestMaxHoldBlocks)
 }
 
@@ -43,8 +44,9 @@ func TestV1FieldsRequireSchemaVersionThree(t *testing.T) {
 		"heartbeat":    func(p *TaskParamsV1) { p.Verification.BuilderHeartbeatIntervalBlocks = 15 },
 		"batch items":  func(p *TaskParamsV1) { p.Batch.MaxBatchReceiptItems = 1 },
 		"arrears":      func(p *TaskParamsV1) { p.Cleanup.MaxArrearsPayoutsPerBlock = 8 },
-		"fenwick":      func(p *TaskParamsV1) { p.Cleanup.MaxFenwickPruneNodesPerBlock = 32 },
-		"billing hold": func(p *TaskParamsV1) { p.Verification.BillingAttestMaxHoldBlocks = 1_000 },
+		"fenwick":         func(p *TaskParamsV1) { p.Cleanup.MaxFenwickPruneNodesPerBlock = 32 },
+		"billing hold":    func(p *TaskParamsV1) { p.Verification.BillingAttestMaxHoldBlocks = 1_000 },
+		"audio tolerance": func(p *TaskParamsV1) { p.Verification.AudioDurationHeaderToleranceBps = 200 },
 	} {
 		for _, base := range []TaskParamsV1{DefaultTaskParams(), DefaultTaskParamsV2()} {
 			mutate(&base)
@@ -99,6 +101,10 @@ func TestV1ParamRanges(t *testing.T) {
 		{"heartbeat raised past half the silence", func(p *TaskParamsV1) { p.Verification.BuilderHeartbeatIntervalBlocks = 20 }, "builder_silent_outage_threshold_blocks"},
 		{"extension below", func(p *TaskParamsV1) { p.Verification.OutageExtensionMaxBlocks = 99 }, "outage_extension_max_blocks"},
 		{"extension above", func(p *TaskParamsV1) { p.Verification.OutageExtensionMaxBlocks = 1_000_001 }, "outage_extension_max_blocks"},
+		{"audio tolerance min", func(p *TaskParamsV1) { p.Verification.AudioDurationHeaderToleranceBps = 10 }, ""},
+		{"audio tolerance max", func(p *TaskParamsV1) { p.Verification.AudioDurationHeaderToleranceBps = 2_000 }, ""},
+		{"audio tolerance below", func(p *TaskParamsV1) { p.Verification.AudioDurationHeaderToleranceBps = 9 }, "audio_duration_header_tolerance_bps"},
+		{"audio tolerance above", func(p *TaskParamsV1) { p.Verification.AudioDurationHeaderToleranceBps = 2_001 }, "audio_duration_header_tolerance_bps"},
 		{"hold below", func(p *TaskParamsV1) { p.Verification.BillingAttestMaxHoldBlocks = 999 }, "billing_attest_max_hold_blocks"},
 		{"hold above", func(p *TaskParamsV1) { p.Verification.BillingAttestMaxHoldBlocks = 1_209_601 }, "billing_attest_max_hold_blocks"},
 		{"no settlement period", func(p *TaskParamsV1) { p.Verification.BatchSettlementPeriodBlocks = 0 }, "batch_settlement_period_blocks"},
@@ -186,6 +192,7 @@ func TestV1FieldsAreFramedFromSchemaVersionThreeOnly(t *testing.T) {
 		func(p *TaskParamsV1) { p.Verification.AuditPoolAutoTopupMaxPerBlock = &amount },
 		func(p *TaskParamsV1) { p.Verification.BuilderSilentOutageThresholdBlocks++ },
 		func(p *TaskParamsV1) { p.Verification.OutageExtensionMaxBlocks++ },
+		func(p *TaskParamsV1) { p.Verification.AudioDurationHeaderToleranceBps++ },
 		func(p *TaskParamsV1) { p.Verification.BuilderHeartbeatIntervalBlocks++ },
 		func(p *TaskParamsV1) { p.Verification.BillingAttestMaxHoldBlocks++ },
 		func(p *TaskParamsV1) { p.Verification.AuditPoolTreasuryMinReserve = &amount },

@@ -108,6 +108,33 @@
       "preimage_diverges_from_contract": false
     },
     {
+      "domain": "TRUEOPEN_BILLING_ATTEST_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "task_id",
+        "unit_kind",
+        "attested_billing_units",
+        "canonical_content_sha256",
+        "billing_rule_version"
+      ],
+      "registration_review": "https://github.com/TrueOpen/wire/pull/67",
+      "supersedes": {
+        "domain": "TRUEOPEN_BILLING_ATTEST_V1",
+        "registered": false,
+        "reason": "TRUEOPEN_BILLING_ATTEST_V1 hashed raw SSE transport chunks including framing and server timestamps, which Verifiers cannot reconstruct from C4 audit material bundles. Ruling N-11 replaced it before registration with V2 over normalized canonical content bytes."
+      },
+      "producer": "Nexus asynchronous billing checker when reporting BILLING_CHECK_STATUS_V1_PENDING with BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH",
+      "consumers": "Cortex Verifiers and reference Verifiers checking canonical content against TaskAuditMetaState.attested_billing_digest (clue escalation only; skipped on RULE_UNCOVERED)",
+      "store": "TaskAuditMetaState.attested_billing_digest",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_BILLING_ATTEST_V2",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "unit_kind and billing_rule_version are uint32 big-endian (unit_kind: 1 = TEXT_OUTPUT_TOKENS, 2 = AUDIO_DURATION_UNITS, 3 = MEDIA_SPEC_UNITS), attested_billing_units is uint64 big-endian, task_id and canonical_content_sha256 are 32-byte digests. For text (unit_kind 1), canonical_content_sha256 is SHA-256(FieldFrame(canonical_visible_utf8, canonical_reasoning_utf8, canonical_tool_calls_utf8)) stripped of SSE framing and timestamps; for audio and media (unit_kind 2 or 3) it is SHA-256 of the raw delivered/input media file bytes."
+    },
+    {
       "domain": "TRUEOPEN_BRIDGE_DEPLOYMENT_MANIFEST_V1",
       "framing": "H_FIELDS_V1",
       "fields": [

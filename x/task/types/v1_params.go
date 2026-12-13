@@ -14,7 +14,7 @@ import (
 // proposal writes into a schema version 3 body.
 
 // TaskParamsSchemaVersionV3 additionally frames the V1 protocol fields of
-// VerificationParamsV1 (44-57, 150-152), TaskCleanupParamsV1 (8, 12) and
+// VerificationParamsV1 (44-57, 126, 150-152), TaskCleanupParamsV1 (8, 12) and
 // BatchParamsV1 (5, 6) in TRUEOPEN_TASK_PARAMS_V1.
 const TaskParamsSchemaVersionV3 = uint32(3)
 
@@ -33,6 +33,7 @@ const (
 	RecommendedAuditPoolAutoTopupMaxPerBlock      = uint64(500_000_000)
 	RecommendedBuilderSilentOutageThresholdBlocks = uint64(40)
 	RecommendedOutageExtensionMaxBlocks           = uint64(14_400)
+	RecommendedAudioDurationHeaderToleranceBps    = uint32(200)
 	RecommendedBuilderHeartbeatIntervalBlocks     = uint64(15)
 	RecommendedBillingAttestMaxHoldBlocks         = uint64(172_800)
 	RecommendedAuditPoolTreasuryMinReserve        = uint64(10_000_000_000)
@@ -55,6 +56,8 @@ const (
 	v1MaxDrawsPerBlockMaximum                     = uint32(10_000)
 	v1OutageExtensionMinimum                      = uint64(100)
 	v1OutageExtensionMaximum                      = uint64(1_000_000)
+	v1AudioDurationToleranceMinBps                = uint32(10)
+	v1AudioDurationToleranceMaxBps                = uint32(2_000)
 	v1HeartbeatIntervalMinimum                    = uint64(5)
 	v1HeartbeatIntervalMaximum                    = uint64(200)
 	v1BillingHoldMinimum                          = uint64(1_000)
@@ -101,6 +104,7 @@ func (p TaskParamsV1) WithV1Recommended(distinctProposers uint32) TaskParamsV1 {
 	v.AuditPoolAutoTopupMaxPerBlock = v1AmountPtr(RecommendedAuditPoolAutoTopupMaxPerBlock)
 	v.BuilderSilentOutageThresholdBlocks = RecommendedBuilderSilentOutageThresholdBlocks
 	v.OutageExtensionMaxBlocks = RecommendedOutageExtensionMaxBlocks
+	v.AudioDurationHeaderToleranceBps = RecommendedAudioDurationHeaderToleranceBps
 	v.BuilderHeartbeatIntervalBlocks = RecommendedBuilderHeartbeatIntervalBlocks
 	v.BillingAttestMaxHoldBlocks = RecommendedBillingAttestMaxHoldBlocks
 	v.AuditPoolTreasuryMinReserve = v1AmountPtr(RecommendedAuditPoolTreasuryMinReserve)
@@ -136,7 +140,8 @@ func (p TaskParamsV1) v1FieldsUnset() bool {
 		v.Tier2AuditRateBps == 0 && v.Tier3AuditRateBps == 0 && v.DefaultFloorTierAmount == nil &&
 		v.AuditPoolNetworkFeeShareBps == 0 && v.AuditPoolTargetReserve == nil &&
 		v.AuditPoolAutoTopupMaxPerBlock == nil && v.BuilderSilentOutageThresholdBlocks == 0 &&
-		v.OutageExtensionMaxBlocks == 0 && v.BuilderHeartbeatIntervalBlocks == 0 && v.BillingAttestMaxHoldBlocks == 0 &&
+		v.OutageExtensionMaxBlocks == 0 && v.AudioDurationHeaderToleranceBps == 0 &&
+		v.BuilderHeartbeatIntervalBlocks == 0 && v.BillingAttestMaxHoldBlocks == 0 &&
 		v.AuditPoolTreasuryMinReserve == nil &&
 		p.Batch.MaxBatchReceiptItems == 0 && p.Batch.MaxBatchReceiptBytes == 0 &&
 		p.Cleanup.MaxFenwickPruneNodesPerBlock == 0 && p.Cleanup.MaxArrearsPayoutsPerBlock == 0
@@ -178,6 +183,7 @@ func (p TaskParamsV1) validateV1Params() error {
 		{"verification.tier2_audit_rate_bps", v.Tier2AuditRateBps},
 		{"verification.tier3_audit_rate_bps", v.Tier3AuditRateBps},
 		{"verification.audit_pool_network_fee_share_bps", v.AuditPoolNetworkFeeShareBps},
+		{"verification.audio_duration_header_tolerance_bps", v.AudioDurationHeaderToleranceBps},
 	} {
 		if item.value > BasisPointsMaximum {
 			return fmt.Errorf("%s must be <= %d", item.name, BasisPointsMaximum)
@@ -238,6 +244,10 @@ func (p TaskParamsV1) validateV1Params() error {
 	if v.OutageExtensionMaxBlocks < v1OutageExtensionMinimum || v.OutageExtensionMaxBlocks > v1OutageExtensionMaximum {
 		return fmt.Errorf("verification.outage_extension_max_blocks must be in [%d, %d]", v1OutageExtensionMinimum, v1OutageExtensionMaximum)
 	}
+	if v.AudioDurationHeaderToleranceBps < v1AudioDurationToleranceMinBps || v.AudioDurationHeaderToleranceBps > v1AudioDurationToleranceMaxBps {
+		return fmt.Errorf("verification.audio_duration_header_tolerance_bps must be in [%d, %d]",
+			v1AudioDurationToleranceMinBps, v1AudioDurationToleranceMaxBps)
+	}
 	if v.BillingAttestMaxHoldBlocks < v1BillingHoldMinimum || v.BillingAttestMaxHoldBlocks > v1BillingHoldMaximum {
 		return fmt.Errorf("verification.billing_attest_max_hold_blocks must be in [%d, %d]", v1BillingHoldMinimum, v1BillingHoldMaximum)
 	}
@@ -293,9 +303,9 @@ func (p TaskParamsV1) ValidateV1CrossModule(facts V1CrossModuleFacts) error {
 	return nil
 }
 
-// v1VerificationCanonicalFields frames VerificationParamsV1 fields 44-57 and
-// 150-152 in field-number order. Fields the later V1 tasks add between 57 and
-// 150 are inserted here, in field-number order, by those tasks.
+// v1VerificationCanonicalFields frames VerificationParamsV1 fields 44-57, 126
+// and 150-152 in field-number order. Fields the later V1 tasks add between 57
+// and 150 are inserted here, in field-number order, by those tasks.
 func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
 	fields := shared.RawCanonicalFieldsV1(
 		shared.BoolByte(v.V1ProtocolEnabled),
@@ -313,6 +323,7 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	fields = append(fields, shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(v.BuilderSilentOutageThresholdBlocks),
 		shared.Uint64BE(v.OutageExtensionMaxBlocks),
+		shared.Uint32BE(v.AudioDurationHeaderToleranceBps),
 		shared.Uint64BE(v.BuilderHeartbeatIntervalBlocks),
 		shared.Uint64BE(v.BillingAttestMaxHoldBlocks),
 	)...)
