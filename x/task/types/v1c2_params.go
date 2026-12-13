@@ -44,6 +44,15 @@ const (
 	RecommendedMaxWorkerBatchPrunePerBlock   = uint32(64)
 	RecommendedMaxV1FaultLedgerPrunePerBlock = uint32(64)
 
+	// The C3 windows (VerificationParamsV1 88-93 in the C3 design) at their
+	// Recommended values. Until C3 adds those parameters C2 uses these values
+	// for the Worker-side windows and for the life cap check; C3 then reads
+	// its own parameters.
+	V1C3UploadWindowBlocks    = uint64(225)
+	V1C3ReuploadWindowBlocks  = uint64(150)
+	V1C3VerifyWindowBlocks    = uint64(2_400)
+	V1C3ReferenceWindowBlocks = uint64(450)
+
 	// Existing parameters the V1 protocol calibrates (§4.2). Their Default*
 	// values are unchanged.
 	RecommendedV1AnchorLateWindowBlocks            = uint64(172_800)
@@ -296,13 +305,13 @@ func (p TaskParamsV1) validateV1C2Params() error {
 	if v.AnchorTimeoutRollingWindowBlocks < period {
 		return fmt.Errorf("verification.anchor_timeout_rolling_window_blocks must be at least verification.batch_settlement_period_blocks")
 	}
-	// The life cap must cover the worst audit path (§6.1.4) and end before the
-	// task's terminal summary is pruned. The C3 windows of that sum are
-	// checked by the C3 parameter check registered with AddV1ParamsCheck; the
-	// part C2 owns is the late window and the outage extension cap.
-	floor, overflow := shared.CheckedHeightAddV1(v.AnchorLateWindowBlocks, v.OutageExtensionMaxBlocks)
+	// The life cap must cover the worst audit path (§6.1 第 3、4 条):
+	// upload + re-upload + 2 verify + reference + outage cap + late window
+	// (192,825 at the Recommended values).
+	floor, overflow := shared.CheckedSumUint64(V1C3UploadWindowBlocks, V1C3ReuploadWindowBlocks, 2*V1C3VerifyWindowBlocks,
+		V1C3ReferenceWindowBlocks, v.OutageExtensionMaxBlocks, v.AnchorLateWindowBlocks)
 	if overflow || v.MaxAuditLifecycleBlocks < floor {
-		return fmt.Errorf("verification.max_audit_lifecycle_blocks must cover the late window and the outage extension cap")
+		return fmt.Errorf("verification.max_audit_lifecycle_blocks must cover the worst audit path of %d blocks", floor)
 	}
 	if v.MaxAuditLifecycleBlocks >= p.Cleanup.TaskTerminalSummaryRetentionBlocks {
 		return fmt.Errorf("verification.max_audit_lifecycle_blocks must be below cleanup.task_terminal_summary_retention_blocks")

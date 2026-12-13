@@ -118,9 +118,15 @@ func (k Keeper) v1CloseMaterial(ctx context.Context, taskKey types.TaskKey, meta
 		}
 	}
 	wasLate := lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE
-	lock.Phase, lock.DueHeight, lock.AwaitingReuploadReceipt = types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_CLOSED, 0, false
-	if err := k.V1C2.MaterialLock.Set(ctx, taskKey, lock); err != nil {
+	// Nothing reads the record after the conclusion: it goes (code audit
+	// round 1, 问题 2).
+	if err := k.V1C2.MaterialLock.Remove(ctx, taskKey); err != nil {
 		return err
+	}
+	for _, kind := range []uint32{v1DeadlineMaterial, v1DeadlineLifeCap} {
+		if err := k.v1ClearDeadlineRetry(ctx, kind, taskKey); err != nil {
+			return err
+		}
 	}
 	if wasLate {
 		return k.v1SetLate(ctx, lock.Worker, taskKey, false, height)
@@ -209,8 +215,10 @@ func (k Keeper) v1MaterialWindowDue(ctx context.Context, key types.DeadlineIndex
 	if err != nil {
 		return err
 	}
-	if meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
-		return nil
+	if meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED || meta.ForceClosedHeight != 0 {
+		// Concluded (a hold delays the hook) or force-closed: the Worker owes
+		// nothing any more.
+		return k.v1CloseMaterial(ctx, taskKey, meta, height)
 	}
 	due, outcome, err := k.V1ExtendWorkerSideWindow(ctx, taskKey, lock.DueHeight)
 	if err != nil {
@@ -265,7 +273,7 @@ func (k Keeper) v1LifecycleCapDue(ctx context.Context, key types.DeadlineIndexKe
 	if errIsNotFound(err) {
 		return nil
 	}
-	if err != nil || meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED || !meta.Sampled {
+	if err != nil || meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED || !meta.Sampled || meta.ForceClosedHeight != 0 {
 		return err
 	}
 	lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
@@ -285,6 +293,9 @@ type v1MaterialLockInput struct {
 	taskID, bundleHash, keyFingerprint []byte
 	sizeBytes                          uint64
 	isReupload                         bool
+	// lockedAt is the height the Task Builder locked the object at; a
+	// re-upload must have been locked after the re-upload was requested.
+	lockedAt uint64
 }
 
 // v1LockMaterial applies the phase rules of §6.2 and locks the material.
@@ -294,6 +305,9 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 		return rejected, errorsmod.Wrap(types.ErrInvalidMaterialReceipt, "task_id, material_bundle_hash and audit_key_fingerprint must be Hash32")
 	}
 	taskKey := types.NewTaskKey(in.taskID)
+	if frozen, err := k.ParamsForTask(ctx, taskKey); err != nil || !v1TaskEnabled(frozen) {
+		return rejected, errorsmod.Wrap(types.ErrV1ProtocolDisabled, "the task's frozen parameters do not enable the V1 protocol")
+	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil || !meta.Sampled || meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
 		return rejected, errorsmod.Wrap(types.ErrInvalidMaterialReceipt, "task is not a sampled V1 audit without a conclusion")
@@ -319,6 +333,10 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 		switch {
 		case !lock.ReuploadUsed:
 			return rejected, status.Error(codes.FailedPrecondition, "no re-upload was requested")
+		case lock.AwaitingReuploadReceipt && in.lockedAt <= lock.ReuploadRequestedHeight:
+			// §6.2 第 5 条: a re-upload receipt locked before the request is a
+			// replay of an older lock.
+			return rejected, status.Error(codes.InvalidArgument, "a re-upload must be locked after the re-upload was requested")
 		case !lock.AwaitingReuploadReceipt:
 			if bytes.Equal(lock.BundleHash, in.bundleHash) {
 				return shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, nil
@@ -435,7 +453,7 @@ func (k Keeper) v1ChargeLateSubmission(ctx context.Context, params types.TaskPar
 		}
 		if amount > 0 {
 			sum := sha256.Sum256(append(append([]byte(v1LatePenaltyDomain+sdkChainID(ctx)), workerKey...), shared.Uint64BE(lock.LatePeriod)...))
-			result, err := hub.ApplyV1WorkerPenalty(ctx, hubtypes.V1WorkerPenaltyRequest{
+			result, err := k.v1ApplyPenalty(ctx, hub, hubtypes.V1WorkerPenaltyRequest{
 				OperatorAddress: lock.Worker, TaskID: append([]byte(nil), taskKey...), SourceID: sum[:], Requested: amount, Height: height,
 				Destination: hubtypes.SlashDestination_SLASH_DESTINATION_SECURITY_FUND,
 			})
@@ -462,13 +480,9 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 	if len(req.Items) == 0 || len(req.Items) > types.V1MaxMaterialItemsPerTx {
 		return nil, status.Error(codes.InvalidArgument, "material receipt batch must hold 1..256 items")
 	}
-	params, err := m.k.Params.Get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !v1TaskEnabled(params) {
-		return nil, errorsmod.Wrap(types.ErrV1ProtocolDisabled, "material receipts require the V1 protocol")
-	}
+	// Whether a task is a V1 audit is fixed by its frozen parameters (checked
+	// per item in v1LockMaterial), never by the parameters in force: a task
+	// sampled before a change of the switch is still served.
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
 		return nil, err
@@ -493,7 +507,7 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 		}
 		mutation, err := m.k.v1LockMaterial(cache, v1MaterialLockInput{
 			taskID: item.TaskId, bundleHash: item.MaterialBundleHash, keyFingerprint: item.AuditKeyFingerprint,
-			sizeBytes: item.MaterialSizeBytes, isReupload: item.IsReupload,
+			sizeBytes: item.MaterialSizeBytes, isReupload: item.IsReupload, lockedAt: item.LockedAtHeight,
 		}, height)
 		if err != nil {
 			sdkCtx.Logger().Debug("V1 material receipt refused", "index", index, "error", err.Error())
@@ -704,14 +718,24 @@ func (k Keeper) v1OnRetroactiveOutage(ctx context.Context, fromHeight, height, a
 	if added == 0 {
 		return nil
 	}
-	all, err := v1DueTasks(ctx, k.V1C2.RecentLate, height, types.V1C2DueItemsPerBlock)
-	if err != nil {
-		return err
-	}
+	// Range iteration over the back-dated heights only (code audit round 1,
+	// 问题 3): at most V1OutageRetroactiveMaxBlocks heights.
 	var keys []types.DeadlineIndexKey
-	for _, key := range all {
-		if key.K1() >= fromHeight && key.K1() < height {
-			keys = append(keys, key)
+	for at := fromHeight; at < height; at++ {
+		iter, err := k.V1C2.RecentLate.Iterate(ctx, collections.NewPrefixedPairRange[uint64, types.Hash32Key](at))
+		if err != nil {
+			return err
+		}
+		for ; iter.Valid(); iter.Next() {
+			key, err := iter.Key()
+			if err != nil {
+				iter.Close()
+				return err
+			}
+			keys = append(keys, types.NewDeadlineIndexKey(key.K1(), append(types.TaskKey(nil), key.K2()...)))
+		}
+		if err := iter.Close(); err != nil {
+			return err
 		}
 	}
 	for _, key := range keys {

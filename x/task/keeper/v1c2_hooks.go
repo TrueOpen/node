@@ -34,6 +34,7 @@ type V1ConsequenceHubKeeper interface {
 	SetV1Tombstone(ctx context.Context, operatorAddress string, height uint64) error
 	CreditSecurityFund(ctx context.Context, amount uint64) error
 	V1ServiceFacts(ctx context.Context) (unbondingPeriod uint64, stopDispatchOnUnbond, unbondRequiresNoOpenTasks, minValidatorSeparation bool, err error)
+	DeleteV1PenaltySummary(ctx context.Context, sourceID []byte) error
 }
 
 func (k Keeper) v1C2Hub() (V1ConsequenceHubKeeper, bool) {
@@ -77,10 +78,10 @@ type V1PanelHooks interface {
 // Stand-in values of the C3 windows, the C3 design's Recommended* values. They
 // are used only by NoopV1PanelHooks.
 const (
-	v1StubUploadWindowBlocks    = uint64(225)
-	v1StubReuploadWindowBlocks  = uint64(150)
-	v1StubVerifyWindowBlocks    = uint64(2_400)
-	v1StubReferenceWindowBlocks = uint64(450)
+	v1StubUploadWindowBlocks    = types.V1C3UploadWindowBlocks
+	v1StubReuploadWindowBlocks  = types.V1C3ReuploadWindowBlocks
+	v1StubVerifyWindowBlocks    = types.V1C3VerifyWindowBlocks
+	v1StubReferenceWindowBlocks = types.V1C3ReferenceWindowBlocks
 )
 
 // NoopV1PanelHooks is the inert stand-in for C3: no panel is assigned, the

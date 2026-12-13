@@ -3548,11 +3548,12 @@
     },
     "hub.v1.SlashSourceKind": {
       "default": "SLASH_SOURCE_KIND_UNSPECIFIED",
-      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.",
+      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_V1_PENALTY: V1 protocol (C2): a V1 penalty (confirmed cheat, undelivered material,\nlate submission); source_id is the Hash32 the Task module derives for the\npenalty step and effect_index is always 0. No role fault row exists; the\nTask module schedules the summary's removal.",
       "enum": [
         "SLASH_SOURCE_KIND_UNSPECIFIED",
         "SLASH_SOURCE_KIND_ROLE_FAULT",
-        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT"
+        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT",
+        "SLASH_SOURCE_KIND_V1_PENALTY"
       ],
       "type": "string"
     },

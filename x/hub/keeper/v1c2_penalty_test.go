@@ -78,6 +78,18 @@ func TestV1PenaltyWaterfallConservesFunds(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, exported.Validate(), "a V1 penalty summary without a fault row exports and validates")
 
+	// The summary uses its own source kind and Task removes it later.
+	key := types.NewSlashSummaryKey(types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, request.SourceID, 0)
+	summary, err := f.keeper.ReadSlashSummaryValue(f.ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, summary.SourceKind)
+	_, err = f.keeper.ReadSlashSummaryValue(f.ctx, types.NewSlashSummaryKey(types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, request.SourceID, 0))
+	require.Error(t, err, "no role-fault namespace row")
+	require.NoError(t, f.keeper.DeleteV1PenaltySummary(f.ctx, request.SourceID))
+	_, err = f.keeper.ReadSlashSummaryValue(f.ctx, key)
+	require.Error(t, err)
+	require.NoError(t, f.keeper.EnsureSlashSummaryInvariant(f.ctx))
+
 	require.NoError(t, f.keeper.SetV1Tombstone(f.ctx, operator, 40))
 	tombstoned, err := f.keeper.IsTombstoned(f.ctx, operator)
 	require.NoError(t, err)

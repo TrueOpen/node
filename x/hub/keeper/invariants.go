@@ -614,9 +614,11 @@ func (k Keeper) EnsureSlashSummaryInvariant(ctx context.Context) error {
 		case types.SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
 			// Task owns the bounded effect vector and its cleanup clock.
 			continue
+		case types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY:
+			// V1 protocol (C2): no role fault row; Task schedules the removal.
+			continue
 		case types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT:
-			// A V1 penalty (C2) has no role fault row.
-			if _, exists := roleFaultSources[key.source]; !exists && !types.IsV1PenaltyDestination(summaries[key].Destination) {
+			if _, exists := roleFaultSources[key.source]; !exists {
 				return errorsmod.Wrap(types.ErrInvariantBroken, "orphan role-fault slash summary")
 			}
 		default:

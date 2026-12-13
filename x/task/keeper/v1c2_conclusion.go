@@ -27,6 +27,9 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 		return err
 	}
 	taskKey := types.NewTaskKey(meta.TaskId)
+	if err := k.v1ForgetOpenAudit(ctx, meta.Worker, taskKey); err != nil {
+		return err
+	}
 	params, err := k.ParamsForTask(ctx, taskKey)
 	if err != nil {
 		return err
@@ -354,6 +357,8 @@ func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParams
 	kept := state.Hits[:0:0]
 	for _, hit := range state.Hits {
 		if hit.IncidentId == incident {
+			// One hit per incident, also once it was consumed by a
+			// confirmation (code audit round 1, 问题 4).
 			return nil
 		}
 		if window != 0 && height-min(height, hit.Height) >= window {
@@ -369,12 +374,25 @@ func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParams
 		ModelId: append([]byte(nil), modelID...),
 	})
 	state.Hits = kept
-	if err := emitTypedEvent(ctx, &types.EventSporadicHitRecorded{Worker: worker, IncidentId: incident, HitsInWindow: uint32(len(kept))}); err != nil {
+	live := uint32(0)
+	for _, hit := range kept {
+		if !hit.Consumed {
+			live++
+		}
+	}
+	if err := emitTypedEvent(ctx, &types.EventSporadicHitRecorded{Worker: worker, IncidentId: incident, HitsInWindow: live}); err != nil {
 		return err
 	}
-	if uint32(len(kept)) >= params.Verification.SporadicHitCheatThreshold {
-		state.Hits = nil
+	if live >= params.Verification.SporadicHitCheatThreshold {
+		// The hits that confirm the cheat stay, consumed, for the
+		// deduplication of their incidents; they no longer count.
+		for i := range state.Hits {
+			state.Hits[i].Consumed = true
+		}
 		if err := k.V1C2.SporadicHits.Set(ctx, key, state); err != nil {
+			return err
+		}
+		if err := k.v1ScheduleFaultLedgerPrune(ctx, key, height, window); err != nil {
 			return err
 		}
 		var trigger types.TaskKey
@@ -469,8 +487,8 @@ func (k Keeper) v1GrayWindowNote(ctx context.Context, params types.TaskParamsV1,
 		return err
 	}
 	exceeded := window.GrayCount > rates.WindowTriggerCount
-	window.SampleCount, window.GrayCount = 0, 0
-	if err := k.V1C2.GrayWindow.Set(ctx, key, window); err != nil {
+	// The window starts over: an empty window keeps no row.
+	if err := k.V1C2.GrayWindow.Remove(ctx, key); err != nil {
 		return err
 	}
 	if !exceeded {

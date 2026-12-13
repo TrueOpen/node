@@ -37,17 +37,17 @@ func (k Keeper) ApplyV1WorkerPenalty(ctx context.Context, req types.V1WorkerPena
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, write := sdkCtx.CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
-	sourceKey, err := types.SlashSummarySourceKey(types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, req.SourceID)
+	sourceKey, err := types.SlashSummarySourceKey(types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, req.SourceID)
 	if err != nil {
 		return types.V1WorkerPenaltyResult{}, err
 	}
-	if _, err := k.ReadSlashSummaryValue(cache, types.NewSlashSummaryKey(types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, sourceKey, 0)); err == nil {
+	if _, err := k.ReadSlashSummaryValue(cache, types.NewSlashSummaryKey(types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, sourceKey, 0)); err == nil {
 		return types.V1WorkerPenaltyResult{Replayed: true}, nil
 	}
 	slash, err := k.applyServiceSlashInCache(cache, ApplyServiceSlashRequest{
 		OperatorAddress: req.OperatorAddress, Duty: shared.DutyWorker, TaskID: req.TaskID,
 		Requested: req.Requested, Height: req.Height,
-		SummaryID: req.SourceID, SourceKind: types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, SourceID: req.SourceID,
+		SummaryID: req.SourceID, SourceKind: types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, SourceID: req.SourceID,
 		Destination: req.Destination,
 	})
 	if err != nil {
@@ -125,4 +125,15 @@ func (k Keeper) V1ServiceFacts(ctx context.Context) (unbondingPeriod uint64, sto
 	}
 	return params.Service.ServiceUnbondingPeriodBlocks, params.Service.StopDispatchOnUnbondRequest,
 		params.Service.UnbondRequiresNoOpenTasks, params.Service.MinValidatorSeparation, nil
+}
+
+// DeleteV1PenaltySummary removes the slash summary of one V1 penalty step.
+// The Task module calls it once the step can no longer be replayed (its
+// pending effect is gone and its ledger entry is out of its window).
+func (k Keeper) DeleteV1PenaltySummary(ctx context.Context, sourceID []byte) error {
+	sourceKey, err := types.SlashSummarySourceKey(types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, sourceID)
+	if err != nil {
+		return err
+	}
+	return k.SlashSummary.Remove(ctx, types.NewSlashSummaryKey(types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, sourceKey, 0))
 }

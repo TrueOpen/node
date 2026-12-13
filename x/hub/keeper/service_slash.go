@@ -311,13 +311,14 @@ func validateServiceSlashRequest(req ApplyServiceSlashRequest) error {
 	}
 	switch req.SourceKind {
 	case types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT:
-		// A V1 penalty (C2) is a role-fault slash whose custody is the
-		// security fund; every other role-fault slash goes to the Treasury.
 		if req.EffectIndex != 0 || !bytes.Equal(req.SummaryID, req.SourceID) ||
-			(req.Destination != types.SlashDestination_SLASH_DESTINATION_TREASURY &&
-				req.Destination != types.SlashDestination_SLASH_DESTINATION_SECURITY_FUND &&
-				req.Destination != types.SlashDestination_SLASH_DESTINATION_V1_CHEAT_WATERFALL) {
+			req.Destination != types.SlashDestination_SLASH_DESTINATION_TREASURY {
 			return fmt.Errorf("role-fault slash source identity is invalid")
+		}
+	case types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY:
+		// V1 protocol (C2): custody is the security fund.
+		if req.EffectIndex != 0 || !bytes.Equal(req.SummaryID, req.SourceID) || !types.IsV1PenaltyDestination(req.Destination) {
+			return fmt.Errorf("V1 penalty slash source identity is invalid")
 		}
 	case types.SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
 		if req.EffectIndex == 0 || req.Destination != types.SlashDestination_SLASH_DESTINATION_CHALLENGE_EFFECT_POOL {

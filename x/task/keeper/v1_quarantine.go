@@ -524,6 +524,10 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return err
 	}
+	// C2: the closed audit leaves the Worker's open list with its material.
+	if err := k.v1ForgetAuditOfTask(ctx, taskKey); err != nil {
+		return err
+	}
 	if err := emitTypedEvent(ctx, &types.EventV1QuarantinedTaskClosed{
 		Queue: queue, TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker,
 		FirstQuarantinedHeight: first, Height: height, Refunded: refunded,

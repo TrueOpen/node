@@ -55,16 +55,16 @@ func TestV1C2GrayWindowOpensAReviewOnlyBeyondTheHonestRate(t *testing.T) {
 	f.randomResults(t, 1, 100, 9, 100)
 	_, open := f.grayReview(t)
 	require.False(t, open)
-	window, err := f.keeper.V1C2.GrayWindow.Get(f.ctx, v1ModelPair(f.workerKey(t), f.modelID))
+	has, err := f.keeper.V1C2.GrayWindow.Has(f.ctx, v1ModelPair(f.workerKey(t), f.modelID))
 	require.NoError(t, err)
-	require.Zero(t, window.SampleCount, "the window starts over after its test")
+	require.False(t, has, "the window starts over after its test, and an empty window keeps no row")
 	// Forced audits never enter the window.
 	for i := 0; i < 50; i++ {
 		f.concludeSynth(t, 300, f.synth(t, 2, 0x31, 300, opsForce, 0, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY))
 	}
-	window, err = f.keeper.V1C2.GrayWindow.Get(f.ctx, v1ModelPair(f.workerKey(t), f.modelID))
+	has, err = f.keeper.V1C2.GrayWindow.Has(f.ctx, v1ModelPair(f.workerKey(t), f.modelID))
 	require.NoError(t, err)
-	require.Zero(t, window.SampleCount)
+	require.False(t, has, "forced audits never enter the window")
 	// 10 GRAY of 100: the review opens.
 	f.randomResults(t, 3, 100, 10, 400)
 	review, open := f.grayReview(t)
@@ -78,12 +78,13 @@ func TestV1C2GrayWindowOpensAReviewOnlyBeyondTheHonestRate(t *testing.T) {
 
 func TestV1C2GrayReviewDeadlineOnlyReleasesTheGate(t *testing.T) {
 	f, _ := newV1C2Fixture(t)
+	f.closeFixtureAudit(t)
 	require.NoError(t, f.keeper.v1OpenGrayReview(f.at(100), f.v1Params, f.workerKey(t), f.worker, f.modelID, 100))
 	// The Worker still takes the model's orders late in the review.
 	require.NoError(t, f.keeper.v1OnDispatchForGrayReview(f.at(200_000), f.v1Params, f.workerKey(t), f.modelID, 200_000))
 	review, _ := f.grayReview(t)
 	require.Equal(t, uint64(200_000), review.LastDispatchHeight)
-	require.NoError(t, f.keeper.v1RunModelDue(f.at(int64(review.DeadlineHeight)), f.keeper.V1C2.GrayReviewDue, review.DeadlineHeight, 16,
+	require.NoError(t, f.keeper.v1RunModelDue(f.at(int64(review.DeadlineHeight)), v1DeadlineGrayReview, f.keeper.V1C2.GrayReviewDue, review.DeadlineHeight, 16,
 		func(ctx2 context.Context, worker types.AddrKey, model []byte, due uint64) error {
 			return f.keeper.v1GrayReviewDeadline(ctx2, worker, model, due, review.DeadlineHeight)
 		}))

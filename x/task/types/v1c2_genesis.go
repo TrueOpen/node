@@ -84,6 +84,16 @@ func ValidateV1C2Genesis(gs V1ConsequenceGenesisState) error {
 			return err
 		}
 	}
+	for _, prune := range gs.PenaltySummaryPrunes {
+		if len(prune.SourceId) != Hash32Len {
+			return fmt.Errorf("penalty summary prune source_id must be Hash32")
+		}
+	}
+	for _, retry := range gs.DeadlineRetries {
+		if retry.Kind == 0 || retry.Kind > 5 || len(retry.ItemKey) == 0 || retry.Failures == 0 {
+			return fmt.Errorf("deadline retry row is malformed")
+		}
+	}
 	seenRoot := map[uint64]bool{}
 	for _, root := range gs.ProbeBatchRoots {
 		if root.RootId == 0 || root.RootId >= seq.NextProbeRootSeq || seenRoot[root.RootId] || len(root.CommitmentRoot) != Hash32Len {

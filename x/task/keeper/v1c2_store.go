@@ -57,6 +57,18 @@ type v1C2Stores struct {
 	BatchPubDue   collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
 	AuditSubsidy  collections.Map[collections.Pair[types.AddrKey, uint64], types.WorkerPeriodAuditSubsidyState]
 	DisputeCounts collections.Map[collections.Pair[types.AddrKey, uint64], types.V1MaterialDisputeCountState]
+	// OpenAudit lists, per Worker, the V1 audits not concluded yet: from the
+	// dispatch record to the conclusion (or the force close, or the cleanup).
+	// Derived; rebuilt from the audit records at genesis.
+	OpenAudit collections.KeySet[collections.Pair[types.AddrKey, types.Hash32Key]]
+	// PenaltyPruneDue schedules the removal of Hub V1 penalty summaries.
+	PenaltyPruneDue collections.KeySet[collections.Pair[uint64, types.Hash32Key]]
+	// DeadlineRetry counts the failed turns of one C2 deadline item, by
+	// (kind, item key).
+	DeadlineRetry collections.Map[collections.Pair[uint32, []byte], uint32]
+	// BatchPruneDue schedules the removal of an ended V1 batch with its
+	// subsidy and dispute rows.
+	BatchPruneDue collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
 }
 
 func newV1C2Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C2Stores {
@@ -96,5 +108,9 @@ func newV1C2Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C2Stores {
 		BatchPubDue:         collections.NewKeySet(sb, types.V1C2BatchPubDueKey, "v1_worker_batch_pub_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
 		AuditSubsidy:        collections.NewMap(sb, types.V1C2AuditSubsidyKey, "v1_worker_period_audit_subsidy", addrPeriod, codec.CollValue[types.WorkerPeriodAuditSubsidyState](cdc)),
 		DisputeCounts:       collections.NewMap(sb, types.V1C2DisputeCountKey, "v1_material_dispute_count", addrPeriod, codec.CollValue[types.V1MaterialDisputeCountState](cdc)),
+		OpenAudit:           collections.NewKeySet(sb, types.V1C2OpenAuditKey, "v1_worker_open_audit", addrModel),
+		PenaltyPruneDue:     collections.NewKeySet(sb, types.V1C2PenaltyPruneDueKey, "v1_penalty_summary_prune_due", heightTask),
+		DeadlineRetry:       collections.NewMap(sb, types.V1C2DeadlineRetryKey, "v1_deadline_retry", collections.PairKeyCodec(collections.Uint32Key, collections.BytesKey), collections.Uint32Value),
+		BatchPruneDue:       collections.NewKeySet(sb, types.V1C2BatchPruneDueKey, "v1_batch_prune_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
 	}
 }
