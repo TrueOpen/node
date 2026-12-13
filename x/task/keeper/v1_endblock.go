@@ -25,6 +25,7 @@ func (k Keeper) v1Step(ctx context.Context, name string, step func(context.Conte
 // on a chain whose outage clock does not exist, which is every chain that has
 // not run a V1 task. Per block it performs at most:
 //
+//	quarantine retries      V1DueItemsPerBlock (sent back, or closed at the end of the lifecycle)
 //	slow receipt expiries   V1DueItemsPerBlock
 //	beacon reads            1, offered to at most max_vrf_wait_blocks + 2 anchor heights
 //	draws                   max_draws_per_block (each settles or hands over one task)
@@ -57,6 +58,7 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 		prune = types.RecommendedMaxFenwickPruneNodesPerBlock
 	}
 	k.v1Step(ctx, "auto_outage", func(c context.Context) error { return k.v1AutoOutageCheck(c, height, params) })
+	k.v1Step(ctx, "quarantine", func(c context.Context) error { return k.v1ProcessQuarantine(c, height, types.V1DueItemsPerBlock) })
 	k.v1Step(ctx, "slow_receipts", func(c context.Context) error { return k.v1ExpireSlowReceipts(c, height, types.V1DueItemsPerBlock) })
 	k.v1Step(ctx, "collect_beacons", func(c context.Context) error { return k.v1CollectBeacons(c, height, params) })
 	k.v1Step(ctx, "draws", func(c context.Context) error { return k.v1ProcessDraws(c, height, draws) })

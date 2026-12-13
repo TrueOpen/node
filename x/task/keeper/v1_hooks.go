@@ -100,23 +100,43 @@ type v1HookSlot struct {
 	wired bool
 }
 
+// V1AuditConclusionHooks is implemented by the production audit hooks only:
+// the set that gives every sampled task a conclusion (C2's consequences and
+// C3's Verifier panel, including its deadlines). The no-op hooks do not
+// implement it, and neither does a partial set such as C2's alone.
+type V1AuditConclusionHooks interface {
+	V1AuditHooks
+	// ConcludesEverySampledTask marks the implementation; it does nothing.
+	ConcludesEverySampledTask()
+}
+
 // MarkV1AuditWired declares that the hooks which give every sampled task a
-// conclusion are bound: C2's consequences and C3's Verifier panel, including
-// its deadlines. C3 calls it when it wires itself into the app.
+// conclusion are bound. C3 calls it when it wires itself into the app, after
+// SetV1AuditHooks. It is refused unless the bound hooks implement
+// V1AuditConclusionHooks.
 //
 // Until then the V1 protocol cannot be switched on, by a parameter update or
 // by a genesis: with the no-op hooks a sampled task is never concluded, its
 // reservation stays in escrow, and its Worker's whole batch waits for it.
-func (k Keeper) MarkV1AuditWired() {
+func (k Keeper) MarkV1AuditWired() error {
 	if k.v1HookSlot == nil {
 		panic("task keeper v1HookSlot is nil")
 	}
+	if _, ok := k.v1HookSlot.hooks.(V1AuditConclusionHooks); !ok {
+		return errorsmod.Wrap(types.ErrV1AuditNotWired, "the bound V1 audit hooks do not conclude every sampled task")
+	}
 	k.v1HookSlot.wired = true
+	return nil
 }
 
-// V1AuditWired reports whether MarkV1AuditWired was called.
+// V1AuditWired reports whether MarkV1AuditWired succeeded and the hooks bound
+// now still conclude every sampled task.
 func (k Keeper) V1AuditWired() bool {
-	return k.v1HookSlot != nil && k.v1HookSlot.wired
+	if k.v1HookSlot == nil || !k.v1HookSlot.wired {
+		return false
+	}
+	_, ok := k.v1HookSlot.hooks.(V1AuditConclusionHooks)
+	return ok
 }
 
 // V1ParamsCheck is an extra rule a later V1 task places on a Task parameter

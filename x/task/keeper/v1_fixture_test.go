@@ -205,10 +205,15 @@ type v1TestHooks struct {
 	concluded      []types.TaskAuditMetaState
 	uploadDeadline uint64
 	retro          [][3]uint64
+	// escalationErr makes every draw fail at the escalation lookup.
+	escalationErr error
 }
 
 func (h *v1TestHooks) ConsumeEscalationSlot(context.Context, types.TaskAuditMetaState) (uint64, bool, error) {
 	h.asked++
+	if h.escalationErr != nil {
+		return 0, false, h.escalationErr
+	}
 	if !h.escalate {
 		return 0, false, nil
 	}
@@ -229,6 +234,20 @@ func (h *v1TestHooks) OnAuditConcluded(_ context.Context, meta types.TaskAuditMe
 func (h *v1TestHooks) OnRetroactiveOutage(_ context.Context, from, height, added uint64) error {
 	h.retro = append(h.retro, [3]uint64{from, height, added})
 	return nil
+}
+
+// The test hooks stand in for the production set, which concludes every
+// sampled task.
+func (h *v1TestHooks) ConcludesEverySampledTask() {}
+
+// requireV1Wired binds the test hooks where nothing that concludes audits is
+// bound yet, and declares the audit wired.
+func requireV1Wired(t *testing.T, k Keeper) {
+	t.Helper()
+	if _, ok := k.v1HookSlot.hooks.(V1AuditConclusionHooks); !ok {
+		k.SetV1AuditHooks(&v1TestHooks{})
+	}
+	require.NoError(t, k.MarkV1AuditWired())
 }
 
 // Amounts of the fixture's one task. Ten generated tokens at 20 per token.
@@ -289,7 +308,7 @@ func newV1FixtureUndispatched(t *testing.T, anchorSchema bool) *v1Fixture {
 	aof.keeper.hubKeeper = v1HubStub{anchorOnlyHubStub: aof.keeper.hubKeeper.(anchorOnlyHubStub), st: st, bank: bank}
 	aof.keeper.bankKeeper = bank
 	aof.keeper = aof.keeper.WithV1AuditHooks(hooks)
-	aof.keeper.MarkV1AuditWired()
+	require.NoError(t, aof.keeper.MarkV1AuditWired())
 	aof.server = msgServer{k: aof.keeper}
 
 	params, err := aof.keeper.Params.Get(aof.ctx)

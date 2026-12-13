@@ -69,6 +69,9 @@ func ValidateV1Genesis(gs GenesisState) error {
 			if _, both := queued[row.Seq]; both {
 				return fmt.Errorf("quarantined_verifier_arrears[%d] is also queued", index)
 			}
+			if row.QuarantineCount == 0 || row.QuarantineRetryHeight == 0 {
+				return fmt.Errorf("quarantined_verifier_arrears[%d] has no retry", index)
+			}
 			held += due
 		}
 		if held != quarantined {
@@ -128,9 +131,14 @@ func ValidateV1Genesis(gs GenesisState) error {
 // v1QuarantineMatchesMeta reports whether a task's quarantine names a task
 // queue the task still stands in, so that a retry has a row to put back.
 func v1QuarantineMatchesMeta(meta TaskAuditMetaState) bool {
+	if meta.QuarantinedQueue == V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED {
+		return meta.QuarantineRetryHeight == 0
+	}
+	if meta.QuarantineCount == 0 || meta.FirstQuarantinedHeight == 0 || meta.QuarantineRetryHeight <= meta.FirstQuarantinedHeight ||
+		meta.ForceClosedHeight != 0 {
+		return false
+	}
 	switch meta.QuarantinedQueue {
-	case V1QueueKindV1_V1_QUEUE_KIND_V1_UNSPECIFIED:
-		return true
 	case V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW:
 		return meta.ReceiptHeight != 0 && meta.AnchorHeight != 0 && meta.DrawHeight == 0
 	case V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD:

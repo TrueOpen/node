@@ -113,9 +113,17 @@ type v1ConsequenceHooks struct {
 	panel V1PanelHooks
 }
 
+// V1ConsequenceHooks is the C1 hook set with C2's consequences. It does not
+// implement V1AuditConclusionHooks: C3 wraps it (embedding keeps V1Panel) and
+// marks the complete set.
+type V1ConsequenceHooks interface {
+	V1AuditHooks
+	V1Panel() V1PanelHooks
+}
+
 // NewV1ConsequenceHooks returns the C1 hooks with C2's consequences, handing
 // the Verifier panel to panel (NoopV1PanelHooks until C3 is bound).
-func NewV1ConsequenceHooks(k Keeper, panel V1PanelHooks) V1AuditHooks {
+func NewV1ConsequenceHooks(k Keeper, panel V1PanelHooks) V1ConsequenceHooks {
 	if panel == nil {
 		panel = NoopV1PanelHooks{}
 	}
@@ -151,10 +159,14 @@ func (h v1ConsequenceHooks) OnRetroactiveOutage(ctx context.Context, fromHeight,
 	return h.k.v1OnRetroactiveOutage(ctx, fromHeight, height, added)
 }
 
+// V1Panel returns the panel hooks C2 hands the Verifier side to. A hook set
+// that wraps C2's (as C3's will) exposes it through embedding.
+func (h v1ConsequenceHooks) V1Panel() V1PanelHooks { return h.panel }
+
 // v1PanelOf returns the bound C2 panel hooks, or the stand-in.
 func (k Keeper) v1PanelOf() V1PanelHooks {
-	if hooks, ok := k.v1Hooks().(v1ConsequenceHooks); ok {
-		return hooks.panel
+	if hooks, ok := k.v1Hooks().(interface{ V1Panel() V1PanelHooks }); ok {
+		return hooks.V1Panel()
 	}
 	return NoopV1PanelHooks{}
 }

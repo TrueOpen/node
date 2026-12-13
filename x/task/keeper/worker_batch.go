@@ -217,6 +217,13 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 		// tasks, as before; that is not this case.)
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
 			fmt.Errorf("the Worker batch under this settlement period number belongs to an earlier period"))
+	case v1TaskEnabled(params) && batch.Status != batchOpen:
+		// Under V1 a batch that is no longer open takes no task (C1 design §5.1):
+		// a task dispatched into a forfeited batch would earn its Worker
+		// nothing although the user pays for it. Without V1 the pre-V1 rule
+		// stays, under which the period's later tasks join the forfeited batch.
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+			fmt.Errorf("the Worker batch of the settlement period is no longer open"))
 	}
 	if batch.TaskCount == ^uint32(0) {
 		return nil
