@@ -3235,6 +3235,13 @@
           "format": "uint64",
           "type": "string"
         },
+        "authorized_funder_addresses": {
+          "description": "Third-party bond funders the stake owner authorized, at most four.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "bond_funder_addresses": {
           "description": "Accounts that funded the bond: the signer of the first stake message and\nof later top-ups from other accounts, at most four. A Verifier whose bond\nshares a funder with a Worker's bond is not drawn to audit that Worker.",
           "items": {
@@ -3270,6 +3277,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "max_concurrent_verifications": {
+          "description": "Declared in-flight verification cap; 0 inherits\ndefault_verifier_max_concurrent.",
+          "format": "int64",
+          "type": "integer"
+        },
         "normal_action_count_since_jail": {
           "format": "int64",
           "type": "integer"
@@ -3290,8 +3302,38 @@
           "format": "uint64",
           "type": "string"
         },
+        "revenue_recipient_address": {
+          "description": "Recipient of the operator's verification fees; empty means\noperator_address.",
+          "type": "string"
+        },
+        "role_lock": {
+          "$ref": "#/definitions/hub.v1.ServiceRoleLockV1",
+          "description": "One-way role of the operator."
+        },
+        "stake_owner_address": {
+          "description": "V1 protocol, C3. Every field below is written only while the V1 protocol\nis on; a bond that never saw it keeps them all at zero.\nOwner of the stake; empty means operator_address.",
+          "type": "string"
+        },
         "status": {
           "$ref": "#/definitions/hub.v1.ServiceBondStatus"
+        },
+        "verifier_auto_suspended": {
+          "description": "The Verifier was suspended for misses or a wrong vote.",
+          "type": "boolean"
+        },
+        "verifier_pause_changed_height": {
+          "description": "Height of the last pause change, the start of the resume cooldown.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_paused": {
+          "description": "The Verifier asked not to be drawn (MsgSetVerifierServicePause).",
+          "type": "boolean"
+        },
+        "verifier_suspended_until_height": {
+          "description": "Height the suspension ends at; the Verifier then reactivates itself.",
+          "format": "uint64",
+          "type": "string"
         }
       },
       "type": "object"
@@ -3408,11 +3450,20 @@
     "hub.v1.ServiceParamsV1": {
       "description": "ServiceParamsV1 groups service bond, unbonding and jail parameters.",
       "properties": {
+        "enforce_third_party_validator_miner_sep": {
+          "description": "V1 protocol, C3. Framed only by a Hub parameter body at schema_version 3.\nA third-party validator may not be a Worker or share an address with one;\nvalidators the operator registered are exempt.",
+          "type": "boolean"
+        },
         "jail_clear_normal_action_count": {
           "format": "int64",
           "type": "integer"
         },
         "max_open_unbonding_entries_per_operator": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_operators_per_entity": {
+          "description": "Most operators one independent entity may link.",
           "format": "int64",
           "type": "integer"
         },
@@ -3508,6 +3559,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "verifier_pause_cooldown_blocks": {
+          "description": "Blocks a paused Verifier waits before it may resume.",
+          "format": "uint64",
+          "type": "string"
+        },
         "worker_bond_floor_by_tier": {
           "description": "Minimum effective bond of a Worker dispatch candidate per resource tier.",
           "items": {
@@ -3534,6 +3590,16 @@
       },
       "type": "object"
     },
+    "hub.v1.ServiceRoleLockV1": {
+      "default": "SERVICE_ROLE_LOCK_V1_UNSPECIFIED",
+      "description": "ServiceRoleLockV1 is the one role an operator may hold under the V1\nprotocol (C3).\n\n - SERVICE_ROLE_LOCK_V1_UNSPECIFIED: Not chosen yet.\n - SERVICE_ROLE_LOCK_V1_WORKER: A Worker; never drawn as a Verifier.\n - SERVICE_ROLE_LOCK_V1_VERIFIER: A Verifier; never dispatched as a Worker.",
+      "enum": [
+        "SERVICE_ROLE_LOCK_V1_UNSPECIFIED",
+        "SERVICE_ROLE_LOCK_V1_WORKER",
+        "SERVICE_ROLE_LOCK_V1_VERIFIER"
+      ],
+      "type": "string"
+    },
     "hub.v1.SlashDestination": {
       "default": "SLASH_DESTINATION_UNSPECIFIED",
       "description": "SlashDestination is the custody account that receives every layer debit.\nKeeper code maps this enum to a module account; callers cannot supply an\narbitrary module name.\nSlashDestination defines the SlashDestination wire type.\n\n - SLASH_DESTINATION_UNSPECIFIED: Never written.\nSLASH_DESTINATION_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_DESTINATION_TREASURY: Treasury custody; the only destination allowed for a role-fault slash.\nSLASH_DESTINATION_TREASURY identifies the corresponding protocol value.\n - SLASH_DESTINATION_CHALLENGE_EFFECT_POOL: Challenge effect pool custody; the only destination allowed for a challenge\neffect slash.\nSLASH_DESTINATION_CHALLENGE_EFFECT_POOL identifies the corresponding protocol value.\n - SLASH_DESTINATION_SECURITY_FUND: V1 protocol: the security fund (hub_security_fund); a paid batch taken\nback after a confirmed cheat.\n - SLASH_DESTINATION_V1_CHEAT_WATERFALL: V1 protocol: the proportional slash of a confirmed cheat. It is paid out\nin priority order: the unpaid routing fee and gas of the refunded task,\nthe audit pool's unreimbursed subsidy of the period, then the security\nfund.",
@@ -3548,11 +3614,12 @@
     },
     "hub.v1.SlashSourceKind": {
       "default": "SLASH_SOURCE_KIND_UNSPECIFIED",
-      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.",
+      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_V1_PENALTY: V1 protocol (C2): a V1 penalty (confirmed cheat, undelivered material,\nlate submission); source_id is the Hash32 the Task module derives for the\npenalty step and effect_index is always 0. No role fault row exists; the\nTask module schedules the summary's removal.",
       "enum": [
         "SLASH_SOURCE_KIND_UNSPECIFIED",
         "SLASH_SOURCE_KIND_ROLE_FAULT",
-        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT"
+        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT",
+        "SLASH_SOURCE_KIND_V1_PENALTY"
       ],
       "type": "string"
     },
@@ -7044,6 +7111,10 @@
           "$ref": "#/definitions/task.v1.AnchorAbstainReasonV1",
           "description": "Set exactly when verdict is NO_VERDICT."
         },
+        "isolated_position_breach": {
+          "description": "Every primary slot passes but an isolated position (single pixel L-inf,\nphoneme, frame or edge box) is out of bounds: the sample is capped at\nGRAY.",
+          "type": "boolean"
+        },
         "opening_hash": {
           "description": "Must equal the opening hash recorded for the audit.",
           "format": "trueopen-hash32",
@@ -7051,6 +7122,14 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        },
+        "primary_metrics_fp_1e6": {
+          "description": "V1 protocol, C3. Used only on a V1 panel reveal of a step-sampled\n(image, video, continuous audio) profile, where fields 1-5 stay empty:\nthe measured primary metrics, at most four, in the slot order of the\nmodel's step_slot_thresholds, fixed point 1e-6.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
         },
         "proof_hash": {
           "description": "Must equal the Worker proof hash recorded for the audit. For commitment\nschema version 3 that is the opening hash.",
@@ -10076,6 +10155,16 @@
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Treasury balance the automatic audit pool top-up never draws below."
         },
+        "backup_commit_window_blocks": {
+          "description": "Commit window of a substitute after it is woken.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "backup_verifier_count": {
+          "description": "Substitute Verifiers drawn with a purely random panel.",
+          "format": "int64",
+          "type": "integer"
+        },
         "batch_publication_window_blocks": {
           "description": "Publication window after a V1 batch closes.",
           "format": "uint64",
@@ -10139,6 +10228,11 @@
         },
         "default_gray_window_trigger_count": {
           "description": "A gray window with more GRAY audits than this opens a gray review.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_verifier_max_concurrent": {
+          "description": "In-flight verification cap of a Verifier that declared none.",
           "format": "int64",
           "type": "integer"
         },
@@ -10231,18 +10325,48 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_verifier_inflight_cap": {
+          "description": "Highest in-flight verification count a Verifier may declare.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_vrf_wait_blocks": {
           "description": "Longest wait, counted from receipt height + 2, for the proposer beacons\nthat seed a draw.",
           "format": "uint64",
           "type": "string"
+        },
+        "min_avail_entity_share_bps_pure": {
+          "description": "V1 protocol, C3.\nIdle entities of a (model, environment class) pool, as a share of its\nactive entities, a purely random panel needs (R3-07).",
+          "format": "int64",
+          "type": "integer"
         },
         "min_distinct_vrf_proposers": {
           "description": "Distinct block proposers whose beacons are combined: 2, or 1 only on a\nchain with a single bonded validator.",
           "format": "int64",
           "type": "integer"
         },
+        "min_independent_verifiers_pure": {
+          "description": "V1 protocol, C3: Verifier panel, reference group and Verifier faults.\nIndependent Verifier entities a (model, environment class) pool needs,\nidle, for a purely random panel; below it the reference group takes the\nmajority of the panel.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_ref_backlog_pause_floor": {
+          "description": "Floor of the reference backlog that pauses new dispatch of a (model,\nenvironment class).",
+          "format": "int64",
+          "type": "integer"
+        },
         "outage_extension_max_blocks": {
           "description": "Cap on the outage extension one task may use, shared by C1, C2 and C3.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "pause_propagation_grace_blocks": {
+          "description": "Propagation grace of a dispatch pause, against the order's\nearliest_submit_height.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "primary_commit_window_blocks": {
+          "description": "Commit window of the three primary Verifiers after the material lock.",
           "format": "uint64",
           "type": "string"
         },
@@ -10266,9 +10390,24 @@
           "format": "uint64",
           "type": "string"
         },
+        "reference_arb_fee_bps_of_panel": {
+          "description": "Reference arbitration fee as a share of the three-seat panel fee.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "reference_window_blocks": {
+          "description": "Window the reference group has for an arbitration.",
+          "format": "uint64",
+          "type": "string"
+        },
         "result_reveal_missing_slash_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "reupload_window_blocks": {
+          "description": "Worker re-upload window after a corrupt-material ruling.",
+          "format": "uint64",
+          "type": "string"
         },
         "slow_receipt_check_window_blocks": {
           "description": "Blocks a slow-channel receipt waits for the Task Builder billing check.",
@@ -10312,9 +10451,59 @@
           "format": "int64",
           "type": "integer"
         },
+        "upload_window_blocks": {
+          "description": "Worker upload window after the draw.",
+          "format": "uint64",
+          "type": "string"
+        },
         "v1_protocol_enabled": {
           "description": "Master switch of the V1 protocol. While false the chain behaves exactly as\nbefore these fields existed. True requires schema_version \u003e= 3 and\nHubParamsV2.dispatch_weight.stakeless_admission == false.",
           "type": "boolean"
+        },
+        "verifier_consecutive_miss_evict": {
+          "description": "Consecutive missed seats that suspend a Verifier.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_miss_free_periods": {
+          "description": "Missed periods inside the miss window that are not charged.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_miss_slash_bps": {
+          "description": "Slash of every further missed period inside the window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_miss_suspend_blocks": {
+          "description": "Suspension after consecutive misses or a missed period.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_miss_window_blocks": {
+          "description": "Rolling window of the missed periods.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_wrong_vote_slash_tier1_bps": {
+          "description": "Slash of a Verifier's first revealed wrong vote inside the window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_wrong_vote_suspend_blocks": {
+          "description": "Suspension after a revealed wrong vote or an escalated unrevealed commit.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_wrong_vote_window_blocks": {
+          "description": "Rolling window of the revealed wrong votes.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verify_window_blocks": {
+          "description": "Whole verification window after the material is locked.",
+          "format": "uint64",
+          "type": "string"
         },
         "worker_infer_timeout_slash_bps": {
           "format": "int64",

@@ -71,5 +71,6 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 		return k.v1PruneWorkerPeriods(c, height, prune, params.Verification.BatchSettlementPeriodBlocks)
 	})
 	k.v1C2EndBlock(ctx, height, params)
+	k.v1C3EndBlock(ctx, height)
 	return nil
 }

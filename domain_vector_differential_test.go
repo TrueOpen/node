@@ -673,6 +673,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	shared.DomainV1HeightSeedDualV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedForcedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedSingleV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1PanelResultV1: "V1 panel reveal value root (C3); the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestV1PanelValueRootFieldOrder in x/task/types/v1c3_judge_test.go",
 	shared.DomainV1TaskDrawSeedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainBeaconVRFInputV1:         "no released cross-language input vector",
 	shared.DomainBeginBridgeCutoverV1:     "Wire bridge action vectors missing",

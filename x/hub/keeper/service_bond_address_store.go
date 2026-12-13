@@ -26,7 +26,15 @@ func (k Keeper) serviceBondToStore(state types.ServiceBondState) (internaltypes.
 		}
 		funders = append(funders, stored)
 	}
+	c3, err := k.v1C3BondToStore(state)
+	if err != nil {
+		return internaltypes.ServiceBondStoreState{}, err
+	}
 	return internaltypes.ServiceBondStoreState{
+		StakeOwnerAddress: c3.StakeOwnerAddress, RevenueRecipientAddress: c3.RevenueRecipientAddress, RoleLock: c3.RoleLock,
+		VerifierPaused: c3.VerifierPaused, VerifierPauseChangedHeight: c3.VerifierPauseChangedHeight,
+		VerifierAutoSuspended: c3.VerifierAutoSuspended, VerifierSuspendedUntilHeight: c3.VerifierSuspendedUntilHeight,
+		AuthorizedFunderAddresses: c3.AuthorizedFunderAddresses, MaxConcurrentVerifications: c3.MaxConcurrentVerifications,
 		BondFunderAddresses:        funders,
 		DispatchPaused:             state.DispatchPaused,
 		PauseReasons:               state.PauseReasons,
@@ -58,7 +66,15 @@ func (k Keeper) ProjectServiceBondStore(stored internaltypes.ServiceBondStoreSta
 		}
 		funders = append(funders, text)
 	}
+	c3, err := k.v1C3BondFromStore(stored)
+	if err != nil {
+		return types.ServiceBondState{}, err
+	}
 	return types.ServiceBondState{
+		StakeOwnerAddress: c3.StakeOwnerAddress, RevenueRecipientAddress: c3.RevenueRecipientAddress, RoleLock: c3.RoleLock,
+		VerifierPaused: c3.VerifierPaused, VerifierPauseChangedHeight: c3.VerifierPauseChangedHeight,
+		VerifierAutoSuspended: c3.VerifierAutoSuspended, VerifierSuspendedUntilHeight: c3.VerifierSuspendedUntilHeight,
+		AuthorizedFunderAddresses: c3.AuthorizedFunderAddresses, MaxConcurrentVerifications: c3.MaxConcurrentVerifications,
 		BondFunderAddresses:        funders,
 		DispatchPaused:             stored.DispatchPaused,
 		PauseReasons:               stored.PauseReasons,

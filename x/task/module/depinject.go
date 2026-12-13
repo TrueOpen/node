@@ -66,10 +66,12 @@ func ProvideKeeper(in KeeperInputs) KeeperOutputs {
 		in.BankKeeper,
 		in.HubKeeper,
 	).WithStakingKeeper(in.StakingKeeper).WithDistributionWithdrawAddrChecker(in.DistrWithdrawChecker)
-	// V1 protocol: C2's consequences are bound. The Verifier panel (C3) is still
-	// the inert stand-in, and MarkV1AuditWired is not called, so the V1 switch
-	// stays refused until C3 is wired.
-	k.SetV1AuditHooks(keeper.NewV1ConsequenceHooks(k, keeper.NoopV1PanelHooks{}))
+	// V1 protocol: the complete audit hook set (C2's consequences with the C3
+	// Verifier panel) is bound and marked wired, which is what lets the V1
+	// switch be turned on.
+	if err := k.WireV1Audit(); err != nil {
+		panic(err)
+	}
 
 	return KeeperOutputs{TaskKeeper: k}
 }

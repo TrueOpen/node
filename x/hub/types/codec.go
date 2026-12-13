@@ -36,6 +36,10 @@ var msgRegistrations = []msgRegistration{
 	{&MsgEmergencyFreezeVote{}, "trueopen/x/hub/MsgEmergencyFreezeVote"},
 	{&MsgUpdateTimeoutBucket{}, "trueopen/x/hub/MsgUpdateTimeoutBucket"},
 	{&MsgRunRewardEpoch{}, "trueopen/x/hub/MsgRunRewardEpoch"},
+	{&MsgSetVerifierCapacity{}, "trueopen/x/hub/MsgSetVerifierCapacity"},
+	{&MsgSetVerifierServicePause{}, "trueopen/x/hub/MsgSetVerifierServicePause"},
+	{&MsgReactivateVerifier{}, "trueopen/x/hub/MsgReactivateVerifier"},
+	{&MsgSwitchServiceRoleLock{}, "trueopen/x/hub/MsgSwitchServiceRoleLock"},
 }
 
 // RegisterInterfaces registers all Hub-owned transaction messages.
