@@ -21,8 +21,8 @@
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 193830,
-    "sha256": "fbc4b0cf71a7566f02b3825fbb463b54ec3a0c3666438c066e407a30308ae5c3"
+    "bytes": 198015,
+    "sha256": "13ed2fbf6fd2b5decd566ed8e4dbe66fa2b3375c5722fd34ef2371fb78ad424d"
   },
   "released_packages": [
     "hub.module.v1",

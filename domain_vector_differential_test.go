@@ -669,6 +669,11 @@ func (f domainGoldenField) encode(t *testing.T, where string) []byte {
 // locally generated digest into a cross-language release vector. These entries
 // therefore remain visible until the Wire vector gap is closed.
 var domainVectorCoverageAllowlistV1 = map[string]string{
+	shared.DomainV1HeightSeedDegradedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1HeightSeedDualV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1HeightSeedForcedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1HeightSeedSingleV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1TaskDrawSeedV1: "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainBeaconVRFInputV1:         "no released cross-language input vector",
 	shared.DomainBeginBridgeCutoverV1:     "Wire bridge action vectors missing",
 	shared.DomainBridgeInflightManifestV1: "Wire bridge manifest vectors missing",

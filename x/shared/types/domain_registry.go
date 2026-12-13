@@ -189,6 +189,13 @@ const (
 	DomainVRFKeyPoPV1                     = "TRUEOPEN_VRF_KEY_POP_V1"
 	DomainDispatchVRFInputV1              = "TRUEOPEN_DISPATCH_VRF_INPUT_V1"
 	DomainWeightedDrawV1                  = "TRUEOPEN_WEIGHTED_DRAW_V1"
+	// V1 protocol audit draw: the height seed in its four forms and the
+	// per-task draw seed.
+	DomainV1HeightSeedDualV1     = "TRUEOPEN_V1_HEIGHT_SEED_DUAL_V1"
+	DomainV1HeightSeedSingleV1   = "TRUEOPEN_V1_HEIGHT_SEED_SINGLE_V1"
+	DomainV1HeightSeedDegradedV1 = "TRUEOPEN_V1_HEIGHT_SEED_DEGRADED_V1"
+	DomainV1HeightSeedForcedV1   = "TRUEOPEN_V1_HEIGHT_SEED_FORCED_V1"
+	DomainV1TaskDrawSeedV1       = "TRUEOPEN_V1_TASK_DRAW_SEED_V1"
 	DomainWorkerValueCommitmentV3         = "TRUEOPEN_WORKER_VALUE_COMMITMENT_V3"
 )
 

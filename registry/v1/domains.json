@@ -3674,6 +3674,104 @@
       "preimage_diverges_from_contract": false
     },
     {
+      "domain": "TRUEOPEN_V1_HEIGHT_SEED_DEGRADED_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "anchor_height",
+        "h1",
+        "proposer1",
+        "rand1"
+      ],
+      "producer": "Task Keeper (V1 audit draw)",
+      "consumers": "Task Builders, Workers and auditors recomputing the audit draw",
+      "store": "DrawHeightSeedState.height_seed",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_V1_HEIGHT_SEED_DEGRADED_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Height seed when max_vrf_wait_blocks ran out with one verified proposer beacon. anchor_height and h1 are uint64 big-endian, proposer1 is the proposer's canonical bech32 consensus address as UTF-8, rand1 the 32-byte beacon. h1 is never below anchor_height + 2."
+    },
+    {
+      "domain": "TRUEOPEN_V1_HEIGHT_SEED_DUAL_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "anchor_height",
+        "h1",
+        "proposer1",
+        "rand1",
+        "h2",
+        "proposer2",
+        "rand2"
+      ],
+      "producer": "Task Keeper (V1 audit draw)",
+      "consumers": "Task Builders, Workers and auditors recomputing the audit draw",
+      "store": "DrawHeightSeedState.height_seed",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_V1_HEIGHT_SEED_DUAL_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Height seed of every receipt anchored at anchor_height: the first two verified proposer VRF beacons from anchor_height + 2 on whose proposers differ, h1 < h2. Heights are uint64 big-endian, proposers canonical bech32 consensus addresses as UTF-8, rand1 and rand2 the 32-byte beacons."
+    },
+    {
+      "domain": "TRUEOPEN_V1_HEIGHT_SEED_FORCED_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "anchor_height"
+      ],
+      "producer": "Task Keeper (V1 audit draw)",
+      "consumers": "Task Builders, Workers and auditors recomputing the audit draw",
+      "store": "DrawHeightSeedState.height_seed",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_V1_HEIGHT_SEED_FORCED_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Height seed when no verified proposer beacon appeared within the wait. It is predictable and decides nothing: every task of the height is audited."
+    },
+    {
+      "domain": "TRUEOPEN_V1_HEIGHT_SEED_SINGLE_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "anchor_height",
+        "h1",
+        "proposer1",
+        "rand1"
+      ],
+      "producer": "Task Keeper (V1 audit draw)",
+      "consumers": "Task Builders, Workers and auditors recomputing the audit draw",
+      "store": "DrawHeightSeedState.height_seed",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_V1_HEIGHT_SEED_SINGLE_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Height seed on a chain with a single bonded validator (min_distinct_vrf_proposers 1): the first verified proposer beacon from anchor_height + 2 on."
+    },
+    {
+      "domain": "TRUEOPEN_V1_TASK_DRAW_SEED_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "height_seed",
+        "task_id",
+        "infer_receipt_hash"
+      ],
+      "producer": "Task Keeper (V1 audit draw)",
+      "consumers": "Task Builders, Workers and auditors recomputing the audit draw",
+      "store": "TaskAuditMetaState.draw_seed",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Public wire domain TRUEOPEN_V1_TASK_DRAW_SEED_V1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Per-task draw seed. The audit coin is BigEndian.Uint64(SHA-256(ascii('TRUEOPEN_V1_AUDIT_COIN_V1') || task_draw_seed)[0:8]) mod 10000, selected when below the task's rate in basis points; the coin is a plain SHA-256, not a framed digest."
+    },
+    {
       "domain": "TRUEOPEN_VALIDATOR_SET_SNAPSHOT_V1",
       "framing": "H_FIELDS_V1",
       "fields": [

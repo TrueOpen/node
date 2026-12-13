@@ -378,7 +378,7 @@ func (k Keeper) v1ProcessDraws(ctx context.Context, height uint64, limit uint32)
 // v1SeedHash is H_FIELDS_V1 over a registered V1 draw domain. The inputs are
 // fixed-shape, so the builder cannot fail.
 func v1SeedHash(domain string, fields ...[]byte) []byte {
-	digest, err := shared.NewCanonicalHashBuilderV1(domain).Raw(fields...).Sum()
+	digest, err := shared.NewCanonicalHashBuilderV1(shared.MustDomain(domain)).Raw(fields...).Sum()
 	if err != nil {
 		panic(err)
 	}

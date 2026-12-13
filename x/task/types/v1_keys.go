@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 
 	"cosmossdk.io/errors"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 // V1 protocol, C1 store prefixes. Every store below stays empty on a chain
@@ -34,14 +36,15 @@ var (
 // receiving ordinary transfers.
 const AuditPoolModuleName = "task_audit_pool"
 
-// V1 draw domains. The seeds are H_FIELDS_V1 digests; the coin is a plain
-// SHA-256 over its domain and the task seed.
+// V1 draw domains. The seeds are H_FIELDS_V1 digests under domains registered
+// in the Wire domain registry; the coin is a plain SHA-256 over its own
+// literal and the task seed, as the registry note of the task seed records.
 const (
-	V1HeightSeedDualDomain     = "TRUEOPEN_V1_HEIGHT_SEED_DUAL_V1"
-	V1HeightSeedSingleDomain   = "TRUEOPEN_V1_HEIGHT_SEED_SINGLE_V1"
-	V1HeightSeedDegradedDomain = "TRUEOPEN_V1_HEIGHT_SEED_DEGRADED_V1"
-	V1HeightSeedForcedDomain   = "TRUEOPEN_V1_HEIGHT_SEED_FORCED_V1"
-	V1TaskDrawSeedDomain       = "TRUEOPEN_V1_TASK_DRAW_SEED_V1"
+	V1HeightSeedDualDomain     = shared.DomainV1HeightSeedDualV1
+	V1HeightSeedSingleDomain   = shared.DomainV1HeightSeedSingleV1
+	V1HeightSeedDegradedDomain = shared.DomainV1HeightSeedDegradedV1
+	V1HeightSeedForcedDomain   = shared.DomainV1HeightSeedForcedV1
+	V1TaskDrawSeedDomain       = shared.DomainV1TaskDrawSeedV1
 	V1AuditCoinDomain          = "TRUEOPEN_V1_AUDIT_COIN_V1"
 
 	V1BeaconDegradedSingle = "SINGLE_VERIFIED_BEACON"
