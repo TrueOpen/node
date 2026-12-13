@@ -252,7 +252,7 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 			return 0, err
 		}
 	}
-	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT && effect.BrakePeriod != 0 {
+	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
 		if err := k.V1C2.PendingByBrake.Set(ctx, collections.Join3(types.Hash32Key(effect.ModelId), effect.BrakePeriod, id)); err != nil {
 			return 0, err
 		}
@@ -354,7 +354,7 @@ func (k Keeper) v1RemovePendingEffect(ctx context.Context, effect types.PendingC
 	if err := k.V1C2.WorkerPendingIdx.Remove(ctx, collections.Join(workerKey, effect.EffectId)); err != nil {
 		return err
 	}
-	if effect.BrakePeriod != 0 {
+	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
 		if err := k.V1C2.PendingByBrake.Remove(ctx, collections.Join3(types.Hash32Key(effect.ModelId), effect.BrakePeriod, effect.EffectId)); err != nil {
 			return err
 		}
@@ -409,7 +409,7 @@ func (k Keeper) v1EffectFrozen(ctx context.Context, effect types.PendingCheatEff
 	if effect.EffectKind != types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
 		return false, nil
 	}
-	if effect.BrakePeriod != 0 {
+	if !effect.BrakeReleased {
 		row, found, err := k.readAnchorBrake(ctx, effect.ModelId, effect.BrakePeriod)
 		if err != nil {
 			return false, err
@@ -893,7 +893,7 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 		if err := k.V1C2.PendingByBrake.Remove(ctx, key); err != nil {
 			return 0, err
 		}
-		effect.BrakeWithheld, effect.BrakePeriod = false, 0
+		effect.BrakeWithheld, effect.BrakeReleased = false, true
 		if effect.ManualHold || effect.ExecuteAtHeight > height {
 			if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
 				return 0, err

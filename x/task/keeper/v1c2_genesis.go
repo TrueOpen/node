@@ -209,7 +209,7 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 				return err
 			}
 		}
-		if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT && effect.BrakePeriod != 0 {
+		if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT && !effect.BrakeReleased {
 			if err := k.V1C2.PendingByBrake.Set(ctx, collections.Join3(types.Hash32Key(effect.ModelId), effect.BrakePeriod, effect.EffectId)); err != nil {
 				return err
 			}

@@ -206,7 +206,7 @@ func TestV1C2LateSubmissionPausesThenChargesFreePeriods(t *testing.T) {
 	require.Equal(t, due+c2LateWindow, lock.DueHeight)
 	require.True(t, lock.LateRecoveryUsed)
 	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonLateSubmission), "the late Worker takes no new order")
-	require.True(t, f.obligations(t), "a late submission keeps the bond in")
+	require.True(t, f.c2Obligations(t), "a late submission keeps the bond in")
 	// The late receipt locks the material, lifts the pause and books a free
 	// late period; no slash.
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, due+40, 0xb1, false))
@@ -268,7 +268,7 @@ func TestV1C2UndeliveredMaterialExpiresIntoAPendingPenalty(t *testing.T) {
 	require.Equal(t, c2Bond, f.st.c2.bonds[f.worker], "nothing is slashed before the publication window ends")
 	batch := f.batchOf(t, meta.DispatchPeriod)
 	require.Equal(t, uint32(1), batch.PendingCheatHoldCount)
-	require.True(t, f.obligations(t))
+	require.True(t, f.c2Obligations(t))
 	// The publication window: close of the period at 1000, then 500 blocks.
 	require.Equal(t, max(uint64(1000)+c2PublishWindow, lateDue+c2PublishWindow), effect.ExecuteAtHeight)
 	f.requireC2Conserved(t)

@@ -80,10 +80,9 @@ const (
 	// twice as long, up to V1QuarantineBackoffMaxBlocks (about a day).
 	V1QuarantineBackoffBaseBlocks = uint64(256)
 	V1QuarantineBackoffMaxBlocks  = uint64(172_800)
-	// V1QuarantineLifecycleBlocks is how long after its first quarantine a
-	// draw, slow receipt or billing hold task that still fails is closed with
-	// a full refund. It equals the Recommended max_audit_lifecycle_blocks of
-	// C2; when C2 is merged the parameter replaces this constant.
+	// V1QuarantineLifecycleBlocks is the fallback of the quarantine
+	// lifecycle for a parameter body without max_audit_lifecycle_blocks (C2);
+	// a V1 body always sets it, and the parameter is what applies.
 	V1QuarantineLifecycleBlocks = uint64(195_000)
 )
 
