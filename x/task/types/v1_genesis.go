@@ -185,6 +185,14 @@ func validateV1GenesisMetaBilling(meta TaskAuditMetaState) error {
 		}
 	case BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING:
 		switch meta.BillingAnomalyClass {
+		case BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED:
+			// A VERIFIED check that arrived after the slow-channel window had
+			// expired: the task stays billing-pending (its 100% audit stands)
+			// and only the Task Builder's figure is recorded, so it carries no
+			// digest (C6 design section 4; ruling 5 of audit round 2).
+			if len(meta.AttestedBillingDigest) != 0 {
+				return fmt.Errorf("late-checked pending task must not store attested_billing_digest")
+			}
 		case BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED:
 			if len(meta.AttestedBillingDigest) != 0 {
 				return fmt.Errorf("RULE_UNCOVERED task must not store attested_billing_digest (N-11)")
@@ -194,7 +202,7 @@ func validateV1GenesisMetaBilling(meta TaskAuditMetaState) error {
 				return fmt.Errorf("SUSPECTED_MISMATCH task requires a non-zero 32-byte attested_billing_digest")
 			}
 		default:
-			return fmt.Errorf("attested pending task requires billing_anomaly_class SUSPECTED_MISMATCH or RULE_UNCOVERED")
+			return fmt.Errorf("attested pending task has unknown billing_anomaly_class %s", meta.BillingAnomalyClass)
 		}
 	default:
 		return fmt.Errorf("attested task has invalid billing_status %s", meta.BillingStatus)

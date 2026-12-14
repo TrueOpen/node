@@ -250,12 +250,10 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 	if err != nil {
 		return 0, err
 	}
-	wasUncheckedSlow := meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW
-	// Synchronously transition BillingStatus to attest.status even when the
-	// slow-channel check window already expired into PENDING, so a late valid
-	// VERIFIED check records VERIFIED (satisfying ValidateV1Genesis invariants)
-	// while still settling according to min(receipt, builder_attested).
-	meta.BillingStatus = attest.status
+	// A check that arrives after the slow-channel window expired records the
+	// Task Builder's figure (settlement takes min(receipt, figure)) but leaves
+	// the task billing-pending: its 100% audit stands and it takes no forced
+	// audit flag (C6 design section 4; ruling 5 of audit round 2).
 	meta.HasBuilderAttestation, meta.AttestedBillingUnits, meta.AttestingBuilder = true, attest.units, attest.builder
 	meta.AttestedBillingDigest, meta.BillingAnomalyClass = attest.digest, attest.anomalyClass
 	// The receipt came through the slow channel and is unchecked no longer.
@@ -263,8 +261,8 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 		return 0, err
 	}
 	switch {
-	case wasUncheckedSlow:
-		meta.OpsForceAudit = attest.opsForce
+	case meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW:
+		meta.BillingStatus, meta.OpsForceAudit = attest.status, attest.opsForce
 		if err := k.V1.SlowReceiptDue.Remove(ctx, types.NewDeadlineIndexKey(meta.SlowDueHeight, taskKey)); err != nil {
 			return 0, err
 		}
@@ -297,13 +295,6 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 			return 0, err
 		}
 		return shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, nil
-	default:
-		if meta.DrawHeight == 0 && attest.opsForce && !meta.OpsForceAudit {
-			meta.OpsForceAudit = true
-			if err := k.v1NoteOpsForce(ctx, attest.builder, meta.DispatchPeriod, height, params); err != nil {
-				return 0, err
-			}
-		}
 	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return 0, err

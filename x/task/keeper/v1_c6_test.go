@@ -633,11 +633,12 @@ func TestTC602FastAndSlowReceiptBillingCheckN11AndMandatoryDraw(t *testing.T) {
 }
 
 // TestTC6LateCheckedAttestationOnExpiredSlowPendingTaskGenesisRoundTrip verifies
-// Issue 3: when a slow-channel receipt expires into BILLING_CHECK_STATUS_V1_PENDING
-// and later receives a valid late VERIFIED (CHECKED, class 0) MsgAttestSlowReceipts,
-// BillingStatus synchronously transitions from PENDING to VERIFIED, settlement
-// respects min(receipt, builder_attested), and Genesis Export -> ValidateV1Genesis
-// -> Import -> Export round-trip succeeds cleanly.
+// round-1 issue 3 under ruling 5 of round 2: when a slow-channel receipt
+// expires into BILLING_CHECK_STATUS_V1_PENDING and later receives a valid late
+// VERIFIED (CHECKED, class 0) MsgAttestSlowReceipts, the Task Builder's figure
+// is recorded but BillingStatus stays PENDING (C6 design section 4), settlement
+// respects min(receipt, builder_attested), and Genesis Export ->
+// ValidateV1Genesis -> Import -> Export round-trip succeeds cleanly.
 func TestTC6LateCheckedAttestationOnExpiredSlowPendingTaskGenesisRoundTrip(t *testing.T) {
 	t.Run("late_checked_releases_billing_hold_and_roundtrips_genesis", func(t *testing.T) {
 		f := newV1FixtureUndispatched(t, false)
@@ -670,8 +671,8 @@ func TestTC6LateCheckedAttestationOnExpiredSlowPendingTaskGenesisRoundTrip(t *te
 
 		metaAfter := f.meta(t)
 		require.True(t, metaAfter.HasBuilderAttestation)
-		require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, metaAfter.BillingStatus,
-			"late VERIFIED check must synchronously transition BillingStatus from PENDING to VERIFIED")
+		require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, metaAfter.BillingStatus,
+			"a late VERIFIED check leaves the expired slow receipt billing-pending (ruling 5)")
 		require.Equal(t, types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED, metaAfter.BillingAnomalyClass)
 		require.Empty(t, metaAfter.AttestedBillingDigest)
 		require.False(t, metaAfter.SettlementHeldForBilling)
@@ -703,7 +704,7 @@ func TestTC6LateCheckedAttestationOnExpiredSlowPendingTaskGenesisRoundTrip(t *te
 		require.Equal(t, raw1, raw2)
 	})
 
-	t.Run("late_checked_before_audit_conclusion_transitions_and_settles_min_on_timeout", func(t *testing.T) {
+	t.Run("late_checked_before_audit_conclusion_stays_pending_and_settles_min_on_timeout", func(t *testing.T) {
 		f := newV1FixtureUndispatched(t, false)
 		f.bank.fund(types.AuditPoolModuleName, 2_000)
 		f.total = f.bank.total()
@@ -725,7 +726,8 @@ func TestTC6LateCheckedAttestationOnExpiredSlowPendingTaskGenesisRoundTrip(t *te
 		})
 		require.NoError(t, err)
 		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, attResp.Results[0].Status)
-		require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, f.meta(t).BillingStatus)
+		require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, f.meta(t).BillingStatus)
+		require.True(t, f.meta(t).HasBuilderAttestation)
 
 		// Genesis validation passes while open!
 		openGen := types.GenesisState{Params: f.v1Params}
