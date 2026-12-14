@@ -6,6 +6,8 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -73,6 +75,28 @@ type V1PanelHooks interface {
 	OnMaterialInfraOutage(ctx context.Context, taskKey types.TaskKey) error
 	// OnAuditClosed releases the panel of a concluded task.
 	OnAuditClosed(ctx context.Context, meta types.TaskAuditMetaState) error
+	// DataUnavailableReporter resolves the signer of a V1
+	// MsgReportDataUnavailable on a task whose material is locked (package B,
+	// 第 9 项): in the panel stage a seat occupant that has not committed,
+	// before its commit deadline, signing with its current service address;
+	// in the reference stage a reference Verifier covering the task, before
+	// the reference deadline. Anyone else is refused.
+	DataUnavailableReporter(ctx context.Context, taskKey types.TaskKey, submitter string, height uint64) (V1DataUnavailableReporter, error)
+	// OnWorkerEvidenceInvalid hands a task in the panel stage to the
+	// reference group: a seat found the Worker's evidence in the locked
+	// material inconsistent (WORKER_EVIDENCE_INVALID).
+	OnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey) error
+}
+
+// V1DataUnavailableReporter is who reports a V1 task's material unusable and
+// in which stage.
+type V1DataUnavailableReporter struct {
+	// Operator is the reporting Verifier's operator address.
+	Operator string
+	Stage    types.V1DataUnavailableStageV1
+	// ReferenceSeat is set for a reference Verifier holding a panel seat
+	// (panel stage only): it is never charged a miss.
+	ReferenceSeat bool
 }
 
 // Stand-in values of the C3 windows, the C3 design's Recommended* values. They
@@ -106,6 +130,15 @@ func (NoopV1PanelHooks) OnFalseMaterialReport(context.Context, types.TaskKey, st
 func (NoopV1PanelHooks) OnMaterialInfraOutage(context.Context, types.TaskKey) error { return nil }
 func (NoopV1PanelHooks) OnAuditClosed(context.Context, types.TaskAuditMetaState) error {
 	return nil
+}
+
+// DataUnavailableReporter refuses every signer: without a panel no one
+// holds a seat.
+func (NoopV1PanelHooks) DataUnavailableReporter(context.Context, types.TaskKey, string, uint64) (V1DataUnavailableReporter, error) {
+	return V1DataUnavailableReporter{}, status.Error(codes.PermissionDenied, "the task has no Verifier panel")
+}
+func (NoopV1PanelHooks) OnWorkerEvidenceInvalid(context.Context, types.TaskKey) error {
+	return status.Error(codes.FailedPrecondition, "the task has no Verifier panel")
 }
 
 // v1ConsequenceHooks is C2's implementation of the C1 hooks.

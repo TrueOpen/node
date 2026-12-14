@@ -7842,6 +7842,14 @@
         "clock": {
           "$ref": "#/definitions/task.v1.OutagePauseClockState"
         },
+        "declarations": {
+          "description": "Every declaration row, ordered by declarer address bytes. A Task Builder\nchecks its own row to see whether its declaration is still in force.",
+          "items": {
+            "$ref": "#/definitions/task.v1.V1ManualOutageDeclarationState",
+            "type": "object"
+          },
+          "type": "array"
+        },
         "height": {
           "description": "Height of the state the answer was read at.",
           "format": "uint64",
@@ -8013,7 +8021,7 @@
     },
     "task.v1.ReferenceArbReasonV1": {
       "default": "REFERENCE_ARB_REASON_V1_UNSPECIFIED",
-      "description": "ReferenceArbReasonV1 is why a task went to the reference group.\n\n - REFERENCE_ARB_REASON_V1_UNSPECIFIED: Never written.\n - REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL: No initial panel of three could be drawn.\n - REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS: Fewer than two valid reveals, or fewer than two reference reveals on a\nreference-majority panel.\n - REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS: No two-thirds tier, or the billing check verdicts disagree (R3-04).\n - REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED: A revealed metric deviates beyond the model's tolerance (§14).\n - REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY: The task was drawn without a verified beacon: only the reference group\nverifies it.\n - REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT: No pool snapshot of the task's (model, environment class) predates its\ndraw seed: only the reference group verifies it.",
+      "description": "ReferenceArbReasonV1 is why a task went to the reference group.\n\n - REFERENCE_ARB_REASON_V1_UNSPECIFIED: Never written.\n - REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL: No initial panel of three could be drawn.\n - REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS: Fewer than two valid reveals, or fewer than two reference reveals on a\nreference-majority panel.\n - REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS: No two-thirds tier, or the billing check verdicts disagree (R3-04).\n - REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED: A revealed metric deviates beyond the model's tolerance (§14).\n - REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY: The task was drawn without a verified beacon: only the reference group\nverifies it.\n - REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT: No pool snapshot of the task's (model, environment class) predates its\ndraw seed: only the reference group verifies it.\n - REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID: A panel seat reported the Worker's evidence in the locked material\ninconsistent (MsgReportDataUnavailable WORKER_EVIDENCE_INVALID): the\nreference group checks it in depth.",
       "enum": [
         "REFERENCE_ARB_REASON_V1_UNSPECIFIED",
         "REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL",
@@ -8021,7 +8029,8 @@
         "REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS",
         "REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED",
         "REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY",
-        "REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT"
+        "REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT",
+        "REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID"
       ],
       "type": "string"
     },
@@ -10381,6 +10390,29 @@
           "type": "integer"
         },
         "tol_verified_billing_units": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1ManualOutageDeclarationState": {
+      "description": "V1ManualOutageDeclarationState is one declarer's manual outage\n(MsgSetInfraOutage). The manual outage is in force while any row has not\nexpired (block height below expires_height); OutagePauseClockState\nmanual_outage_active and manual_outage_expires_height are kept as the\naggregate (any row, and the latest expiry). A Task Builder lifts only its\nown row; x/gov lifts every row.",
+      "properties": {
+        "declared_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "declarer": {
+          "description": "Operator address of the declaring Task Builder, or the x/gov authority.",
+          "type": "string"
+        },
+        "expires_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "retroactive_from_height": {
+          "description": "First height the declaration back-dated the pause to, after the 300-block\nand clock-start limits; zero when it did not back-date.",
           "format": "uint64",
           "type": "string"
         }

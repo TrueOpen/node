@@ -140,8 +140,15 @@ func (q *queryServer) V1OutageClock(ctx context.Context, req *types.QueryV1Outag
 	if !found {
 		return &types.QueryV1OutageClockResponse{Height: height}, nil
 	}
+	// Package B (第 10 项): the per-declarer rows; a Task Builder checks its
+	// own. At most the active BuilderSet plus x/gov.
+	declarations, _, err := q.k.v1Declarations(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
 	return &types.QueryV1OutageClockResponse{
 		Known: true, Clock: &clock, Height: height,
 		ManualOutageInForce: clock.ManualOutageActive && height < clock.ManualOutageExpiresHeight,
+		Declarations:        declarations,
 	}, nil
 }

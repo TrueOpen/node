@@ -546,8 +546,20 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 // ResolveMaterialDispute is the Task Builder's ruling on a report that the
 // locked material is unusable (§6.1 第 3 条). The chain cannot fetch the
 // object; it checks the ruling against the facts it states and refuses an
-// inconsistent one.
+// inconsistent one. The ruling applies atomically: package B closes the
+// answered report before the ruling's consequences read it.
 func (m msgServer) ResolveMaterialDispute(ctx context.Context, req *types.MsgResolveMaterialDispute) (*types.MsgResolveMaterialDisputeResponse, error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	cacheCtx, write := sdkCtx.CacheContext()
+	response, err := m.resolveMaterialDispute(sdk.WrapSDKContext(cacheCtx), req)
+	if err != nil {
+		return nil, err
+	}
+	write()
+	return response, nil
+}
+
+func (m msgServer) resolveMaterialDispute(ctx context.Context, req *types.MsgResolveMaterialDispute) (*types.MsgResolveMaterialDisputeResponse, error) {
 	if req == nil || len(req.TaskId) != types.Hash32Len {
 		return nil, status.Error(codes.InvalidArgument, "task_id must be Hash32")
 	}
@@ -600,6 +612,12 @@ func (m msgServer) ResolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	inReference, err := panel.InReferenceStage(ctx, taskKey)
 	if err != nil {
 		return nil, err
+	}
+	// Package B (第 9 项): a ruling answers an open BUILDER_UNAVAILABLE report
+	// of reporter_verifier in the current stage on this locked material, and
+	// closes it.
+	if err := m.k.v1TakeOpenBuilderReport(ctx, taskKey, req.ReporterVerifier, inReference, lock, req.Outcome, height); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	hashMatches := bytes.Equal(req.ObservedBundleHash, lock.BundleHash)
 	keyMatches := len(req.UsedKeyFingerprint) == types.Hash32Len && bytes.Equal(req.UsedKeyFingerprint, lock.KeyFingerprint)

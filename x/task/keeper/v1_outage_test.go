@@ -179,7 +179,11 @@ func TestV1DeclaredOutageExpiresByItself(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrInvalidInfraOutage)
 	_, err = f.setOutage(700, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: 50, SubmitterAddress: f.builders[0]})
 	require.NoError(t, err)
+	// Package B (第 10 项): another Task Builder lifts only its own row.
 	_, err = f.setOutage(700, types.MsgSetInfraOutage{Active: false, SubmitterAddress: f.builders[1]})
+	require.NoError(t, err)
+	require.True(t, f.clock(t).ManualOutageActive)
+	_, err = f.setOutage(700, types.MsgSetInfraOutage{Active: false, SubmitterAddress: f.builders[0]})
 	require.NoError(t, err)
 	require.False(t, f.clock(t).ManualOutageActive)
 }

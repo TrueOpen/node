@@ -709,6 +709,7 @@ func (c *c4Fixture) attestAs(t *testing.T, submitter string, height uint64, bund
 }
 
 func (c *c4Fixture) ruleAs(submitter string, height uint64, outcome types.MaterialDisputeOutcomeV1) error {
+	_, _ = c.reportUnavailable(height, c.verifiers[0])
 	_, err := c.server.ResolveMaterialDispute(c.at(int64(height)), &types.MsgResolveMaterialDispute{
 		TaskId: c.taskID, ReporterVerifier: c.verifiers[0], Outcome: outcome, SubmitterAddress: submitter,
 	})
@@ -785,10 +786,20 @@ func TestV1C4OutageClockQueryShowsALiftByAnotherBuilder(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, got.ManualOutageInForce)
 
+	// Package B (第 10 项): B's lift lifts only B's own declaration; A's row
+	// stays in force and is listed. A's own lift ends it.
 	_, err = c.setOutage(42, types.MsgSetInfraOutage{Active: false, SubmitterAddress: c.builders[1], Reason: "RECOVERED"})
 	require.NoError(t, err)
 	got, err = q.V1OutageClock(c.at(43), &types.QueryV1OutageClockRequest{})
 	require.NoError(t, err)
 	require.True(t, got.Known)
+	require.True(t, got.ManualOutageInForce)
+	require.Len(t, got.Declarations, 1)
+	require.Equal(t, c.builders[0], got.Declarations[0].Declarer)
+	_, err = c.setOutage(44, types.MsgSetInfraOutage{Active: false, SubmitterAddress: c.builders[0], Reason: "RECOVERED"})
+	require.NoError(t, err)
+	got, err = q.V1OutageClock(c.at(45), &types.QueryV1OutageClockRequest{})
+	require.NoError(t, err)
 	require.False(t, got.ManualOutageInForce)
+	require.Empty(t, got.Declarations)
 }

@@ -26,6 +26,21 @@ type v1TestPanel struct {
 	falseReport []string
 	infra       int
 	closed      int
+	// Package B: every signer reports as itself in the current stage;
+	// evidence counts the hand-overs to the reference group.
+	evidence int
+}
+
+func (p *v1TestPanel) DataUnavailableReporter(_ context.Context, _ types.TaskKey, submitter string, _ uint64) (V1DataUnavailableReporter, error) {
+	stage := types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL
+	if p.reference {
+		stage = types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_REFERENCE
+	}
+	return V1DataUnavailableReporter{Operator: submitter, Stage: stage}, nil
+}
+func (p *v1TestPanel) OnWorkerEvidenceInvalid(context.Context, types.TaskKey) error {
+	p.evidence++
+	return nil
 }
 
 func (p *v1TestPanel) MaterialWindows(types.TaskParamsV1) V1MaterialWindows { return p.windows }
@@ -118,7 +133,20 @@ func (f *v1Fixture) attest(t *testing.T, height uint64, bundle byte, reupload bo
 	return response.Results[0].Status
 }
 
+// reportUnavailable is a V1 BUILDER_UNAVAILABLE report of reporter at height
+// (package B); a ruling answers one.
+func (f *v1Fixture) reportUnavailable(height uint64, reporter string) (*types.MsgReportDataUnavailableResponse, error) {
+	return f.server.ReportDataUnavailable(f.at(int64(height)), &types.MsgReportDataUnavailable{
+		TaskId: f.taskID, VerifyRound: 1, SubmitterAddress: reporter,
+		Reason: types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE,
+	})
+}
+
+// dispute rules on the material as f.builders[0], answering a report of
+// f.verifiers[0] filed in the same block (a refused report leaves the ruling
+// to fail on its own grounds).
 func (f *v1Fixture) dispute(height uint64, outcome types.MaterialDisputeOutcomeV1, observed []byte, item uint32, key []byte) error {
+	_, _ = f.reportUnavailable(height, f.verifiers[0])
 	_, err := f.server.ResolveMaterialDispute(f.at(int64(height)), &types.MsgResolveMaterialDispute{
 		TaskId: f.taskID, ReporterVerifier: f.verifiers[0], Outcome: outcome, SubmitterAddress: f.builders[0],
 		ObservedBundleHash: observed, FailedCheckItem: item, UsedKeyFingerprint: key,
