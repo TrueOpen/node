@@ -388,7 +388,8 @@ func (c *v1Chain) register() {
 	t.Helper()
 	c.mustExec(&hubtypes.MsgSetModelAuditConfig{Authority: c.authority, Config: hubtypes.ModelAuditConfigState{
 		ModelId: c.modelID, OverrideFloorTier: true, FloorTierAmount: shared.NewAmount(0), PanelVerifyRatioBps: v1cPanelRatio,
-		AllowedEnvClassIds: []string{v1cEnv},
+		V1AuditMaterialSupported: true,
+		AllowedEnvClassIds:       []string{v1cEnv},
 		DeviationConfig: &hubtypes.VerifierDeviationConfigV1{TolMeanLogprobDiffFp_1E6: v1cDeviationTolLog, TolRankDeltaRateFp_1E6: 50_000,
 			TolTopkJaccardMeanFp_1E6: 50_000},
 	}}, nil)
@@ -1047,29 +1048,54 @@ func TestV1ChainIntegration(t *testing.T) {
 	c.requireConserved(sessionA, sessionB)
 }
 
-// The Task genesis may switch the V1 protocol on with a Hub genesis that the
-// switch check of MsgUpdateTaskParams refuses (Hub schema 2, no verifiable
-// VRF requirement). This records what InitChain does with such a genesis.
+// A genesis that switches the V1 protocol on is held to the switch check of
+// MsgUpdateTaskParams and its Hub counterpart: InitChain refuses one the
+// messages would refuse.
 func TestV1ChainGenesisSwitchCheck(t *testing.T) {
-	c, err := bootV1ChainWith(t, func(task *tasktypes.GenesisState, hub *hubtypes.GenesisState) {
-		hub.Params.SchemaVersion = 2
-		hub.Params.Service.EnforceThirdPartyValidatorMinerSep = false
-		hub.Params.Service.VerifierPauseCooldownBlocks = 0
-		hub.Params.Service.MaxOperatorsPerEntity = 0
-	})
-	if err != nil {
-		t.Logf("InitChain refuses a V1 genesis with Hub schema 2: %v", err)
-		return
+	for _, tc := range []struct {
+		name string
+		hook v1GenesisHook
+		want string
+	}{
+		{"Hub schema 2", func(_ *tasktypes.GenesisState, hub *hubtypes.GenesisState) {
+			hub.Params.SchemaVersion = 2
+			hub.Params.Service.EnforceThirdPartyValidatorMinerSep = false
+			hub.Params.Service.VerifierPauseCooldownBlocks = 0
+			hub.Params.Service.MaxOperatorsPerEntity = 0
+		}, "Hub schema_version 3"},
+		{"proposer VRF not yet required", func(_ *tasktypes.GenesisState, hub *hubtypes.GenesisState) {
+			hub.Params.Beacon.VrfRequiredFromHeight = 1_000
+		}, "vrf_required_from_height to be in force"},
+		{"proposer VRF never required", func(_ *tasktypes.GenesisState, hub *hubtypes.GenesisState) {
+			hub.Params.Beacon.VrfRequiredFromHeight = 0
+		}, "vrf_required_from_height cannot be cleared"},
+		{"unbonding shorter than period and publication", func(_ *tasktypes.GenesisState, hub *hubtypes.GenesisState) {
+			hub.Params.Service.ServiceUnbondingPeriodBlocks = v1cPeriod + v1cPublication - 1
+		}, "service_unbonding_period_blocks must cover"},
+		{"stop-dispatch-on-unbond off", func(_ *tasktypes.GenesisState, hub *hubtypes.GenesisState) {
+			hub.Params.Service.StopDispatchOnUnbondRequest = false
+		}, "stop_dispatch_on_unbond_request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := bootV1ChainWith(t, tc.hook)
+			require.Error(t, err, "InitChain refuses the V1 genesis")
+			require.ErrorContains(t, err, "V1 protocol switch")
+			require.ErrorContains(t, err, tc.want)
+		})
 	}
-	ctx := c.ctx()
-	params, perr := c.app.TaskKeeper.Params.Get(ctx)
-	require.NoError(t, perr)
-	require.True(t, params.Verification.V1ProtocolEnabled)
-	meta, merr := c.app.TaskKeeper.GetTaskParamsMeta(ctx)
-	require.NoError(t, merr)
-	_, uerr := c.exec(&tasktypes.MsgUpdateTaskParams{Authority: c.authority, ExpectedVersion: meta.ParamsVersion, Params: params})
-	t.Logf("FINDING: InitChain accepts V1 on with Hub schema 2; the same parameters through MsgUpdateTaskParams: %v", uerr)
-	require.Error(t, uerr, "the switch check refuses what the genesis accepted")
+	// With the V1 protocol off the same Hub genesis boots: the check adds
+	// nothing to a chain without V1.
+	t.Run("V1 off with Hub schema 2", func(t *testing.T) {
+		_, err := bootV1ChainWith(t, func(task *tasktypes.GenesisState, hub *hubtypes.GenesisState) {
+			task.Params.Verification.V1ProtocolEnabled = false
+			hub.Params.SchemaVersion = 2
+			hub.Params.Service.EnforceThirdPartyValidatorMinerSep = false
+			hub.Params.Service.VerifierPauseCooldownBlocks = 0
+			hub.Params.Service.MaxOperatorsPerEntity = 0
+			hub.Params.Beacon.VrfRequiredFromHeight = 0
+		})
+		require.NoError(t, err)
+	})
 }
 
 func (c *v1Chain) allVotes(task *v1Task, vote v1Vote) map[string]v1Vote {

@@ -157,6 +157,32 @@ func (k Keeper) AddV1ParamsCheck(check V1ParamsCheck) {
 // against the Hub and the validator set, and runs the registered checks.
 // It is a no-op for a body that has it off.
 func (k Keeper) validateV1Switch(ctx context.Context, params types.TaskParamsV1) error {
+	return k.validateV1SwitchFacts(ctx, params, true)
+}
+
+// EnsureV1SwitchConsistent runs the V1 switch check of MsgUpdateTaskParams on
+// the stored parameters, for the cross-module check that InitChain, node
+// start and upgrade handlers run: a genesis or a migrated state cannot carry
+// the V1 protocol on with Hub facts the switch would refuse. It is a no-op
+// while the V1 protocol is off. The bonded-validator rule of
+// min_distinct_vrf_proposers is left out: the validator set changes without
+// any parameter change, the draw already counts two proposers whenever two
+// validators are bonded, and a node must not refuse to start because a second
+// validator joined.
+func (k Keeper) EnsureV1SwitchConsistent(ctx context.Context) error {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if !params.Verification.V1ProtocolEnabled {
+		return nil
+	}
+	return k.validateV1SwitchFacts(ctx, params, false)
+}
+
+// validateV1SwitchFacts is validateV1Switch; countValidators applies the
+// bonded-validator rule.
+func (k Keeper) validateV1SwitchFacts(ctx context.Context, params types.TaskParamsV1, countValidators bool) error {
 	if !params.Verification.V1ProtocolEnabled {
 		return nil
 	}
@@ -175,7 +201,10 @@ func (k Keeper) validateV1Switch(ctx context.Context, params types.TaskParamsV1)
 	if err != nil {
 		return err
 	}
-	bonded, _ := k.v1BondedValidatorCount(ctx, 2)
+	bonded := uint32(0)
+	if countValidators {
+		bonded, _ = k.v1BondedValidatorCount(ctx, 2)
+	}
 	if err := params.ValidateV1CrossModule(types.V1CrossModuleFacts{
 		StakelessAdmission:    k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).DispatchWeight.StakelessAdmission,
 		BeaconRetentionBlocks: retention, VrfRequiredFromHeight: vrfFrom, BondedValidators: bonded, CurrentHeight: height,

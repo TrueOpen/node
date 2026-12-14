@@ -184,6 +184,12 @@ func (m msgServer) SetModelAuditConfig(ctx context.Context, req *types.MsgSetMod
 	return &types.MsgSetModelAuditConfigResponse{}, nil
 }
 
+// ValidateV1SwitchAgainstHubParams is validateV1SwitchAgainstHubParams for
+// the application's cross-module check of a genesis or a migrated state.
+func ValidateV1SwitchAgainstHubParams(windows types.TaskSafetyWindows, params types.HubParamsV2) error {
+	return validateV1SwitchAgainstHubParams(windows, params)
+}
+
 // validateV1SwitchAgainstHubParams is the Hub half of the two-way check of
 // the V1 switch: while the Task parameters have the V1 protocol on, the Hub
 // parameters may not switch stakeless admission on, and must keep beacons for

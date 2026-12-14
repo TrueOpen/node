@@ -13,6 +13,7 @@ import (
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/cosmos/evm/crypto/ethsecp256k1"
 
+	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
@@ -37,6 +38,17 @@ func (app *App) EnsureCrossModuleReferences(ctx context.Context) error {
 	}
 	if hubParams.Builder.BuilderSetUpdateLeadBlocks < windows.MinimumBuilderSetLeadBlocks {
 		return shared.ErrBuilderSetNoticeTooShort
+	}
+	// V1 protocol: the switch checks MsgUpdateTaskParams and MsgUpdateHubParams
+	// run in both directions also hold for a state that did not come through
+	// those messages (a genesis, an upgrade). A chain with V1 off runs none.
+	if windows.V1ProtocolEnabled {
+		if err := hubkeeper.ValidateV1SwitchAgainstHubParams(windows, hubParams); err != nil {
+			return fmt.Errorf("V1 protocol switch: %w", err)
+		}
+		if err := app.TaskKeeper.EnsureV1SwitchConsistent(ctx); err != nil {
+			return fmt.Errorf("V1 protocol switch: %w", err)
+		}
 	}
 	if err := hubtypes.ValidateServiceUnbondingCoverage(hubParams.Service.ServiceUnbondingPeriodBlocks, hubParams.Service.UnbondingSlashSafetyMarginBlocks, hubtypes.ProfileChallengeOpenWindowMaxBlocks, windows.ChallengeResolveWindowBlocks, windows.EvidenceResponseWindowBlocks); err != nil {
 		return err
