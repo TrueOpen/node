@@ -27,6 +27,11 @@ const (
 	// V1ProbeRefusalEntriesMax bounds one Worker's refusal ledger. Beyond it
 	// the oldest entry is dropped (it can only make the Worker's count lower).
 	V1ProbeRefusalEntriesMax = 64
+	// V1ProbeRefusalSlashesPerWindow caps the refusal slashes of one Worker
+	// inside probe_refusal_window_blocks (3 x anchor_timeout_slash_bps, 15% at
+	// the recommended 5%); later refusals in the window pause its dispatch
+	// instead (C5 code audit round 2, N2).
+	V1ProbeRefusalSlashesPerWindow = uint32(3)
 	// V1ProbeRootHoldBucketBlocks is the issue-height bucket of a probe root
 	// hold. A root covering [committed, valid_until] looks at
 	// (valid_until - committed) / bucket + 2 buckets at most.

@@ -667,3 +667,45 @@ func TestV1C5HoldUsesTheRetentionRootsWereCommittedWith(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, floor-1_000, again)
 }
+
+// N2: at most three refusal slashes inside one probe_refusal_window_blocks
+// (15% at 5% each); later refusals in the window pause the Worker's dispatch
+// until the oldest slash leaves the window, and leave its bond alone.
+func TestV1C5RefusalSlashesAreCappedPerWindowThenDispatchPauses(t *testing.T) {
+	r := newC5Refusal(t)
+	f := r.f
+	window := f.v1Params.Verification.ProbeRefusalWindowBlocks
+	issue := func(i int) uint64 { return 10_000 + uint64(i)*100 }
+	var firstSlash uint64
+	for i := 0; i < 7; i++ {
+		_, err := r.report(issue(i)+1, r.refusal(t, uint64(100+i), issue(i), c5Options{}))
+		require.NoError(t, err, "refusal %d", i)
+		if i == 4 {
+			firstSlash = issue(i) + 1
+		}
+	}
+	// Refusals 3-7 booked: two free, then three slashes.
+	charged := 0
+	for _, entry := range r.lateLedger(t).LatePeriods {
+		if entry.Charged {
+			charged++
+		}
+	}
+	require.Equal(t, 3, charged)
+	bond := f.st.c2.bonds[f.worker]
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	// The eighth refusal in the window: no slash, a dispatch pause.
+	response, err := r.report(issue(7)+1, r.refusal(t, 107, issue(7), c5Options{}))
+	require.NoError(t, err)
+	require.True(t, response.LateBooked)
+	require.Equal(t, bond, f.st.c2.bonds[f.worker], "the bond is not slashed a fourth time in the window")
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat), "the Worker is paused instead")
+	until, err := f.keeper.V1C2.Jail.Get(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	require.Equal(t, firstSlash+window, until, "until the oldest slash leaves the window")
+	late := r.lateLedger(t).LatePeriods
+	require.False(t, late[len(late)-1].Charged)
+	// The pause lifts at that height.
+	require.NoError(t, f.keeper.v1ProcessJailEnds(f.at(int64(until)), until, 16))
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+}

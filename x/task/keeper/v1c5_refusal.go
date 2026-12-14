@@ -8,6 +8,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/gogoproto/proto"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -251,6 +252,27 @@ func (k Keeper) v1ProbeOrderAdmission(ctx context.Context, signed types.SignedOr
 		return err
 	}
 	stream := admission.stream
+	// C5 code audit round 2, N1: the Worker checks the order at its own
+	// height, which is not earlier than the issue height; the order must
+	// still be admissible now (the report comes within record_deadline_blocks
+	// of the issue).
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return err
+	}
+	set, err := k.hubKeeper.GetBuilderSetForHeight(sdk.UnwrapSDKContext(ctx), height)
+	if err != nil {
+		return err
+	}
+	if set.BuilderSetId != signed.Order.BuilderSetId || !bytes.Equal(set.BuilderSetHash, signed.Order.BuilderSetHash) || set.BodyStatus != shared.StoredBodyStatus_STORED_BODY_STATUS_ACTIVE {
+		return fmt.Errorf("the BuilderSet changed after the order was issued")
+	}
+	if admission.delegated {
+		need, overflow := checkedHeightAdd(issued, params.Dispatch.RecordDeadlineBlocks)
+		if overflow || stream.SessionKeyExpiryHeight < need {
+			return fmt.Errorf("the session key expires within record_deadline_blocks of the issue height")
+		}
+	}
 	if stream.BoundBuilder != ticket.BuilderAddress {
 		return fmt.Errorf("the session is bound to another Builder")
 	}
@@ -429,12 +451,44 @@ func (k Keeper) v1ChargeRefusalLate(ctx context.Context, params types.TaskParams
 	}
 	count := uint32(len(kept)) + 1
 	charged := count > v.AnchorTimeoutFreeCount
+	// C5 code audit round 2, N2: at most V1ProbeRefusalSlashesPerWindow
+	// refusal slashes inside one probe_refusal_window_blocks; beyond that the
+	// Worker is paused from dispatch until the oldest of them leaves the
+	// window, and its bond is not touched.
+	pauseUntil := uint64(0)
+	if charged {
+		slashes, oldest := uint32(0), uint64(0)
+		for _, entry := range kept {
+			if entry.ProbeRefusal && entry.Charged && height-min(height, entry.Height) < v.ProbeRefusalWindowBlocks {
+				if slashes == 0 || entry.Height < oldest {
+					oldest = entry.Height
+				}
+				slashes++
+			}
+		}
+		if slashes >= types.V1ProbeRefusalSlashesPerWindow {
+			charged = false
+			until, overflow := checkedHeightAdd(oldest, v.ProbeRefusalWindowBlocks)
+			if overflow {
+				return errorsmod.Wrap(types.ErrInvariantBroken, "refusal pause overflows")
+			}
+			pauseUntil = until
+		}
+	}
 	ledger.LatePeriods = append(kept, types.V1LatePeriodEntryV1{Period: period, Height: height, Charged: charged, ProbeRefusal: true})
 	if err := k.V1C2.LateLedger.Set(ctx, workerKey, ledger); err != nil {
 		return err
 	}
 	if err := k.v1ScheduleFaultLedgerPrune(ctx, workerKey, height, v.AnchorTimeoutRollingWindowBlocks); err != nil {
 		return err
+	}
+	if pauseUntil > height {
+		if err := k.v1ExtendJail(ctx, workerKey, pauseUntil); err != nil {
+			return err
+		}
+		if err := k.v1RefreshPendingCheatPause(ctx, worker, workerKey, height); err != nil {
+			return err
+		}
 	}
 	slashed, bps := uint64(0), uint32(0)
 	if charged {

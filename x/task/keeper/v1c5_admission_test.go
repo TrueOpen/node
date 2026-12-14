@@ -7,6 +7,7 @@ import (
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/stretchr/testify/require"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -71,6 +72,26 @@ func TestV1C5ProbeOrderAdmission(t *testing.T) {
 		f, signed, ticket := fresh(t)
 		require.Error(t, f.keeper.v1ProbeOrderAdmission(f.ctx, signed, ticket, params(t, f), signed.Order.OrderExpireHeight+1))
 	})
+	t.Run("the BuilderSet changed between the issue and the report (N1)", func(t *testing.T) {
+		f, signed, ticket := fresh(t)
+		issued := signed.Order.EarliestSubmitHeight
+		require.NoError(t, admit(t, f, signed, ticket), "admissible while the set holds")
+		f.keeper.hubKeeper = c5ChangingSetHub{dispatchTestHub: f.hub, changeAt: issued + 2}
+		at(f, int64(issued+2))
+		require.ErrorContains(t, admit(t, f, signed, ticket), "BuilderSet changed")
+	})
+	t.Run("the session key expires within the record deadline (N1)", func(t *testing.T) {
+		f := newDispatchFixture(t)
+		stream, err := f.keeper.ReadStream(f.ctx, f.sessionID)
+		require.NoError(t, err)
+		deadline := params(t, f).Dispatch.RecordDeadlineBlocks
+		at(f, int64(stream.SessionKeyExpiryHeight-deadline+1))
+		signed := f.signedOrder(t, 0, f.delegateKey)
+		require.ErrorContains(t, admit(t, f, signed, f.entry(t, signed, f.hub.builders[0]).WinnerTicket), "session key expires")
+		// The owner's own signature has no key to expire.
+		owner := f.signedOrder(t, 0, f.ownerKey)
+		require.NoError(t, admit(t, f, owner, f.entry(t, owner, f.hub.builders[0]).WinnerTicket))
+	})
 	t.Run("a task that already has a dispatch record", func(t *testing.T) {
 		f, signed, ticket := fresh(t)
 		entry := f.entry(t, signed, f.hub.builders[0])
@@ -79,4 +100,18 @@ func TestV1C5ProbeOrderAdmission(t *testing.T) {
 		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Results[0].Status)
 		require.ErrorContains(t, admit(t, f, signed, ticket), "dispatch record")
 	})
+}
+
+// c5ChangingSetHub serves another BuilderSet from changeAt on.
+type c5ChangingSetHub struct {
+	*dispatchTestHub
+	changeAt uint64
+}
+
+func (h c5ChangingSetHub) GetBuilderSetForHeight(ctx sdk.Context, height uint64) (hubtypes.BuilderSetState, error) {
+	set, err := h.dispatchTestHub.GetBuilderSetForHeight(ctx, height)
+	if height >= h.changeAt {
+		set.BuilderSetId, set.BuilderSetHash = "dispatch-test-set-2", bytes32(0x46)
+	}
+	return set, err
 }
