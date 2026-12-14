@@ -916,7 +916,11 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 			return errorsmod.Wrap(types.ErrInvariantBroken, "verify window overflows")
 		}
 		panel.MaterialLockedHeight = height
-		if err := k.v1PanelStartVerify(ctx, &panel, params, height, verifyDeadline); err != nil {
+		v1AnchorStepSeed(&panel, height)
+		if v1StepSeedPending(panel) {
+			// The commit window opens with the step seed (v1PanelSeedDue).
+			panel.NextDueHeight = v1StepSeedPollHeight(panel, height)
+		} else if err := k.v1PanelStartVerify(ctx, &panel, params, height, verifyDeadline); err != nil {
 			return err
 		}
 	}
@@ -925,8 +929,8 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 
 // v1NoteLockedMaterial records, on a panel that goes straight to the
 // reference group at its draw, a material locked while the task waited for
-// its draw (CHAINFIX1, round 1 H2): the reference window then runs from now
-// and the step seed is drawn now, as on a drawn panel (v1PanelStartVerify).
+// its draw (CHAINFIX1, round 1 H2): the reference window then runs from now,
+// or, for a step-sampled panel, from its step seed, anchored now.
 // Without it the reference group could never rule (SubmitReferenceVerdict
 // needs a locked material) and the task would wait for the life cap.
 func (k Keeper) v1NoteLockedMaterial(ctx context.Context, panel *types.V1PanelAssignmentState, taskKey types.TaskKey, height uint64) error {
@@ -944,7 +948,7 @@ func (k Keeper) v1NoteLockedMaterial(ctx context.Context, panel *types.V1PanelAs
 		return nil
 	}
 	panel.MaterialLockedHeight = height
-	k.v1DrawStepSeed(ctx, panel, height)
+	v1AnchorStepSeed(panel, height)
 	return nil
 }
 

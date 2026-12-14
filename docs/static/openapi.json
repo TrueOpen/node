@@ -10809,7 +10809,7 @@
           "$ref": "#/definitions/task.v1.V1PanelStageV1"
         },
         "step_seed": {
-          "description": "Seed of the step-sampled positions every Verifier and reference\nVerifier of the task checks (CHAINFIX1). It is drawn once, when the\nmaterial is first locked (or the panel first opens on a locked\nmaterial), from the proposer beacon of that block, so the Worker cannot\nknow it when it hands over the material; a re-lock after a re-upload\nkeeps it. Empty before the first lock.",
+          "description": "Seed of the step-sampled positions every Verifier and reference\nVerifier of a step-sampled task checks (CHAINFIX1). It is drawn after the\nmaterial is first locked, by the audit draw's rule: from the first two\nverified proposer VRF beacons of distinct proposers at heights from\nstep_seed_height + 2 on (one when a single validator is bonded), or the\ndegraded or forced seed once max_vrf_wait_blocks has passed. Until it is\ndrawn the panel waits with its material locked (no commit, no reference\nverdict) and its window then runs from the block that drew it. A re-lock\nafter a re-upload keeps it. Empty for a logprob panel and while waiting.",
           "format": "trueopen-hash32",
           "maxLength": 66,
           "minLength": 66,
@@ -10817,11 +10817,11 @@
           "type": "string"
         },
         "step_seed_degraded": {
-          "description": "That block carried no verified proposer beacon (not reachable while the\nV1 protocol requires proposer VRF beacons): step_seed is drawn from the\nblock hash instead.",
+          "description": "step_seed comes from the degraded (one beacon) or forced (no beacon)\nheight seed of the draw rule.",
           "type": "boolean"
         },
         "step_seed_height": {
-          "description": "Height of the block whose beacon seeded step_seed.",
+          "description": "Height of the first material lock, the anchor of step_seed; set (with\nan empty step_seed) while the panel waits for its seed.",
           "format": "uint64",
           "type": "string"
         },

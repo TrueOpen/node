@@ -350,6 +350,9 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	if panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE || panel.MaterialLockedHeight == 0 {
 		return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "the task is not with the reference group on a locked material")
 	}
+	if v1StepSeedPending(panel) {
+		return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "the panel's step seed is not drawn yet")
+	}
 	ref, err := m.k.V1C3.Reference.Get(ctx, operatorBytes)
 	if err != nil || !v1ReferenceCovers(ref, panel.ModelId, panel.RequiredEnvClassId) {
 		return nil, status.Error(codes.PermissionDenied, "signer is not an active reference Verifier covering the task's model and environment class")

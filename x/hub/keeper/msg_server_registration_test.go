@@ -33,7 +33,7 @@ func TestRegisterModelProfileIsAtomicSignedAndReplaySafe(t *testing.T) {
 	f.ctx = sdk.WrapSDKContext(
 		sdk.UnwrapSDKContext(f.ctx).WithChainID("registration-chain").WithBlockHeight(25),
 	)
-	server := keeper.NewMsgServerImpl(f.keeper)
+	server := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{TaskSafetyWindowProvider: staticTaskSafetyWindows{}})
 
 	profile1 := testModelProfileProjection("registration-chain", registrant.Address, "model-registration", 1, testServiceBondMinInitial)
 	profile1.MinStake.Denom = businessDenom
@@ -118,7 +118,7 @@ func TestRegisterModelProfileReplayStaysIdempotentAfterBondFloorRaise(t *testing
 	f.ctx = sdk.WrapSDKContext(
 		sdk.UnwrapSDKContext(f.ctx).WithChainID("registration-chain").WithBlockHeight(31),
 	)
-	server := keeper.NewMsgServerImpl(f.keeper)
+	server := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{TaskSafetyWindowProvider: staticTaskSafetyWindows{}})
 
 	profile := testModelProfileProjection("registration-chain", registrant.Address, "model-bond-floor-replay", 1, testServiceBondMinInitial)
 	request := signedModelProfileRequest(t, f, registrant, profile)

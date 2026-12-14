@@ -264,11 +264,12 @@ func validateModelGrayConfig(windows types.TaskSafetyWindows, config types.Model
 // profile version that accepts a media-input task type for a model whose
 // audit configuration sets v1_audit_material_supported (CHAINFIX1, round 1
 // H1): any model proposer registers profiles, and such a profile would turn
-// the flag into a promise the V1 audit cannot keep. With the protocol off,
-// or without a task safety window provider, nothing is checked.
+// the flag into a promise the V1 audit cannot keep. With the protocol off
+// nothing is checked; a server without the task safety window provider
+// refuses (round 2 N2: a missing wire must not switch the rule off).
 func (m msgServer) requireV1MediaFreeProfile(ctx context.Context, modelID []byte, taskTypes []shared.TaskType) error {
 	if m.taskSafetyWindows == nil {
-		return nil
+		return fmt.Errorf("the task safety window dependency is unavailable")
 	}
 	windows, err := m.taskSafetyWindows.GetTaskSafetyWindows(ctx)
 	if err != nil {

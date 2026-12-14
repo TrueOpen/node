@@ -83,7 +83,7 @@ func TestRegisterTwoStepProfileNeedsVRFAndParameters(t *testing.T) {
 			fee := types.ModelRegistrationFeeMinMicroUSDC
 			f.bank.add(registrant.Address, denom, 10*fee)
 			f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithChainID(chainID).WithBlockHeight(25))
-			server := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{RoleFaultConsumerGate: tc.gate})
+			server := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{RoleFaultConsumerGate: tc.gate, TaskSafetyWindowProvider: staticTaskSafetyWindows{}})
 
 			profile := anchorProfile(t, chainID, registrant.Address, "two-step-model", tc.anchorVersion)
 			profile.MinStake.Denom = denom
@@ -105,7 +105,7 @@ func TestRegisterTwoStepProfileNeedsVRFAndParameters(t *testing.T) {
 			// parameters change afterwards: the replay answers before the guard.
 			params.Beacon.VrfRequiredFromHeight = 0
 			require.NoError(t, f.keeper.Params.Set(f.ctx, params))
-			replay, err := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{RoleFaultConsumerGate: plainGate{}}).RegisterModelProfile(f.ctx, request)
+			replay, err := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{RoleFaultConsumerGate: plainGate{}, TaskSafetyWindowProvider: staticTaskSafetyWindows{}}).RegisterModelProfile(f.ctx, request)
 			require.NoError(t, err)
 			require.True(t, replay.IdempotentReplay)
 		})

@@ -8,6 +8,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -113,17 +114,28 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 	}
 	oldDue := panel.NextDueHeight
 	panel.MaterialLockedHeight = height
+	// A step-sampled panel anchors its step seed at the first lock and waits
+	// for it (round 2 N1); a re-lock keeps the anchor and the seed.
+	v1AnchorStepSeed(&panel, height)
 	switch panel.Stage {
 	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE:
+		if v1StepSeedPending(panel) {
+			// The reference window runs from the seed (v1PanelSeedDue).
+			panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = 0, v1StepSeedPollHeight(panel, height)
+			break
+		}
 		deadline, overflow := checkedHeightAdd(height, params.Verification.ReferenceWindowBlocks)
 		if overflow {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "reference window overflows")
 		}
 		panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = deadline, deadline
-		// A task that reached the reference group before its first lock gets
-		// its step seed here.
-		k.v1DrawStepSeed(ctx, &panel, height)
 	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING:
+		if v1StepSeedPending(panel) {
+			// The panel waits in AWAITING_MATERIAL, its material locked, for
+			// its seed; the commit window opens when the seed is drawn.
+			panel.Stage, panel.NextDueHeight = types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, v1StepSeedPollHeight(panel, height)
+			break
+		}
 		if err := k.v1PanelStartVerify(ctx, &panel, params, height, verifyDeadline); err != nil {
 			return err
 		}
@@ -137,14 +149,13 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 // A re-locked material clears every unrevealed commit without fault: it was
 // made on the previous bundle.
 //
-// On the first lock it also draws the panel's step seed: every seat holder
-// and reference Verifier checks the material at the positions it selects.
+// A step-sampled panel opens it only once its step seed is drawn
+// (v1PanelSeedDue).
 func (k Keeper) v1PanelStartVerify(ctx context.Context, panel *types.V1PanelAssignmentState, params types.TaskParamsV1, height, verifyDeadline uint64) error {
 	primary, overflow := checkedHeightAdd(height, params.Verification.PrimaryCommitWindowBlocks)
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "primary commit window overflows")
 	}
-	k.v1DrawStepSeed(ctx, panel, height)
 	panel.Stage = types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING
 	panel.PrimaryCommitDeadlineHeight, panel.VerifyDeadlineHeight = primary, verifyDeadline
 	panel.BackupCommitDeadlineHeight, panel.EarlyRevealOpen = 0, false
@@ -165,31 +176,150 @@ func (k Keeper) v1PanelStartVerify(ctx context.Context, panel *types.V1PanelAssi
 	return k.v1SyncSubstituteIndex(ctx, *panel)
 }
 
-// v1DrawStepSeed sets the panel's step seed, once, from the proposer beacon
-// of the current block (CHAINFIX1). The block that first locks the material,
-// or that opens the verify window on a material locked earlier, is proposed
-// after the Worker handed the material over, so the Worker cannot choose its
-// material knowing which positions will be checked. A re-lock after a
-// re-upload keeps the seed (package C round 2 N6): a holding Task Builder in
-// league with the Worker could otherwise force re-uploads to redraw the
-// positions. While the V1 protocol is on every block carries a verified
-// proposer VRF beacon (vrf_required_from_height is part of the V1 switch);
-// without one the block hash stands in and the seed is marked degraded. It
-// cannot fail: it runs inside EndBlock too.
-func (k Keeper) v1DrawStepSeed(ctx context.Context, panel *types.V1PanelAssignmentState, height uint64) {
-	if len(panel.StepSeed) != 0 {
-		return
+// The step seed of a step-sampled panel (CHAINFIX1, round 2 N1). The
+// positions every Verifier and reference Verifier checks come from it, so
+// nobody may know it before the material is locked: a Worker, alone or with a
+// proposer it colludes with, could otherwise hold the upload back until a
+// block whose seed suits it. The seed is therefore anchored at the first
+// material lock and drawn by the audit draw's own rule from beacons the chain
+// sees only afterwards: the first two verified proposer VRF beacons of
+// distinct proposers from anchor + 2 on (one when a single validator is
+// bonded), degraded to one beacon, or forced, once max_vrf_wait_blocks has
+// passed (v1StepHeightSeed). Until it is drawn the panel waits, its material
+// locked: no commit, no reference verdict; the verify (or reference) window
+// runs from the block that draws it. A re-lock after a re-upload keeps the
+// anchor and the seed (package C round 2 N6). A logprob panel has no step
+// seed.
+
+// v1StepSampled reports whether the panel judges step slots.
+func v1StepSampled(panel types.V1PanelAssignmentState) bool {
+	return panel.Judge != nil && len(panel.Judge.StepPassMaxFp_1E6) != 0
+}
+
+// v1StepSeedPending reports whether the panel waits for its step seed.
+func v1StepSeedPending(panel types.V1PanelAssignmentState) bool {
+	return v1StepSampled(panel) && panel.StepSeedHeight != 0 && len(panel.StepSeed) == 0
+}
+
+// v1AnchorStepSeed anchors a step-sampled panel's seed at the first lock.
+func v1AnchorStepSeed(panel *types.V1PanelAssignmentState, height uint64) {
+	if v1StepSampled(*panel) && panel.StepSeedHeight == 0 {
+		panel.StepSeedHeight = height
 	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	proposer, randomness, valid := "", []byte(nil), false
-	if hub, ok := k.v1Hub(); ok {
-		proposer, randomness, valid = k.v1VerifiedBeacon(ctx, hub, height)
+}
+
+// v1StepSeedPollHeight is the next height a waiting panel looks for its seed:
+// the next block, and never before anchor + 2, the first beacon that counts.
+func v1StepSeedPollHeight(panel types.V1PanelAssignmentState, height uint64) uint64 {
+	next, overflow := checkedHeightAdd(height, 1)
+	if first, firstOverflow := checkedHeightAdd(panel.StepSeedHeight, 2); !firstOverflow && first > next {
+		next = first
 	}
-	if !valid {
-		proposer, randomness = "", append([]byte(nil), sdkCtx.HeaderHash()...)
+	if overflow {
+		return height
 	}
-	panel.StepSeed = types.V1StepSeed(sdkCtx.ChainID(), panel.TaskId, height, proposer, randomness, !valid)
-	panel.StepSeedHeight, panel.StepSeedDegraded = height, !valid
+	return next
+}
+
+// v1StepHeightSeed is the audit draw's height seed of anchor as it stands at
+// height (v1CollectBeacons): it reads the beacons of anchor + 2 through
+// min(height, anchor + 2 + max_vrf_wait_blocks), at most max_vrf_wait_blocks
+// + 1 of them, which the Hub keeps for longer than that (the V1 switch).
+func (k Keeper) v1StepHeightSeed(ctx context.Context, anchor, height uint64, params types.TaskParamsV1) (seed []byte, degraded, ready bool) {
+	wait := params.Verification.MaxVrfWaitBlocks
+	if wait == 0 {
+		wait = types.RecommendedMaxVRFWaitBlocks
+	}
+	first, overflow := checkedHeightAdd(anchor, 2)
+	if overflow || height < first {
+		return nil, false, false
+	}
+	last, overflow := checkedHeightAdd(first, wait)
+	if overflow {
+		last = height
+	}
+	chainID := []byte(sdk.UnwrapSDKContext(ctx).ChainID())
+	distinct := k.v1EffectiveDistinctProposers(ctx, params)
+	hub, hasHub := k.v1Hub()
+	var h1 uint64
+	var p1 string
+	var r1 []byte
+	for h := first; h <= height && h <= last; h++ {
+		if !hasHub {
+			break
+		}
+		proposer, randomness, valid := k.v1VerifiedBeacon(ctx, hub, h)
+		if !valid {
+			continue
+		}
+		if h1 == 0 {
+			h1, p1, r1 = h, proposer, randomness
+			if distinct == 1 {
+				return v1SeedHash(types.V1HeightSeedSingleDomain, chainID, shared.Uint64BE(anchor), shared.Uint64BE(h1), []byte(p1), r1), false, true
+			}
+			continue
+		}
+		if proposer != p1 {
+			return v1SeedHash(types.V1HeightSeedDualDomain, chainID, shared.Uint64BE(anchor), shared.Uint64BE(h1), []byte(p1), r1,
+				shared.Uint64BE(h), []byte(proposer), randomness), false, true
+		}
+	}
+	if height < last {
+		return nil, false, false
+	}
+	// The wait is over, as for the draw: one beacon (degraded) or none
+	// (forced, predictable; the seed is marked degraded).
+	if h1 != 0 {
+		return v1SeedHash(types.V1HeightSeedDegradedDomain, chainID, shared.Uint64BE(anchor), shared.Uint64BE(h1), []byte(p1), r1), true, true
+	}
+	return v1SeedHash(types.V1HeightSeedForcedDomain, chainID, shared.Uint64BE(anchor)), true, true
+}
+
+// v1PanelSeedDue runs on the due height of a panel waiting for its step
+// seed. Once the seed is drawn the waiting window starts from this block: the
+// verify window (if the material is still locked) or the reference window.
+// Otherwise the panel looks again next block.
+func (k Keeper) v1PanelSeedDue(ctx context.Context, panel types.V1PanelAssignmentState, taskKey types.TaskKey, params types.TaskParamsV1, height uint64) error {
+	oldDue := panel.NextDueHeight
+	heightSeed, degraded, ready := k.v1StepHeightSeed(ctx, panel.StepSeedHeight, height, params)
+	if !ready {
+		panel.NextDueHeight = v1StepSeedPollHeight(panel, height)
+		return k.v1SavePanel(ctx, panel, oldDue)
+	}
+	panel.StepSeed = types.V1StepSeed(sdk.UnwrapSDKContext(ctx).ChainID(), panel.TaskId, panel.StepSeedHeight, heightSeed, degraded)
+	panel.StepSeedDegraded = degraded
+	switch panel.Stage {
+	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE:
+		deadline, overflow := checkedHeightAdd(height, params.Verification.ReferenceWindowBlocks)
+		if overflow {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "reference window overflows")
+		}
+		panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = deadline, deadline
+	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL:
+		lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
+		if err != nil && !errIsNotFound(err) {
+			return err
+		}
+		if err != nil || lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+			// Recalled while the seed was drawn: the re-lock opens the
+			// window (v1PanelOnMaterialLocked), with this seed.
+			panel.MaterialLockedHeight, panel.NextDueHeight = 0, 0
+			break
+		}
+		_, _, verify, _ := params.Verification.V1MaterialWindowsOf()
+		verifyDeadline, overflow := checkedHeightAdd(height, verify)
+		if overflow {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "verify window overflows")
+		}
+		if err := k.v1PanelStartVerify(ctx, &panel, params, height, verifyDeadline); err != nil {
+			return err
+		}
+	default:
+		panel.NextDueHeight = 0
+	}
+	// No event: a Verifier re-reads the panel (V1AuditMaterial) every round,
+	// where a waiting panel shows step_seed_height with an empty step_seed.
+	return k.v1SavePanel(ctx, panel, oldDue)
 }
 
 // v1IsOccupant reports whether the vote holds its seat now.
@@ -207,7 +337,10 @@ func (k Keeper) v1PanelToReference(ctx context.Context, panel *types.V1PanelAssi
 		return err
 	}
 	panel.ReferenceRequestedHeight, panel.NextDueHeight = height, 0
-	if panel.MaterialLockedHeight != 0 {
+	if v1StepSeedPending(*panel) {
+		// The reference window runs from the step seed (v1PanelSeedDue).
+		panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = 0, v1StepSeedPollHeight(*panel, height)
+	} else if panel.MaterialLockedHeight != 0 {
 		deadline, overflow := checkedHeightAdd(height, params.Verification.ReferenceWindowBlocks)
 		if overflow {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "reference window overflows")

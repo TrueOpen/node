@@ -246,13 +246,24 @@ func TestCF1V1DispatchPausesQuery(t *testing.T) {
 	}, byModel.Pauses)
 }
 
-// ---- A. the panel step seed --------------------------------------------------------
+// ---- A / N1. the panel step seed --------------------------------------------------
 
-// The step seed is drawn from the beacon of the block that first locks the
-// material, readable on the panel through the material query, and kept when
-// a re-uploaded material is locked (package C round 2 N6).
-func TestCF1StepSeedIsDrawnAtTheFirstLockAndKeptOnARelock(t *testing.T) {
-	f := newV1C3Fixture(t)
+// cf1StepSampled makes the fixture model step-sampled (one step slot); the
+// task's judge is frozen from it when the task is sampled.
+func cf1StepSampled(f *v1C3Fixture) {
+	config := f.st.configs[string(f.modelID)]
+	config.StepSlotThresholds = []hubtypes.StepSlotThresholdV1{{SlotIndex: 0, MetricName: "step_l2", PassMaxFp_1E6: 100_000,
+		HardRejectMinFp_1E6: hubtypes.V1StepRejectMetricFp1e6}}
+	config.DeviationConfig = &hubtypes.VerifierDeviationConfigV1{StepPrimaryTolerancesFp_1E6: []uint32{50_000}}
+	f.st.configs[string(f.modelID)] = config
+}
+
+// cf1StepPanel stages a sampled step-sampled task with a purely random panel
+// (eight independent Verifiers and one reference) and locks its material at
+// 15; it returns the panel.
+func cf1StepPanel(t *testing.T, f *v1C3Fixture) types.V1PanelAssignmentState {
+	t.Helper()
+	cf1StepSampled(f)
 	f.allowPurePanels(t)
 	for tag := byte(0xb1); tag <= 0xb8; tag++ {
 		f.addVerifier(t, c3Addr(tag))
@@ -260,64 +271,73 @@ func TestCF1StepSeedIsDrawnAtTheFirstLockAndKeptOnARelock(t *testing.T) {
 	f.addReference(t, c3Addr(0xe1))
 	f.dispatch(t, 5)
 	f.sample(t)
-	f.compareLogprob()
-	panel := f.panel(t)
-	require.Empty(t, panel.StepSeed, "no seed before the material is locked")
-
-	first := bytes32(0x31)
-	f.setBeacon(15, "valcons-lock", first)
+	require.True(t, v1StepSampled(f.panel(t)), "the frozen judge is step-sampled")
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
-	panel = f.panel(t)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING, panel.Stage)
-	want := types.V1StepSeed(f.chainID(), f.taskID, 15, "valcons-lock", first, false)
-	require.Equal(t, want, panel.StepSeed)
-	require.Equal(t, uint64(15), panel.StepSeedHeight)
-	require.False(t, panel.StepSeedDegraded)
+	return f.panel(t)
+}
+
+// Round 2 N1: the step seed of a step-sampled panel comes from the first two
+// verified beacons of distinct proposers after the first material lock
+// (anchor + 2 on), as the audit draw's seed does. Until then the panel waits,
+// its material locked: no commit is taken. The verify window runs from the
+// block that draws the seed. A re-upload's lock keeps the seed.
+func TestCF1StepSeedIsDrawnAfterTheLockFromTwoDistinctProposers(t *testing.T) {
+	f := newV1C3Fixture(t)
+	panel := cf1StepPanel(t, f)
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, panel.Stage, "the panel waits for its seed")
+	require.Equal(t, uint64(15), panel.MaterialLockedHeight)
+	require.Equal(t, uint64(15), panel.StepSeedHeight, "anchored at the first lock")
+	require.Empty(t, panel.StepSeed)
+	require.Zero(t, panel.PrimaryCommitDeadlineHeight)
+	require.Equal(t, uint64(17), panel.NextDueHeight, "the first beacon that counts is anchor + 2")
+	require.Error(t, f.commit(t, panel.PrimaryVerifiers[0], c3Pass(), 16), "no commit before the seed")
 	view, err := (&queryServer{k: f.keeper}).V1AuditMaterial(f.ctx, &types.QueryV1AuditMaterialRequest{TaskId: f.taskID})
 	require.NoError(t, err)
-	require.NotNil(t, view.View.Panel)
-	require.Equal(t, want, view.View.Panel.StepSeed, "every Verifier reads the seed from the material view")
+	require.Empty(t, view.View.Panel.StepSeed, "the material view shows the wait")
 
-	// A re-uploaded material is locked at 22: the seed stays the first one.
-	primaries := panel.PrimaryVerifiers
-	_, _, err = f.pbReport(20, primaries[0], pbUnavailable)
-	require.NoError(t, err)
-	require.NoError(t, f.pbRule(21, f.builders[0], primaries[0], pbReupload))
-	second := bytes32(0x32)
-	f.setBeacon(22, "valcons-relock", second)
-	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 22, 0xa2, true))
+	// The block of the lock and the next one never count.
+	f.setBeacon(15, "valcons-a", bytes32(0x15))
+	f.setBeacon(16, "valcons-b", bytes32(0x16))
+	f.quietBlocks(t, 16, 16)
+	// 17 and 18 come from one proposer: still waiting.
+	r17, r18, r19 := bytes32(0x17), bytes32(0x18), bytes32(0x19)
+	f.setBeacon(17, "valcons-a", r17)
+	f.setBeacon(18, "valcons-a", r18)
+	f.quietBlocks(t, 17, 18)
 	panel = f.panel(t)
-	require.Equal(t, uint64(22), panel.MaterialLockedHeight, "the re-upload is locked")
+	require.Empty(t, panel.StepSeed, "two beacons of one proposer are not enough")
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, panel.Stage)
+	require.Error(t, f.commit(t, panel.PrimaryVerifiers[0], c3Pass(), 18))
+	// 19 from another proposer: the seed is drawn in block 19.
+	f.setBeacon(19, "valcons-b", r19)
+	f.quietBlocks(t, 19, 19)
+	panel = f.panel(t)
+	heightSeed := v1DualSeed(f.chainID(), 15, 17, "valcons-a", r17, 19, "valcons-b", r19)
+	want := types.V1StepSeed(f.chainID(), f.taskID, 15, heightSeed, false)
+	require.Equal(t, want, panel.StepSeed)
+	require.False(t, panel.StepSeedDegraded)
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING, panel.Stage)
+	require.Equal(t, uint64(19+types.RecommendedPrimaryCommitWindowBlocks), panel.PrimaryCommitDeadlineHeight, "the window runs from the seed")
+	require.Equal(t, uint64(19+types.RecommendedVerifyWindowBlocks), panel.VerifyDeadlineHeight)
+	require.NoError(t, f.commit(t, panel.PrimaryVerifiers[0], c3Pass(), 20))
+	view, err = (&queryServer{k: f.keeper}).V1AuditMaterial(f.ctx, &types.QueryV1AuditMaterialRequest{TaskId: f.taskID})
+	require.NoError(t, err)
+	require.Equal(t, want, view.View.Panel.StepSeed)
+
+	// A re-uploaded material is locked at 25: the window reopens at once,
+	// with the same seed.
+	_, _, err = f.pbReport(21, panel.PrimaryVerifiers[1], pbUnavailable)
+	require.NoError(t, err)
+	require.NoError(t, f.pbRule(22, f.builders[0], panel.PrimaryVerifiers[1], pbReupload))
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 25, 0xa2, true))
+	panel = f.panel(t)
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING, panel.Stage)
+	require.Equal(t, uint64(25), panel.MaterialLockedHeight)
 	require.Equal(t, want, panel.StepSeed, "a re-lock keeps the seed")
 	require.Equal(t, uint64(15), panel.StepSeedHeight)
-	require.NotEqual(t, types.V1StepSeed(f.chainID(), f.taskID, 22, "valcons-relock", second, false), panel.StepSeed)
 
-	// Without a verified beacon (not reachable under V1) the block hash stands
-	// in and the seed says so.
-	g := newV1C3Fixture(t)
-	g.allowPurePanels(t)
-	for tag := byte(0xb1); tag <= 0xb8; tag++ {
-		g.addVerifier(t, c3Addr(tag))
-	}
-	g.dispatch(t, 5)
-	g.sample(t)
-	g.compareLogprob()
-	hash := bytes32(0x44)
-	ctx := sdk.UnwrapSDKContext(g.at(15)).WithHeaderHash(hash)
-	response, err := g.server.BatchAttestMaterialReceipts(ctx, &types.MsgBatchAttestMaterialReceipts{
-		SubmitterAddress: g.builders[0],
-		Items: []types.MaterialReceiptAttestationV1{{
-			TaskId: g.taskID, MaterialBundleHash: bytes32(0xa1), MaterialSizeBytes: 1024, LockedAtHeight: 15, AuditKeyFingerprint: bytes32(0x4b),
-		}},
-	})
-	require.NoError(t, err)
-	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Results[0].Status)
-	degraded := g.panel(t)
-	require.True(t, degraded.StepSeedDegraded)
-	require.Equal(t, types.V1StepSeed(g.chainID(), g.taskID, 15, "", hash, true), degraded.StepSeed)
-
-	// The seed survives an export and an import, and genesis validation
-	// checks its shape.
+	// Genesis: a waiting panel and a drawn one both validate; a short seed
+	// does not.
 	var exported types.GenesisState
 	require.NoError(t, f.keeper.exportV1C3Genesis(f.ctx, &exported))
 	require.NoError(t, types.ValidateV1C3Genesis(*exported.V1Consequences.V1Panel))
@@ -325,6 +345,48 @@ func TestCF1StepSeedIsDrawnAtTheFirstLockAndKeptOnARelock(t *testing.T) {
 	bad.Panels = append([]types.V1PanelAssignmentState(nil), bad.Panels...)
 	bad.Panels[0].StepSeed = bad.Panels[0].StepSeed[:8]
 	require.ErrorContains(t, types.ValidateV1C3Genesis(bad), "step seed")
+}
+
+// Round 2 N1: past max_vrf_wait_blocks the seed follows the draw's rule: one
+// beacon gives the degraded seed, none the forced one, both marked degraded.
+func TestCF1StepSeedPastTheWaitFollowsTheDrawRule(t *testing.T) {
+	wait := types.RecommendedMaxVRFWaitBlocks
+	last := 15 + 2 + wait
+	t.Run("one proposer", func(t *testing.T) {
+		f := newV1C3Fixture(t)
+		cf1StepPanel(t, f)
+		r := bytes32(0x21)
+		f.setBeacon(20, "valcons-a", r)
+		f.setBeacon(30, "valcons-a", bytes32(0x22))
+		f.quietBlocks(t, 16, last-1)
+		require.Empty(t, f.panel(t).StepSeed, "still waiting before the wait is over")
+		f.quietBlocks(t, last, last)
+		panel := f.panel(t)
+		heightSeed := v1SeedHash(types.V1HeightSeedDegradedDomain, []byte(f.chainID()), shared.Uint64BE(15), shared.Uint64BE(20), []byte("valcons-a"), r)
+		require.Equal(t, types.V1StepSeed(f.chainID(), f.taskID, 15, heightSeed, true), panel.StepSeed)
+		require.True(t, panel.StepSeedDegraded)
+		require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING, panel.Stage)
+		require.Equal(t, last+types.RecommendedVerifyWindowBlocks, panel.VerifyDeadlineHeight)
+	})
+	t.Run("no beacon", func(t *testing.T) {
+		f := newV1C3Fixture(t)
+		cf1StepPanel(t, f)
+		f.quietBlocks(t, 16, last)
+		panel := f.panel(t)
+		heightSeed := v1SeedHash(types.V1HeightSeedForcedDomain, []byte(f.chainID()), shared.Uint64BE(15))
+		require.Equal(t, types.V1StepSeed(f.chainID(), f.taskID, 15, heightSeed, true), panel.StepSeed)
+		require.True(t, panel.StepSeedDegraded)
+	})
+}
+
+// A logprob panel has no step seed and opens its window at the lock.
+func TestCF1ALogprobPanelHasNoStepSeed(t *testing.T) {
+	f := newV1C3Fixture(t)
+	pbPurePanel(t, f)
+	panel := f.panel(t)
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING, panel.Stage)
+	require.Empty(t, panel.StepSeed)
+	require.Zero(t, panel.StepSeedHeight)
 }
 
 // ---- B. substitutes are obligations and are re-checked when woken -------------------
@@ -885,12 +947,14 @@ func TestCF1SubstitutesFollowThePanelStage(t *testing.T) {
 	require.False(t, open, "a substitute of a panel with the reference group is not re-bound by the import")
 }
 
-// Round 1 H2: a material locked while the task waits for its panel draw (the
-// per-block draw cap is full), on a task that gets no panel, is noted as
-// locked when the task goes to the reference group: the reference window runs
-// from the lock, the step seed is drawn, and the reference group can rule.
+// Round 1 H2 with round 2 N1: a material locked while the task waits for its
+// panel draw (the per-block draw cap is full), on a step-sampled task that
+// gets no panel, is noted as locked when the task goes to the reference
+// group; the reference group waits for the step seed, and its window runs
+// from the block that draws it.
 func TestCF1ALockBeforeThePanelDrawStillReachesTheReferenceGroup(t *testing.T) {
 	f := newV1C3Fixture(t)
+	cf1StepSampled(f)
 	f.addReference(t, c3Addr(0xe1)) // no independent Verifier: no panel
 	// A full draw queue ahead of the task: V1PanelAssignPerBlock earlier
 	// entries, none of which can be drawn, take every slot of each block.
@@ -899,20 +963,30 @@ func TestCF1ALockBeforeThePanelDrawStillReachesTheReferenceGroup(t *testing.T) {
 	}
 	f.dispatch(t, 5)
 	f.sample(t)
-	f.compareLogprob()
 	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT, f.panel(t).Stage, "the draw queue held the task back")
-	f.setBeacon(15, "valcons-lock", bytes32(0x35))
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
 	panel := f.panel(t)
 	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, panel.Stage)
 	require.Equal(t, uint64(15), panel.MaterialLockedHeight)
-	require.Equal(t, uint64(15+types.RecommendedReferenceWindowBlocks), panel.ReferenceArbDeadlineHeight)
-	require.Equal(t, types.V1StepSeed(f.chainID(), f.taskID, 15, "valcons-lock", bytes32(0x35), false), panel.StepSeed)
-	_, err := f.server.SubmitReferenceVerdict(f.at(20), &types.MsgSubmitReferenceVerdict{
-		TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: c3Pass().summary(),
-		BillingCheckVerdict: types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, VerifiedBillingUnits: anchorOnlyGenerated,
-	})
-	require.NoError(t, err, "the reference group rules on the locked material")
+	require.Equal(t, uint64(15), panel.StepSeedHeight)
+	require.Empty(t, panel.StepSeed)
+	require.Zero(t, panel.ReferenceArbDeadlineHeight, "no reference window before the seed")
+	verdict := func(height uint64) error {
+		_, err := f.server.SubmitReferenceVerdict(f.at(int64(height)), &types.MsgSubmitReferenceVerdict{
+			TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), StepPrimaryMetricsFp_1E6: []uint32{1_000},
+			BillingCheckVerdict: types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, VerifiedBillingUnits: anchorOnlyGenerated,
+		})
+		return err
+	}
+	require.ErrorContains(t, verdict(16), "step seed is not drawn yet")
+	r17, r18 := bytes32(0x37), bytes32(0x38)
+	f.setBeacon(17, "valcons-a", r17)
+	f.setBeacon(18, "valcons-b", r18)
+	f.quietBlocks(t, 16, 18)
+	panel = f.panel(t)
+	require.Equal(t, types.V1StepSeed(f.chainID(), f.taskID, 15, v1DualSeed(f.chainID(), 15, 17, "valcons-a", r17, 18, "valcons-b", r18), false), panel.StepSeed)
+	require.Equal(t, uint64(18+types.RecommendedReferenceWindowBlocks), panel.ReferenceArbDeadlineHeight, "the reference window runs from the seed")
+	require.NoError(t, verdict(20), "the reference group rules on the locked material")
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
 }
 

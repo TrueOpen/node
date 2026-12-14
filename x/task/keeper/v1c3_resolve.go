@@ -71,6 +71,10 @@ func (k Keeper) v1PanelDue(ctx context.Context, taskKey types.TaskKey, dueHeight
 	if err != nil {
 		return err
 	}
+	if v1StepSeedPending(panel) {
+		// Waiting for the step seed: no window runs yet (CHAINFIX1 round 2).
+		return k.v1PanelSeedDue(ctx, panel, taskKey, params, height)
+	}
 	oldDue := panel.NextDueHeight
 	// Verifier-side outage pause (C1): the window moves by the pause, or the
 	// task closes without fault once the pause outruns the allowance.
