@@ -11,6 +11,7 @@ import (
 
 	"github.com/TrueOpen/wire/dispatch"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -263,7 +264,7 @@ func (k Keeper) v1ReverseSelfRescueGas(ctx context.Context, taskKey types.TaskKe
 // task must be able to deliver its audit material, so an order of a model not
 // registered for it is refused (otherwise the Worker could not upload and
 // would be penalised for it).
-func (k Keeper) v1AdmitModelAudit(ctx context.Context, modelID []byte) error {
+func (k Keeper) v1AdmitModelAudit(ctx context.Context, modelID []byte, taskType shared.TaskType) error {
 	supported, err := k.v1ModelDeliversAuditMaterial(ctx, modelID)
 	if err != nil {
 		return err
@@ -271,6 +272,13 @@ func (k Keeper) v1AdmitModelAudit(ctx context.Context, modelID []byte) error {
 	if !supported {
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED,
 			fmt.Errorf("the model is not registered as delivering V1 audit material"))
+	}
+	// CHAINFIX1 (package C round 2 N3): a V1 Verifier recomputes from token
+	// ids alone; a task that feeds the model audio or images cannot be judged,
+	// and every seat drawn for it would be charged a miss.
+	if hubtypes.V1MediaInputTaskType(taskType) {
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED,
+			fmt.Errorf("a %s task has media input, which the V1 audit cannot judge", taskType))
 	}
 	return nil
 }

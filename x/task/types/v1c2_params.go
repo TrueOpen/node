@@ -209,6 +209,25 @@ func (v VerificationParamsV1) ValidateV1GrayRates(r V1GrayRates) error {
 		r.HonestBps, r.WindowTriggerCount, r.ProbeTriggerCount, r.WatchTriggerCount)
 }
 
+// v1GrayProbeOrdersFloor is the smallest gray_probe_orders the other
+// parameters admit (CHAINFIX1): the fixed floor, and above both default
+// trigger counts of the gray review and the gray watch, which must stay below
+// gray_probe_orders (ValidateV1GrayTriggers). The fixed floor alone named 5
+// while the Recommended watch trigger of 7 needs 8, so the range check and the
+// trigger check disagreed; the floor is now the one the parameters can reach.
+// A model's own trigger counts are checked against gray_probe_orders by the
+// same rule when its audit configuration is set.
+func (v VerificationParamsV1) v1GrayProbeOrdersFloor() uint32 {
+	floor := uint64(v1GrayProbeOrdersMinimum)
+	floor = max(floor, uint64(v.DefaultGrayProbeTriggerCount)+1, uint64(v.DefaultGrayWatchTriggerCount)+1)
+	if floor > uint64(v1GrayProbeOrdersMaximum) {
+		// No gray_probe_orders fits: report the range up to its maximum so
+		// the check fails with the reachable interval empty.
+		return v1GrayProbeOrdersMaximum + 1
+	}
+	return uint32(floor)
+}
+
 // validateV1C2Params checks the C2 fields and the existing parameters the V1
 // protocol calibrates. Below schema version 3 every C2 field must be unset;
 // the ranges apply once the switch is on.
@@ -259,7 +278,7 @@ func (p TaskParamsV1) validateV1C2Params() error {
 	for _, check := range []error{
 		inRange32("verification.gray_window_size", v.GrayWindowSize, v1GrayWindowSizeMinimum, v1GrayWindowSizeMaximum),
 		inRange32("verification.max_gray_false_trigger_ppm", v.MaxGrayFalseTriggerPpm, 1, v1GrayFalseTriggerPpmMaximum),
-		inRange32("verification.gray_probe_orders", v.GrayProbeOrders, v1GrayProbeOrdersMinimum, v1GrayProbeOrdersMaximum),
+		inRange32("verification.gray_probe_orders", v.GrayProbeOrders, v.v1GrayProbeOrdersFloor(), v1GrayProbeOrdersMaximum),
 		inRange64("verification.gray_review_max_blocks", v.GrayReviewMaxBlocks, v1GrayReviewMaxBlocksMinimum, v1GrayReviewMaxBlocksMaximum),
 		inRange64("verification.gray_watch_blocks", v.GrayWatchBlocks, v1GrayReviewMaxBlocksMinimum, v1GrayWatchBlocksMaximum),
 		inRange32("verification.gray_watch_probe_rate_bps", v.GrayWatchProbeRateBps, 1, BasisPointsMaximum),

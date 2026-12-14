@@ -384,16 +384,21 @@ func (m msgServer) BatchSubmitInferReceipts(ctx context.Context, req *types.MsgB
 			digest: entry.AttestedBillingDigest, anomalyClass: entry.BillingAnomalyClass,
 			builder: authority.Binding.OperatorAddress,
 		}
-		if err := attest.validate(entry.Receipt.GeneratedTokenCount); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "entries[%d]: %v", index, err)
-		}
 		results[index] = types.BatchItemResultV1{
 			ItemIndex: uint32(index), ObjectId: append([]byte(nil), entry.Receipt.TaskId...),
 			Status: shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED,
 		}
+		// An entry whose billing check fields break the contract (a PENDING
+		// without its anomaly class, a digest where none belongs, ...) is
+		// refused alone, like any other refused entry: the rest of the batch
+		// goes on (CHAINFIX1).
+		if err := attest.validate(entry.Receipt.GeneratedTokenCount); err != nil {
+			sdkCtx.Logger().Debug("V1 receipt batch entry refused", "index", index, "error", err.Error())
+			continue
+		}
 		itemCtx, commit := sdkCtx.CacheContext()
 		response, err := m.submitInferReceipt(sdk.WrapSDKContext(itemCtx),
-			&types.MsgSubmitInferReceipt{Receipt: entry.Receipt, SubmitterAddress: req.SubmitterAddress}, &attest)
+			&types.MsgSubmitInferReceipt{Receipt: entry.Receipt, SubmitterAddress: req.SubmitterAddress}, &attest, uint32(index))
 		if err != nil {
 			sdkCtx.Logger().Debug("V1 receipt batch entry refused", "index", index, "error", err.Error())
 			continue

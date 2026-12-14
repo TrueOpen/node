@@ -1,6 +1,10 @@
 package types
 
-import "fmt"
+import (
+	"fmt"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
 
 // V1 protocol, C3: environment classes, deviation tolerances and step slots
 // of a model audit configuration (ModelAuditConfigState 9-11).
@@ -13,6 +17,10 @@ const (
 	MaxStepSlotsV1 = 4
 	// MaxStepMetricNameBytesV1 bounds a slot's metric name.
 	MaxStepMetricNameBytesV1 = 64
+	// V1StepRejectMetricFp1e6 is the metric a Verifier reports on a step
+	// slot it found failed (1e6). A slot whose hard_reject_min is above it
+	// can never judge a failed position REJECT.
+	V1StepRejectMetricFp1e6 = uint32(1_000_000)
 )
 
 // ValidEnvClassIDV1 reports whether an environment class id is well formed:
@@ -88,4 +96,26 @@ func (s ModelAuditConfigState) validateV1C3() error {
 		}
 	}
 	return nil
+}
+
+// ValidateForV1 checks what a configuration must satisfy while the V1
+// protocol is on (CHAINFIX1, package C audit): every step slot's
+// hard_reject_min_fp_1e6 is at most V1StepRejectMetricFp1e6, so a slot a
+// Verifier reports failed is judged REJECT.
+func (s ModelAuditConfigState) ValidateForV1() error {
+	for i, slot := range s.StepSlotThresholds {
+		if slot.HardRejectMinFp_1E6 > V1StepRejectMetricFp1e6 {
+			return fmt.Errorf("step_slot_thresholds[%d].hard_reject_min_fp_1e6 must be at most %d while the V1 protocol is enabled", i, V1StepRejectMetricFp1e6)
+		}
+	}
+	return nil
+}
+
+// V1MediaInputTaskType reports whether a task type feeds the model media
+// (audio, images) besides text: speech transcription and multimodal tasks. A
+// V1 Verifier recomputes a sample from token ids alone, so it cannot judge
+// such a task; a model whose profile accepts one is not served by the V1
+// audit (CHAINFIX1, package C round 2 N3).
+func V1MediaInputTaskType(taskType shared.TaskType) bool {
+	return taskType == shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION || taskType == shared.TaskType_TASK_TYPE_MULTIMODAL
 }

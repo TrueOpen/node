@@ -5,7 +5,7 @@ package types
 
 import (
 	fmt "fmt"
-	_ "github.com/TrueOpen/node/x/shared/types"
+	types "github.com/TrueOpen/node/x/shared/types"
 	_ "github.com/cosmos/cosmos-proto"
 	_ "github.com/cosmos/gogoproto/gogoproto"
 	proto "github.com/cosmos/gogoproto/proto"
@@ -437,6 +437,763 @@ func (m *QueryV1MaterialHolderStatsResponse) GetStats() V1HolderDisputeStatsStat
 	return V1HolderDisputeStatsState{}
 }
 
+// QueryOperatorEnvClassRequest names an operator and, optionally, a model
+// (CHAINFIX1).
+type QueryOperatorEnvClassRequest struct {
+	OperatorAddress string `protobuf:"bytes,1,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
+	// Optional. When set, the answer also says whether the model's audit
+	// configuration allows the declared class.
+	ModelId []byte `protobuf:"bytes,2,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+}
+
+func (m *QueryOperatorEnvClassRequest) Reset()         { *m = QueryOperatorEnvClassRequest{} }
+func (m *QueryOperatorEnvClassRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryOperatorEnvClassRequest) ProtoMessage()    {}
+func (*QueryOperatorEnvClassRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{7}
+}
+func (m *QueryOperatorEnvClassRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryOperatorEnvClassRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryOperatorEnvClassRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryOperatorEnvClassRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryOperatorEnvClassRequest.Merge(m, src)
+}
+func (m *QueryOperatorEnvClassRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryOperatorEnvClassRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryOperatorEnvClassRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryOperatorEnvClassRequest proto.InternalMessageInfo
+
+func (m *QueryOperatorEnvClassRequest) GetOperatorAddress() string {
+	if m != nil {
+		return m.OperatorAddress
+	}
+	return ""
+}
+
+func (m *QueryOperatorEnvClassRequest) GetModelId() []byte {
+	if m != nil {
+		return m.ModelId
+	}
+	return nil
+}
+
+// QueryOperatorEnvClassResponse returns the environment class the operator
+// declared through MsgDeclareOperatorEnvClass. The chain keeps one class per
+// operator: MsgDeclareOperatorEnvClass.model_id only names a model whose
+// audit configuration must allow the class at declaration time. A dispatcher
+// reads it to apply a (model, environment class) dispatch pause to the right
+// Workers.
+type QueryOperatorEnvClassResponse struct {
+	// False when the operator never declared a class; state is then empty.
+	Declared bool                  `protobuf:"varint,1,opt,name=declared,proto3" json:"declared,omitempty"`
+	State    OperatorEnvClassState `protobuf:"bytes,2,opt,name=state,proto3" json:"state"`
+	// Height of the state the answer was read at.
+	Height uint64 `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`
+	// model_id was given, the class is declared, and the model's audit
+	// configuration lists it in allowed_env_class_ids (the environment class
+	// half of the V1 dispatch admission).
+	AllowedForModel bool `protobuf:"varint,4,opt,name=allowed_for_model,json=allowedForModel,proto3" json:"allowed_for_model,omitempty"`
+}
+
+func (m *QueryOperatorEnvClassResponse) Reset()         { *m = QueryOperatorEnvClassResponse{} }
+func (m *QueryOperatorEnvClassResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryOperatorEnvClassResponse) ProtoMessage()    {}
+func (*QueryOperatorEnvClassResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{8}
+}
+func (m *QueryOperatorEnvClassResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryOperatorEnvClassResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryOperatorEnvClassResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryOperatorEnvClassResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryOperatorEnvClassResponse.Merge(m, src)
+}
+func (m *QueryOperatorEnvClassResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryOperatorEnvClassResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryOperatorEnvClassResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryOperatorEnvClassResponse proto.InternalMessageInfo
+
+func (m *QueryOperatorEnvClassResponse) GetDeclared() bool {
+	if m != nil {
+		return m.Declared
+	}
+	return false
+}
+
+func (m *QueryOperatorEnvClassResponse) GetState() OperatorEnvClassState {
+	if m != nil {
+		return m.State
+	}
+	return OperatorEnvClassState{}
+}
+
+func (m *QueryOperatorEnvClassResponse) GetHeight() uint64 {
+	if m != nil {
+		return m.Height
+	}
+	return 0
+}
+
+func (m *QueryOperatorEnvClassResponse) GetAllowedForModel() bool {
+	if m != nil {
+		return m.AllowedForModel
+	}
+	return false
+}
+
+// QueryV1DispatchPausesRequest optionally restricts the list to one model
+// (CHAINFIX1).
+type QueryV1DispatchPausesRequest struct {
+	ModelId []byte `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+}
+
+func (m *QueryV1DispatchPausesRequest) Reset()         { *m = QueryV1DispatchPausesRequest{} }
+func (m *QueryV1DispatchPausesRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryV1DispatchPausesRequest) ProtoMessage()    {}
+func (*QueryV1DispatchPausesRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{9}
+}
+func (m *QueryV1DispatchPausesRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1DispatchPausesRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1DispatchPausesRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1DispatchPausesRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1DispatchPausesRequest.Merge(m, src)
+}
+func (m *QueryV1DispatchPausesRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1DispatchPausesRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1DispatchPausesRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1DispatchPausesRequest proto.InternalMessageInfo
+
+func (m *QueryV1DispatchPausesRequest) GetModelId() []byte {
+	if m != nil {
+		return m.ModelId
+	}
+	return nil
+}
+
+// V1DispatchPauseEntryV1 is one V1 dispatch pause in force on a (model,
+// environment class). A pair paused for both reasons has two entries; the
+// admission cut-off is the smaller since_height of the pair.
+type V1DispatchPauseEntryV1 struct {
+	ModelId    []byte `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	EnvClassId string `protobuf:"bytes,2,opt,name=env_class_id,json=envClassId,proto3" json:"env_class_id,omitempty"`
+	// EventModelEnvDispatchPaused.reason: 1 = reference backlog, 2 = lost
+	// reference coverage.
+	Reason uint32 `protobuf:"varint,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Height the pause started (EventModelEnvDispatchPaused.height).
+	SinceHeight uint64 `protobuf:"varint,4,opt,name=since_height,json=sinceHeight,proto3" json:"since_height,omitempty"`
+	// ModelEnvVerifyBacklogState.pause_seq of the pair.
+	PauseSeq uint64 `protobuf:"varint,5,opt,name=pause_seq,json=pauseSeq,proto3" json:"pause_seq,omitempty"`
+}
+
+func (m *V1DispatchPauseEntryV1) Reset()         { *m = V1DispatchPauseEntryV1{} }
+func (m *V1DispatchPauseEntryV1) String() string { return proto.CompactTextString(m) }
+func (*V1DispatchPauseEntryV1) ProtoMessage()    {}
+func (*V1DispatchPauseEntryV1) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{10}
+}
+func (m *V1DispatchPauseEntryV1) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *V1DispatchPauseEntryV1) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_V1DispatchPauseEntryV1.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *V1DispatchPauseEntryV1) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_V1DispatchPauseEntryV1.Merge(m, src)
+}
+func (m *V1DispatchPauseEntryV1) XXX_Size() int {
+	return m.Size()
+}
+func (m *V1DispatchPauseEntryV1) XXX_DiscardUnknown() {
+	xxx_messageInfo_V1DispatchPauseEntryV1.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_V1DispatchPauseEntryV1 proto.InternalMessageInfo
+
+func (m *V1DispatchPauseEntryV1) GetModelId() []byte {
+	if m != nil {
+		return m.ModelId
+	}
+	return nil
+}
+
+func (m *V1DispatchPauseEntryV1) GetEnvClassId() string {
+	if m != nil {
+		return m.EnvClassId
+	}
+	return ""
+}
+
+func (m *V1DispatchPauseEntryV1) GetReason() uint32 {
+	if m != nil {
+		return m.Reason
+	}
+	return 0
+}
+
+func (m *V1DispatchPauseEntryV1) GetSinceHeight() uint64 {
+	if m != nil {
+		return m.SinceHeight
+	}
+	return 0
+}
+
+func (m *V1DispatchPauseEntryV1) GetPauseSeq() uint64 {
+	if m != nil {
+		return m.PauseSeq
+	}
+	return 0
+}
+
+// QueryV1DispatchPausesResponse lists the V1 dispatch pauses in force, in
+// (model, SHA-256(environment class)) store order. A dispatcher reconciles
+// its pause set with it at start-up and then follows the pause and resume
+// events.
+type QueryV1DispatchPausesResponse struct {
+	Pauses []V1DispatchPauseEntryV1 `protobuf:"bytes,1,rep,name=pauses,proto3" json:"pauses"`
+	// Height of the state the answer was read at.
+	Height uint64 `protobuf:"varint,2,opt,name=height,proto3" json:"height,omitempty"`
+	// The scan stopped at its row bound before the end; query per model.
+	Truncated bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+}
+
+func (m *QueryV1DispatchPausesResponse) Reset()         { *m = QueryV1DispatchPausesResponse{} }
+func (m *QueryV1DispatchPausesResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryV1DispatchPausesResponse) ProtoMessage()    {}
+func (*QueryV1DispatchPausesResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{11}
+}
+func (m *QueryV1DispatchPausesResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1DispatchPausesResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1DispatchPausesResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1DispatchPausesResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1DispatchPausesResponse.Merge(m, src)
+}
+func (m *QueryV1DispatchPausesResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1DispatchPausesResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1DispatchPausesResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1DispatchPausesResponse proto.InternalMessageInfo
+
+func (m *QueryV1DispatchPausesResponse) GetPauses() []V1DispatchPauseEntryV1 {
+	if m != nil {
+		return m.Pauses
+	}
+	return nil
+}
+
+func (m *QueryV1DispatchPausesResponse) GetHeight() uint64 {
+	if m != nil {
+		return m.Height
+	}
+	return 0
+}
+
+func (m *QueryV1DispatchPausesResponse) GetTruncated() bool {
+	if m != nil {
+		return m.Truncated
+	}
+	return false
+}
+
+// QueryV1VerifierTasksRequest names a Verifier (CHAINFIX1, package C G2).
+type QueryV1VerifierTasksRequest struct {
+	Verifier string `protobuf:"bytes,1,opt,name=verifier,proto3" json:"verifier,omitempty"`
+	// Continues the reference-group scan after this task id (the previous
+	// answer's reference_scan_next); empty starts it.
+	ReferenceScanAfter []byte `protobuf:"bytes,2,opt,name=reference_scan_after,json=referenceScanAfter,proto3" json:"reference_scan_after,omitempty"`
+}
+
+func (m *QueryV1VerifierTasksRequest) Reset()         { *m = QueryV1VerifierTasksRequest{} }
+func (m *QueryV1VerifierTasksRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryV1VerifierTasksRequest) ProtoMessage()    {}
+func (*QueryV1VerifierTasksRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{12}
+}
+func (m *QueryV1VerifierTasksRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1VerifierTasksRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1VerifierTasksRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1VerifierTasksRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1VerifierTasksRequest.Merge(m, src)
+}
+func (m *QueryV1VerifierTasksRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1VerifierTasksRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1VerifierTasksRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1VerifierTasksRequest proto.InternalMessageInfo
+
+func (m *QueryV1VerifierTasksRequest) GetVerifier() string {
+	if m != nil {
+		return m.Verifier
+	}
+	return ""
+}
+
+func (m *QueryV1VerifierTasksRequest) GetReferenceScanAfter() []byte {
+	if m != nil {
+		return m.ReferenceScanAfter
+	}
+	return nil
+}
+
+// V1VerifierTaskEntryV1 is one V1 task not concluded that the Verifier is
+// bound to.
+type V1VerifierTaskEntryV1 struct {
+	TaskId []byte `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The Verifier serves as a reference Verifier: a reference seat or
+	// substitute, or the reference group.
+	IsReference bool `protobuf:"varint,2,opt,name=is_reference,json=isReference,proto3" json:"is_reference,omitempty"`
+	// It holds a seat of the panel now (otherwise it is a substitute not yet
+	// woken, or, with reference_stage, a covering reference Verifier).
+	Seated bool `protobuf:"varint,3,opt,name=seated,proto3" json:"seated,omitempty"`
+	// The task is with the reference group and the Verifier is an active
+	// reference Verifier covering its model and environment class.
+	ReferenceStage bool `protobuf:"varint,4,opt,name=reference_stage,json=referenceStage,proto3" json:"reference_stage,omitempty"`
+}
+
+func (m *V1VerifierTaskEntryV1) Reset()         { *m = V1VerifierTaskEntryV1{} }
+func (m *V1VerifierTaskEntryV1) String() string { return proto.CompactTextString(m) }
+func (*V1VerifierTaskEntryV1) ProtoMessage()    {}
+func (*V1VerifierTaskEntryV1) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{13}
+}
+func (m *V1VerifierTaskEntryV1) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *V1VerifierTaskEntryV1) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_V1VerifierTaskEntryV1.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *V1VerifierTaskEntryV1) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_V1VerifierTaskEntryV1.Merge(m, src)
+}
+func (m *V1VerifierTaskEntryV1) XXX_Size() int {
+	return m.Size()
+}
+func (m *V1VerifierTaskEntryV1) XXX_DiscardUnknown() {
+	xxx_messageInfo_V1VerifierTaskEntryV1.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_V1VerifierTaskEntryV1 proto.InternalMessageInfo
+
+func (m *V1VerifierTaskEntryV1) GetTaskId() []byte {
+	if m != nil {
+		return m.TaskId
+	}
+	return nil
+}
+
+func (m *V1VerifierTaskEntryV1) GetIsReference() bool {
+	if m != nil {
+		return m.IsReference
+	}
+	return false
+}
+
+func (m *V1VerifierTaskEntryV1) GetSeated() bool {
+	if m != nil {
+		return m.Seated
+	}
+	return false
+}
+
+func (m *V1VerifierTaskEntryV1) GetReferenceStage() bool {
+	if m != nil {
+		return m.ReferenceStage
+	}
+	return false
+}
+
+// QueryV1VerifierTasksResponse lists the Verifier's seats and standing
+// substitutions on panels not concluded, then, for an active reference
+// Verifier, the tasks with the reference group it covers, in task order.
+type QueryV1VerifierTasksResponse struct {
+	Tasks []V1VerifierTaskEntryV1 `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks"`
+	// Height of the state the answer was read at.
+	Height uint64 `protobuf:"varint,2,opt,name=height,proto3" json:"height,omitempty"`
+	// The reference-group scan stopped at its row bound: ask again with
+	// reference_scan_after set to this task id.
+	ReferenceScanNext []byte `protobuf:"bytes,3,opt,name=reference_scan_next,json=referenceScanNext,proto3" json:"reference_scan_next,omitempty"`
+}
+
+func (m *QueryV1VerifierTasksResponse) Reset()         { *m = QueryV1VerifierTasksResponse{} }
+func (m *QueryV1VerifierTasksResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryV1VerifierTasksResponse) ProtoMessage()    {}
+func (*QueryV1VerifierTasksResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{14}
+}
+func (m *QueryV1VerifierTasksResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1VerifierTasksResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1VerifierTasksResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1VerifierTasksResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1VerifierTasksResponse.Merge(m, src)
+}
+func (m *QueryV1VerifierTasksResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1VerifierTasksResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1VerifierTasksResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1VerifierTasksResponse proto.InternalMessageInfo
+
+func (m *QueryV1VerifierTasksResponse) GetTasks() []V1VerifierTaskEntryV1 {
+	if m != nil {
+		return m.Tasks
+	}
+	return nil
+}
+
+func (m *QueryV1VerifierTasksResponse) GetHeight() uint64 {
+	if m != nil {
+		return m.Height
+	}
+	return 0
+}
+
+func (m *QueryV1VerifierTasksResponse) GetReferenceScanNext() []byte {
+	if m != nil {
+		return m.ReferenceScanNext
+	}
+	return nil
+}
+
+// QueryV1PanelVoteRequest selects one seat (CHAINFIX1, package C G3).
+type QueryV1PanelVoteRequest struct {
+	TaskId   []byte `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Verifier string `protobuf:"bytes,2,opt,name=verifier,proto3" json:"verifier,omitempty"`
+}
+
+func (m *QueryV1PanelVoteRequest) Reset()         { *m = QueryV1PanelVoteRequest{} }
+func (m *QueryV1PanelVoteRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryV1PanelVoteRequest) ProtoMessage()    {}
+func (*QueryV1PanelVoteRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{15}
+}
+func (m *QueryV1PanelVoteRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1PanelVoteRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1PanelVoteRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1PanelVoteRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1PanelVoteRequest.Merge(m, src)
+}
+func (m *QueryV1PanelVoteRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1PanelVoteRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1PanelVoteRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1PanelVoteRequest proto.InternalMessageInfo
+
+func (m *QueryV1PanelVoteRequest) GetTaskId() []byte {
+	if m != nil {
+		return m.TaskId
+	}
+	return nil
+}
+
+func (m *QueryV1PanelVoteRequest) GetVerifier() string {
+	if m != nil {
+		return m.Verifier
+	}
+	return ""
+}
+
+// QueryV1PanelVoteResponse returns the seat row (commit_hash, commit_height,
+// revealed, missed and the rest); found is false when the Verifier holds no
+// seat of the task, or the panel is concluded and released.
+type QueryV1PanelVoteResponse struct {
+	Found bool             `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	Vote  V1PanelVoteState `protobuf:"bytes,2,opt,name=vote,proto3" json:"vote"`
+}
+
+func (m *QueryV1PanelVoteResponse) Reset()         { *m = QueryV1PanelVoteResponse{} }
+func (m *QueryV1PanelVoteResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryV1PanelVoteResponse) ProtoMessage()    {}
+func (*QueryV1PanelVoteResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{16}
+}
+func (m *QueryV1PanelVoteResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1PanelVoteResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1PanelVoteResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1PanelVoteResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1PanelVoteResponse.Merge(m, src)
+}
+func (m *QueryV1PanelVoteResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1PanelVoteResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1PanelVoteResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1PanelVoteResponse proto.InternalMessageInfo
+
+func (m *QueryV1PanelVoteResponse) GetFound() bool {
+	if m != nil {
+		return m.Found
+	}
+	return false
+}
+
+func (m *QueryV1PanelVoteResponse) GetVote() V1PanelVoteState {
+	if m != nil {
+		return m.Vote
+	}
+	return V1PanelVoteState{}
+}
+
+// QueryV1TaskBillingInputsRequest selects one task (CHAINFIX1, package C
+// G5/G6).
+type QueryV1TaskBillingInputsRequest struct {
+	TaskId []byte `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+}
+
+func (m *QueryV1TaskBillingInputsRequest) Reset()         { *m = QueryV1TaskBillingInputsRequest{} }
+func (m *QueryV1TaskBillingInputsRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryV1TaskBillingInputsRequest) ProtoMessage()    {}
+func (*QueryV1TaskBillingInputsRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{17}
+}
+func (m *QueryV1TaskBillingInputsRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1TaskBillingInputsRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1TaskBillingInputsRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1TaskBillingInputsRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1TaskBillingInputsRequest.Merge(m, src)
+}
+func (m *QueryV1TaskBillingInputsRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1TaskBillingInputsRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1TaskBillingInputsRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1TaskBillingInputsRequest proto.InternalMessageInfo
+
+func (m *QueryV1TaskBillingInputsRequest) GetTaskId() []byte {
+	if m != nil {
+		return m.TaskId
+	}
+	return nil
+}
+
+// QueryV1TaskBillingInputsResponse returns what a Verifier's billing check
+// needs of the order.
+type QueryV1TaskBillingInputsResponse struct {
+	// The order carried a valid OrderInputTokensAttestationV1 and the task's
+	// parameters apply the input-token rule (input_token_tolerance > 0); the
+	// count is kept until the task is final.
+	InputTokenCountKnown bool `protobuf:"varint,1,opt,name=input_token_count_known,json=inputTokenCountKnown,proto3" json:"input_token_count_known,omitempty"`
+	// OrderInputTokensAttestationV1.input_token_count, when known.
+	InputTokenCount uint64 `protobuf:"varint,2,opt,name=input_token_count,json=inputTokenCount,proto3" json:"input_token_count,omitempty"`
+	// The order's work units W: TaskBudgetState.max_output_tokens (a speech
+	// task's receipt states milliseconds; its price is in these units).
+	WorkUnits uint64         `protobuf:"varint,3,opt,name=work_units,json=workUnits,proto3" json:"work_units,omitempty"`
+	TaskType  types.TaskType `protobuf:"varint,4,opt,name=task_type,json=taskType,proto3,enum=shared.v1.TaskType" json:"task_type,omitempty"`
+}
+
+func (m *QueryV1TaskBillingInputsResponse) Reset()         { *m = QueryV1TaskBillingInputsResponse{} }
+func (m *QueryV1TaskBillingInputsResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryV1TaskBillingInputsResponse) ProtoMessage()    {}
+func (*QueryV1TaskBillingInputsResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_ae47a657603c7b34, []int{18}
+}
+func (m *QueryV1TaskBillingInputsResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryV1TaskBillingInputsResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryV1TaskBillingInputsResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryV1TaskBillingInputsResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryV1TaskBillingInputsResponse.Merge(m, src)
+}
+func (m *QueryV1TaskBillingInputsResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryV1TaskBillingInputsResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryV1TaskBillingInputsResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryV1TaskBillingInputsResponse proto.InternalMessageInfo
+
+func (m *QueryV1TaskBillingInputsResponse) GetInputTokenCountKnown() bool {
+	if m != nil {
+		return m.InputTokenCountKnown
+	}
+	return false
+}
+
+func (m *QueryV1TaskBillingInputsResponse) GetInputTokenCount() uint64 {
+	if m != nil {
+		return m.InputTokenCount
+	}
+	return 0
+}
+
+func (m *QueryV1TaskBillingInputsResponse) GetWorkUnits() uint64 {
+	if m != nil {
+		return m.WorkUnits
+	}
+	return 0
+}
+
+func (m *QueryV1TaskBillingInputsResponse) GetTaskType() types.TaskType {
+	if m != nil {
+		return m.TaskType
+	}
+	return types.TaskType_TASK_TYPE_UNSPECIFIED
+}
+
 // QueryV1OutageClockRequest has no fields: the outage clock is global.
 type QueryV1OutageClockRequest struct {
 }
@@ -445,7 +1202,7 @@ func (m *QueryV1OutageClockRequest) Reset()         { *m = QueryV1OutageClockReq
 func (m *QueryV1OutageClockRequest) String() string { return proto.CompactTextString(m) }
 func (*QueryV1OutageClockRequest) ProtoMessage()    {}
 func (*QueryV1OutageClockRequest) Descriptor() ([]byte, []int) {
-	return fileDescriptor_ae47a657603c7b34, []int{7}
+	return fileDescriptor_ae47a657603c7b34, []int{19}
 }
 func (m *QueryV1OutageClockRequest) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -494,7 +1251,7 @@ func (m *QueryV1OutageClockResponse) Reset()         { *m = QueryV1OutageClockRe
 func (m *QueryV1OutageClockResponse) String() string { return proto.CompactTextString(m) }
 func (*QueryV1OutageClockResponse) ProtoMessage()    {}
 func (*QueryV1OutageClockResponse) Descriptor() ([]byte, []int) {
-	return fileDescriptor_ae47a657603c7b34, []int{8}
+	return fileDescriptor_ae47a657603c7b34, []int{20}
 }
 func (m *QueryV1OutageClockResponse) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -566,6 +1323,18 @@ func init() {
 	proto.RegisterType((*QueryV1DrawHeightSeedResponse)(nil), "task.v1.QueryV1DrawHeightSeedResponse")
 	proto.RegisterType((*QueryV1MaterialHolderStatsRequest)(nil), "task.v1.QueryV1MaterialHolderStatsRequest")
 	proto.RegisterType((*QueryV1MaterialHolderStatsResponse)(nil), "task.v1.QueryV1MaterialHolderStatsResponse")
+	proto.RegisterType((*QueryOperatorEnvClassRequest)(nil), "task.v1.QueryOperatorEnvClassRequest")
+	proto.RegisterType((*QueryOperatorEnvClassResponse)(nil), "task.v1.QueryOperatorEnvClassResponse")
+	proto.RegisterType((*QueryV1DispatchPausesRequest)(nil), "task.v1.QueryV1DispatchPausesRequest")
+	proto.RegisterType((*V1DispatchPauseEntryV1)(nil), "task.v1.V1DispatchPauseEntryV1")
+	proto.RegisterType((*QueryV1DispatchPausesResponse)(nil), "task.v1.QueryV1DispatchPausesResponse")
+	proto.RegisterType((*QueryV1VerifierTasksRequest)(nil), "task.v1.QueryV1VerifierTasksRequest")
+	proto.RegisterType((*V1VerifierTaskEntryV1)(nil), "task.v1.V1VerifierTaskEntryV1")
+	proto.RegisterType((*QueryV1VerifierTasksResponse)(nil), "task.v1.QueryV1VerifierTasksResponse")
+	proto.RegisterType((*QueryV1PanelVoteRequest)(nil), "task.v1.QueryV1PanelVoteRequest")
+	proto.RegisterType((*QueryV1PanelVoteResponse)(nil), "task.v1.QueryV1PanelVoteResponse")
+	proto.RegisterType((*QueryV1TaskBillingInputsRequest)(nil), "task.v1.QueryV1TaskBillingInputsRequest")
+	proto.RegisterType((*QueryV1TaskBillingInputsResponse)(nil), "task.v1.QueryV1TaskBillingInputsResponse")
 	proto.RegisterType((*QueryV1OutageClockRequest)(nil), "task.v1.QueryV1OutageClockRequest")
 	proto.RegisterType((*QueryV1OutageClockResponse)(nil), "task.v1.QueryV1OutageClockResponse")
 }
@@ -573,58 +1342,93 @@ func init() {
 func init() { proto.RegisterFile("task/v1/query_v1_material.proto", fileDescriptor_ae47a657603c7b34) }
 
 var fileDescriptor_ae47a657603c7b34 = []byte{
-	// 804 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x84, 0x54, 0xcd, 0x6e, 0x23, 0x45,
-	0x10, 0xce, 0x24, 0xb6, 0x93, 0x2d, 0x27, 0x39, 0xcc, 0x86, 0x30, 0xeb, 0x4d, 0x1c, 0x33, 0x68,
-	0x85, 0x2f, 0xd8, 0xeb, 0x2c, 0x70, 0x40, 0x88, 0x55, 0x9c, 0x08, 0x6d, 0x04, 0xab, 0xdd, 0x4c,
-	0x90, 0x0f, 0x5c, 0x46, 0x9d, 0xe9, 0x8a, 0xdd, 0xb2, 0xdd, 0xed, 0xed, 0xee, 0xb1, 0xd9, 0x17,
-	0x40, 0x1c, 0x79, 0x18, 0x1e, 0x22, 0xc7, 0x15, 0x27, 0x4e, 0x08, 0x25, 0x8f, 0xc0, 0x0b, 0xa0,
-	0xfe, 0x19, 0x33, 0x4b, 0x42, 0x38, 0x25, 0xfd, 0xd5, 0xf7, 0x55, 0xd5, 0x57, 0x55, 0x1e, 0x38,
-	0xd0, 0x44, 0x8d, 0xbb, 0xf3, 0x5e, 0xf7, 0x4d, 0x8e, 0xf2, 0x6d, 0x3a, 0xef, 0xa5, 0x53, 0xa2,
-	0x51, 0x32, 0x32, 0xe9, 0xcc, 0xa4, 0xd0, 0x22, 0x5c, 0x37, 0x84, 0xce, 0xbc, 0xd7, 0x78, 0x94,
-	0x09, 0x35, 0x15, 0x2a, 0xb5, 0x70, 0xd7, 0x3d, 0x1c, 0xa7, 0xb1, 0x33, 0x14, 0x43, 0xe1, 0x70,
-	0xf3, 0x9f, 0x47, 0xf7, 0xd5, 0x88, 0x48, 0xa4, 0x26, 0xb9, 0x44, 0xa5, 0x53, 0xe4, 0x99, 0xa0,
-	0x8c, 0x0f, 0x7d, 0x78, 0xb7, 0xa8, 0x3c, 0xef, 0xa5, 0x24, 0xa7, 0x4c, 0x7b, 0x7c, 0xaf, 0x84,
-	0x67, 0x82, 0x2b, 0x7c, 0x93, 0x23, 0xcf, 0xf0, 0x0e, 0xd5, 0x8c, 0x70, 0xf4, 0x6d, 0x36, 0x3e,
-	0x2c, 0xe1, 0x0b, 0x26, 0x97, 0x65, 0xe2, 0xaf, 0xe0, 0xf1, 0x99, 0xb1, 0x36, 0xe8, 0x1d, 0x99,
-	0x22, 0x2f, 0xbd, 0xbb, 0xc4, 0xa4, 0x55, 0x3a, 0xdc, 0x07, 0x6b, 0x30, 0x65, 0x34, 0x0a, 0x5a,
-	0x41, 0x7b, 0xb3, 0x5f, 0xb9, 0xfa, 0x2b, 0x5a, 0x4d, 0x6a, 0x06, 0x3c, 0xa5, 0xf1, 0x4f, 0x15,
-	0xf8, 0xe0, 0x5f, 0xca, 0x01, 0xc3, 0xc5, 0xa0, 0xf7, 0x3f, 0xc2, 0xf0, 0x00, 0xea, 0xd6, 0x54,
-	0x3a, 0xe6, 0x62, 0xc1, 0xa3, 0xd5, 0x56, 0xd0, 0xde, 0x48, 0xc0, 0x42, 0xdf, 0x1a, 0x24, 0x8c,
-	0x60, 0x5d, 0x91, 0xe9, 0x6c, 0x82, 0x34, 0x5a, 0xb3, 0xc1, 0xe2, 0x19, 0x7e, 0x09, 0x90, 0x09,
-	0x9e, 0x4d, 0x72, 0xc5, 0x04, 0x8f, 0x2a, 0xad, 0xa0, 0xbd, 0x7d, 0xd8, 0xe8, 0xf8, 0x35, 0x74,
-	0x6c, 0x2f, 0xc7, 0xcb, 0xf8, 0xa0, 0x97, 0x94, 0xd8, 0xa6, 0x2c, 0x95, 0x64, 0x91, 0x8e, 0x90,
-	0x0d, 0x47, 0x3a, 0xaa, 0xb6, 0x82, 0x76, 0x25, 0x01, 0x03, 0xbd, 0xb0, 0x48, 0xf8, 0x31, 0x6c,
-	0x11, 0x9e, 0x8d, 0x84, 0x2c, 0x28, 0x35, 0x4b, 0xd9, 0x74, 0xa0, 0x27, 0x3d, 0x85, 0xda, 0x42,
-	0xc8, 0x31, 0xca, 0x68, 0xbd, 0x15, 0xb4, 0x1f, 0xf4, 0xa3, 0xdf, 0x7e, 0xfd, 0x74, 0xc7, 0x6f,
-	0xfc, 0x88, 0x52, 0x89, 0x4a, 0x9d, 0x6b, 0x33, 0xe3, 0xc4, 0xf3, 0xc2, 0x27, 0xb0, 0x5d, 0xdc,
-	0x8d, 0x77, 0xbc, 0x61, 0x4d, 0x6d, 0x15, 0xa8, 0x33, 0xfd, 0x05, 0x6c, 0x14, 0x40, 0xf4, 0xa0,
-	0x15, 0xb4, 0xeb, 0x25, 0x63, 0xc5, 0x7c, 0xbf, 0x13, 0xd9, 0xf8, 0x5c, 0x13, 0x8d, 0xc9, 0x92,
-	0x1b, 0x7e, 0x0e, 0x55, 0xbb, 0xec, 0x08, 0xac, 0xe8, 0x60, 0x29, 0x1a, 0xf4, 0x5e, 0x1b, 0xfc,
-	0x48, 0x29, 0x36, 0xe4, 0x53, 0xe4, 0xda, 0x29, 0x1d, 0x3b, 0x3c, 0x85, 0x87, 0x12, 0x2f, 0x51,
-	0x9a, 0xfb, 0x49, 0xe7, 0x28, 0xd9, 0x25, 0x43, 0xa9, 0xa2, 0x7a, 0x6b, 0xed, 0x5e, 0x53, 0xe1,
-	0x52, 0x34, 0x28, 0x34, 0x71, 0x02, 0x7b, 0x77, 0x9f, 0x91, 0x9a, 0x99, 0x1b, 0x0d, 0x0f, 0xa1,
-	0x32, 0x67, 0xb8, 0xb0, 0xb7, 0x50, 0x3f, 0x6c, 0x96, 0x1a, 0xbc, 0xe3, 0x78, 0x12, 0xcb, 0x8d,
-	0x8f, 0x97, 0x39, 0x4f, 0x96, 0x0b, 0x3a, 0x47, 0xa4, 0xc5, 0x6d, 0xde, 0xda, 0x55, 0x70, 0x7b,
-	0x57, 0xf1, 0x19, 0xec, 0xff, 0x47, 0x12, 0xdf, 0xd9, 0x53, 0xa8, 0x28, 0x44, 0xea, 0x3b, 0xdb,
-	0x5b, 0x76, 0xf6, 0x3e, 0xdd, 0xcd, 0xcd, 0x32, 0x63, 0x0a, 0x1f, 0xf9, 0x94, 0x45, 0xdb, 0x2f,
-	0xc4, 0x84, 0xa2, 0x34, 0x1c, 0x55, 0x34, 0xf7, 0x1c, 0xb6, 0x47, 0x16, 0x4d, 0x2f, 0x72, 0x66,
-	0xfe, 0xda, 0x02, 0xf7, 0x8d, 0x75, 0xcb, 0xf1, 0xfb, 0x8e, 0x1e, 0x53, 0x88, 0xef, 0xab, 0xe2,
-	0xbb, 0xff, 0x1a, 0xaa, 0xca, 0x00, 0xbe, 0xfd, 0xb8, 0x34, 0x58, 0x47, 0x3f, 0x61, 0x6a, 0x96,
-	0x6b, 0xb4, 0x2a, 0x6b, 0xa2, 0x5f, 0xb9, 0xfa, 0xe3, 0x60, 0x25, 0x71, 0xb2, 0xf8, 0x31, 0x3c,
-	0xf2, 0x55, 0x5e, 0xe5, 0x9a, 0x0c, 0xf1, 0x78, 0x22, 0xb2, 0xb1, 0xf7, 0x10, 0xff, 0xbc, 0x0a,
-	0x8d, 0xbb, 0xa2, 0xbe, 0xf6, 0x0e, 0x54, 0xdd, 0x2d, 0x07, 0xf6, 0x96, 0xdd, 0x23, 0xfc, 0x0c,
-	0xaa, 0x99, 0xa1, 0xd9, 0xdf, 0x74, 0x79, 0xd5, 0x2e, 0xc5, 0x6b, 0x92, 0x2b, 0x97, 0xc7, 0x9f,
-	0xa2, 0x25, 0x87, 0xbb, 0x50, 0xf3, 0x4b, 0x5c, 0xb3, 0x4b, 0xf4, 0xaf, 0xf0, 0x19, 0xec, 0x4e,
-	0x09, 0xcf, 0xc9, 0x24, 0x15, 0x56, 0x9e, 0x32, 0x9e, 0x5e, 0x0a, 0x99, 0xa1, 0xfd, 0xe1, 0x6f,
-	0x24, 0x0f, 0x5d, 0xd4, 0xe5, 0x3e, 0xe5, 0xdf, 0x98, 0x50, 0x78, 0x06, 0x9b, 0x14, 0xb3, 0x09,
-	0x91, 0x44, 0x33, 0xc1, 0x55, 0x54, 0x6d, 0xad, 0xb5, 0xeb, 0x87, 0x9f, 0x94, 0x66, 0xf3, 0xb2,
-	0xa4, 0x3a, 0xf9, 0x87, 0x5a, 0x1e, 0xd0, 0x7b, 0x29, 0xfa, 0xcf, 0xaf, 0xae, 0x9b, 0xc1, 0xbb,
-	0xeb, 0x66, 0xf0, 0xe7, 0x75, 0x33, 0xf8, 0xe5, 0xa6, 0xb9, 0xf2, 0xee, 0xa6, 0xb9, 0xf2, 0xfb,
-	0x4d, 0x73, 0xe5, 0x87, 0x27, 0x43, 0xa6, 0x47, 0xf9, 0x45, 0x27, 0x13, 0xd3, 0xee, 0xf7, 0x32,
-	0xc7, 0x57, 0x33, 0xe4, 0x5d, 0x2e, 0x28, 0x76, 0x7f, 0xec, 0xda, 0x8f, 0xae, 0x7e, 0x3b, 0x43,
-	0x75, 0x51, 0xb3, 0x9f, 0xdb, 0x67, 0x7f, 0x07, 0x00, 0x00, 0xff, 0xff, 0xaa, 0x86, 0x8e, 0xb1,
-	0x51, 0x06, 0x00, 0x00,
+	// 1368 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x8c, 0x57, 0x4f, 0x6f, 0xdb, 0xc6,
+	0x12, 0x37, 0x6d, 0xd9, 0x96, 0xc6, 0xff, 0x5e, 0x18, 0x3f, 0x87, 0x71, 0x6c, 0x59, 0xe1, 0x43,
+	0x10, 0x23, 0xc0, 0xb3, 0xa2, 0xfc, 0x3b, 0x04, 0xef, 0x35, 0xb5, 0x9d, 0x04, 0x31, 0xda, 0x34,
+	0x09, 0xed, 0xea, 0xd0, 0x0b, 0xb1, 0x21, 0xc7, 0xd2, 0x42, 0xd4, 0xae, 0xcc, 0x5d, 0x4a, 0xc9,
+	0xbd, 0x28, 0x0a, 0xf4, 0xd2, 0x43, 0x4f, 0xfd, 0x04, 0xbd, 0xb7, 0xb7, 0x7e, 0x81, 0x1c, 0x83,
+	0x1e, 0x8a, 0x9e, 0x8a, 0x22, 0xf9, 0x08, 0xfd, 0x02, 0xc5, 0x2e, 0x97, 0x14, 0x2d, 0xc9, 0x71,
+	0x4e, 0xf6, 0xfe, 0xe6, 0xcf, 0xce, 0x6f, 0x66, 0x38, 0xb3, 0x82, 0x2d, 0x49, 0x44, 0xa7, 0xde,
+	0x6f, 0xd4, 0x4f, 0x12, 0x8c, 0x5f, 0xfb, 0xfd, 0x86, 0xdf, 0x25, 0x12, 0x63, 0x4a, 0xa2, 0x9d,
+	0x5e, 0xcc, 0x25, 0xb7, 0xe7, 0x95, 0xc2, 0x4e, 0xbf, 0xb1, 0x7e, 0x39, 0xe0, 0xa2, 0xcb, 0x85,
+	0xaf, 0xe1, 0x7a, 0x7a, 0x48, 0x75, 0xd6, 0x57, 0x5b, 0xbc, 0xc5, 0x53, 0x5c, 0xfd, 0x67, 0xd0,
+	0x4d, 0xd1, 0x26, 0x31, 0x86, 0xca, 0x79, 0x97, 0x87, 0x18, 0x29, 0xcb, 0x63, 0x1a, 0xe1, 0xb8,
+	0x38, 0x46, 0x21, 0x7d, 0x64, 0x01, 0x0f, 0x29, 0x6b, 0x19, 0xf1, 0x5a, 0x16, 0x58, 0xbf, 0xe1,
+	0x93, 0x24, 0xa4, 0xd2, 0xe0, 0x1b, 0x05, 0x3c, 0xe0, 0x4c, 0xe0, 0x49, 0x82, 0x2c, 0xc0, 0x09,
+	0x56, 0x3d, 0xc2, 0xd0, 0xb0, 0x58, 0xbf, 0x54, 0xc0, 0x07, 0x34, 0xce, 0xaf, 0x71, 0xff, 0x07,
+	0x57, 0x5e, 0x28, 0xe6, 0xcd, 0xc6, 0xae, 0xba, 0xe4, 0xa9, 0x21, 0xef, 0x29, 0xb7, 0x42, 0xda,
+	0x9b, 0xa0, 0xf9, 0xfb, 0x34, 0x74, 0xac, 0x9a, 0xb5, 0xbd, 0xb8, 0x57, 0x7a, 0xf3, 0xb7, 0x33,
+	0xed, 0xcd, 0x29, 0xf0, 0x20, 0x74, 0xbf, 0x29, 0xc1, 0xbf, 0x47, 0x2c, 0x9b, 0x14, 0x07, 0xcd,
+	0xc6, 0x39, 0x86, 0xf6, 0x16, 0x2c, 0x68, 0x52, 0x7e, 0x87, 0xf1, 0x01, 0x73, 0xa6, 0x6b, 0xd6,
+	0x76, 0xd9, 0x03, 0x0d, 0x7d, 0xa6, 0x10, 0xdb, 0x81, 0x79, 0x41, 0xba, 0xbd, 0x08, 0x43, 0x67,
+	0x46, 0x0b, 0xb3, 0xa3, 0x7d, 0x1f, 0x20, 0xe0, 0x2c, 0x88, 0x12, 0x41, 0x39, 0x73, 0x4a, 0x35,
+	0x6b, 0x7b, 0xf9, 0xd6, 0xfa, 0x8e, 0xa9, 0xd2, 0x8e, 0x8e, 0x65, 0x3f, 0x97, 0x37, 0x1b, 0x5e,
+	0x41, 0x5b, 0x5d, 0x1b, 0xc6, 0x64, 0xe0, 0xb7, 0x91, 0xb6, 0xda, 0xd2, 0x99, 0xad, 0x59, 0xdb,
+	0x25, 0x0f, 0x14, 0xf4, 0x44, 0x23, 0xf6, 0x7f, 0x60, 0x89, 0xb0, 0xa0, 0xcd, 0xe3, 0x4c, 0x65,
+	0x4e, 0xab, 0x2c, 0xa6, 0xa0, 0x51, 0xba, 0x09, 0x73, 0x03, 0x1e, 0x77, 0x30, 0x76, 0xe6, 0x6b,
+	0xd6, 0x76, 0x65, 0xcf, 0xf9, 0xed, 0x97, 0xff, 0xae, 0x9a, 0x86, 0xd8, 0x0d, 0xc3, 0x18, 0x85,
+	0x38, 0x94, 0x2a, 0xc7, 0x9e, 0xd1, 0xb3, 0xaf, 0xc1, 0x72, 0xd6, 0x56, 0x86, 0x71, 0x59, 0x93,
+	0x5a, 0xca, 0xd0, 0x94, 0xf4, 0x3d, 0x28, 0x67, 0x80, 0x53, 0xa9, 0x59, 0xdb, 0x0b, 0x05, 0x62,
+	0x59, 0x7e, 0x3f, 0xe7, 0x41, 0xe7, 0x50, 0x12, 0x89, 0x5e, 0xae, 0x6b, 0xdf, 0x85, 0x59, 0x5d,
+	0x6c, 0x07, 0xb4, 0xd1, 0x56, 0x6e, 0xd4, 0x6c, 0x3c, 0x57, 0xf8, 0xae, 0x10, 0xb4, 0xc5, 0xba,
+	0xc8, 0x64, 0x6a, 0x99, 0x6a, 0xdb, 0x07, 0x70, 0x31, 0xc6, 0x63, 0x8c, 0x55, 0xff, 0xf8, 0x7d,
+	0x8c, 0xe9, 0x31, 0xc5, 0x58, 0x38, 0x0b, 0xb5, 0x99, 0x0f, 0x92, 0xb2, 0x73, 0xa3, 0x66, 0x66,
+	0xe3, 0x7a, 0xb0, 0x31, 0xb9, 0x8d, 0x44, 0x4f, 0xf5, 0xa8, 0x7d, 0x0b, 0x4a, 0x7d, 0x8a, 0x03,
+	0xdd, 0x0b, 0x0b, 0xb7, 0xaa, 0x85, 0x00, 0x27, 0x34, 0x8f, 0xa7, 0x75, 0xdd, 0xfd, 0xdc, 0xe7,
+	0xc3, 0xbc, 0x40, 0x87, 0x88, 0x61, 0xd6, 0x9b, 0x63, 0xb5, 0xb2, 0xc6, 0x6b, 0xe5, 0xbe, 0x80,
+	0xcd, 0x33, 0x9c, 0x98, 0xc8, 0x6e, 0x42, 0x49, 0x20, 0x86, 0x26, 0xb2, 0x8d, 0x3c, 0xb2, 0xd3,
+	0xea, 0x69, 0xde, 0xb4, 0xa6, 0x1b, 0xc2, 0x55, 0xe3, 0x32, 0x0b, 0xfb, 0x09, 0x8f, 0x42, 0x8c,
+	0x95, 0x8e, 0xc8, 0x82, 0x7b, 0x00, 0xcb, 0x6d, 0x8d, 0xfa, 0x2f, 0x13, 0xaa, 0xfe, 0xea, 0x0b,
+	0x3e, 0x94, 0xd6, 0xa5, 0x54, 0x7f, 0x2f, 0x55, 0x77, 0x43, 0x70, 0x3f, 0x74, 0x8b, 0x89, 0xfe,
+	0x13, 0x98, 0x15, 0x0a, 0x30, 0xe1, 0xbb, 0x85, 0xc4, 0xa6, 0xea, 0x0f, 0xa9, 0xe8, 0x25, 0x12,
+	0xb5, 0x95, 0x26, 0xb1, 0x57, 0x7a, 0xf3, 0xe7, 0xd6, 0x94, 0x97, 0x9a, 0xb9, 0x5f, 0x5b, 0x26,
+	0xc9, 0xcf, 0x7a, 0x18, 0x13, 0xc9, 0xe3, 0x47, 0xac, 0xbf, 0x1f, 0x11, 0x91, 0xf3, 0xd8, 0x87,
+	0x7f, 0x71, 0x23, 0xf2, 0x49, 0x1a, 0xef, 0xb9, 0x4c, 0x56, 0x32, 0x0b, 0x03, 0xdb, 0x5b, 0x50,
+	0x4e, 0x27, 0x20, 0x0d, 0xf5, 0xa7, 0x9e, 0x4d, 0x83, 0x79, 0x8d, 0x1e, 0x84, 0xee, 0xaf, 0x96,
+	0x29, 0xd3, 0x78, 0x18, 0x86, 0xe8, 0x3a, 0x94, 0x43, 0x0c, 0x22, 0x35, 0x31, 0xf5, 0xfd, 0x65,
+	0x2f, 0x3f, 0xdb, 0xf7, 0xd3, 0x24, 0xa0, 0xf6, 0x5d, 0xec, 0xae, 0x51, 0x6f, 0x63, 0x09, 0x40,
+	0x7b, 0x0d, 0xe6, 0x4c, 0xf7, 0xcc, 0xe8, 0xee, 0x31, 0x27, 0xfb, 0x06, 0x5c, 0x20, 0x51, 0xc4,
+	0x07, 0x18, 0xfa, 0xc7, 0x3c, 0xf6, 0x75, 0xa0, 0x7a, 0xd8, 0x94, 0xbd, 0x15, 0x23, 0x78, 0xcc,
+	0xe3, 0xa7, 0x0a, 0x76, 0x1f, 0x0c, 0x1b, 0x95, 0x8a, 0x1e, 0x91, 0x41, 0xfb, 0x39, 0x49, 0x04,
+	0xe6, 0x39, 0x2c, 0xd2, 0xb7, 0x26, 0xd1, 0xff, 0xd9, 0x82, 0xb5, 0x11, 0xe3, 0x47, 0x4c, 0x2a,
+	0x87, 0xe7, 0xda, 0xda, 0x35, 0x58, 0x44, 0xd6, 0xf7, 0x03, 0xc5, 0x2f, 0xcb, 0x6f, 0xc5, 0x03,
+	0x34, 0x94, 0x0f, 0x42, 0x45, 0x31, 0x46, 0x22, 0x38, 0xd3, 0x14, 0x97, 0x3c, 0x73, 0xb2, 0xaf,
+	0xc2, 0xa2, 0xa0, 0xea, 0xd3, 0x37, 0x09, 0x28, 0xe9, 0x04, 0x2c, 0x68, 0xcc, 0x4c, 0xba, 0x2b,
+	0x50, 0xe9, 0xa9, 0x68, 0x7c, 0x81, 0x27, 0x66, 0x5a, 0x96, 0x35, 0x70, 0x88, 0x27, 0xee, 0x0f,
+	0xd6, 0xf0, 0xdb, 0x1a, 0xe1, 0x6d, 0x8a, 0xf6, 0x7f, 0x98, 0xd3, 0xda, 0xaa, 0x65, 0x66, 0x46,
+	0x06, 0xd3, 0x24, 0xb6, 0xa6, 0x34, 0xc6, 0xa8, 0x50, 0x9b, 0xe9, 0x53, 0xb5, 0xd9, 0x80, 0x8a,
+	0x8c, 0x13, 0x16, 0x10, 0x99, 0x6f, 0x87, 0x21, 0xe0, 0x7e, 0x67, 0xe5, 0x2b, 0x2d, 0x9b, 0x4f,
+	0x47, 0x44, 0x74, 0xf2, 0x6a, 0xdc, 0x81, 0x72, 0x36, 0xeb, 0xce, 0xed, 0xe4, 0x5c, 0xd3, 0xbe,
+	0x07, 0xab, 0xc3, 0x59, 0x29, 0x02, 0xc2, 0x7c, 0x72, 0x2c, 0x31, 0x3e, 0xd5, 0xce, 0xc3, 0xc1,
+	0x78, 0x18, 0x10, 0xb6, 0xab, 0xe4, 0xee, 0x8f, 0x96, 0xda, 0x90, 0xc5, 0x40, 0xb2, 0xca, 0x9e,
+	0xb3, 0x21, 0xaf, 0xc2, 0x22, 0x15, 0x7e, 0xee, 0xd1, 0xac, 0xc8, 0x05, 0x2a, 0xbc, 0x0c, 0x52,
+	0xf9, 0x11, 0x58, 0x48, 0x82, 0x39, 0xd9, 0xd7, 0x61, 0xa5, 0x10, 0xab, 0x24, 0x2d, 0x34, 0x9d,
+	0xbb, 0x3c, 0x0c, 0x50, 0xa1, 0xee, 0x4f, 0x56, 0xde, 0xb9, 0x23, 0xa9, 0x32, 0x05, 0xbc, 0x0f,
+	0xb3, 0x2a, 0x9c, 0xac, 0x7e, 0xc5, 0xb9, 0x3d, 0x81, 0x52, 0xf6, 0x65, 0x69, 0x93, 0x33, 0xab,
+	0x77, 0xa7, 0xb8, 0x75, 0x74, 0x26, 0x19, 0xbe, 0x4a, 0x3f, 0xbf, 0x2c, 0x07, 0x17, 0x4e, 0x25,
+	0xf2, 0x0b, 0x7c, 0x25, 0x5d, 0x06, 0x97, 0x4c, 0xa4, 0x7a, 0xa3, 0x35, 0xb9, 0xc4, 0x8f, 0x7b,
+	0xa3, 0x9c, 0xaa, 0xf7, 0xf4, 0xc7, 0xd6, 0xdb, 0x45, 0x70, 0xc6, 0xef, 0x33, 0x59, 0x59, 0x85,
+	0xd9, 0x63, 0x9e, 0xb0, 0x6c, 0x10, 0xa5, 0x07, 0xfb, 0x36, 0x94, 0xfa, 0x3c, 0x1f, 0x42, 0x97,
+	0x47, 0x77, 0xb0, 0xf2, 0x50, 0x9c, 0x3f, 0x5a, 0xd9, 0xfd, 0x14, 0xb6, 0xcc, 0x35, 0x2a, 0x8f,
+	0x7b, 0x34, 0x8a, 0x28, 0x6b, 0x1d, 0xb0, 0x5e, 0x32, 0xdc, 0x24, 0xe7, 0x3c, 0xc1, 0x7e, 0xb7,
+	0xa0, 0x76, 0xb6, 0x0b, 0x13, 0xf1, 0x5d, 0xb8, 0x44, 0x15, 0xe2, 0x4b, 0xde, 0x41, 0xe6, 0x07,
+	0x3c, 0x61, 0xd9, 0xd3, 0x2b, 0xe5, 0xb0, 0xaa, 0xc5, 0x47, 0x4a, 0xba, 0xaf, 0x84, 0xe9, 0x7b,
+	0xe4, 0x06, 0x5c, 0x18, 0x33, 0x33, 0xd5, 0x5c, 0x19, 0x31, 0xb0, 0x37, 0x01, 0xd4, 0x63, 0xc7,
+	0x4f, 0x18, 0x95, 0xc2, 0x0c, 0xd3, 0x8a, 0x42, 0xbe, 0x54, 0x80, 0x7d, 0x13, 0x2a, 0x9a, 0x85,
+	0x7c, 0xdd, 0x43, 0xf3, 0x68, 0xbb, 0xb8, 0x93, 0xbe, 0x80, 0x55, 0x92, 0x54, 0xe8, 0x47, 0xaf,
+	0x7b, 0xe8, 0x95, 0xa5, 0xf9, 0xcf, 0xbd, 0x02, 0x97, 0x0d, 0xaf, 0x67, 0x89, 0xea, 0xd6, 0xfd,
+	0x88, 0x07, 0x1d, 0x93, 0x14, 0xf7, 0xdb, 0x69, 0x58, 0x9f, 0x24, 0x1d, 0x56, 0xa8, 0xc8, 0x2e,
+	0x3d, 0xd8, 0x77, 0x60, 0x36, 0x50, 0x6a, 0xe3, 0x7b, 0x42, 0xbb, 0xd0, 0x93, 0x48, 0xfb, 0x31,
+	0xaf, 0x24, 0xad, 0x7c, 0xe6, 0x86, 0xb8, 0x0d, 0x6b, 0x5d, 0xc2, 0x12, 0x12, 0xf9, 0x5c, 0x9b,
+	0xfb, 0x94, 0xa9, 0x55, 0x11, 0x64, 0x1f, 0xdb, 0xc5, 0x54, 0x9a, 0xfa, 0x3e, 0x60, 0x8f, 0x95,
+	0xc8, 0x7e, 0x01, 0x8b, 0xe9, 0xda, 0x22, 0x92, 0x72, 0x26, 0x9c, 0x59, 0xfd, 0x5d, 0x5d, 0x2f,
+	0x34, 0xcb, 0xd3, 0x82, 0xd5, 0xc3, 0xa1, 0x6a, 0xb1, 0x75, 0x4e, 0xb9, 0xd8, 0x7b, 0xf0, 0xe6,
+	0x5d, 0xd5, 0x7a, 0xfb, 0xae, 0x6a, 0xfd, 0xf5, 0xae, 0x6a, 0x7d, 0xff, 0xbe, 0x3a, 0xf5, 0xf6,
+	0x7d, 0x75, 0xea, 0x8f, 0xf7, 0xd5, 0xa9, 0xaf, 0xae, 0xb5, 0xa8, 0x6c, 0x27, 0x2f, 0x77, 0x02,
+	0xde, 0xad, 0x1f, 0xc5, 0x09, 0x3e, 0xeb, 0x21, 0xab, 0x33, 0x1e, 0x62, 0xfd, 0x55, 0x5d, 0xff,
+	0x1e, 0x50, 0xc5, 0x10, 0x2f, 0xe7, 0xf4, 0x2f, 0x81, 0xdb, 0xff, 0x04, 0x00, 0x00, 0xff, 0xff,
+	0x5c, 0x78, 0xdb, 0xb4, 0x0b, 0x0d, 0x00, 0x00,
 }
 
 func (m *QueryV1AuditMaterialRequest) Marshal() (dAtA []byte, err error) {
@@ -933,6 +1737,539 @@ func (m *QueryV1MaterialHolderStatsResponse) MarshalToSizedBuffer(dAtA []byte) (
 	return len(dAtA) - i, nil
 }
 
+func (m *QueryOperatorEnvClassRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryOperatorEnvClassRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryOperatorEnvClassRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.ModelId) > 0 {
+		i -= len(m.ModelId)
+		copy(dAtA[i:], m.ModelId)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.ModelId)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.OperatorAddress) > 0 {
+		i -= len(m.OperatorAddress)
+		copy(dAtA[i:], m.OperatorAddress)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.OperatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryOperatorEnvClassResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryOperatorEnvClassResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryOperatorEnvClassResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.AllowedForModel {
+		i--
+		if m.AllowedForModel {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.Height != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.Height))
+		i--
+		dAtA[i] = 0x18
+	}
+	{
+		size, err := m.State.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x12
+	if m.Declared {
+		i--
+		if m.Declared {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1DispatchPausesRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1DispatchPausesRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1DispatchPausesRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.ModelId) > 0 {
+		i -= len(m.ModelId)
+		copy(dAtA[i:], m.ModelId)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.ModelId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *V1DispatchPauseEntryV1) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *V1DispatchPauseEntryV1) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *V1DispatchPauseEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.PauseSeq != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.PauseSeq))
+		i--
+		dAtA[i] = 0x28
+	}
+	if m.SinceHeight != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.SinceHeight))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.Reason != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.Reason))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.EnvClassId) > 0 {
+		i -= len(m.EnvClassId)
+		copy(dAtA[i:], m.EnvClassId)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.EnvClassId)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.ModelId) > 0 {
+		i -= len(m.ModelId)
+		copy(dAtA[i:], m.ModelId)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.ModelId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1DispatchPausesResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1DispatchPausesResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1DispatchPausesResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Truncated {
+		i--
+		if m.Truncated {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.Height != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.Height))
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.Pauses) > 0 {
+		for iNdEx := len(m.Pauses) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Pauses[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintQueryV1Material(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1VerifierTasksRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1VerifierTasksRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1VerifierTasksRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.ReferenceScanAfter) > 0 {
+		i -= len(m.ReferenceScanAfter)
+		copy(dAtA[i:], m.ReferenceScanAfter)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.ReferenceScanAfter)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.Verifier) > 0 {
+		i -= len(m.Verifier)
+		copy(dAtA[i:], m.Verifier)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.Verifier)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *V1VerifierTaskEntryV1) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *V1VerifierTaskEntryV1) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *V1VerifierTaskEntryV1) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.ReferenceStage {
+		i--
+		if m.ReferenceStage {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.Seated {
+		i--
+		if m.Seated {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.IsReference {
+		i--
+		if m.IsReference {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.TaskId) > 0 {
+		i -= len(m.TaskId)
+		copy(dAtA[i:], m.TaskId)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.TaskId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1VerifierTasksResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1VerifierTasksResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1VerifierTasksResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.ReferenceScanNext) > 0 {
+		i -= len(m.ReferenceScanNext)
+		copy(dAtA[i:], m.ReferenceScanNext)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.ReferenceScanNext)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if m.Height != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.Height))
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.Tasks) > 0 {
+		for iNdEx := len(m.Tasks) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Tasks[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintQueryV1Material(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1PanelVoteRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1PanelVoteRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1PanelVoteRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.Verifier) > 0 {
+		i -= len(m.Verifier)
+		copy(dAtA[i:], m.Verifier)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.Verifier)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.TaskId) > 0 {
+		i -= len(m.TaskId)
+		copy(dAtA[i:], m.TaskId)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.TaskId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1PanelVoteResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1PanelVoteResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1PanelVoteResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Vote.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x12
+	if m.Found {
+		i--
+		if m.Found {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1TaskBillingInputsRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1TaskBillingInputsRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1TaskBillingInputsRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.TaskId) > 0 {
+		i -= len(m.TaskId)
+		copy(dAtA[i:], m.TaskId)
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(len(m.TaskId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryV1TaskBillingInputsResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryV1TaskBillingInputsResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryV1TaskBillingInputsResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.TaskType != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.TaskType))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.WorkUnits != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.WorkUnits))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.InputTokenCount != 0 {
+		i = encodeVarintQueryV1Material(dAtA, i, uint64(m.InputTokenCount))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.InputTokenCountKnown {
+		i--
+		if m.InputTokenCountKnown {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func (m *QueryV1OutageClockRequest) Marshal() (dAtA []byte, err error) {
 	size := m.Size()
 	dAtA = make([]byte, size)
@@ -1162,6 +2499,229 @@ func (m *QueryV1MaterialHolderStatsResponse) Size() (n int) {
 	_ = l
 	l = m.Stats.Size()
 	n += 1 + l + sovQueryV1Material(uint64(l))
+	return n
+}
+
+func (m *QueryOperatorEnvClassRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.OperatorAddress)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	l = len(m.ModelId)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	return n
+}
+
+func (m *QueryOperatorEnvClassResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Declared {
+		n += 2
+	}
+	l = m.State.Size()
+	n += 1 + l + sovQueryV1Material(uint64(l))
+	if m.Height != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.Height))
+	}
+	if m.AllowedForModel {
+		n += 2
+	}
+	return n
+}
+
+func (m *QueryV1DispatchPausesRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ModelId)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	return n
+}
+
+func (m *V1DispatchPauseEntryV1) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ModelId)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	l = len(m.EnvClassId)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	if m.Reason != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.Reason))
+	}
+	if m.SinceHeight != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.SinceHeight))
+	}
+	if m.PauseSeq != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.PauseSeq))
+	}
+	return n
+}
+
+func (m *QueryV1DispatchPausesResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.Pauses) > 0 {
+		for _, e := range m.Pauses {
+			l = e.Size()
+			n += 1 + l + sovQueryV1Material(uint64(l))
+		}
+	}
+	if m.Height != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.Height))
+	}
+	if m.Truncated {
+		n += 2
+	}
+	return n
+}
+
+func (m *QueryV1VerifierTasksRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.Verifier)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	l = len(m.ReferenceScanAfter)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	return n
+}
+
+func (m *V1VerifierTaskEntryV1) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.TaskId)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	if m.IsReference {
+		n += 2
+	}
+	if m.Seated {
+		n += 2
+	}
+	if m.ReferenceStage {
+		n += 2
+	}
+	return n
+}
+
+func (m *QueryV1VerifierTasksResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.Tasks) > 0 {
+		for _, e := range m.Tasks {
+			l = e.Size()
+			n += 1 + l + sovQueryV1Material(uint64(l))
+		}
+	}
+	if m.Height != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.Height))
+	}
+	l = len(m.ReferenceScanNext)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	return n
+}
+
+func (m *QueryV1PanelVoteRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.TaskId)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	l = len(m.Verifier)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	return n
+}
+
+func (m *QueryV1PanelVoteResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Found {
+		n += 2
+	}
+	l = m.Vote.Size()
+	n += 1 + l + sovQueryV1Material(uint64(l))
+	return n
+}
+
+func (m *QueryV1TaskBillingInputsRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.TaskId)
+	if l > 0 {
+		n += 1 + l + sovQueryV1Material(uint64(l))
+	}
+	return n
+}
+
+func (m *QueryV1TaskBillingInputsResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.InputTokenCountKnown {
+		n += 2
+	}
+	if m.InputTokenCount != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.InputTokenCount))
+	}
+	if m.WorkUnits != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.WorkUnits))
+	}
+	if m.TaskType != 0 {
+		n += 1 + sovQueryV1Material(uint64(m.TaskType))
+	}
 	return n
 }
 
@@ -2014,6 +3574,1471 @@ func (m *QueryV1MaterialHolderStatsResponse) Unmarshal(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryOperatorEnvClassRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryOperatorEnvClassRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryOperatorEnvClassRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field OperatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.OperatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ModelId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ModelId = append(m.ModelId[:0], dAtA[iNdEx:postIndex]...)
+			if m.ModelId == nil {
+				m.ModelId = []byte{}
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryOperatorEnvClassResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryOperatorEnvClassResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryOperatorEnvClassResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Declared", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Declared = bool(v != 0)
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field State", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.State.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Height", wireType)
+			}
+			m.Height = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Height |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AllowedForModel", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.AllowedForModel = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1DispatchPausesRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1DispatchPausesRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1DispatchPausesRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ModelId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ModelId = append(m.ModelId[:0], dAtA[iNdEx:postIndex]...)
+			if m.ModelId == nil {
+				m.ModelId = []byte{}
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *V1DispatchPauseEntryV1) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: V1DispatchPauseEntryV1: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: V1DispatchPauseEntryV1: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ModelId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ModelId = append(m.ModelId[:0], dAtA[iNdEx:postIndex]...)
+			if m.ModelId == nil {
+				m.ModelId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EnvClassId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.EnvClassId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Reason", wireType)
+			}
+			m.Reason = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Reason |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SinceHeight", wireType)
+			}
+			m.SinceHeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SinceHeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PauseSeq", wireType)
+			}
+			m.PauseSeq = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PauseSeq |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1DispatchPausesResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1DispatchPausesResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1DispatchPausesResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Pauses", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Pauses = append(m.Pauses, V1DispatchPauseEntryV1{})
+			if err := m.Pauses[len(m.Pauses)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Height", wireType)
+			}
+			m.Height = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Height |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Truncated", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Truncated = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1VerifierTasksRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1VerifierTasksRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1VerifierTasksRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Verifier", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Verifier = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ReferenceScanAfter", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ReferenceScanAfter = append(m.ReferenceScanAfter[:0], dAtA[iNdEx:postIndex]...)
+			if m.ReferenceScanAfter == nil {
+				m.ReferenceScanAfter = []byte{}
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *V1VerifierTaskEntryV1) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: V1VerifierTaskEntryV1: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: V1VerifierTaskEntryV1: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TaskId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.TaskId = append(m.TaskId[:0], dAtA[iNdEx:postIndex]...)
+			if m.TaskId == nil {
+				m.TaskId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field IsReference", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.IsReference = bool(v != 0)
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seated", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Seated = bool(v != 0)
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ReferenceStage", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.ReferenceStage = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1VerifierTasksResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1VerifierTasksResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1VerifierTasksResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Tasks", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Tasks = append(m.Tasks, V1VerifierTaskEntryV1{})
+			if err := m.Tasks[len(m.Tasks)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Height", wireType)
+			}
+			m.Height = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Height |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ReferenceScanNext", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ReferenceScanNext = append(m.ReferenceScanNext[:0], dAtA[iNdEx:postIndex]...)
+			if m.ReferenceScanNext == nil {
+				m.ReferenceScanNext = []byte{}
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1PanelVoteRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1PanelVoteRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1PanelVoteRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TaskId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.TaskId = append(m.TaskId[:0], dAtA[iNdEx:postIndex]...)
+			if m.TaskId == nil {
+				m.TaskId = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Verifier", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Verifier = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1PanelVoteResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1PanelVoteResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1PanelVoteResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Found", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Found = bool(v != 0)
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Vote", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Vote.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1TaskBillingInputsRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1TaskBillingInputsRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1TaskBillingInputsRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TaskId", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.TaskId = append(m.TaskId[:0], dAtA[iNdEx:postIndex]...)
+			if m.TaskId == nil {
+				m.TaskId = []byte{}
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQueryV1Material(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQueryV1Material
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryV1TaskBillingInputsResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQueryV1Material
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryV1TaskBillingInputsResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryV1TaskBillingInputsResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field InputTokenCountKnown", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.InputTokenCountKnown = bool(v != 0)
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field InputTokenCount", wireType)
+			}
+			m.InputTokenCount = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.InputTokenCount |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field WorkUnits", wireType)
+			}
+			m.WorkUnits = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.WorkUnits |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TaskType", wireType)
+			}
+			m.TaskType = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQueryV1Material
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TaskType |= types.TaskType(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := skipQueryV1Material(dAtA[iNdEx:])

@@ -449,7 +449,18 @@ func (q *queryServer) loadVerifierAssignment(ctx context.Context, taskKey types.
 	if err != nil {
 		return types.VerifierAssignmentState{}, queryVerificationStoreError(err, "verifier assignment")
 	}
-	if err := q.validateVerifierAssignmentQueryRow(assignment, sdkContextFrom(ctx).ChainID(), taskKey, verifyRound); err != nil {
+	// A V1 round-1 assignment (v1CloseRoundOne) carries V1DrawRoundMarker.
+	// It is read as one only on a task frozen under the V1 protocol, so a
+	// marker anywhere else stays the invariant break it is.
+	v1Draw := false
+	if isV1DrawAssignment(assignment) {
+		params, err := q.k.ParamsForTask(ctx, taskKey)
+		if err != nil {
+			return types.VerifierAssignmentState{}, status.Error(codes.Internal, "V1 verifier assignment has no frozen task parameters")
+		}
+		v1Draw = v1TaskEnabled(params)
+	}
+	if err := q.validateVerifierAssignmentQueryRow(assignment, sdkContextFrom(ctx).ChainID(), taskKey, verifyRound, v1Draw); err != nil {
 		return types.VerifierAssignmentState{}, err
 	}
 	core, err := q.k.TaskCore.Get(ctx, taskKey)
@@ -471,6 +482,17 @@ func (q *queryServer) loadVerifierAssignment(ctx context.Context, taskKey types.
 		window.Status != types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_PRUNED {
 		return types.VerifierAssignmentState{}, status.Error(codes.Internal, "verifier assignment candidate window is not materialized")
 	}
+	if v1Draw {
+		// The V1 round opens at the audit conclusion, which is not bounded by
+		// the receipt window's assignment deadline, and it records the
+		// window's selection height capped at that opening (a task closed
+		// before it reached the window's selection height: v1CloseRoundOne).
+		if assignment.SelectionRandomnessHeight != min(window.SelectionRandomnessHeight, assignment.OpenVerifyHeight) ||
+			assignment.OpenVerifyHeight < window.GeneratedHeight {
+			return types.VerifierAssignmentState{}, status.Error(codes.Internal, "V1 verifier assignment clock does not match its receipt window")
+		}
+		return assignment, nil
+	}
 	if assignment.SelectionRandomnessHeight != window.SelectionRandomnessHeight ||
 		assignment.SelectionRandomnessHeight <= window.WindowRandomnessHeight ||
 		assignment.OpenVerifyHeight > window.AssignmentDeadlineHeight {
@@ -479,7 +501,10 @@ func (q *queryServer) loadVerifierAssignment(ctx context.Context, taskKey types.
 	return assignment, nil
 }
 
-func (q *queryServer) validateVerifierAssignmentQueryRow(assignment types.VerifierAssignmentState, chainID string, taskID []byte, round uint32) error {
+// v1Draw admits the V1 round-1 assignment, whose verifier_legal_set_hash is
+// V1DrawRoundMarker instead of zero32; the caller sets it only for a task
+// frozen under the V1 protocol.
+func (q *queryServer) validateVerifierAssignmentQueryRow(assignment types.VerifierAssignmentState, chainID string, taskID []byte, round uint32, v1Draw bool) error {
 	if !bytes.Equal(assignment.TaskId, taskID) || assignment.VerifyRound != round {
 		return status.Error(codes.Internal, "verifier assignment primary key does not match its scope")
 	}
@@ -502,7 +527,11 @@ func (q *queryServer) validateVerifierAssignmentQueryRow(assignment types.Verifi
 		// Anchor-only task: nothing was selected, and the three
 		// commitments are the zero32 "nothing selected" value.
 		zero := make([]byte, types.Hash32Len)
-		if !bytes.Equal(assignment.VerifierCandidateWindowHash, zero) || !bytes.Equal(assignment.VerifierLegalSetHash, zero) ||
+		legalSet := zero
+		if v1Draw {
+			legalSet = types.V1DrawRoundMarker
+		}
+		if !bytes.Equal(assignment.VerifierCandidateWindowHash, zero) || !bytes.Equal(assignment.VerifierLegalSetHash, legalSet) ||
 			!bytes.Equal(assignment.SelectedVerifiersHash, zero) {
 			return status.Error(codes.Internal, "anchor-only verifier assignment carries a selection commitment")
 		}

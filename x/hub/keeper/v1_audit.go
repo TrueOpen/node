@@ -177,6 +177,14 @@ func (m msgServer) SetModelAuditConfig(ctx context.Context, req *types.MsgSetMod
 		if err := validateModelGrayConfig(windows, req.Config); err != nil {
 			return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
 		}
+		if windows.V1ProtocolEnabled {
+			if err := req.Config.ValidateForV1(); err != nil {
+				return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+			}
+			if err := m.k.ValidateV1AuditMaterialSupport(ctx, req.Config); err != nil {
+				return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+			}
+		}
 	}
 	if err := m.k.ModelAuditConfig.Set(sdk.UnwrapSDKContext(ctx), req.Config.ModelId, req.Config); err != nil {
 		return nil, err
@@ -250,6 +258,44 @@ func validateModelGrayConfig(windows types.TaskSafetyWindows, config types.Model
 		pick(config.GrayWindowTriggerCount, windows.V1DefaultGrayWindowTrigger),
 		pick(config.GrayProbeTriggerCount, windows.V1DefaultGrayProbeTrigger),
 		pick(config.GrayWatchTriggerCount, windows.V1DefaultGrayWatchTrigger))
+}
+
+// v1ProfileScanMax bounds the profile versions ValidateV1AuditMaterialSupport
+// reads of one model.
+const v1ProfileScanMax = 1024
+
+// ValidateV1AuditMaterialSupport refuses v1_audit_material_supported on a
+// model a V1 Verifier cannot judge (CHAINFIX1, package C round 2 N3): one
+// whose registered profiles accept a media-input task type (speech
+// transcription, multimodal). The dispatch admission refuses such a task
+// under the V1 protocol in any case; this keeps the flag from promising
+// otherwise. A model with more than v1ProfileScanMax profile versions is
+// refused too: the check must read them all.
+func (k Keeper) ValidateV1AuditMaterialSupport(ctx context.Context, config types.ModelAuditConfigState) error {
+	if !config.V1AuditMaterialSupported {
+		return nil
+	}
+	iter, err := k.Profile.Iterate(ctx, collections.NewPrefixedPairRange[shared.Hash32Key, uint32](shared.Hash32Key(config.ModelId)))
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	for scanned := 0; iter.Valid(); iter.Next() {
+		if scanned == v1ProfileScanMax {
+			return fmt.Errorf("model %x has more than %d profile versions", config.ModelId, v1ProfileScanMax)
+		}
+		scanned++
+		profile, err := iter.Value()
+		if err != nil {
+			return err
+		}
+		for _, taskType := range profile.TaskTypes {
+			if types.V1MediaInputTaskType(taskType) {
+				return fmt.Errorf("v1_audit_material_supported: profile version %d accepts %s, which a V1 Verifier cannot recompute", profile.ProfileVersion, taskType)
+			}
+		}
+	}
+	return nil
 }
 
 // V1ModelAuditConfigs lists every model audit configuration, for the Task

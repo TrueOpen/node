@@ -225,6 +225,24 @@ func (k Keeper) planV1PanelResult(ctx context.Context, receipt types.ResultRecei
 	if err := cfg.ValidateV1SampleShape(sample); err != nil {
 		return plan, errorsmod.Wrap(types.ErrInvalidV1PanelVote, err.Error())
 	}
+	outagePaused := false
+	if sample.BillingCheckVerdict == types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB {
+		// C6 (N-11), CHAINFIX1: a digest clue is the reading of a task whose
+		// Task Builder suspected a mismatch and attested its digest; anywhere
+		// else it is not a reading but a free pass to the reference group.
+		meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+		if err != nil {
+			return plan, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no audit record")
+		}
+		if !v1DigestClueAdmissible(meta) {
+			return plan, errorsmod.Wrap(types.ErrInvalidV1PanelVote, "a digest clue needs a SUSPECTED_MISMATCH task with an attested billing digest")
+		}
+		clock, found, err := k.v1Clock(ctx)
+		if err != nil {
+			return plan, err
+		}
+		outagePaused = found && v1ClockPaused(clock)
+	}
 	if cfg.Mode == types.V1JudgeLogprob {
 		infer, err := k.ReadInferReceipt(ctx, taskKey)
 		if err != nil {
@@ -265,8 +283,17 @@ func (k Keeper) planV1PanelResult(ctx context.Context, receipt types.ResultRecei
 	vote.MetricSummary, vote.PrimaryMetricsFp_1E6 = receipt.MetricSummary, append([]uint32(nil), sample.PrimaryMetrics...)
 	vote.IsolatedPositionBreach, vote.BillingCheckVerdict = sample.IsolatedPositionBreach, receipt.BillingCheckVerdict
 	vote.VerifiedBillingUnits, vote.SampleVerdict = receipt.VerifiedBillingUnits, verdict
+	vote.OutagePausedAtReveal = outagePaused
 	plan.v1Vote = vote
 	return plan, nil
+}
+
+// v1DigestClueAdmissible reports whether a digest clue may be revealed (or
+// confirmed by the reference group) on the task: its Task Builder attested a
+// suspected mismatch with a non-zero 32-byte digest.
+func v1DigestClueAdmissible(meta types.TaskAuditMetaState) bool {
+	return meta.BillingAnomalyClass == types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH &&
+		len(meta.AttestedBillingDigest) == types.Hash32Len && !bytes.Equal(meta.AttestedBillingDigest, make([]byte, types.Hash32Len))
 }
 
 func (k Keeper) applyV1PanelResult(ctx context.Context, plan verifyResultPlan) error {
@@ -336,6 +363,13 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 		// would leave the task without a ruling.
 		return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "a reference verdict rules PASSED or MISMATCH, never a digest clue")
 	}
+	meta, err := m.k.V1.AuditMeta.Get(ctx, taskKey)
+	if err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no audit record")
+	}
+	if req.DigestMismatchConfirmed && !v1DigestClueAdmissible(meta) {
+		return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "digest_mismatch_confirmed applies only to a SUSPECTED_MISMATCH task with an attested billing digest")
+	}
 	sample := types.V1Sample{
 		MetricSummary: req.MetricSummary, PrimaryMetrics: req.StepPrimaryMetricsFp_1E6,
 		IsolatedPositionBreach: req.IsolatedPositionBreach, BillingCheckVerdict: req.BillingCheckVerdict,
@@ -361,6 +395,13 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	// reference beyond the tolerance, or whose billing check or measured
 	// units (beyond the units tolerance, H1) differ, is a wrong voter;
 	// agreeing members are paid. The task bills the reference's units.
+	//
+	// CHAINFIX1: a non-reference member that revealed a digest clue the
+	// reference group does not confirm (the digests match) reported a
+	// mismatch that is not there; like a false WORKER_EVIDENCE_INVALID report
+	// (package B) it is charged one miss and not paid, unless the holder ruled
+	// an infrastructure fault, the outage clock was paused when it revealed,
+	// or the audit used outage extension.
 	var paid []types.V1PanelVoteState
 	for _, vote := range votes {
 		if !vote.Revealed {
@@ -368,6 +409,13 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 		}
 		if !vote.IsReference && cfg.V1ReferenceWrongVote(v1SampleOf(vote), sample) {
 			if err := m.k.v1FaultWrongVote(ctx, vote.Verifier, panel.TaskId, vote.CommitHeight, params, height); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if !vote.IsReference && vote.BillingCheckVerdict == types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB &&
+			!req.DigestMismatchConfirmed && !panel.InfraOutageExcused && !vote.OutagePausedAtReveal && meta.OutageExtUsed == 0 {
+			if _, err := m.k.v1FaultMiss(ctx, vote.Verifier, panel.TaskId, params, height, true); err != nil {
 				return nil, err
 			}
 			continue

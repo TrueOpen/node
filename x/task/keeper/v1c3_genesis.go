@@ -134,6 +134,12 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 				return err
 			}
 		}
+		// A standing substitute is an open obligation (CHAINFIX1).
+		for _, substitute := range v1PanelSubstitutes(panel) {
+			if err := k.v1IndexPanelMember(ctx, panel.TaskId, substitute); err != nil {
+				return err
+			}
+		}
 	}
 	for _, vote := range in.Votes {
 		raw, err := k.v1C3AddrKey("verifier", vote.Verifier)

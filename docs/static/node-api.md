@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 192 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 197 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -183,6 +183,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`EpochTaskSummary`](#rpc-task-epochtasksummary) | `/TrueOpen/task/v1/epoch/{epoch}/task_summary` |
 | `task` | `Query` | [`EvidenceCleanup`](#rpc-task-evidencecleanup) | `/TrueOpen/task/v1/task/{task_id}/cleanup` |
 | `task` | `Query` | [`InferReceipt`](#rpc-task-inferreceipt) | `/TrueOpen/task/v1/task/{task_id}/infer_receipt` |
+| `task` | `Query` | [`OperatorEnvClass`](#rpc-task-operatorenvclass) | `/TrueOpen/task/v1/operator_env_class/{operator_address}` |
 | `task` | `Query` | [`OrderSequence`](#rpc-task-ordersequence) | `/TrueOpen/task/v1/session/{session_id}/order/{order_sequence}` |
 | `task` | `Query` | [`Params`](#rpc-task-params) | `/TrueOpen/task/v1/params` |
 | `task` | `Query` | [`ResultReceipt`](#rpc-task-resultreceipt) | `/TrueOpen/task/v1/task/{task_id}/result_receipt/{verify_round}/{verifier_operator_address}` |
@@ -203,9 +204,13 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`TaskGasReimbursements`](#rpc-task-taskgasreimbursements) | `/TrueOpen/task/v1/task/{task_id}/gas_reimbursements` |
 | `task` | `Query` | [`TaskStage`](#rpc-task-taskstage) | `/TrueOpen/task/v1/task/{task_id}/stage` |
 | `task` | `Query` | [`V1AuditMaterial`](#rpc-task-v1auditmaterial) | `/TrueOpen/task/v1/task/{task_id}/v1_audit_material` |
+| `task` | `Query` | [`V1DispatchPauses`](#rpc-task-v1dispatchpauses) | `/TrueOpen/task/v1/v1_dispatch_pauses` |
 | `task` | `Query` | [`V1DrawHeightSeed`](#rpc-task-v1drawheightseed) | `/TrueOpen/task/v1/v1_draw_height_seed/{anchor_height}` |
 | `task` | `Query` | [`V1MaterialHolderStats`](#rpc-task-v1materialholderstats) | `/TrueOpen/task/v1/v1_material_holder_stats/{holder_builder}` |
 | `task` | `Query` | [`V1OutageClock`](#rpc-task-v1outageclock) | `/TrueOpen/task/v1/v1_outage_clock` |
+| `task` | `Query` | [`V1PanelVote`](#rpc-task-v1panelvote) | `/TrueOpen/task/v1/task/{task_id}/v1_panel_vote/{verifier}` |
+| `task` | `Query` | [`V1TaskBillingInputs`](#rpc-task-v1taskbillinginputs) | `/TrueOpen/task/v1/task/{task_id}/v1_billing_inputs` |
+| `task` | `Query` | [`V1VerifierTasks`](#rpc-task-v1verifiertasks) | `/TrueOpen/task/v1/v1_verifier_tasks/{verifier}` |
 | `task` | `Query` | [`VerificationRound`](#rpc-task-verificationround) | `/TrueOpen/task/v1/task/{task_id}/verification_round/{verify_round}` |
 | `task` | `Query` | [`VerifierAssignment`](#rpc-task-verifierassignment) | `/TrueOpen/task/v1/task/{task_id}/verifier_assignment/{verify_round}` |
 | `task` | `Query` | [`VerifierAuditStanding`](#rpc-task-verifierauditstanding) | `/TrueOpen/task/v1/verifier/{operator_address}/audit_standing` |
@@ -4238,6 +4243,7 @@ Request parameters:
 | `billing_check_verdict` | `task.v1.BillingCheckVerdictV1` enum | billing check verdict; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
 | `verified_billing_units` | `uint64` / JSON decimal string | verified billing units; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
 | `evidence_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | Digest of the reference group's evidence package, kept off chain. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `digest_mismatch_confirmed` | `bool` | The reference Verifier recomputed the canonical billing digest from the material and found that it does not match the Task Builder's attested digest (CHAINFIX1, C6 clue). When false, every non-reference seat that revealed a digest clue (BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB) is charged one miss and not paid, unless an infrastructure fault or a paused outage clock excuses it. May be true only on a SUSPECTED_MISMATCH task. | Set by the caller as an explicit business choice; do not infer state from the field's default value. | Checked together with the current lifecycle and the Integration Profile; it cannot bypass permissions or frozen parameters. |
 
 Response fields:
 
@@ -5194,6 +5200,35 @@ Response fields:
 | `receipt.worker_value_key_commitment` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | worker value key commitment; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `receipt.ciphertext_output_root` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | ciphertext output root; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-operatorenvclass"></a> `task.OperatorEnvClass`
+
+- gRPC: `/task.v1.Query/OperatorEnvClass`
+- REST: `GET /TrueOpen/task/v1/operator_env_class/{operator_address}`
+- Request/response: `task.v1.QueryOperatorEnvClassRequest` -> `task.v1.QueryOperatorEnvClassResponse`
+- Purpose: Reads the authoritative on-chain state behind `OperatorEnvClass`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+| `model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `declared` | `bool` | False when the operator never declared a class; state is then empty. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `state` | `task.v1.OperatorEnvClassState` object | state; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `state.operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `state.env_class_id` | `string` | env class id; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `state.declared_height` | `uint64` / JSON decimal string | declared height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `state.in_pool` | `bool` | The operator was locked to the Verifier role when it declared, and is in the class's panel pool. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `height` | `uint64` / JSON decimal string | Height of the state the answer was read at. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `allowed_for_model` | `bool` | model_id was given, the class is declared, and the model's audit configuration lists it in allowed_env_class_ids (the environment class half of the V1 dispatch admission). | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-ordersequence"></a> `task.OrderSequence`
 
 - gRPC: `/task.v1.Query/OrderSequence`
@@ -5944,6 +5979,29 @@ Response fields:
 | `view.panel` | `task.v1.V1PanelAssignmentState` object | The C3 Verifier panel of a sampled task, once drawn. The Task Builder serves a version-pinned download only to a current seat occupant, or to an active reference Verifier of the model and environment class while the reference stage is open. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `view.reference_verifiers` | array<`string`> | Active reference Verifiers registered for the panel's model and environment class (at most 64), when a panel exists. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
 
+### <a id="rpc-task-v1dispatchpauses"></a> `task.V1DispatchPauses`
+
+- gRPC: `/task.v1.Query/V1DispatchPauses`
+- REST: `GET /TrueOpen/task/v1/v1_dispatch_pauses`
+- Request/response: `task.v1.QueryV1DispatchPausesRequest` -> `task.v1.QueryV1DispatchPausesResponse`
+- Purpose: Reads the authoritative on-chain state behind `V1DispatchPauses`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `pauses` | array<`task.v1.V1DispatchPauseEntryV1` object> | pauses list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `height` | `uint64` / JSON decimal string | Height of the state the answer was read at. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `truncated` | `bool` | The scan stopped at its row bound before the end; query per model. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-v1drawheightseed"></a> `task.V1DrawHeightSeed`
 
 - gRPC: `/task.v1.Query/V1DrawHeightSeed`
@@ -6034,6 +6092,96 @@ Response fields:
 | `height` | `uint64` / JSON decimal string | Height of the state the answer was read at. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `manual_outage_in_force` | `bool` | manual_outage_active and height below manual_outage_expires_height. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `declarations` | array<`task.v1.V1ManualOutageDeclarationState` object> | Every declaration row, ordered by declarer address bytes. A Task Builder checks its own row to see whether its declaration is still in force. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+
+### <a id="rpc-task-v1panelvote"></a> `task.V1PanelVote`
+
+- gRPC: `/task.v1.Query/V1PanelVote`
+- REST: `GET /TrueOpen/task/v1/task/{task_id}/v1_panel_vote/{verifier}`
+- Request/response: `task.v1.QueryV1PanelVoteRequest` -> `task.v1.QueryV1PanelVoteResponse`
+- Purpose: Reads the authoritative on-chain state behind `V1PanelVote`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+| `verifier` | `string` | verifier; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `found` | `bool` | The explicit flag for whether the target state exists. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | States explicitly whether the target key exists; a client must not substitute a zero-value message for the found check. |
+| `vote` | `task.v1.V1PanelVoteState` object | vote; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `vote.task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.verifier` | `string` | verifier; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.seat_index` | `uint32` | seat index; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.is_reference` | `bool` | is reference; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.is_backup` | `bool` | is backup; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.commit_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | commit hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.commit_height` | `uint64` / JSON decimal string | commit height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.revealed` | `bool` | revealed; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.reveal_height` | `uint64` / JSON decimal string | reveal height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.metric_summary` | `task.v1.MetricSummaryV1` object | metric summary; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `vote.primary_metrics_fp_1e6` | array<`uint32`> | primary metrics fp 1e6 list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `vote.isolated_position_breach` | `bool` | isolated position breach; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.billing_check_verdict` | `task.v1.BillingCheckVerdictV1` enum | billing check verdict; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.verified_billing_units` | `uint64` / JSON decimal string | verified billing units; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.sample_verdict` | `task.v1.V1SampleVerdictV1` enum | sample verdict; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.missed` | `bool` | The seat was given up: a missed commit, or a reported false material report. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.holds_inflight` | `bool` | The seat holds one of the Verifier's in-flight slots. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.commit_deadline_height` | `uint64` / JSON decimal string | The commit deadline of this seat. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `vote.outage_paused_at_reveal` | `bool` | The seat revealed a digest clue while the outage clock was paused: a reference verdict that finds the digests matching does not charge it (CHAINFIX1). | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-v1taskbillinginputs"></a> `task.V1TaskBillingInputs`
+
+- gRPC: `/task.v1.Query/V1TaskBillingInputs`
+- REST: `GET /TrueOpen/task/v1/task/{task_id}/v1_billing_inputs`
+- Request/response: `task.v1.QueryV1TaskBillingInputsRequest` -> `task.v1.QueryV1TaskBillingInputsResponse`
+- Purpose: Reads the authoritative on-chain state behind `V1TaskBillingInputs`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `input_token_count_known` | `bool` | The order carried a valid OrderInputTokensAttestationV1 and the task's parameters apply the input-token rule (input_token_tolerance > 0); the count is kept until the task is final. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `input_token_count` | `uint64` / JSON decimal string | OrderInputTokensAttestationV1.input_token_count, when known. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `work_units` | `uint64` / JSON decimal string | The order's work units W: TaskBudgetState.max_output_tokens (a speech task's receipt states milliseconds; its price is in these units). | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `task_type` | `shared.v1.TaskType` enum | task type; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-v1verifiertasks"></a> `task.V1VerifierTasks`
+
+- gRPC: `/task.v1.Query/V1VerifierTasks`
+- REST: `GET /TrueOpen/task/v1/v1_verifier_tasks/{verifier}`
+- Request/response: `task.v1.QueryV1VerifierTasksRequest` -> `task.v1.QueryV1VerifierTasksResponse`
+- Purpose: Reads the authoritative on-chain state behind `V1VerifierTasks`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `verifier` | `string` | verifier; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `reference_scan_after` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | Continues the reference-group scan after this task id (the previous answer's reference_scan_next); empty starts it. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `tasks` | array<`task.v1.V1VerifierTaskEntryV1` object> | tasks list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `height` | `uint64` / JSON decimal string | Height of the state the answer was read at. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `reference_scan_next` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The reference-group scan stopped at its row bound: ask again with reference_scan_after set to this task id. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-verificationround"></a> `task.VerificationRound`
 

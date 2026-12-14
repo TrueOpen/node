@@ -254,7 +254,7 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 		if err := k.v1AdmitDispatch(ctx, taskKey, admission.assignment.WinnerWorker, admission.core.ModelId, admission.order.EarliestSubmitHeight, height, params); err != nil {
 			return err
 		}
-		if err := k.v1AdmitModelAudit(ctx, admission.core.ModelId); err != nil {
+		if err := k.v1AdmitModelAudit(ctx, admission.core.ModelId, admission.core.TaskType); err != nil {
 			return err
 		}
 		if err := k.v1OnDispatchRecorded(ctx, taskKey, admission.assignment.WinnerWorker, admission.core.ModelId, height, params); err != nil {

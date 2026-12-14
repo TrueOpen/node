@@ -548,10 +548,17 @@ func TestTC602FastAndSlowReceiptBillingCheckN11AndMandatoryDraw(t *testing.T) {
 				wantErr: "N-11",
 			},
 		} {
-			_, err := f.server.BatchSubmitInferReceipts(f.at(10), &types.MsgBatchSubmitInferReceipts{
+			// CHAINFIX1: a non-conforming entry is refused alone (REJECTED)
+			// rather than failing the batch; the rule itself is unchanged.
+			response, err := f.server.BatchSubmitInferReceipts(f.at(10), &types.MsgBatchSubmitInferReceipts{
 				SubmitterAddress: f.builders[0], Entries: []types.BatchReceiptEntryV1{tc.entry},
 			})
-			require.ErrorContains(t, err, tc.wantErr, tc.name)
+			require.NoError(t, err, tc.name)
+			require.Len(t, response.Results, 1)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, response.Results[0].Status, tc.name)
+			attest := v1ReceiptAttestation{status: tc.entry.BillingStatus, units: tc.entry.AttestedBillingUnits,
+				digest: tc.entry.AttestedBillingDigest, anomalyClass: tc.entry.BillingAnomalyClass}
+			require.ErrorContains(t, attest.validate(tc.entry.Receipt.GeneratedTokenCount), tc.wantErr, tc.name)
 		}
 	})
 

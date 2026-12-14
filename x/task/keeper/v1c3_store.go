@@ -19,7 +19,9 @@ type v1C3Stores struct {
 	AssignQueue collections.KeySet[types.DeadlineIndexKey]
 	// Vote is one seat (task, verifier). Inflight counts a Verifier's seats
 	// that hold an in-flight slot; VerifierTaskIdx lists a Verifier's seats on
-	// panels not concluded. Both are rebuilt from Vote and Panel at genesis.
+	// panels not concluded, and (CHAINFIX1) the panels on which it stands as a
+	// substitute not yet woken or passed over. Both are rebuilt from Vote and
+	// Panel at genesis.
 	Vote            collections.Map[collections.Pair[types.Hash32Key, types.AddrKey], types.V1PanelVoteState]
 	Inflight        collections.Map[types.AddrKey, uint64]
 	VerifierTaskIdx collections.KeySet[collections.Pair[types.AddrKey, types.Hash32Key]]

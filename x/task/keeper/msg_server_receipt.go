@@ -19,13 +19,19 @@ import (
 // SubmitInferReceipt validates every frozen receipt boundary and derives the
 // complete verifier-window source without writing partial state.
 func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitInferReceipt) (*types.MsgSubmitInferReceiptResponse, error) {
-	return m.submitInferReceipt(ctx, req, nil)
+	return m.submitInferReceipt(ctx, req, nil, 0)
 }
 
 // submitInferReceipt is the one receipt admission path. attest is nil for
 // MsgSubmitInferReceipt and carries the Task Builder's billing check for an
 // entry of MsgBatchSubmitInferReceipts (V1 protocol).
-func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitInferReceipt, attest *v1ReceiptAttestation) (*types.MsgSubmitInferReceiptResponse, error) {
+//
+// itemIndex is the receipt's position in its message: 0 for
+// MsgSubmitInferReceipt, the entry index for MsgBatchSubmitInferReceipts. It
+// keys the receipt's gas reimbursement intent, which the post handler requires
+// to be unique within one transaction: with a constant index every batch of
+// two or more applied entries failed DeliverTx.
+func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitInferReceipt, attest *v1ReceiptAttestation, itemIndex uint32) (*types.MsgSubmitInferReceiptResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "infer receipt request is required")
 	}
@@ -425,7 +431,7 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	}); err != nil {
 		return nil, err
 	}
-	if err := m.k.recordTaskGasReimbursementIntent(cache, receipt.TaskId, 0,
+	if err := m.k.recordTaskGasReimbursementIntent(cache, receipt.TaskId, itemIndex,
 		types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT); err != nil {
 		return nil, err
 	}

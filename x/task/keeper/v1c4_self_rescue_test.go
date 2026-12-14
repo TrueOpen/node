@@ -540,7 +540,7 @@ func TestV1C4DispatchAdmissionNeedsTheMaterialSupportFlag(t *testing.T) {
 	c := newC4Fixture(t)
 	requireRejected := func(msg string) {
 		t.Helper()
-		code, ok := dispatchRejectionCode(c.keeper.v1AdmitModelAudit(c.ctx, c.modelID))
+		code, ok := dispatchRejectionCode(c.keeper.v1AdmitModelAudit(c.ctx, c.modelID, shared.TaskType_TASK_TYPE_CHAT))
 		require.True(t, ok, msg)
 		require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED, code, msg)
 	}
@@ -549,9 +549,9 @@ func TestV1C4DispatchAdmissionNeedsTheMaterialSupportFlag(t *testing.T) {
 	c.st.configs[string(c.modelID)] = hubtypes.ModelAuditConfigState{ModelId: c.modelID}
 	requireRejected("a model whose configuration does not set the flag")
 	c.st.configs[string(c.modelID)] = hubtypes.ModelAuditConfigState{ModelId: c.modelID, V1AuditMaterialSupported: true}
-	require.NoError(t, c.keeper.v1AdmitModelAudit(c.ctx, c.modelID))
+	require.NoError(t, c.keeper.v1AdmitModelAudit(c.ctx, c.modelID, shared.TaskType_TASK_TYPE_CHAT))
 	other := bytes32(0x99)
-	code, ok := dispatchRejectionCode(c.keeper.v1AdmitModelAudit(c.ctx, other))
+	code, ok := dispatchRejectionCode(c.keeper.v1AdmitModelAudit(c.ctx, other, shared.TaskType_TASK_TYPE_CHAT))
 	require.True(t, ok)
 	require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED, code, "another model")
 }

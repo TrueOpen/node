@@ -322,10 +322,21 @@ type V1PanelAggregate struct {
 // the tolerance or their billing checks disagree: the R3-01 (b) escalation
 // condition (narrowed: a different tier alone is not a disagreement, since
 // two honest samples often fall on either side of a threshold).
+//
+// A digest clue is no billing reading (C6 N-11; CHAINFIX1): a billing split
+// counts only between two samples that both read PASSED or MISMATCH, so one
+// clue cannot turn an unrevealed member's miss into a wrong vote. The clue
+// sample's metrics still count.
 func (c V1JudgeConfig) RevealsDisagree(samples []V1Sample) bool {
+	clue := func(s V1Sample) bool {
+		return s.BillingCheckVerdict == BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB
+	}
 	for i := range samples {
 		for j := i + 1; j < len(samples); j++ {
-			if c.MetricsDeviate(samples[i], samples[j]) || c.BillingDiffers(samples[i], samples[j]) {
+			if c.MetricsDeviate(samples[i], samples[j]) {
+				return true
+			}
+			if !clue(samples[i]) && !clue(samples[j]) && c.BillingDiffers(samples[i], samples[j]) {
 				return true
 			}
 		}

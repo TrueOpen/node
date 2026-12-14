@@ -347,6 +347,16 @@ func (k Keeper) v1C2ValidateSwitch(ctx context.Context, params types.TaskParamsV
 		if err := params.Verification.ValidateV1GrayRates(rates); err != nil {
 			return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
 		}
+		if err := config.ValidateForV1(); err != nil {
+			return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
+		}
+		if support, ok := k.hubKeeper.(interface {
+			ValidateV1AuditMaterialSupport(ctx context.Context, config hubtypes.ModelAuditConfigState) error
+		}); ok {
+			if err := support.ValidateV1AuditMaterialSupport(ctx, config); err != nil {
+				return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
+			}
+		}
 	}
 	return nil
 }

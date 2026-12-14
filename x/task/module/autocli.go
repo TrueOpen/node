@@ -253,6 +253,35 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "holder_builder"}},
 				},
 				{
+					RpcMethod:      "OperatorEnvClass",
+					Use:            "operator-env-class [operator-address]",
+					Short:          "Shows the environment class an operator declared (--model-id: whether the model allows it)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}},
+				},
+				{
+					RpcMethod: "V1DispatchPauses",
+					Use:       "v1-dispatch-pauses",
+					Short:     "Lists the V1 (model, environment class) dispatch pauses in force (--model-id to restrict)",
+				},
+				{
+					RpcMethod:      "V1VerifierTasks",
+					Use:            "v1-verifier-tasks [verifier]",
+					Short:          "Lists the V1 tasks not concluded a Verifier is bound to (seats, substitutions, reference group)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "verifier"}},
+				},
+				{
+					RpcMethod:      "V1PanelVote",
+					Use:            "v1-panel-vote [task-id] [verifier]",
+					Short:          "Shows one V1 panel seat row",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}, {ProtoField: "verifier"}},
+				},
+				{
+					RpcMethod:      "V1TaskBillingInputs",
+					Use:            "v1-task-billing-inputs [task-id]",
+					Short:          "Shows a task's attested input token count and work units",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
 					RpcMethod:      "EvidenceCleanup",
 					Use:            "evidence-cleanup [task-id]",
 					Short:          "Shows the bounded cleanup progress of one task",

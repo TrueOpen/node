@@ -25,6 +25,13 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 		if (panel.Stage == V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE) != panel.AwaitingReferenceArb {
 			return fmt.Errorf("V1 panel reference flag and stage disagree")
 		}
+		if len(panel.StepSeed) == 0 {
+			if panel.StepSeedHeight != 0 || panel.StepSeedDegraded {
+				return fmt.Errorf("V1 panel step seed height or degraded flag without a step seed")
+			}
+		} else if len(panel.StepSeed) != Hash32Len || panel.StepSeedHeight == 0 {
+			return fmt.Errorf("V1 panel step seed must be Hash32 with its height")
+		}
 		panels[string(panel.TaskId)] = panel
 	}
 	seats := map[string]bool{}

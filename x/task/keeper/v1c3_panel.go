@@ -5,7 +5,9 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -118,6 +120,9 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 			return errorsmod.Wrap(types.ErrInvariantBroken, "reference window overflows")
 		}
 		panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = deadline, deadline
+		// A task that reached the reference group before its first lock gets
+		// its step seed here.
+		k.v1DrawStepSeed(ctx, &panel, height)
 	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING:
 		if err := k.v1PanelStartVerify(ctx, &panel, params, height, verifyDeadline); err != nil {
 			return err
@@ -131,11 +136,15 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 // v1PanelStartVerify opens the primary commit window of the current seats.
 // A re-locked material clears every unrevealed commit without fault: it was
 // made on the previous bundle.
+//
+// On the first lock it also draws the panel's step seed: every seat holder
+// and reference Verifier checks the material at the positions it selects.
 func (k Keeper) v1PanelStartVerify(ctx context.Context, panel *types.V1PanelAssignmentState, params types.TaskParamsV1, height, verifyDeadline uint64) error {
 	primary, overflow := checkedHeightAdd(height, params.Verification.PrimaryCommitWindowBlocks)
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "primary commit window overflows")
 	}
+	k.v1DrawStepSeed(ctx, panel, height)
 	panel.Stage = types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING
 	panel.PrimaryCommitDeadlineHeight, panel.VerifyDeadlineHeight = primary, verifyDeadline
 	panel.BackupCommitDeadlineHeight, panel.EarlyRevealOpen = 0, false
@@ -154,6 +163,33 @@ func (k Keeper) v1PanelStartVerify(ctx context.Context, panel *types.V1PanelAssi
 		}
 	}
 	return nil
+}
+
+// v1DrawStepSeed sets the panel's step seed, once, from the proposer beacon
+// of the current block (CHAINFIX1). The block that first locks the material,
+// or that opens the verify window on a material locked earlier, is proposed
+// after the Worker handed the material over, so the Worker cannot choose its
+// material knowing which positions will be checked. A re-lock after a
+// re-upload keeps the seed (package C round 2 N6): a holding Task Builder in
+// league with the Worker could otherwise force re-uploads to redraw the
+// positions. While the V1 protocol is on every block carries a verified
+// proposer VRF beacon (vrf_required_from_height is part of the V1 switch);
+// without one the block hash stands in and the seed is marked degraded. It
+// cannot fail: it runs inside EndBlock too.
+func (k Keeper) v1DrawStepSeed(ctx context.Context, panel *types.V1PanelAssignmentState, height uint64) {
+	if len(panel.StepSeed) != 0 {
+		return
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	proposer, randomness, valid := "", []byte(nil), false
+	if hub, ok := k.v1Hub(); ok {
+		proposer, randomness, valid = k.v1VerifiedBeacon(ctx, hub, height)
+	}
+	if !valid {
+		proposer, randomness = "", append([]byte(nil), sdkCtx.HeaderHash()...)
+	}
+	panel.StepSeed = types.V1StepSeed(sdkCtx.ChainID(), panel.TaskId, height, proposer, randomness, !valid)
+	panel.StepSeedHeight, panel.StepSeedDegraded = height, !valid
 }
 
 // v1IsOccupant reports whether the vote holds its seat now.
@@ -231,6 +267,16 @@ func (k Keeper) v1PanelClose(ctx context.Context, taskKey types.TaskKey) error {
 			return err
 		}
 		if err := k.V1C3.Vote.Remove(ctx, collections.Join(types.Hash32Key(panel.TaskId), raw)); err != nil {
+			return err
+		}
+	}
+	// Substitutes never woken leave with the panel (CHAINFIX1).
+	for _, substitute := range v1PanelSubstitutes(panel) {
+		raw, err := k.v1C3AddrKey("verifier", substitute)
+		if err != nil {
+			return err
+		}
+		if err := k.V1C3.VerifierTaskIdx.Remove(ctx, collections.Join(raw, types.Hash32Key(panel.TaskId))); err != nil {
 			return err
 		}
 	}
@@ -353,24 +399,9 @@ func (k Keeper) v1ActivateBackups(ctx context.Context, panel *types.V1PanelAssig
 		if panel.SeatOccupants[seat] != "" {
 			continue
 		}
-		substitute, isReference := "", false
-		if panel.SeatIsReference[seat] {
-			if !panel.BackupRefActivated && panel.BackupReferenceVerifier != "" {
-				substitute, isReference = panel.BackupReferenceVerifier, true
-				panel.BackupRefActivated = true
-			}
-		} else {
-			for i, backup := range panel.BackupIndependentVerifiers {
-				if !panel.BackupIndActivated[i] {
-					substitute = backup
-					panel.BackupIndActivated[i] = true
-					break
-				}
-			}
-			if substitute == "" && !panel.BackupRefActivated && panel.BackupReferenceVerifier != "" {
-				substitute, isReference = panel.BackupReferenceVerifier, true
-				panel.BackupRefActivated = true
-			}
+		substitute, isReference, err := k.v1NextSubstitute(ctx, panel, panel.SeatIsReference[seat])
+		if err != nil {
+			return err
 		}
 		if substitute == "" {
 			continue
@@ -408,6 +439,97 @@ func (k Keeper) v1ActivateBackups(ctx context.Context, panel *types.V1PanelAssig
 		}
 	}
 	return nil
+}
+
+// v1NextSubstitute takes the next substitute for a vacated seat: for a
+// reference seat only the reference substitute; for an independent seat the
+// independent substitutes in draw order, then the reference substitute. A
+// substitute is re-checked when it is reached (CHAINFIX1, package C audit
+// 15): one no longer eligible is passed over for good, leaves the panel's
+// obligations, and the next one is tried. It returns "" when none is left.
+func (k Keeper) v1NextSubstitute(ctx context.Context, panel *types.V1PanelAssignmentState, referenceSeat bool) (string, bool, error) {
+	takeReference := func() (string, bool, error) {
+		if panel.BackupRefActivated || panel.BackupReferenceVerifier == "" {
+			return "", false, nil
+		}
+		panel.BackupRefActivated = true
+		eligible, err := k.v1SubstituteEligible(ctx, *panel, panel.BackupReferenceVerifier, true)
+		if err != nil || eligible {
+			return panel.BackupReferenceVerifier, true, err
+		}
+		return "", false, k.v1UnindexSubstitute(ctx, panel.TaskId, panel.BackupReferenceVerifier)
+	}
+	if referenceSeat {
+		return takeReference()
+	}
+	for i, backup := range panel.BackupIndependentVerifiers {
+		if i >= len(panel.BackupIndActivated) || panel.BackupIndActivated[i] {
+			continue
+		}
+		panel.BackupIndActivated[i] = true
+		eligible, err := k.v1SubstituteEligible(ctx, *panel, backup, false)
+		if err != nil {
+			return "", false, err
+		}
+		if eligible {
+			return backup, false, nil
+		}
+		if err := k.v1UnindexSubstitute(ctx, panel.TaskId, backup); err != nil {
+			return "", false, err
+		}
+	}
+	return takeReference()
+}
+
+// v1SubstituteEligible re-checks a substitute when it is to be woken. The
+// draw checked it against the pool snapshot; since then it may have switched
+// to the Worker role (its standby kept it from doing so only from CHAINFIX1
+// on), been paused or suspended, or lost its bond, service key or
+// reference coverage. Capacity is not re-checked: the draw reserved none for
+// substitutes and a woken one may exceed its cap, as before.
+func (k Keeper) v1SubstituteEligible(ctx context.Context, panel types.V1PanelAssignmentState, operator string, reference bool) (bool, error) {
+	if operator == panel.Worker {
+		return false, nil
+	}
+	hub, err := k.v1C3Hub()
+	if err != nil {
+		return false, err
+	}
+	bond, exists, err := hub.V1VerifierBond(ctx, operator)
+	if err != nil {
+		return false, err
+	}
+	if exists && (bond.RoleLock == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER || bond.VerifierPaused || bond.VerifierAutoSuspended) {
+		return false, nil
+	}
+	if _, ok := k.v1ServiceIdentityClear(ctx, operator); !ok {
+		return false, nil
+	}
+	raw, err := k.addressCodec.StringToBytes(operator)
+	if err != nil {
+		return false, nil
+	}
+	if reference {
+		ref, err := k.V1C3.Reference.Get(ctx, raw)
+		if errIsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return v1ReferenceCovers(ref, panel.ModelId, panel.RequiredEnvClassId), nil
+	}
+	if !exists || bond.Status != hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE ||
+		bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER || bond.EffectiveActiveBond == 0 {
+		return false, nil
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	address := sdk.AccAddress(raw)
+	if k.hubKeeper.GetNodeJailStatus(sdkCtx, address, hubtypes.ServiceBondRoleVerifier) != hubtypes.JailStatusNone ||
+		k.hubKeeper.GetNodeTombstone(sdkCtx, address) {
+		return false, nil
+	}
+	return true, nil
 }
 
 // v1RefreshRevealOpen opens the reveals once every current seat has

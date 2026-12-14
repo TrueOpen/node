@@ -892,6 +892,15 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 			return err
 		}
 	}
+	// A substitute is bound to the panel from the draw on: it may be woken
+	// until the reveals open, so it holds the task as an open obligation
+	// (no role switch, no unbonding) until it is woken, passed over or the
+	// panel closes (CHAINFIX1, package C audit 15).
+	for _, substitute := range v1PanelSubstitutes(panel) {
+		if err := k.v1IndexPanelMember(ctx, panel.TaskId, substitute); err != nil {
+			return err
+		}
+	}
 	if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker,
 		EnvClassId: panel.RequiredEnvClassId, PrimaryVerifiers: append([]string(nil), plan.primaries...),
 		IsReferenceMajority: plan.refMajority}); err != nil {
@@ -909,6 +918,44 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 		}
 	}
 	return k.v1SavePanel(ctx, panel, 0)
+}
+
+// v1PanelSubstitutes lists the panel's substitutes not yet woken or passed
+// over: the reference substitute, then the independent ones in draw order.
+func v1PanelSubstitutes(panel types.V1PanelAssignmentState) []string {
+	var out []string
+	if panel.BackupReferenceVerifier != "" && !panel.BackupRefActivated {
+		out = append(out, panel.BackupReferenceVerifier)
+	}
+	for i, backup := range panel.BackupIndependentVerifiers {
+		if i < len(panel.BackupIndActivated) && !panel.BackupIndActivated[i] {
+			out = append(out, backup)
+		}
+	}
+	return out
+}
+
+// v1IndexPanelMember lists the task among the operator's open panel
+// obligations (VerifierTaskIdx), seat or standing substitute.
+func (k Keeper) v1IndexPanelMember(ctx context.Context, taskID []byte, operator string) error {
+	raw, err := k.v1C3AddrKey("verifier", operator)
+	if err != nil {
+		return err
+	}
+	return k.V1C3.VerifierTaskIdx.Set(ctx, collections.Join(raw, types.Hash32Key(taskID)))
+}
+
+// v1UnindexSubstitute drops a substitute that will not sit on the panel from
+// the operator's obligations, unless it holds a seat of the task.
+func (k Keeper) v1UnindexSubstitute(ctx context.Context, taskID []byte, operator string) error {
+	if _, seated, err := k.v1GetVote(ctx, taskID, operator); err != nil || seated {
+		return err
+	}
+	raw, err := k.v1C3AddrKey("verifier", operator)
+	if err != nil {
+		return err
+	}
+	return k.V1C3.VerifierTaskIdx.Remove(ctx, collections.Join(raw, types.Hash32Key(taskID)))
 }
 
 // v1OpenSeat writes a seat and takes one of the Verifier's in-flight slots.
