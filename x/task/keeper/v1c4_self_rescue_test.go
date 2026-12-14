@@ -180,6 +180,7 @@ func TestV1C4SelfRescueLocksTheFirstUploadOnce(t *testing.T) {
 	require.Equal(t, bytes32(0xa1), lock.BundleHash)
 	require.Equal(t, bytes32(0x4b), lock.KeyFingerprint)
 	require.Equal(t, uint64(1024), lock.SizeBytes)
+	require.Equal(t, c.builders[0], lock.HolderBuilder, "the receipt's signer holds the material")
 	require.Equal(t, 1, c.panel.locked)
 
 	// Replays are NOOP: the same receipt again, and the Task Builder's batch
@@ -690,4 +691,70 @@ func TestV1C4AuditMaterialQueryCarriesThePanel(t *testing.T) {
 	require.True(t, response.View.Panel.AwaitingReferenceArb)
 	require.Equal(t, panel.SeatOccupants, response.View.Panel.SeatOccupants)
 	require.Equal(t, []string{v1TestAddress(0xa1)}, response.View.ReferenceVerifiers)
+}
+
+// ---- C4 code audit round 2 N1: the chain names the holding Task Builder ----
+
+func (c *c4Fixture) attestAs(t *testing.T, submitter string, height uint64, bundle byte) shared.MutationStatusV1 {
+	t.Helper()
+	response, err := c.server.BatchAttestMaterialReceipts(c.at(int64(height)), &types.MsgBatchAttestMaterialReceipts{
+		SubmitterAddress: submitter,
+		Items: []types.MaterialReceiptAttestationV1{{
+			TaskId: c.taskID, MaterialBundleHash: bytes32(bundle), MaterialSizeBytes: 1024, LockedAtHeight: height,
+			AuditKeyFingerprint: bytes32(0x4b),
+		}},
+	})
+	require.NoError(t, err)
+	return response.Results[0].Status
+}
+
+func (c *c4Fixture) ruleAs(submitter string, height uint64, outcome types.MaterialDisputeOutcomeV1) error {
+	_, err := c.server.ResolveMaterialDispute(c.at(int64(height)), &types.MsgResolveMaterialDispute{
+		TaskId: c.taskID, ReporterVerifier: c.verifiers[0], Outcome: outcome, SubmitterAddress: submitter,
+	})
+	return err
+}
+
+// The batch submitter's Task Builder is recorded as the holder, and only it
+// rules on the locked material.
+func TestV1C4BatchLockRecordsTheHoldingTaskBuilder(t *testing.T) {
+	c := newC4Fixture(t)
+	c.sample(t)
+	require.Len(t, c.builders, 2)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, c.attestAs(t, c.builders[1], 15, 0xa1))
+	require.Equal(t, c.builders[1], c.lock(t).HolderBuilder)
+	// The same material reported again by the other Task Builder is a NOOP
+	// and leaves the holder.
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, c.attestAs(t, c.builders[0], 16, 0xa1))
+	require.Equal(t, c.builders[1], c.lock(t).HolderBuilder)
+
+	infra := types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND
+	requireCode(t, c.ruleAs(c.builders[0], 17, infra), codes.PermissionDenied, "a Task Builder that does not hold the material")
+	require.NoError(t, c.ruleAs(c.builders[1], 17, infra))
+}
+
+// Split upload: the Worker hands bundle a to the selected Task Builder A and
+// bundle b to the dispatching Task Builder B, then self-rescues a's receipt.
+// The chain locks a with A as the holder; B's later receipt for b is refused,
+// and B cannot rule the material away as an infrastructure fault.
+func TestV1C4SplitUploadToTwoTaskBuildersNamesTheHolder(t *testing.T) {
+	c := newC4Fixture(t)
+	c.sample(t)
+	holderA, otherB := c.builders[0], c.builders[1]
+	mutation, err := c.rescue(15, signReceipt(t, c.key, c.receipt(14, 0xa1, false)))
+	require.NoError(t, err)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, mutation)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, c.attestAs(t, otherB, 16, 0xb2))
+	lock := c.lock(t)
+	require.Equal(t, holderA, lock.HolderBuilder)
+	require.Equal(t, bytes32(0xa1), lock.BundleHash)
+
+	infra := types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND
+	requireCode(t, c.ruleAs(otherB, 17, infra), codes.PermissionDenied, "B never held the locked material")
+
+	// The material view names A, so a Verifier downloads from A.
+	q := &queryServer{k: c.keeper}
+	response, err := q.V1AuditMaterial(c.at(17), &types.QueryV1AuditMaterialRequest{TaskId: c.taskID})
+	require.NoError(t, err)
+	require.Equal(t, holderA, response.View.Material.HolderBuilder)
 }

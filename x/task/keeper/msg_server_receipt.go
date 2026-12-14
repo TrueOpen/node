@@ -550,16 +550,24 @@ func (k Keeper) requireTaskBuilderSubmitter(ctx context.Context, taskKey types.T
 // isTaskBuilderSubmitter reports whether submitter is the current service
 // address of one of the task's selected Task Builders.
 func (k Keeper) isTaskBuilderSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, submitter string) (bool, error) {
+	builder, err := k.taskBuilderOfSubmitter(ctx, taskKey, taskID, submitter)
+	return builder != "", err
+}
+
+// taskBuilderOfSubmitter returns the operator address of the selected Task
+// Builder whose current service address is submitter, or "" when there is
+// none. Selected Task Builders are tried in their stored order.
+func (k Keeper) taskBuilderOfSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, submitter string) (string, error) {
 	selection, err := k.loadActiveTaskBuilderSelection(ctx, taskKey, taskID)
 	if err != nil {
-		return false, errorsmod.Wrap(types.ErrInvalidAssignment, "active Task Builder selection is unavailable")
+		return "", errorsmod.Wrap(types.ErrInvalidAssignment, "active Task Builder selection is unavailable")
 	}
 	for _, builder := range selection.SelectedTaskBuilders {
 		if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeBuilder, builder, submitter); err == nil {
-			return true, nil
+			return builder, nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 func inferReceiptReplayMatches(

@@ -7044,6 +7044,10 @@
           "format": "uint64",
           "type": "string"
         },
+        "holder_builder": {
+          "description": "V1 protocol, C4: operator address of the Task Builder that holds the\nlocked material (the batch submitter, or the signer of a self-rescued\nreceipt). Verifiers download from it and only it rules on the material.",
+          "type": "string"
+        },
         "key_fingerprint": {
           "description": "Fingerprint of the per-object audit key the locking receipt names.",
           "format": "trueopen-hash32",
