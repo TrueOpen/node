@@ -91,10 +91,12 @@ type V1DataUnavailableReportState struct {
 	// MaterialLockState.holder_builder when the report was made.
 	HolderBuilder string `protobuf:"bytes,11,opt,name=holder_builder,json=holderBuilder,proto3" json:"holder_builder,omitempty"`
 	// The panel was already excused (backlog pause, lost coverage,
-	// infrastructure ruling) when the report was made. Only an excuse that
-	// predates a WORKER_EVIDENCE_INVALID report spares a false one its miss.
+	// infrastructure ruling) when the report was made. Recorded for review; it
+	// spares no false WORKER_EVIDENCE_INVALID report (a backlog pause is no
+	// excuse for one).
 	PanelExcusedAtReport bool `protobuf:"varint,12,opt,name=panel_excused_at_report,json=panelExcusedAtReport,proto3" json:"panel_excused_at_report,omitempty"`
-	// The outage clock was paused when the report was made.
+	// The outage clock was paused when the report was made: a false
+	// WORKER_EVIDENCE_INVALID report made then is not charged.
 	OutagePausedAtReport bool `protobuf:"varint,13,opt,name=outage_paused_at_report,json=outagePausedAtReport,proto3" json:"outage_paused_at_report,omitempty"`
 }
 

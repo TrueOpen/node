@@ -36,9 +36,9 @@ func (f *v1C3Fixture) pbReferencePass(t *testing.T, height uint64) {
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
 }
 
-// 问题 1: a backlog pause that arises after the evidence report (as a flood
-// of such reports would cause) does not spare the false report; one that was
-// already in force when it was made does.
+// 问题 1 and round 2 N2: a backlog pause never spares a false evidence
+// report, whether it arose after it (as a flood of such reports would cause)
+// or was already in force when it was made.
 func TestV1PBR1APauseAfterTheEvidenceReportIsNoExcuse(t *testing.T) {
 	for _, before := range []bool{false, true} {
 		f := newV1C3Fixture(t)
@@ -58,11 +58,7 @@ func TestV1PBR1APauseAfterTheEvidenceReportIsNoExcuse(t *testing.T) {
 			require.True(t, excused, "the panel is excused now")
 		}
 		f.pbReferencePass(t, 30)
-		if before {
-			require.Empty(t, f.standing(t, reporter).MissedPeriods_30D, "the pause predates the report")
-		} else {
-			require.Len(t, f.standing(t, reporter).MissedPeriods_30D, 1, "the pause came after the report")
-		}
+		require.Len(t, f.standing(t, reporter).MissedPeriods_30D, 1, "a backlog pause is no excuse (before: %v)", before)
 	}
 }
 
@@ -199,11 +195,14 @@ func TestV1PBR1HolderDisputeCounts(t *testing.T) {
 	require.NoError(t, f.keeper.exportV1PBGenesis(f.ctx, &exported))
 	require.Len(t, exported.V1Wiring.HolderDisputeStats, 1)
 
-	f.pbReferencePass(t, 30)
+	// The reference Verifier reports too, too late for the holder to rule.
+	_, _, err = f.pbReport(65, c3Addr(0xe1), pbUnavailable)
+	require.NoError(t, err)
+	f.pbReferencePass(t, 70)
 	got, err = q.V1MaterialHolderStats(f.ctx, &types.QueryV1MaterialHolderStatsRequest{HolderBuilder: holder})
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), got.Stats.FalseReportRulings)
-	require.Equal(t, uint64(1), got.Stats.UnruledReports, "seat 1's report was left unruled")
+	require.Equal(t, uint64(1), got.Stats.UnruledReports, "seat 1's report was left unruled; the reference's came too late to count")
 	other, err := q.V1MaterialHolderStats(f.ctx, &types.QueryV1MaterialHolderStatsRequest{HolderBuilder: f.builders[1]})
 	require.NoError(t, err)
 	require.Equal(t, f.builders[1], other.Stats.HolderBuilder)
@@ -378,4 +377,112 @@ func TestV1PBR1DeclarationsFollowTheOperatorAcrossKeyRotation(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, f.pbDeclarations(t))
 	require.False(t, f.clock(t).ManualOutageActive)
+}
+
+// ---- round 2 ----------------------------------------------------------------
+
+// N1: the open reports on a recalled material are void: the holder cannot
+// rule on them and the conclusion does not count them against it.
+func TestV1PBR2RecallVoidsTheOpenReportsOnTheOldMaterial(t *testing.T) {
+	f := newV1C3Fixture(t)
+	primaries := pbPurePanel(t, f)
+	for _, seat := range primaries[:2] {
+		_, _, err := f.pbReport(20, seat, pbUnavailable)
+		require.NoError(t, err)
+	}
+	require.NoError(t, f.pbRule(21, f.builders[0], primaries[0], pbReupload))
+	_, found := f.pbStored(t, primaries[1], pbPanel)
+	require.False(t, found, "the other open report is void")
+	ruled, found := f.pbStored(t, primaries[0], pbPanel)
+	require.True(t, found, "the ruled report stays")
+	require.Equal(t, pbReupload, ruled.ResolvedOutcome)
+	// The new material: seat 2 reports, the task concludes long after; only
+	// that report, on the final material, counts.
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 22, 0xa2, true))
+	_, _, err := f.pbReport(23, primaries[2], pbUnavailable)
+	require.NoError(t, err)
+	_, _, err = f.pbReport(24, primaries[1], pbEvidence)
+	require.NoError(t, err)
+	f.pbReferencePass(t, 100)
+	got, err := (&queryServer{k: f.keeper}).V1MaterialHolderStats(f.ctx, &types.QueryV1MaterialHolderStatsRequest{HolderBuilder: f.builders[0]})
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), got.Stats.UnruledReports)
+}
+
+// N3: a re-upload found corrupt again (the late window) freezes the panel the
+// same way, and the late re-upload reopens it.
+func TestV1PBR2ASecondCorruptRulingFreezesAgain(t *testing.T) {
+	f := newV1C3Fixture(t)
+	primaries := pbPurePanel(t, f)
+	_, _, err := f.pbReport(20, primaries[0], pbUnavailable)
+	require.NoError(t, err)
+	require.NoError(t, f.pbRule(21, f.builders[0], primaries[0], pbReupload))
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 22, 0xa2, true))
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING, f.panel(t).Stage)
+	deadline := f.panel(t).PrimaryCommitDeadlineHeight
+	_, _, err = f.pbReport(23, primaries[1], pbUnavailable)
+	require.NoError(t, err)
+	require.NoError(t, f.pbRule(24, f.builders[0], primaries[1], pbReupload))
+	lock := f.lock(t)
+	require.Equal(t, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, lock.Phase, "the re-upload was unusable: the late window")
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, f.panel(t).Stage)
+	f.quietBlocks(t, 25, deadline+20)
+	require.Equal(t, primaries, f.panel(t).SeatOccupants, "nobody was vacated")
+	for _, seat := range primaries {
+		require.Empty(t, f.standing(t, seat).MissedPeriods_30D)
+	}
+	relock := deadline + 21
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, relock, 0xa3, true))
+	panel := f.panel(t)
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING, panel.Stage)
+	require.Equal(t, relock+f.v1Params.Verification.PrimaryCommitWindowBlocks, panel.PrimaryCommitDeadlineHeight)
+}
+
+// N3: a frozen panel concluded by the material expiry or the life cap
+// releases every slot.
+func TestV1PBR2AFrozenPanelReleasesItsSlotsAtTheConclusion(t *testing.T) {
+	for _, path := range []string{"material expiry", "life cap"} {
+		f := newV1C3Fixture(t)
+		primaries := pbPurePanel(t, f)
+		_, _, err := f.pbReport(20, primaries[0], pbUnavailable)
+		require.NoError(t, err)
+		require.NoError(t, f.pbRule(21, f.builders[0], primaries[0], pbReupload))
+		require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, f.panel(t).Stage)
+		for _, seat := range primaries {
+			require.Equal(t, uint64(1), f.inflight(t, seat))
+		}
+		ctx := f.at(30)
+		switch path {
+		case "material expiry":
+			require.NoError(t, f.keeper.v1ExpireMaterial(ctx, f.taskKey))
+		case "life cap":
+			meta := f.meta(t)
+			end := meta.DrawHeight + f.v1Params.Verification.MaxAuditLifecycleBlocks
+			require.NoError(t, f.keeper.v1LifecycleCapDue(ctx, types.NewDeadlineIndexKey(end, f.taskKey)))
+		}
+		require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED, f.meta(t).Conclusion, path)
+		require.False(t, f.hasPanel(t))
+		for _, seat := range primaries {
+			require.Zero(t, f.inflight(t, seat), "%s: %s released", path, seat)
+			require.Empty(t, f.standing(t, seat).MissedPeriods_30D)
+		}
+		require.Zero(t, f.pbRows(t))
+	}
+}
+
+// N3: the evidence reporter's held slot is released when the reference group
+// times out (UNVERIFIED_TIMEOUT), and it is not charged.
+func TestV1PBR2TheHeldSlotIsReleasedAtTheReferenceTimeout(t *testing.T) {
+	f := newV1C3Fixture(t)
+	primaries := pbPurePanel(t, f)
+	reporter := primaries[0]
+	_, _, err := f.pbReport(20, reporter, pbEvidence)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), f.inflight(t, reporter))
+	deadline := f.panel(t).ReferenceArbDeadlineHeight
+	f.quietBlocks(t, 21, deadline+1)
+	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, f.meta(t).Conclusion)
+	require.Zero(t, f.inflight(t, reporter))
+	require.Empty(t, f.standing(t, reporter).MissedPeriods_30D)
+	require.Zero(t, f.pbRows(t))
 }

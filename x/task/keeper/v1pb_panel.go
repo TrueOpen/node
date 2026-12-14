@@ -186,11 +186,58 @@ func (k Keeper) v1PanelOnMaterialRecalled(ctx context.Context, taskKey types.Tas
 	if panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING {
 		return nil
 	}
+	// Package B round 2 (N1): the open reports on the recalled material can
+	// no longer be ruled on; they are void and go (a deferred miss with
+	// them: the material was found corrupt). Ruled reports stay.
+	if err := k.v1VoidOpenReports(ctx, taskKey); err != nil {
+		return err
+	}
 	oldDue := panel.NextDueHeight
 	panel.Stage, panel.NextDueHeight, panel.MaterialLockedHeight = types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, 0, 0
 	panel.PrimaryCommitDeadlineHeight, panel.BackupCommitDeadlineHeight, panel.VerifyDeadlineHeight = 0, 0, 0
 	panel.EarlyRevealOpen = false
 	return k.v1SavePanel(ctx, panel, oldDue)
+}
+
+// v1VoidOpenReports deletes the open BUILDER_UNAVAILABLE reports of a task
+// (at most V1MaxDataUnavailableReportsPerTask rows read).
+func (k Keeper) v1VoidOpenReports(ctx context.Context, taskKey types.TaskKey) error {
+	rows, keys, err := k.v1TaskReports(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	for index, report := range rows {
+		if report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE && report.ResolvedHeight == 0 {
+			if err := k.V1PB.DataUnavailable.Remove(ctx, keys[index]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// v1TaskReports lists the report rows of a task in store order, at most
+// V1MaxDataUnavailableReportsPerTask.
+func (k Keeper) v1TaskReports(ctx context.Context, taskKey types.TaskKey) ([]types.V1DataUnavailableReportState, []collections.Triple[types.Hash32Key, types.AddrKey, uint32], error) {
+	iter, err := k.V1PB.DataUnavailable.Iterate(ctx, collections.NewPrefixedTripleRange[types.Hash32Key, types.AddrKey, uint32](types.Hash32Key(taskKey)))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer iter.Close()
+	var rows []types.V1DataUnavailableReportState
+	var keys []collections.Triple[types.Hash32Key, types.AddrKey, uint32]
+	for ; iter.Valid() && len(rows) < types.V1MaxDataUnavailableReportsPerTask; iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			return nil, nil, err
+		}
+		report, err := iter.Value()
+		if err != nil {
+			return nil, nil, err
+		}
+		rows, keys = append(rows, report), append(keys, key)
+	}
+	return rows, keys, nil
 }
 
 // v1WithdrawOpenReport removes the seat's own open BUILDER_UNAVAILABLE report
@@ -274,74 +321,21 @@ func (k Keeper) v1ChargeDeferredMiss(ctx context.Context, panel types.V1PanelAss
 //
 //   - When the reference group concluded PASS, a non-reference seat that
 //     reported WORKER_EVIDENCE_INVALID in the panel stage is charged one miss
-//     (C4 §3.1 分支 2: the evidence was found valid), unless an excuse already
-//     held when it reported (panel excused, outage clock paused), or the
-//     audit used outage extension, or the holder ruled an infrastructure
-//     fault. An excuse arising after the report (a backlog pause its own
-//     reports caused, a later outage) does not count (audit round 1, 问题 1;
-//     LEAD_DECISIONS 第 3 条 as revised).
+//     (C4 §3.1 分支 2: the evidence was found valid), unless the holder ruled
+//     an infrastructure fault, the outage clock was paused when it reported,
+//     or the audit used outage extension. A backlog pause is no excuse: an
+//     honest report of invalid evidence is upheld by the reference group and
+//     never charged (audit round 1, 问题 1; round 2, N2).
 //   - A BUILDER_UNAVAILABLE report still unruled is counted against its
-//     holder (audit round 1, 问题 4).
+//     holder only if it is about the material the panel last verified and
+//     was made at least builder_silent_outage_threshold_blocks before the
+//     conclusion, time enough for a live holder to rule (audit round 1, 问题
+//     4; round 2, N1).
 func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAuditMetaState) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
-	iter, err := k.V1PB.DataUnavailable.Iterate(ctx, collections.NewPrefixedTripleRange[types.Hash32Key, types.AddrKey, uint32](types.Hash32Key(taskKey)))
-	if err != nil {
+	rows, keys, err := k.v1TaskReports(ctx, taskKey)
+	if err != nil || len(rows) == 0 {
 		return err
-	}
-	type row struct {
-		key    collections.Triple[types.Hash32Key, types.AddrKey, uint32]
-		report types.V1DataUnavailableReportState
-	}
-	var rows []row
-	for ; iter.Valid() && len(rows) < types.V1MaxDataUnavailableReportsPerTask; iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			iter.Close()
-			return err
-		}
-		report, err := iter.Value()
-		if err != nil {
-			iter.Close()
-			return err
-		}
-		rows = append(rows, row{key: key, report: report})
-	}
-	if err := iter.Close(); err != nil {
-		return err
-	}
-	if len(rows) == 0 {
-		return nil
-	}
-	var charge []string
-	if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS {
-		infra := false
-		if panel, err := k.V1C3.Panel.Get(ctx, taskKey); err == nil {
-			infra = panel.InfraOutageExcused
-		} else if !errIsNotFound(err) {
-			return err
-		}
-		for _, r := range rows {
-			report := r.report
-			excused := infra || meta.OutageExtUsed != 0 || report.PanelExcusedAtReport || report.OutagePausedAtReport
-			if !excused && report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID &&
-				report.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL && !report.ReporterIsReferenceSeat {
-				charge = append(charge, report.Reporter)
-			}
-		}
-	}
-	for _, r := range rows {
-		report := r.report
-		if report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE && report.ResolvedHeight == 0 {
-			if err := k.v1CountHolderDispute(ctx, report.HolderBuilder, meta.TaskId, report.Reporter, true); err != nil {
-				return err
-			}
-		}
-		if err := k.V1PB.DataUnavailable.Remove(ctx, r.key); err != nil {
-			return err
-		}
-	}
-	if len(charge) == 0 {
-		return nil
 	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
@@ -350,6 +344,32 @@ func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAud
 	params, _, err := k.v1C3TaskParams(ctx, taskKey)
 	if err != nil {
 		return err
+	}
+	infra, lastLock := false, uint64(0)
+	if panel, err := k.V1C3.Panel.Get(ctx, taskKey); err == nil {
+		infra, lastLock = panel.InfraOutageExcused, panel.MaterialLockedHeight
+	} else if !errIsNotFound(err) {
+		return err
+	}
+	var charge []string
+	for index, report := range rows {
+		if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS &&
+			report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID &&
+			report.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL && !report.ReporterIsReferenceSeat &&
+			!infra && !report.OutagePausedAtReport && meta.OutageExtUsed == 0 {
+			charge = append(charge, report.Reporter)
+		}
+		if report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE && report.ResolvedHeight == 0 &&
+			lastLock != 0 && report.MaterialLockedHeight == lastLock {
+			if due, overflow := checkedHeightAdd(report.ReportHeight, params.Verification.BuilderSilentOutageThresholdBlocks); !overflow && height >= due {
+				if err := k.v1CountHolderDispute(ctx, report.HolderBuilder, meta.TaskId, report.Reporter, true); err != nil {
+					return err
+				}
+			}
+		}
+		if err := k.V1PB.DataUnavailable.Remove(ctx, keys[index]); err != nil {
+			return err
+		}
 	}
 	for _, verifier := range charge {
 		if _, err := k.v1FaultMiss(ctx, verifier, meta.TaskId, params, height, true); err != nil {
