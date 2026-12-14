@@ -149,7 +149,12 @@ func (q *queryServer) V1VerifierTasks(ctx context.Context, req *types.QueryV1Ver
 		if err != nil {
 			return nil, status.Error(codes.Internal, err.Error())
 		}
-		for scanned := 0; iter.Valid() && scanned < v1VerifierTasksScanMax; iter.Next() {
+		for scanned := 0; iter.Valid(); iter.Next() {
+			if scanned == v1VerifierTasksScanMax {
+				// Rows left past the bound (round 1 L1): say so.
+				response.SeatsTruncated = true
+				break
+			}
 			scanned++
 			key, err := iter.Key()
 			if err != nil {

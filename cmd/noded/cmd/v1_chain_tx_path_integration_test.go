@@ -257,6 +257,22 @@ func TestV1ChainTxPathBatchesOfSeveralItems(t *testing.T) {
 	require.Len(t, attested.Results, 2)
 	for i := range items {
 		require.Equalf(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, attested.Results[i].Status, "material item %d", i)
+		// CHAINFIX1 round 1 (ruling 2): the Task Builder's gas for each item
+		// that changed the lock is reimbursed at the item's own index.
+		row, found := c.gasReimbursement(tasks[i], material, uint32(i))
+		require.Truef(t, found, "material item %d has its reimbursement row at its own index", i)
+		require.Equal(t, tasktypes.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST, row.ReimbursementKind)
+		require.Equal(t, uint32(i), row.ItemIndex)
+		require.Equal(t, c.builders[0], row.FeePayer)
+	}
+	// The same items again: NOOPs, no reimbursement.
+	again := c.signTx(builderKey, 6_000_000, &tasktypes.MsgBatchAttestMaterialReceipts{SubmitterAddress: c.builders[0], Items: items})
+	var replayedMaterial tasktypes.MsgBatchAttestMaterialReceiptsResponse
+	c.sendTx(again, &replayedMaterial)
+	for i := range items {
+		require.NotEqual(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, replayedMaterial.Results[i].Status)
+		_, found := c.gasReimbursement(tasks[i], again, uint32(i))
+		require.False(t, found)
 	}
 
 	// Every task is readable through Query/Task in every block until it is
@@ -381,4 +397,37 @@ func TestV1ChainWithdrawnSupportStopsTheDrawNotTheSeat(t *testing.T) {
 		}
 		t.Logf("panel %d after the withdrawals: %v (reference %v), backups %v", i, next.PrimaryVerifiers, next.PrimaryIsReference, next.BackupIndependentVerifiers)
 	}
+}
+
+// Round 1 H1: the model audit rules of the V1 switch (hard_reject_min, no
+// media input under the material flag) are not on the start-up path. A
+// flagged model with a media-input profile row (registered before the rule,
+// or by any other way) neither stops the node's cross-module check nor
+// blocks a later Task parameter update; the V1 dispatch still refuses its
+// media-input tasks.
+func TestV1ChainMediaProfileUnderTheFlagDoesNotStopTheNode(t *testing.T) {
+	c := bootV1Chain(t)
+	c.run(1)
+	c.register()
+	ctx := c.ctx()
+	key := hubtypes.NewProfileStateKey(c.modelID, 1)
+	profile, err := c.app.HubKeeper.Profile.Get(ctx, key)
+	require.NoError(t, err)
+	original := profile
+	profile.TaskTypes = []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_MULTIMODAL}
+	require.NoError(t, c.app.HubKeeper.Profile.Set(ctx, key, profile))
+	config, found, err := c.app.HubKeeper.GetModelAuditConfig(ctx, c.modelID)
+	require.NoError(t, err)
+	require.True(t, found && config.V1AuditMaterialSupported)
+
+	require.NoError(t, c.app.EnsureCrossModuleReferences(c.ctx()), "the start-up check does not read model audit rules")
+	params, err := c.app.TaskKeeper.Params.Get(c.ctx())
+	require.NoError(t, err)
+	meta, err := c.app.TaskKeeper.GetTaskParamsMeta(c.ctx())
+	require.NoError(t, err)
+	c.mustExec(&tasktypes.MsgUpdateTaskParams{Authority: c.authority, ExpectedVersion: meta.ParamsVersion, Params: params}, nil)
+	// SetModelAuditConfig still holds the rule while the V1 protocol is on.
+	_, err = c.exec(&hubtypes.MsgSetModelAuditConfig{Authority: c.authority, Config: config})
+	require.ErrorContains(t, err, "TASK_TYPE_MULTIMODAL")
+	require.NoError(t, c.app.HubKeeper.Profile.Set(c.ctx(), key, original))
 }

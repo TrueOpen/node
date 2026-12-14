@@ -17,10 +17,16 @@ import (
 // declared and active support in this block (DeactivateModelSupport), so the
 // operator fails the support check of every later draw; duties already taken
 // (panel seats, active tasks) are not touched. Re-declaring needs
-// MsgDeclareModelSupport from the operator.
+// MsgDeclareModelSupport from the operator. It is refused while the V1
+// protocol is off.
 func (m msgServer) WithdrawModelSupport(ctx context.Context, req *types.MsgWithdrawModelSupport) (*types.MsgWithdrawModelSupportResponse, error) {
 	if req == nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidModelCapability, "nil request")
+	}
+	// A V1 message: with the protocol off the chain stays as it was
+	// (CHAINFIX1, round 1 L3).
+	if _, err := m.v1C3Windows(ctx); err != nil {
+		return nil, err
 	}
 	_, submitter, err := m.k.requireCanonicalAddress("submitter_address", req.SubmitterAddress)
 	if err != nil {

@@ -55,6 +55,14 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if err := m.k.validateV1Switch(ctx, req.Params); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
+	if !current.Verification.V1ProtocolEnabled && req.Params.Verification.V1ProtocolEnabled {
+		// Switching the V1 protocol on: the model audit configurations must
+		// meet the V1 rules (CHAINFIX1; checked here only, see
+		// v1ValidateModelAuditConfigsForV1).
+		if err := m.k.v1ValidateModelAuditConfigsForV1(ctx); err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		}
+	}
 	hubParams := m.k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx))
 	windows, err := m.k.GetTaskSafetyWindows(ctx)
 	if err != nil {

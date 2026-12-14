@@ -311,6 +311,38 @@ func v1DueHead[K any](ctx context.Context, iterate func(context.Context) (collec
 
 func v1CloneBytes(b []byte) []byte { return append([]byte(nil), b...) }
 
+// v1ValidateModelAuditConfigsForV1 checks every model audit configuration
+// against the rules that hold while the V1 protocol is on (CHAINFIX1): a step
+// slot's hard_reject_min at most 1e6, and no v1_audit_material_supported on a
+// model whose profiles accept media input. It runs when MsgUpdateTaskParams
+// switches the protocol on, never on the start-up, InitChain or upgrade path
+// (round 1 H1): a profile any model proposer registers later must not stop
+// the network from starting. While the protocol is on, SetModelAuditConfig
+// and the profile registration keep the rules, and the V1 dispatch refuses a
+// media-input task whatever the flag says.
+func (k Keeper) v1ValidateModelAuditConfigsForV1(ctx context.Context) error {
+	hub, ok := k.hubKeeper.(interface {
+		V1ModelAuditConfigs(ctx context.Context) ([]hubtypes.ModelAuditConfigState, error)
+		ValidateV1AuditMaterialSupport(ctx context.Context, config hubtypes.ModelAuditConfigState) error
+	})
+	if !ok {
+		return fmt.Errorf("the Hub keeper does not check model audit configurations")
+	}
+	list, err := hub.V1ModelAuditConfigs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, config := range list {
+		if err := config.ValidateForV1(); err != nil {
+			return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
+		}
+		if err := hub.ValidateV1AuditMaterialSupport(ctx, config); err != nil {
+			return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
+		}
+	}
+	return nil
+}
+
 // v1C2ValidateSwitch is the C2 part of the V1 switch check (§4.2): the Hub
 // must support V1 penalties, keep a penalised bond in until the publication
 // window of its batch ends, and every model's gray configuration must fit the
@@ -346,16 +378,6 @@ func (k Keeper) v1C2ValidateSwitch(ctx context.Context, params types.TaskParamsV
 			config.GrayProbeTriggerCount, config.GrayWatchTriggerCount)
 		if err := params.Verification.ValidateV1GrayRates(rates); err != nil {
 			return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
-		}
-		if err := config.ValidateForV1(); err != nil {
-			return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
-		}
-		if support, ok := k.hubKeeper.(interface {
-			ValidateV1AuditMaterialSupport(ctx context.Context, config hubtypes.ModelAuditConfigState) error
-		}); ok {
-			if err := support.ValidateV1AuditMaterialSupport(ctx, config); err != nil {
-				return fmt.Errorf("model %x audit configuration: %w", config.ModelId, err)
-			}
 		}
 	}
 	return nil

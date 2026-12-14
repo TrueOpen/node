@@ -14,10 +14,11 @@ const SignedMaterialReceiptSignatureSize = 64
 
 // IsTaskReimbursementKind reports whether a gas reimbursement kind may be
 // recorded: INFER_RECEIPT (2) through DISPATCH_RECORD (7), and the C4 Worker
-// self-rescue receipt (8). Zero and the retired 1 are never recorded.
+// self-rescue receipt (8) and Task Builder material receipt (9). Zero and the
+// retired 1 are never recorded.
 func IsTaskReimbursementKind(kind TaskReimbursementKindV1) bool {
 	return kind >= TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT &&
-		kind <= TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE
+		kind <= TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST
 }
 
 // SignedMaterialReceiptSigningDigest is the digest a Task Builder's service key

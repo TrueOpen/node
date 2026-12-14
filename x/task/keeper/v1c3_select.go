@@ -847,6 +847,9 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 panel without the environment class frozen at dispatch")
 	}
 	if meta.ForcedNoBeacon {
+		if err := k.v1NoteLockedMaterial(ctx, &panel, taskKey, height); err != nil {
+			return err
+		}
 		if err := k.v1PanelToReference(ctx, &panel, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY, params, height); err != nil {
 			return err
 		}
@@ -871,6 +874,9 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 		plan, reason = v1PlanPanel(pool, params, meta.DrawSeed, alive), types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL
 	}
 	if plan.noPanel {
+		if err := k.v1NoteLockedMaterial(ctx, &panel, taskKey, height); err != nil {
+			return err
+		}
 		if err := k.v1PanelToReference(ctx, &panel, reason, params, height); err != nil {
 			return err
 		}
@@ -892,14 +898,11 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 			return err
 		}
 	}
-	// A substitute is bound to the panel from the draw on: it may be woken
-	// until the reveals open, so it holds the task as an open obligation
-	// (no role switch, no unbonding) until it is woken, passed over or the
-	// panel closes (CHAINFIX1, package C audit 15).
-	for _, substitute := range v1PanelSubstitutes(panel) {
-		if err := k.v1IndexPanelMember(ctx, panel.TaskId, substitute); err != nil {
-			return err
-		}
+	// A substitute is bound to the panel from the draw on: while it may be
+	// woken it holds the task as an open obligation (no role switch, no
+	// unbonding) (CHAINFIX1, package C audit 15; v1SyncSubstituteIndex).
+	if err := k.v1SyncSubstituteIndex(ctx, panel); err != nil {
+		return err
 	}
 	if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker,
 		EnvClassId: panel.RequiredEnvClassId, PrimaryVerifiers: append([]string(nil), plan.primaries...),
@@ -920,6 +923,31 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 	return k.v1SavePanel(ctx, panel, 0)
 }
 
+// v1NoteLockedMaterial records, on a panel that goes straight to the
+// reference group at its draw, a material locked while the task waited for
+// its draw (CHAINFIX1, round 1 H2): the reference window then runs from now
+// and the step seed is drawn now, as on a drawn panel (v1PanelStartVerify).
+// Without it the reference group could never rule (SubmitReferenceVerdict
+// needs a locked material) and the task would wait for the life cap.
+func (k Keeper) v1NoteLockedMaterial(ctx context.Context, panel *types.V1PanelAssignmentState, taskKey types.TaskKey, height uint64) error {
+	if panel.MaterialLockedHeight != 0 {
+		return nil
+	}
+	lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+		return nil
+	}
+	panel.MaterialLockedHeight = height
+	k.v1DrawStepSeed(ctx, panel, height)
+	return nil
+}
+
 // v1PanelSubstitutes lists the panel's substitutes not yet woken or passed
 // over: the reference substitute, then the independent ones in draw order.
 func v1PanelSubstitutes(panel types.V1PanelAssignmentState) []string {
@@ -933,6 +961,36 @@ func v1PanelSubstitutes(panel types.V1PanelAssignmentState) []string {
 		}
 	}
 	return out
+}
+
+// v1SubstitutesWakeable reports whether the panel may still wake a
+// substitute: it waits for its material or verifies it, and its reveals are
+// not open (v1ActivateBackups).
+func v1SubstitutesWakeable(panel types.V1PanelAssignmentState) bool {
+	return (panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL ||
+		panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING) && !panel.EarlyRevealOpen
+}
+
+// v1SyncSubstituteIndex keeps the standing substitutes' obligations in step
+// with the panel (CHAINFIX1, round 1 L2): listed in VerifierTaskIdx while the
+// panel may wake them, released once it cannot (reveals open, the task with
+// the reference group), listed again if a recalled material reopens the
+// commit window. Every change of stage or of the reveal flag calls it, and
+// the genesis import rebuilds the index the same way.
+func (k Keeper) v1SyncSubstituteIndex(ctx context.Context, panel types.V1PanelAssignmentState) error {
+	wakeable := v1SubstitutesWakeable(panel)
+	for _, substitute := range v1PanelSubstitutes(panel) {
+		var err error
+		if wakeable {
+			err = k.v1IndexPanelMember(ctx, panel.TaskId, substitute)
+		} else {
+			err = k.v1UnindexSubstitute(ctx, panel.TaskId, substitute)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // v1IndexPanelMember lists the task among the operator's open panel

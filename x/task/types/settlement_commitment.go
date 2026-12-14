@@ -174,7 +174,8 @@ func canonicalGasReimbursementFrame(item TaskGasReimbursementV1) (shared.Canonic
 		TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT,
 		TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT,
 		TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT,
-		TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE:
+		TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE,
+		TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST:
 	default:
 		return shared.CanonicalFrameV1{}, fmt.Errorf("reimbursement_kind is invalid")
 	}

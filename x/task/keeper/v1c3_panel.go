@@ -162,7 +162,7 @@ func (k Keeper) v1PanelStartVerify(ctx context.Context, panel *types.V1PanelAssi
 			return err
 		}
 	}
-	return nil
+	return k.v1SyncSubstituteIndex(ctx, *panel)
 }
 
 // v1DrawStepSeed sets the panel's step seed, once, from the proposer beacon
@@ -202,6 +202,10 @@ func v1IsOccupant(panel types.V1PanelAssignmentState, vote types.V1PanelVoteStat
 // Every in-flight slot of the panel is released (§2.2).
 func (k Keeper) v1PanelToReference(ctx context.Context, panel *types.V1PanelAssignmentState, reason types.ReferenceArbReasonV1, params types.TaskParamsV1, height uint64) error {
 	panel.Stage, panel.AwaitingReferenceArb, panel.ReferenceArbReason = types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, true, reason
+	// No substitute is woken with the reference group: release them.
+	if err := k.v1SyncSubstituteIndex(ctx, *panel); err != nil {
+		return err
+	}
 	panel.ReferenceRequestedHeight, panel.NextDueHeight = height, 0
 	if panel.MaterialLockedHeight != 0 {
 		deadline, overflow := checkedHeightAdd(height, params.Verification.ReferenceWindowBlocks)
@@ -483,13 +487,41 @@ func (k Keeper) v1NextSubstitute(ctx context.Context, panel *types.V1PanelAssign
 
 // v1SubstituteEligible re-checks a substitute when it is to be woken. The
 // draw checked it against the pool snapshot; since then it may have switched
-// to the Worker role (its standby kept it from doing so only from CHAINFIX1
-// on), been paused or suspended, or lost its bond, service key or
-// reference coverage. Capacity is not re-checked: the draw reserved none for
-// substitutes and a woken one may exceed its cap, as before.
+// to the Worker role, been paused or suspended, lost its bond, service key,
+// model support or reference coverage, or filled its slots.
+//
+//   - An independent substitute must pass what the draw asks of a live
+//     candidate (v1VerifierEligible, idle under its cap, as v1NodeAlive):
+//     role lock, pause, suspension, bond, service key, jail, model capability
+//     and fresh declared support (CHAINFIX1, round 1 M2: a node that withdrew
+//     its support because it cannot judge the model is not woken).
+//   - A reference substitute must still be an active reference Verifier
+//     covering the task, with a clear service identity and, if it has a bond,
+//     not be locked to the Worker role, paused or suspended. The draw asks
+//     the reference group for no model support.
 func (k Keeper) v1SubstituteEligible(ctx context.Context, panel types.V1PanelAssignmentState, operator string, reference bool) (bool, error) {
 	if operator == panel.Worker {
 		return false, nil
+	}
+	raw, err := k.addressCodec.StringToBytes(operator)
+	if err != nil {
+		return false, nil
+	}
+	if !reference {
+		height, err := currentBlockHeight(ctx)
+		if err != nil {
+			return false, err
+		}
+		check, err := k.v1PoolEligibilityAt(ctx, height)
+		if err != nil {
+			return false, err
+		}
+		params, _, err := k.v1C3TaskParams(ctx, types.NewTaskKey(panel.TaskId))
+		if err != nil {
+			return false, err
+		}
+		live, ok := k.v1VerifierEligible(ctx, check.hub, operator, panel.ModelId, check.minBond, check.epoch, params)
+		return ok && live.idle, nil
 	}
 	hub, err := k.v1C3Hub()
 	if err != nil {
@@ -505,31 +537,14 @@ func (k Keeper) v1SubstituteEligible(ctx context.Context, panel types.V1PanelAss
 	if _, ok := k.v1ServiceIdentityClear(ctx, operator); !ok {
 		return false, nil
 	}
-	raw, err := k.addressCodec.StringToBytes(operator)
+	ref, err := k.V1C3.Reference.Get(ctx, raw)
+	if errIsNotFound(err) {
+		return false, nil
+	}
 	if err != nil {
-		return false, nil
+		return false, err
 	}
-	if reference {
-		ref, err := k.V1C3.Reference.Get(ctx, raw)
-		if errIsNotFound(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		return v1ReferenceCovers(ref, panel.ModelId, panel.RequiredEnvClassId), nil
-	}
-	if !exists || bond.Status != hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE ||
-		bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER || bond.EffectiveActiveBond == 0 {
-		return false, nil
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	address := sdk.AccAddress(raw)
-	if k.hubKeeper.GetNodeJailStatus(sdkCtx, address, hubtypes.ServiceBondRoleVerifier) != hubtypes.JailStatusNone ||
-		k.hubKeeper.GetNodeTombstone(sdkCtx, address) {
-		return false, nil
-	}
-	return true, nil
+	return v1ReferenceCovers(ref, panel.ModelId, panel.RequiredEnvClassId), nil
 }
 
 // v1RefreshRevealOpen opens the reveals once every current seat has
@@ -566,6 +581,10 @@ func (k Keeper) v1RefreshRevealOpen(ctx context.Context, panel *types.V1PanelAss
 // margin before the verify deadline by the parameter rules.
 func (k Keeper) v1OpenReveals(ctx context.Context, panel *types.V1PanelAssignmentState, height uint64) error {
 	panel.EarlyRevealOpen, panel.RevealOpenHeight = true, height
+	// No substitute is woken once the reveals are open: release them.
+	if err := k.v1SyncSubstituteIndex(ctx, *panel); err != nil {
+		return err
+	}
 	if floor, overflow := checkedHeightAdd(height, types.V1RevealMarginBlocks); !overflow && panel.VerifyDeadlineHeight < floor {
 		panel.VerifyDeadlineHeight = floor
 	}

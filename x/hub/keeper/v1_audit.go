@@ -260,6 +260,35 @@ func validateModelGrayConfig(windows types.TaskSafetyWindows, config types.Model
 		pick(config.GrayWatchTriggerCount, windows.V1DefaultGrayWatchTrigger))
 }
 
+// requireV1MediaFreeProfile refuses, while the V1 protocol is on, a new
+// profile version that accepts a media-input task type for a model whose
+// audit configuration sets v1_audit_material_supported (CHAINFIX1, round 1
+// H1): any model proposer registers profiles, and such a profile would turn
+// the flag into a promise the V1 audit cannot keep. With the protocol off,
+// or without a task safety window provider, nothing is checked.
+func (m msgServer) requireV1MediaFreeProfile(ctx context.Context, modelID []byte, taskTypes []shared.TaskType) error {
+	if m.taskSafetyWindows == nil {
+		return nil
+	}
+	windows, err := m.taskSafetyWindows.GetTaskSafetyWindows(ctx)
+	if err != nil {
+		return err
+	}
+	if !windows.V1ProtocolEnabled {
+		return nil
+	}
+	config, found, err := m.k.GetModelAuditConfig(ctx, modelID)
+	if err != nil || !found || !config.V1AuditMaterialSupported {
+		return err
+	}
+	for _, taskType := range taskTypes {
+		if types.V1MediaInputTaskType(taskType) {
+			return fmt.Errorf("the model sets v1_audit_material_supported: a new profile may not accept %s, which a V1 Verifier cannot recompute", taskType)
+		}
+	}
+	return nil
+}
+
 // v1ProfileScanMax bounds the profile versions ValidateV1AuditMaterialSupport
 // reads of one model.
 const v1ProfileScanMax = 1024

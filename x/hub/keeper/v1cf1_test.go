@@ -3,10 +3,11 @@ package keeper_test
 import (
 	"testing"
 
+	sdkmath "cosmossdk.io/math"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TrueOpen/node/x/hub/keeper"
 	"github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -55,8 +56,13 @@ func TestCF1WithdrawModelSupportBySignerOfTheNode(t *testing.T) {
 	require.NoError(t, err)
 	other, otherService := hubAddress(t, 0x22), hubIdentity(t, 0x32)
 	registerSupportOperatorForTest(t, f, other, otherService)
-	server := keeper.NewMsgServerImpl(f.keeper)
 	ctx := sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(12))
+	// Round 1 L3: a V1 message; with the protocol off it is refused and the
+	// chain stays as it was.
+	_, err = v1HubServer(f, staticTaskSafetyWindows{}).WithdrawModelSupport(ctx,
+		&types.MsgWithdrawModelSupport{SubmitterAddress: operator, OperatorAddress: operator, ModelId: modelID})
+	require.ErrorContains(t, err, "the V1 protocol is not enabled")
+	server := v1HubServer(f, staticTaskSafetyWindows{V1ProtocolEnabled: true})
 
 	for name, submitter := range map[string]string{
 		"another operator":               other,
@@ -86,4 +92,51 @@ func TestCF1WithdrawModelSupportBySignerOfTheNode(t *testing.T) {
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, again.Status, "the operator may sign too; a second withdrawal is a NOOP")
 	_, err = server.WithdrawModelSupport(ctx, &types.MsgWithdrawModelSupport{SubmitterAddress: other, OperatorAddress: other, ModelId: modelID})
 	require.Error(t, err, "no support row")
+}
+
+// Round 1 H1 ②: while the V1 protocol is on, a model that sets
+// v1_audit_material_supported takes no new profile version accepting a
+// media-input task type; the flag stays a promise the audit can keep without
+// any check on the node start path.
+func TestCF1ProfileRegistrationKeepsMediaOutOfAV1MaterialModel(t *testing.T) {
+	f := initFixture(t)
+	genesis := types.DefaultGenesis()
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *genesis))
+	registrant := hubIdentity(t, 173)
+	registerHubTestAccount(t, f, registrant)
+	f.bank.seedAccount(registrant.Address, 10*types.ModelRegistrationFeeMinMicroUSDC)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithChainID("registration-chain").WithBlockHeight(31))
+	denom := genesis.Params.Phase0.BusinessDenom
+	updateFee, err := shared.ParseAmount(genesis.Params.Treasury.ProfileVersionUpdateFee)
+	require.NoError(t, err)
+	v1On := v1HubServer(f, staticTaskSafetyWindows{V1ProtocolEnabled: true})
+
+	profile1 := testModelProfileProjection("registration-chain", registrant.Address, "model-cf1-media", 1, testServiceBondMinInitial)
+	_, err = v1On.RegisterModelProfile(f.ctx, signedModelProfileRequest(t, f, registrant, profile1))
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.ModelAuditConfig.Set(f.ctx, profile1.ModelId, types.ModelAuditConfigState{
+		ModelId: profile1.ModelId, FloorTierAmount: shared.NewAmount(0), V1AuditMaterialSupported: true,
+	}))
+
+	media := testModelProfileProjection("registration-chain", registrant.Address, "model-cf1-media", 2, testServiceBondMinInitial)
+	media.RegistrationFee = sdk.NewCoin(denom, sdkmath.NewIntFromUint64(updateFee))
+	media.TaskTypes = []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_MULTIMODAL}
+	_, err = v1On.RegisterModelProfile(f.ctx, signedModelProfileRequest(t, f, registrant, media))
+	require.ErrorContains(t, err, "may not accept TASK_TYPE_MULTIMODAL")
+	model, err := f.keeper.GetModel(f.ctx, profile1.ModelId)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), model.LatestProfileVersion, "the refused registration wrote nothing")
+
+	// A text-only version is taken.
+	plain := testModelProfileProjection("registration-chain", registrant.Address, "model-cf1-media", 2, testServiceBondMinInitial)
+	plain.RegistrationFee = sdk.NewCoin(denom, sdkmath.NewIntFromUint64(updateFee))
+	_, err = v1On.RegisterModelProfile(f.ctx, signedModelProfileRequest(t, f, registrant, plain))
+	require.NoError(t, err)
+
+	// With the protocol off the registration is not held to the V1 rule.
+	media3 := testModelProfileProjection("registration-chain", registrant.Address, "model-cf1-media", 3, testServiceBondMinInitial)
+	media3.RegistrationFee = sdk.NewCoin(denom, sdkmath.NewIntFromUint64(updateFee))
+	media3.TaskTypes = []shared.TaskType{shared.TaskType_TASK_TYPE_CHAT, shared.TaskType_TASK_TYPE_MULTIMODAL}
+	_, err = v1HubServer(f, staticTaskSafetyWindows{}).RegisterModelProfile(f.ctx, signedModelProfileRequest(t, f, registrant, media3))
+	require.NoError(t, err)
 }

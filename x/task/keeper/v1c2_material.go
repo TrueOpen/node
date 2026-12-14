@@ -534,6 +534,19 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 			sdkCtx.Logger().Debug("V1 material receipt refused", "index", index, "error", err.Error())
 			continue
 		}
+		if mutation == shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED && m.k.v1TaskBudgetReserved(cache, types.NewTaskKey(item.TaskId)) {
+			// The Task Builder's gas for an item that changed the lock is
+			// reimbursed from the task's reserve, keyed by the item's index
+			// (CHAINFIX1; C4 §3.3 row 1). As for the Worker's self-rescue,
+			// an item whose budget is no longer reserved is simply not
+			// reimbursed: the post handler would refuse the whole
+			// transaction.
+			if err := m.k.recordTaskGasReimbursementIntent(cache, item.TaskId, uint32(index),
+				types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST); err != nil {
+				sdkCtx.Logger().Debug("V1 material receipt refused", "index", index, "error", err.Error())
+				continue
+			}
+		}
 		commit()
 		results[index].Status = mutation
 	}

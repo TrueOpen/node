@@ -134,9 +134,11 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 				return err
 			}
 		}
-		// A standing substitute is an open obligation (CHAINFIX1).
-		for _, substitute := range v1PanelSubstitutes(panel) {
-			if err := k.v1IndexPanelMember(ctx, panel.TaskId, substitute); err != nil {
+		// A standing substitute the panel may still wake is an open
+		// obligation (CHAINFIX1). The votes are imported after the panels,
+		// so a release here finds no seat to keep.
+		if v1SubstitutesWakeable(panel) {
+			if err := k.v1SyncSubstituteIndex(ctx, panel); err != nil {
 				return err
 			}
 		}

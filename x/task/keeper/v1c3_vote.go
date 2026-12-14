@@ -367,8 +367,14 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no audit record")
 	}
-	if req.DigestMismatchConfirmed && !v1DigestClueAdmissible(meta) {
-		return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "digest_mismatch_confirmed applies only to a SUSPECTED_MISMATCH task with an attested billing digest")
+	switch req.DigestMismatchFinding {
+	case types.DigestMismatchFindingV1_DIGEST_MISMATCH_FINDING_V1_UNSPECIFIED:
+	case types.DigestMismatchFindingV1_DIGEST_MISMATCH_FINDING_V1_CONFIRMED, types.DigestMismatchFindingV1_DIGEST_MISMATCH_FINDING_V1_NOT_CONFIRMED:
+		if !v1DigestClueAdmissible(meta) {
+			return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "digest_mismatch_finding applies only to a SUSPECTED_MISMATCH task with an attested billing digest")
+		}
+	default:
+		return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "digest_mismatch_finding is not a known finding")
 	}
 	sample := types.V1Sample{
 		MetricSummary: req.MetricSummary, PrimaryMetrics: req.StepPrimaryMetricsFp_1E6,
@@ -397,11 +403,12 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	// agreeing members are paid. The task bills the reference's units.
 	//
 	// CHAINFIX1: a non-reference member that revealed a digest clue the
-	// reference group does not confirm (the digests match) reported a
-	// mismatch that is not there; like a false WORKER_EVIDENCE_INVALID report
-	// (package B) it is charged one miss and not paid, unless the holder ruled
-	// an infrastructure fault, the outage clock was paused when it revealed,
-	// or the audit used outage extension.
+	// reference group finds false (DIGEST_MISMATCH_FINDING_V1_NOT_CONFIRMED:
+	// the digests match) reported a mismatch that is not there; like a false
+	// WORKER_EVIDENCE_INVALID report (package B) it is charged one miss and
+	// not paid, unless the holder ruled an infrastructure fault, the outage
+	// clock was paused when it revealed, or the audit used outage extension.
+	// A verdict without a finding (UNSPECIFIED) charges nobody (round 1 M1).
 	var paid []types.V1PanelVoteState
 	for _, vote := range votes {
 		if !vote.Revealed {
@@ -414,7 +421,8 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 			continue
 		}
 		if !vote.IsReference && vote.BillingCheckVerdict == types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB &&
-			!req.DigestMismatchConfirmed && !panel.InfraOutageExcused && !vote.OutagePausedAtReveal && meta.OutageExtUsed == 0 {
+			req.DigestMismatchFinding == types.DigestMismatchFindingV1_DIGEST_MISMATCH_FINDING_V1_NOT_CONFIRMED &&
+			!panel.InfraOutageExcused && !vote.OutagePausedAtReveal && meta.OutageExtUsed == 0 {
 			if _, err := m.k.v1FaultMiss(ctx, vote.Verifier, panel.TaskId, params, height, true); err != nil {
 				return nil, err
 			}

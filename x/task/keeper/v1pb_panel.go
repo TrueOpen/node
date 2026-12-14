@@ -196,6 +196,10 @@ func (k Keeper) v1PanelOnMaterialRecalled(ctx context.Context, taskKey types.Tas
 	panel.Stage, panel.NextDueHeight, panel.MaterialLockedHeight = types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, 0, 0
 	panel.PrimaryCommitDeadlineHeight, panel.BackupCommitDeadlineHeight, panel.VerifyDeadlineHeight = 0, 0, 0
 	panel.EarlyRevealOpen = false
+	// The reopened commit window may wake substitutes again (CHAINFIX1).
+	if err := k.v1SyncSubstituteIndex(ctx, panel); err != nil {
+		return err
+	}
 	return k.v1SavePanel(ctx, panel, oldDue)
 }
 
