@@ -183,10 +183,11 @@ func bootV1ChainWith(t *testing.T, hook v1GenesisHook) (*v1Chain, error) {
 			VrfPubkey: hex.EncodeToString(c.builderVrf[operator.address].Public().(ed25519.PublicKey)),
 		})
 	}
-	// Nine Cortex nodes: Workers 0-2, independent Verifiers 3-5, references 6-8.
+	// Fifteen Cortex nodes: Workers 0-5, independent Verifiers 6-10,
+	// references 11-14.
 	template := seed.CortexNodes[0]
 	seed.CortexNodes = nil
-	for i := 0; i < 9; i++ {
+	for i := 0; i < 15; i++ {
 		operator := newRealOperator(i)
 		c.operators = append(c.operators, operator)
 		node := template
@@ -194,9 +195,9 @@ func bootV1ChainWith(t *testing.T, hook v1GenesisHook) (*v1Chain, error) {
 		node.ServicePubKey = hex.EncodeToString(operator.priv.PubKey().Bytes())
 		seed.CortexNodes = append(seed.CortexNodes, node)
 		switch {
-		case i < 3:
-			c.workers = append(c.workers, operator)
 		case i < 6:
+			c.workers = append(c.workers, operator)
+		case i < 11:
 			c.verifiers = append(c.verifiers, operator)
 		default:
 			c.references = append(c.references, operator)
@@ -305,6 +306,13 @@ var v1Signers = map[string]func(sdk.Msg) string{
 	"/task.v1.MsgCreateSession":               func(m sdk.Msg) string { return m.(*tasktypes.MsgCreateSession).SignerAddress },
 	"/task.v1.MsgSetReferenceVerifiers":       func(m sdk.Msg) string { return m.(*tasktypes.MsgSetReferenceVerifiers).Authority },
 	"/task.v1.MsgUpdateTaskParams":            func(m sdk.Msg) string { return m.(*tasktypes.MsgUpdateTaskParams).Authority },
+	"/task.v1.MsgSubmitSignedMaterialReceipt": func(m sdk.Msg) string { return m.(*tasktypes.MsgSubmitSignedMaterialReceipt).SubmitterAddress },
+	"/task.v1.MsgResolveMaterialDispute":      func(m sdk.Msg) string { return m.(*tasktypes.MsgResolveMaterialDispute).SubmitterAddress },
+	"/task.v1.MsgAttestSlowReceipts":          func(m sdk.Msg) string { return m.(*tasktypes.MsgAttestSlowReceipts).SubmitterAddress },
+	"/task.v1.MsgSubmitInferReceipt":          func(m sdk.Msg) string { return m.(*tasktypes.MsgSubmitInferReceipt).SubmitterAddress },
+	"/task.v1.MsgReportProbeRefusal":          func(m sdk.Msg) string { return m.(*tasktypes.MsgReportProbeRefusal).SubmitterAddress },
+	"/task.v1.MsgCommitProbeBatchRoot":        func(m sdk.Msg) string { return m.(*tasktypes.MsgCommitProbeBatchRoot).SubmitterAddress },
+	"/task.v1.MsgRevealProbeTask":             func(m sdk.Msg) string { return m.(*tasktypes.MsgRevealProbeTask).SubmitterAddress },
 	"/hub.v1.MsgSwitchServiceRoleLock":        func(m sdk.Msg) string { return m.(*hubtypes.MsgSwitchServiceRoleLock).OperatorAddress },
 	"/hub.v1.MsgSetModelAuditConfig":          func(m sdk.Msg) string { return m.(*hubtypes.MsgSetModelAuditConfig).Authority },
 }
@@ -464,10 +472,34 @@ func (c *v1Chain) dispatchTask(user v1cUser, session []byte, worker realOperator
 // dispatchTaskResult records the dispatch and returns the item's result,
 // applied or not.
 func (c *v1Chain) dispatchTaskResult(user v1cUser, session []byte, worker realOperator) (*v1Task, *tasktypes.BatchItemResultV1) {
+	c.t.Helper()
+	stream, err := c.app.TaskKeeper.ReadStream(c.ctx(), tasktypes.NewSessionStoreKey(session))
+	require.NoError(c.t, err)
+	sequence := stream.NextExpectedSequence
+	d := c.buildDispatch(user, session, worker, sequence, uint64(c.height+1), realHash(fmt.Sprintf("v1-input-%d", sequence), session), nil)
+	return c.recordDispatch(user, d)
+}
+
+// v1Dispatch is the dispatch material of one order.
+type v1Dispatch struct {
+	signed   tasktypes.SignedOrderV2
+	ticket   *tasktypes.DispatchTicketV1
+	accept   *tasktypes.DispatchAcceptV1
+	record   *tasktypes.DispatchRecordV1
+	taskID   [32]byte
+	taskHash [32]byte
+	worker   realOperator
+	session  []byte
+}
+
+// buildDispatch signs the order of sequence issued at earliest, with the
+// given input hash, and the Builder's and the Worker's dispatch material for
+// it. rootDigest, when set, is the handraise root digest the ticket names.
+func (c *v1Chain) buildDispatch(user v1cUser, session []byte, worker realOperator, sequence, earliest uint64, input, rootDigest []byte) *v1Dispatch {
 	t := c.t
 	t.Helper()
 	ctx := c.ctx()
-	height := uint64(c.height + 1)
+	height := earliest
 	tk, hub := c.app.TaskKeeper, c.app.HubKeeper
 	builder := c.builders[0]
 	builderKey := v1cOperatorSecp(c.builderKeys[builder])
@@ -478,12 +510,11 @@ func (c *v1Chain) dispatchTaskResult(user v1cUser, session []byte, worker realOp
 	hubParams := hub.GetHubParams(ctx)
 	set, err := hub.GetBuilderSetForHeight(ctx, height)
 	require.NoError(t, err)
-	sequence := stream.NextExpectedSequence
 
 	order := sessionfixture.CoreOrder(t)
 	order.ChainId, order.UserAddress, order.SessionId, order.OrderSequence = realPanelChainID, user.address, bytes.Clone(session), sequence
 	order.ModelId, order.ProfileVersion, order.TaskType = bytes.Clone(c.modelID), 1, shared.TaskType_TASK_TYPE_CHAT
-	order.InputHash = realHash(fmt.Sprintf("v1-input-%d", sequence), session)
+	order.InputHash = bytes.Clone(input)
 	order.GenerationParams.MaxOutputTokens = v1cMaxTokens
 	order.PriceBid, order.MaxFee = shared.NewAmount(v1cPriceBid), shared.NewAmount(v1cMaxFee)
 	order.EarliestSubmitHeight = height
@@ -523,9 +554,12 @@ func (c *v1Chain) dispatchTaskResult(user v1cUser, session []byte, worker realOp
 		TaskId: taskID[:], TaskHash: taskHash[:], SessionId: session, OrderSequence: sequence, BuilderAddress: builder, ReferenceHeight: reference,
 		CandidatePoolSnapshotId: member.CandidatePoolSnapshotId, VrfEpoch: epoch, VrfOutput: randomness[:], VrfProof: proof,
 		RandomnessScheme: tasktypes.DispatchRandomnessSchemeV1_DISPATCH_RANDOMNESS_SCHEME_V1_BUILDER_VRF,
-		RosterHash:       realHash("roster", taskID[:]), HandraiseRootDigest: realHash("handraise-root", taskID[:]), DispatchRound: 0, Rank: 0,
+		RosterHash:       realHash("roster", taskID[:]), HandraiseRootDigest: rootDigest, DispatchRound: 0, Rank: 0,
 		Target: member, AcceptDeadlineMs: 1000, InputHash: order.InputHash, BoundChangeHeight: stream.BoundChangeHeight,
 		StickyAnchorSequence: sequence, StickyRunCount: 1}
+	if ticket.HandraiseRootDigest == nil {
+		ticket.HandraiseRootDigest = realHash("handraise-root", taskID[:])
+	}
 	signDispatchMaterial(t, "task.v1.DispatchTicketV1", ticket, builderKey, func(s []byte) { ticket.BuilderServiceSignature = s })
 	ticketHash := dispatchDigest(t, "task.v1.DispatchTicketV1", ticket)
 	accept := &tasktypes.DispatchAcceptV1{SchemaVersion: 1, ChainId: realPanelChainID, TaskId: taskID[:], TaskHash: taskHash[:],
@@ -540,12 +574,18 @@ func (c *v1Chain) dispatchTaskResult(user v1cUser, session []byte, worker realOp
 				Outcome: tasktypes.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED, RejectDigestOrZero32: make([]byte, 32)}}}}}
 	signDispatchMaterial(t, "task.v1.DispatchRecordV1", record, builderKey, func(s []byte) { record.BuilderServiceSignature = s })
 
+	return &v1Dispatch{signed: signed, ticket: ticket, accept: accept, record: record, taskID: taskID, taskHash: taskHash, worker: worker, session: session}
+}
+
+// recordDispatch sends the dispatch through MsgRecordDispatch.
+func (c *v1Chain) recordDispatch(user v1cUser, d *v1Dispatch) (*v1Task, *tasktypes.BatchItemResultV1) {
+	c.t.Helper()
 	var response tasktypes.MsgRecordDispatchResponse
-	c.mustExec(&tasktypes.MsgRecordDispatch{SubmitterAddress: builder, Entries: []*tasktypes.DispatchRecordEntryV1{{
-		Entry: &tasktypes.DispatchRecordEntryV1_Dispatch{Dispatch: &tasktypes.DispatchEntryV1{SignedOrder: &signed, Record: record, WinnerTicket: ticket, Accept: accept}},
+	c.mustExec(&tasktypes.MsgRecordDispatch{SubmitterAddress: c.builders[0], Entries: []*tasktypes.DispatchRecordEntryV1{{
+		Entry: &tasktypes.DispatchRecordEntryV1_Dispatch{Dispatch: &tasktypes.DispatchEntryV1{SignedOrder: &d.signed, Record: d.record, WinnerTicket: d.ticket, Accept: d.accept}},
 	}}}, &response)
-	require.Len(t, response.Results, 1)
-	return &v1Task{realTask: &realTask{id: taskID[:], key: tasktypes.NewTaskKey(taskID[:]), worker: worker, session: session}, user: user}, response.Results[0]
+	require.Len(c.t, response.Results, 1)
+	return &v1Task{realTask: &realTask{id: d.taskID[:], key: tasktypes.NewTaskKey(d.taskID[:]), worker: d.worker, session: d.session}, user: user}, response.Results[0]
 }
 
 // receipt sends the Worker's signed receipt in the Builder's V1 receipt batch.
@@ -553,6 +593,11 @@ func (c *v1Chain) receipt(task *v1Task) { c.receiptWith(task, false) }
 
 // receiptWith sends the receipt; opsForce asks the draw to audit the task.
 func (c *v1Chain) receiptWith(task *v1Task, opsForce bool) {
+	c.receiptBilling(task, opsForce, tasktypes.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, v1cGenerated)
+}
+
+// signedReceipt is the Worker's signed inference receipt of the task.
+func (c *v1Chain) signedReceipt(task *v1Task) tasktypes.InferReceiptV3 {
 	t := c.t
 	t.Helper()
 	ctx := c.ctx()
@@ -577,9 +622,17 @@ func (c *v1Chain) receiptWith(task *v1Task, opsForce bool) {
 	digest, err := tasktypes.InferReceiptSigningDigest(receipt)
 	require.NoError(t, err)
 	receipt.ServiceSignature = c.sign(task.worker, digest)
+	return receipt
+}
+
+// receiptBilling sends the receipt in the Builder's batch with the given
+// billing check status.
+func (c *v1Chain) receiptBilling(task *v1Task, opsForce bool, billing tasktypes.BillingCheckStatusV1, units uint64) {
+	t := c.t
+	t.Helper()
 	var response tasktypes.MsgBatchSubmitInferReceiptsResponse
 	c.mustExec(&tasktypes.MsgBatchSubmitInferReceipts{SubmitterAddress: c.builders[0], Entries: []tasktypes.BatchReceiptEntryV1{{
-		Receipt: receipt, OpsForceAudit: opsForce, BillingStatus: tasktypes.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, AttestedBillingUnits: v1cGenerated,
+		Receipt: c.signedReceipt(task), OpsForceAudit: opsForce, BillingStatus: billing, AttestedBillingUnits: units,
 	}}}, &response)
 	require.Len(t, response.Results, 1)
 	require.Equalf(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Results[0].Status, "receipt result %+v", response.Results[0])
