@@ -133,6 +133,11 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 	if excluded {
 		return row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE, fmt.Errorf("recorded or ineligible winner cannot claim"))
 	}
+	if paused, err := k.dispatchClaimWorkerCheatPaused(ctx, ticket.Target.OperatorAddress, max(order.EarliestSubmitHeight, ticket.BoundChangeHeight), deadline, params); err != nil {
+		return row, err
+	} else if paused {
+		return row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE, fmt.Errorf("the Worker's own confirmed-cheat dispatch pause covered the record window"))
+	}
 	profile, found := k.hubKeeper.GetProfileState(sdkContextFrom(ctx), order.ModelId, order.ProfileVersion)
 	if !found {
 		return row, fmt.Errorf("claim profile is unavailable")
@@ -153,6 +158,62 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 	}
 	row = types.DispatchCompensationClaimState{DispatchTicketHash: bytes.Clone(ticketHash), TaskId: taskID[:], SessionId: bytes.Clone(order.SessionId), OrderSequence: order.OrderSequence, BuilderAddress: ticket.BuilderAddress, BuilderSetId: order.BuilderSetId, WorkerOperatorAddress: ticket.Target.OperatorAddress, Amount: amount, Status: types.DispatchCompensationClaimStatusV1_DISPATCH_COMPENSATION_CLAIM_STATUS_V1_PENDING_REBUTTAL, ClaimedHeight: height, RebuttalDeadlineHeight: rebuttal, PaidAmount: shared.NewAmount(0), UnfilledAmount: shared.NewAmount(0), ClaimWindowCloseHeight: closeHeight, EarliestSubmitHeight: order.EarliestSubmitHeight, BoundChangeHeight: ticket.BoundChangeHeight}
 	return row, types.ValidateDispatchClaim(row)
+}
+
+// dispatchClaimWorkerCheatPaused reports whether the Worker's own dispatch
+// pause after a confirmed cheat (the fourth pause reason, held from the
+// confirmation through the pending effect and the V1 stop) covered part of the
+// claim's record window [windowStart, deadline] (I4 item 2). The winner check
+// refuses every record of a paused Worker (workerBondRuleRefusal), so in that
+// case the order went unrecorded because of the Worker, not the Task Builder,
+// and dispatch compensation (which the Builder pays for a ticket it failed to
+// record) is not owed.
+//
+// The pause of a confirmation at height C lasts at least until
+// C + batch_publication_window_blocks (the pending effect executes no earlier;
+// a withdrawn confirmation leaves the cheat history, v1CancelEffect), and for
+// the Worker's latest confirmation until its V1 stop (jail) runs out. A
+// confirmation after the deadline cannot have refused the record; a Worker
+// without a confirmed cheat in its history is never affected. Registration
+// alone checks this: a claim is registered after its deadline, so no later
+// confirmation can bear on its window.
+func (k Keeper) dispatchClaimWorkerCheatPaused(ctx context.Context, worker string, windowStart, deadline uint64, params types.TaskParamsV1) (bool, error) {
+	workerKey, err := k.v1WorkerKey(worker)
+	if err != nil {
+		return false, err
+	}
+	history, err := k.V1C2.CheatHistory.Get(ctx, workerKey)
+	if errIsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var latest uint64
+	for _, entry := range history.Entries {
+		latest = max(latest, entry.Height)
+	}
+	jail, err := k.V1C2.Jail.Get(ctx, workerKey)
+	if err != nil && !errIsNotFound(err) {
+		return false, err
+	}
+	for _, entry := range history.Entries {
+		confirmed := entry.Height
+		if confirmed == 0 || confirmed > deadline {
+			continue
+		}
+		end, overflow := checkedHeightAdd(confirmed, params.Verification.BatchPublicationWindowBlocks)
+		if overflow {
+			end = ^uint64(0)
+		}
+		if confirmed == latest {
+			end = max(end, jail)
+		}
+		if end >= windowStart {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func dispatchOrderIdentity(order types.TaskOrderV3) ([32]byte, [32]byte, error) {
