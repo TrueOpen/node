@@ -1201,11 +1201,9 @@ func (m *EventTaskSettled) GetItems() []SettlementItemV1 {
 // EventDeadlineSwept defines the EventDeadlineSwept wire type.
 type EventDeadlineSwept struct {
 	// Types that are valid to be assigned to XSessionId:
-	//
 	//	*EventDeadlineSwept_SessionId
 	XSessionId isEventDeadlineSwept_XSessionId `protobuf_oneof:"_session_id"`
 	// Types that are valid to be assigned to XTaskId:
-	//
 	//	*EventDeadlineSwept_TaskId
 	XTaskId        isEventDeadlineSwept_XTaskId `protobuf_oneof:"_task_id"`
 	DeadlineKind   DeadlineKindV1               `protobuf:"varint,3,opt,name=deadline_kind,json=deadlineKind,proto3,enum=task.v1.DeadlineKindV1" json:"deadline_kind,omitempty"`

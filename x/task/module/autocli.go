@@ -76,6 +76,12 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
 				},
 				{
+					RpcMethod:      "TaskBillingAttestation",
+					Use:            "task-billing-attestation [task-id]",
+					Short:          "Shows one task's public V1 billing check attestation",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
 					RpcMethod:      "AnchorAudit",
 					Use:            "anchor-audit [task-id]",
 					Short:          "Shows one task's anchor commitment audit record (ADR-0040)",

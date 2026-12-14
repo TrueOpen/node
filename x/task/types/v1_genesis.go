@@ -107,6 +107,9 @@ func ValidateV1Genesis(gs GenesisState) error {
 		if !v1QuarantineMatchesMeta(meta) {
 			return fmt.Errorf("task_audit_metas[%d].quarantined_queue does not match where the task stands", index)
 		}
+		if err := validateV1GenesisMetaBilling(meta); err != nil {
+			return fmt.Errorf("task_audit_metas[%d]: %w", index, err)
+		}
 	}
 	for index, state := range gs.DrawHeightStates {
 		ready := state.Status == DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY
@@ -164,4 +167,45 @@ func validateArrearsRow(row VerifierArrearsState, nextSeq uint64) (uint64, error
 		return 0, fmt.Errorf("arrears row is malformed")
 	}
 	return net + maint, nil
+}
+
+func validateV1GenesisMetaBilling(meta TaskAuditMetaState) error {
+	if !meta.HasBuilderAttestation {
+		if meta.BillingAnomalyClass != BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED ||
+			len(meta.AttestedBillingDigest) != 0 {
+			return fmt.Errorf("unattested task carries C6 billing anomaly metadata")
+		}
+		return nil
+	}
+	switch meta.BillingStatus {
+	case BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED:
+		if meta.BillingAnomalyClass != BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED ||
+			len(meta.AttestedBillingDigest) != 0 {
+			return fmt.Errorf("verified task carries non-empty billing anomaly metadata")
+		}
+	case BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING:
+		switch meta.BillingAnomalyClass {
+		case BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED:
+			// A VERIFIED check that arrived after the slow-channel window had
+			// expired: the task stays billing-pending (its 100% audit stands)
+			// and only the Task Builder's figure is recorded, so it carries no
+			// digest (C6 design section 4; ruling 5 of audit round 2).
+			if len(meta.AttestedBillingDigest) != 0 {
+				return fmt.Errorf("late-checked pending task must not store attested_billing_digest")
+			}
+		case BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED:
+			if len(meta.AttestedBillingDigest) != 0 {
+				return fmt.Errorf("RULE_UNCOVERED task must not store attested_billing_digest (N-11)")
+			}
+		case BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH:
+			if len(meta.AttestedBillingDigest) != Hash32Len || isZeroHash32Bytes(meta.AttestedBillingDigest) {
+				return fmt.Errorf("SUSPECTED_MISMATCH task requires a non-zero 32-byte attested_billing_digest")
+			}
+		default:
+			return fmt.Errorf("attested pending task has unknown billing_anomaly_class %s", meta.BillingAnomalyClass)
+		}
+	default:
+		return fmt.Errorf("attested task has invalid billing_status %s", meta.BillingStatus)
+	}
+	return nil
 }

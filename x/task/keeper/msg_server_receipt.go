@@ -150,9 +150,17 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	if !bytes.Equal(receipt.DispatchTicketHash, assignment.DispatchTicketHash) {
 		return nil, invalidDispatchTicket("infer receipt does not bind the accepted dispatch attempt")
 	}
+	// V1 protocol, C6: a speech receipt (TTS or ASR) states the audio duration
+	// in milliseconds, so it is bounded by speech_max_billing_duration_ms, not
+	// by the order's work units. With the V1 protocol off every receipt keeps
+	// the max_output_tokens bound.
+	speechDuration := v1 && types.IsV1SpeechTaskType(core.TaskType)
 	budget, err := m.k.TaskBudget.Get(ctx, taskKey)
-	if err != nil || budget.MaxOutputTokens == 0 || receipt.GeneratedTokenCount > budget.MaxOutputTokens {
+	if err != nil || budget.MaxOutputTokens == 0 || (!speechDuration && receipt.GeneratedTokenCount > budget.MaxOutputTokens) {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "generated_token_count exceeds the frozen Task limit")
+	}
+	if speechDuration && (receipt.GeneratedTokenCount == 0 || receipt.GeneratedTokenCount > types.V1SpeechMaxBillingDurationMs(params)) {
+		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "speech receipt duration is outside [1, speech_max_billing_duration_ms]")
 	}
 	if err := m.k.requireCurrentCortexAuthorization(ctx, sdkCtx, workerBytes, worker, receipt.ServiceAuthorizationNonce); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
@@ -180,7 +188,9 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 			// V1 protocol: such a receipt has no slow channel.
 			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "a receipt of anchor commitment schema version 3 is submitted through MsgBatchSubmitInferReceipts")
 		}
-		if receipt.GeneratedTokenCount != budget.MaxOutputTokens || receipt.OutputLeafCount != 1 {
+		// A V1 speech receipt counts milliseconds, bounded above; every other
+		// one counts the order's work units.
+		if (!speechDuration && receipt.GeneratedTokenCount != budget.MaxOutputTokens) || receipt.OutputLeafCount != 1 {
 			return nil, status.Error(codes.InvalidArgument, "a receipt of anchor commitment schema version 3 counts the order's work units and one output file")
 		}
 	} else if err := validateAnchorTokenCommitment(types.InferReceiptState{
@@ -359,7 +369,7 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		return nil, err
 	}
 	if v1 {
-		if err := m.k.v1OnReceiptAccepted(cache, taskKey, v1Meta, receipt, budget, attest, req.SubmitterAddress, height, params); err != nil {
+		if err := m.k.v1OnReceiptAccepted(cache, taskKey, v1Meta, receipt, budget, attest, core.TaskType, height, params); err != nil {
 			return nil, err
 		}
 	} else if anchorOnly {

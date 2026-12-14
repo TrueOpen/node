@@ -299,7 +299,13 @@ func newV1Fixture(t *testing.T, anchorSchema bool) *v1Fixture {
 
 func newV1FixtureUndispatched(t *testing.T, anchorSchema bool) *v1Fixture {
 	t.Helper()
-	aof := newAnchorOnlyFixture(t, 1_000_000, anchorSchema)
+	return newV1FixtureOn(t, newAnchorOnlyFixture(t, 1_000_000, anchorSchema))
+}
+
+// newV1FixtureOn stages an anchor-only fixture under the V1 protocol, as
+// newV1FixtureUndispatched does.
+func newV1FixtureOn(t *testing.T, aof *anchorOnlyFixture) *v1Fixture {
+	t.Helper()
 	st := &v1HubState{
 		beacons: map[uint64]hubtypes.BeaconState{}, configs: map[string]hubtypes.ModelAuditConfigState{},
 		builders: aof.builders, retention: 100_000, vrfFrom: 1, earnings: map[string]uint64{},
@@ -372,13 +378,32 @@ func (f *v1Fixture) workerKey(t *testing.T) types.AddrKey {
 	return key
 }
 
+func (f *v1Fixture) c6Digest(t *testing.T, units uint64) []byte {
+	t.Helper()
+	contentHash := types.CanonicalV1TextContentHash([]byte("fixture-canonical-output"), nil, nil)
+	digest, err := types.ComputeBillingAttestDigestV2(
+		sdkChainID(f.ctx), f.taskID, types.V1BillingUnitKindTextOutputTokens, units, contentHash[:], 1,
+	)
+	require.NoError(t, err)
+	return digest
+}
+
 // fastReceipt submits the receipt through the Task Builder batch at height.
 func (f *v1Fixture) fastReceipt(t *testing.T, height uint64, billing types.BillingCheckStatusV1, opsForce bool, units uint64) types.BatchItemResultV1 {
 	t.Helper()
+	var (
+		anomaly types.BillingAnomalyClassV1
+		digest  []byte
+	)
+	if billing == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING {
+		anomaly = types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH
+		digest = f.c6Digest(t, units)
+	}
 	response, err := f.server.BatchSubmitInferReceipts(f.at(int64(height)), &types.MsgBatchSubmitInferReceipts{
 		SubmitterAddress: f.builders[0],
 		Entries: []types.BatchReceiptEntryV1{{
 			Receipt: f.receiptMsg(t).Receipt, OpsForceAudit: opsForce, BillingStatus: billing, AttestedBillingUnits: units,
+			AttestedBillingDigest: digest, BillingAnomalyClass: anomaly,
 		}},
 	})
 	require.NoError(t, err)

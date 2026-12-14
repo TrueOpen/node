@@ -108,6 +108,33 @@
       "preimage_diverges_from_contract": false
     },
     {
+      "domain": "TRUEOPEN_BILLING_ATTEST_V2",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "task_id",
+        "uint32_be(unit_kind)",
+        "uint64_be(attested_billing_units)",
+        "canonical_content_sha256",
+        "uint32_be(billing_rule_version)"
+      ],
+      "registration_review": "local:feat/v1-D5-billing-check-inline-media",
+      "supersedes": {
+        "domain": "TRUEOPEN_BILLING_ATTEST_V1",
+        "registered": false,
+        "reason": "TRUEOPEN_BILLING_ATTEST_V1 was the draft pre-N-11 SSE-stream digest retired during C6 design round-02 before wire registration; V2 commits to deterministic canonical content bytes independent of SSE chunking and timestamps."
+      },
+      "producer": "Task Builder (Nexus async off-chain billing checker) when billing_status is PENDING and billing_anomaly_class is SUSPECTED_MISMATCH",
+      "consumers": "Task Keeper (BatchReceiptEntryV1.attested_billing_digest and SlowReceiptAttestationV1.attested_billing_digest), drawn Verifiers (DIGEST_CLUE_REFER_ARB check) and reference panel",
+      "store": "TaskAuditMetaState.attested_billing_digest (zero32/empty when VERIFIED or RULE_UNCOVERED)",
+      "event": "-",
+      "query": "QueryTaskBillingAttestation",
+      "contract_section": "Off-chain billing verification and canonical content attestation",
+      "registered_in_contract": false,
+      "preimage_diverges_from_contract": false,
+      "note": "billing_rule_version must be strictly positive (> 0; 0 is rejected). unit_kind is 1 (TEXT_OUTPUT_TOKENS, BPE token count), 2 (AUDIO_DURATION_UNITS, duration in milliseconds matching audio receipt generated_token_count and measured_audio_duration_ms), or 3 (MEDIA_SPEC_UNITS). For unit_kind 1, canonical_content_sha256 is SHA-256(FieldFrame(norm_visible_utf8, norm_reasoning_utf8, tools_frame)) where tools_frame is FieldFrame(name0, args0, name1, args1, ...) omitting provider-synthesized tool call id/index/type."
+    },
+    {
       "domain": "TRUEOPEN_BRIDGE_DEPLOYMENT_MANIFEST_V1",
       "framing": "H_FIELDS_V1",
       "fields": [
@@ -1541,6 +1568,37 @@
       "note": "infer_receipt_hash and infer_receipt_signing_digest are the same value. service_signature (wire field 12) is excluded, the two required evidence commitments enter through their Keeper-derived list hash, and four encryption slots are zero32 in plaintext Phase 0. schema_version is exactly 3."
     },
     {
+      "domain": "TRUEOPEN_INLINE_MEDIA_DELIVERY_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "session_id",
+        "task_id",
+        "task_hash",
+        "dispatch_ticket_hash",
+        "worker_operator_address_raw20",
+        "uint64_be(service_authorization_nonce)",
+        "media_type",
+        "output_hash",
+        "uint64_be(output_size_bytes)",
+        "uint64_be(work_units)",
+        "anchor_root",
+        "uint64_be(opening_size_bytes)",
+        "FieldFrame(repeated output_file_path_sibling_raw32)",
+        "uint64_be(measured_audio_duration_ms)"
+      ],
+      "registration_review": "local:feat/v1-D5-billing-check-inline-media",
+      "producer": "selected Worker current CORTEX service key on pre-chain small multimedia delivery (<= InlineOutputMaxBytes)",
+      "consumers": "Task Builder inline media streaming relay and API gateway fraud-evidence archive on receipt fingerprint mismatch",
+      "store": "off-chain relay proof only; archived by API gateway if subsequent on-chain InferReceiptV3.output_hash diverges",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Off-chain zero-chain-wait inline small multimedia delivery",
+      "registered_in_contract": false,
+      "preimage_diverges_from_contract": false,
+      "note": "session_id is canonical 0x-prefixed 64 lowercase hex UTF-8; task_id, task_hash, dispatch_ticket_hash, output_hash, anchor_root and each output_file_path sibling enter as raw 32 bytes; measured_audio_duration_ms is in milliseconds (0 for non-audio tasks)."
+    },
+    {
       "domain": "TRUEOPEN_INPUT_TOKEN_IDS_V1",
       "framing": "H_FIELDS_V1",
       "fields": [
@@ -2745,6 +2803,42 @@
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
       "note": "session_id and task_id are Hash32, raw 32 bytes after decoding the transport 0x-prefixed lowercase hex; last_seq is u64_be. The deprecated output_id does not enter the preimage. Off-chain request authentication only: no chain activation height, and the SDK and the Builder Ingress move to it together."
+    },
+    {
+      "domain": "TRUEOPEN_SDK_BODY_FETCH_INLINE_MEDIA_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "session_id",
+        "task_id"
+      ],
+      "registration_review": "local:feat/v1-D5-billing-check-inline-media",
+      "producer": "User SDK / API gateway signed per request by the user wallet, session grant key or registered session key",
+      "consumers": "Trueopen-Request-Auth (SDKRequestEnvelopeV2) body_digest for GET /v1/media/inline/{session_id}/{task_id}, recomputed by the Task Builder",
+      "store": "not persisted on chain; bound into the Builder per-request replay record",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Off-chain zero-chain-wait inline small multimedia delivery",
+      "registered_in_contract": false,
+      "preimage_diverges_from_contract": false,
+      "note": "session_id and task_id enter as raw 32 bytes after decoding canonical 0x-prefixed 64 lowercase hex. Requires the request signer to equal the ordering user of (session_id, task_id)."
+    },
+    {
+      "domain": "TRUEOPEN_SDK_BODY_GET_BILLING_USAGE_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "session_id",
+        "task_id"
+      ],
+      "registration_review": "local:feat/v1-D5-billing-check-inline-media",
+      "producer": "User SDK / API gateway signed per request by the user wallet, session grant key or registered session key",
+      "consumers": "Trueopen-Request-Auth (SDKRequestEnvelopeV2) body_digest for GET /v1/billing/usage/{session_id}/{task_id}, recomputed by the Task Builder",
+      "store": "not persisted on chain; bound into the Builder per-request replay record",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Off-chain billing verification and canonical content attestation",
+      "registered_in_contract": false,
+      "preimage_diverges_from_contract": false,
+      "note": "session_id and task_id enter as raw 32 bytes after decoding canonical 0x-prefixed 64 lowercase hex. Requires the request signer to equal the ordering user of (session_id, task_id)."
     },
     {
       "domain": "TRUEOPEN_SDK_BODY_GET_DISPATCH_ROSTER_V1",
@@ -4375,6 +4469,33 @@
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
       "note": "schema_version is exactly 1. anchor_commit_hash is the SHA-256 of the bundle's single anchor_commit artifact and anchor_commit_size_bytes its exact, positive byte size. Node retains the commitment opaquely."
+    },
+    {
+      "domain": "TRUEOPEN_WORKER_BILLING_META_V1",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "session_id",
+        "task_id",
+        "task_hash",
+        "dispatch_ticket_hash",
+        "worker_operator_address_raw20",
+        "uint64_be(service_authorization_nonce)",
+        "uint64_be(prompt_tokens)",
+        "uint64_be(generated_token_count)",
+        "generated_token_ids_hash",
+        "uint64_be(measured_audio_duration_ms)"
+      ],
+      "registration_review": "local:feat/v1-D5-billing-check-inline-media",
+      "producer": "selected Worker current CORTEX service key immediately upon output stream Fin or audio generation completion",
+      "consumers": "Task Builder async off-chain billing checker (POST /v1/billing/worker-meta/{session_id}/{task_id})",
+      "store": "off-chain Builder verification memory only; cross-checked against InferReceiptV3 and WorkerTokenCommitmentV1",
+      "event": "-",
+      "query": "-",
+      "contract_section": "Off-chain billing verification and canonical content attestation",
+      "registered_in_contract": false,
+      "preimage_diverges_from_contract": false,
+      "note": "session_id is canonical 0x-prefixed 64 lowercase hex UTF-8; task_id, task_hash, dispatch_ticket_hash and generated_token_ids_hash enter as raw 32 bytes; measured_audio_duration_ms is in milliseconds (ms)."
     },
     {
       "domain": "TRUEOPEN_WORKER_TOKEN_COMMITMENT_V1",

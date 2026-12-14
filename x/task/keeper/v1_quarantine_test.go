@@ -270,6 +270,7 @@ func TestV1LateBillingCheckLiftsAQuarantinedHold(t *testing.T) {
 		SubmitterAddress: f.builders[0],
 		Items: []types.SlowReceiptAttestationV1{{
 			TaskId: f.taskID, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, AttestedBillingUnits: 4,
+			BillingAnomalyClass: types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED,
 		}},
 	})
 	require.NoError(t, err)

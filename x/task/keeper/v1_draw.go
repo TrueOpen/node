@@ -222,7 +222,8 @@ func (k Keeper) v1DecideDraw(ctx context.Context, meta types.TaskAuditMetaState,
 	forced := types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_UNSPECIFIED
 	escalationID := uint64(0)
 	switch {
-	case meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING:
+	case meta.BillingStatus == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING ||
+		meta.BillingAnomalyClass != types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED:
 		forced = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING
 	default:
 		id, consumed, err := k.v1Hooks().ConsumeEscalationSlot(ctx, meta)

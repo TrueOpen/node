@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 191 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 192 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -195,6 +195,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`SettlementFacts`](#rpc-task-settlementfacts) | `/TrueOpen/task/v1/task/{task_id}/settlement_facts` |
 | `task` | `Query` | [`Task`](#rpc-task-task) | `/TrueOpen/task/v1/task/{task_id}` |
 | `task` | `Query` | [`TaskAssignment`](#rpc-task-taskassignment) | `/TrueOpen/task/v1/task/{task_id}/assignment` |
+| `task` | `Query` | [`TaskBillingAttestation`](#rpc-task-taskbillingattestation) | `/TrueOpen/task/v1/task/{task_id}/billing_attestation` |
 | `task` | `Query` | [`TaskBudget`](#rpc-task-taskbudget) | `/TrueOpen/task/v1/task/{task_id}/budget` |
 | `task` | `Query` | [`TaskBuilders`](#rpc-task-taskbuilders) | `/TrueOpen/task/v1/task/{task_id}/builders` |
 | `task` | `Query` | [`TaskFailureClass`](#rpc-task-taskfailureclass) | `/TrueOpen/task/v1/task/{task_id}/failure_class` |
@@ -5676,6 +5677,32 @@ Response fields:
 | `assignment.record_height` | `uint64` / JSON decimal string | record height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `assignment.dispatch_record_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | dispatch record hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `assignment.dispatch_ticket_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | dispatch ticket hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-taskbillingattestation"></a> `task.TaskBillingAttestation`
+
+- gRPC: `/task.v1.Query/TaskBillingAttestation`
+- REST: `GET /TrueOpen/task/v1/task/{task_id}/billing_attestation`
+- Request/response: `task.v1.QueryTaskBillingAttestationRequest` -> `task.v1.QueryTaskBillingAttestationResponse`
+- Purpose: Reads the authoritative on-chain state behind `TaskBillingAttestation`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `billing_check_status` | `task.v1.BillingCheckStatusV1` enum | billing check status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `has_builder_billing_attestation` | `bool` | has builder billing attestation; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `builder_attested_billing_units` | `uint64` / JSON decimal string | builder attested billing units; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `attested_billing_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | attested billing digest; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `billing_anomaly_class` | `task.v1.BillingAnomalyClassV1` enum | billing anomaly class; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-taskbudget"></a> `task.TaskBudget`
 

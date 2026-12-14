@@ -5642,6 +5642,27 @@
       },
       "type": "object"
     },
+    "task.v1.BillingAnomalyClassV1": {
+      "default": "BILLING_ANOMALY_CLASS_V1_UNSPECIFIED",
+      "description": "BillingAnomalyClassV1 distinguishes why a Task Builder reported a receipt as\nBILLING_CHECK_STATUS_V1_PENDING (C6). Both non-zero classes require\nbilling_status == PENDING and trigger a mandatory 100% audit draw.\n\n - BILLING_ANOMALY_CLASS_V1_UNSPECIFIED: Required when billing_status is VERIFIED (and on an unattested slow receipt).\n - BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH: Deterministic rule mismatch (inflated token count, illegal empty special\ntokens, trailing tokens past a stop token, or media/header duration out of\ntolerance). Carries a 32-byte attested_billing_digest\n(TRUEOPEN_BILLING_ATTEST_V2) used only as a clue to escalate to reference\narbitration, never as a direct single-sample hard reject (N-11).\n - BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED: Rare template or headerless proprietary container not covered by fast\nscanning rules: 100% audited for exact measurement, skips\nattested_billing_digest comparison completely (N-11), and counts 0 toward\nthe Worker's off-chain billing anomaly rate (N-12).",
+      "enum": [
+        "BILLING_ANOMALY_CLASS_V1_UNSPECIFIED",
+        "BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH",
+        "BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED"
+      ],
+      "type": "string"
+    },
+    "task.v1.BillingCheckStatusV1": {
+      "default": "BILLING_CHECK_STATUS_V1_UNSPECIFIED",
+      "description": "BillingCheckStatusV1 is the Task Builder's billing check of one receipt.\n\n - BILLING_CHECK_STATUS_V1_UNSPECIFIED: Never written by a Task Builder.\n - BILLING_CHECK_STATUS_V1_VERIFIED: The Task Builder checked the billed quantity and it matches the receipt.\n - BILLING_CHECK_STATUS_V1_PENDING: Billing is pending: the task is always audited.\n - BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW: Chain-internal only: a slow-channel receipt awaiting the Task Builder check.",
+      "enum": [
+        "BILLING_CHECK_STATUS_V1_UNSPECIFIED",
+        "BILLING_CHECK_STATUS_V1_VERIFIED",
+        "BILLING_CHECK_STATUS_V1_PENDING",
+        "BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW"
+      ],
+      "type": "string"
+    },
     "task.v1.BuilderDataUnavailableAggregateState": {
       "description": "aggregate_hash = H_FIELDS_V1(\"TRUEOPEN_DATA_UNAVAILABLE_AGGREGATE_V1\",\n    chain_id, task_id, verify_round, builder_operator_address,\n    valid_report_count, required_report_count,\n    uint32_be(selected_verifier_count), repeated(optional report_digest))\n\nrequired_report_count is ceil(2 * the round's stored\nselected_verifier_count / 3). status and threshold_reached_height are not\npart of the hash. Only a confirmed round-1 row for an actual data-ready\nattester may later produce tag 5; self-rescue and challenge-round rows remain\nround failure/audit facts and never produce a Builder fault.\nBuilderDataUnavailableAggregateState defines the BuilderDataUnavailableAggregateState wire type.",
       "properties": {
@@ -7725,6 +7746,39 @@
       "properties": {
         "assignment": {
           "$ref": "#/definitions/task.v1.TaskAssignmentViewV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryTaskBillingAttestationResponse": {
+      "description": "QueryTaskBillingAttestationResponse returns the public V1 billing check\nattestation fields of one task for Verifiers and off-chain auditors (C6).\nPer ruling R3-N3, audit draw trigger reasons (trigger_kind) and internal\nforced-audit flags are strictly excluded.",
+      "properties": {
+        "attested_billing_digest": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "billing_anomaly_class": {
+          "$ref": "#/definitions/task.v1.BillingAnomalyClassV1"
+        },
+        "billing_check_status": {
+          "$ref": "#/definitions/task.v1.BillingCheckStatusV1"
+        },
+        "builder_attested_billing_units": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "has_builder_billing_attestation": {
+          "type": "boolean"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
         }
       },
       "type": "object"
@@ -10750,6 +10804,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "audio_duration_header_tolerance_bps": {
+          "description": "V1 protocol, C6 (126, 127).\nAllowed deviation, in basis points (with a 500 ms floor), between the audio\ncontainer/frame-header duration scanned by the Task Builder and the\nduration reported on the Worker's receipt (C6, tag 126). 10..2000 when the\nV1 protocol is enabled.",
+          "format": "int64",
+          "type": "integer"
+        },
         "audit_pool_auto_topup_max_per_block": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Most the Treasury tops the audit pool up by in one block."
@@ -11037,6 +11096,11 @@
         },
         "slow_receipt_check_window_blocks": {
           "description": "Blocks a slow-channel receipt waits for the Task Builder billing check.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "speech_max_billing_duration_ms": {
+          "description": "Longest billing quantity, in milliseconds, a V1 speech receipt may state\n(C6, tag 127). For a SPEECH_GENERATION or SPEECH_TRANSCRIPTION task the\nreceipt's generated_token_count is the audio duration in milliseconds, so\nthe chain checks it against this bound instead of max_output_tokens.\n1000..86400000 when the V1 protocol is enabled.",
           "format": "uint64",
           "type": "string"
         },
@@ -14833,6 +14897,41 @@
           }
         },
         "summary": "TaskAssignment returns the Worker assignment projection of one task.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/task/{task_id}/billing_attestation": {
+      "get": {
+        "operationId": "Query_TaskBillingAttestation",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryTaskBillingAttestationResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "TaskBillingAttestation returns the public V1 billing check attestation of\none task without exposing any audit draw trigger reason (C6 / R3-N3).",
         "tags": [
           "Query"
         ]

@@ -26,26 +26,44 @@ import (
 
 // v1ReceiptAttestation is the Task Builder billing check of one receipt.
 type v1ReceiptAttestation struct {
-	status   types.BillingCheckStatusV1
-	opsForce bool
-	units    uint64
+	status       types.BillingCheckStatusV1
+	opsForce     bool
+	units        uint64
+	digest       []byte
+	anomalyClass types.BillingAnomalyClassV1
 	// builder is the Task Builder operator the submitter is the service of.
 	builder string
 }
 
-func (a v1ReceiptAttestation) validate(receiptUnits uint64) error {
-	switch a.status {
-	case types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED:
-		if a.units != receiptUnits {
-			return errorsmod.Wrap(types.ErrInvalidBillingCheck, "a verified billing check must attest the receipt's own quantity")
-		}
-	case types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING:
-	default:
-		return errorsmod.Wrap(types.ErrInvalidBillingCheck, "billing_status must be VERIFIED or PENDING")
+func (a *v1ReceiptAttestation) validate(receiptUnits uint64) error {
+	// For audio tasks (TTS and ASR, unit_kind == 2), both
+	// receipt.GeneratedTokenCount and AttestedBillingUnits are measured in
+	// milliseconds (ms), so VERIFIED equality compares identical ms units.
+	normalizedDigest, err := types.ValidateV1BillingAttestationFields(a.status, a.units, receiptUnits, a.anomalyClass, a.digest)
+	if err != nil {
+		return errorsmod.Wrap(types.ErrInvalidBillingCheck, err.Error())
 	}
+	a.digest = normalizedDigest
 	return nil
 }
 
+// v1PayableUnits is the quantity a V1 task's price applies to when it is
+// settled at units of its billing quantity. A speech task (TTS or ASR) bills
+// milliseconds while its price, budget and reservation are stated in the
+// order's work units; types.V1SpeechPayableWorkUnits converts. Every other
+// task is priced in the unit it bills.
+func v1PayableUnits(taskType shared.TaskType, budget types.TaskBudgetState, receiptUnits, units uint64) (uint64, error) {
+	if !types.IsV1SpeechTaskType(taskType) {
+		return units, nil
+	}
+	payable, err := types.V1SpeechPayableWorkUnits(budget.MaxOutputTokens, receiptUnits, units)
+	if err != nil {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
+	return payable, nil
+}
+
+// v1ReceiptGross prices payable units (see v1PayableUnits) at the task's bid.
 func v1ReceiptGross(units uint64, budget types.TaskBudgetState) (uint64, error) {
 	priceBid, err := shared.ParseAmount(budget.PriceBid)
 	if err != nil {
@@ -171,8 +189,12 @@ func (k Keeper) v1FenwickNote(ctx context.Context, meta *types.TaskAuditMetaStat
 //
 // Slow channel: the receipt is entered without revenue and waits for the Task
 // Builder's check.
-func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, receipt types.InferReceiptV3, budget types.TaskBudgetState, attest *v1ReceiptAttestation, _ string, height uint64, params types.TaskParamsV1) error {
-	gross, err := v1ReceiptGross(receipt.GeneratedTokenCount, budget)
+func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, receipt types.InferReceiptV3, budget types.TaskBudgetState, attest *v1ReceiptAttestation, taskType shared.TaskType, height uint64, params types.TaskParamsV1) error {
+	payable, err := v1PayableUnits(taskType, budget, receipt.GeneratedTokenCount, receipt.GeneratedTokenCount)
+	if err != nil {
+		return err
+	}
+	gross, err := v1ReceiptGross(payable, budget)
 	if err != nil {
 		return err
 	}
@@ -206,6 +228,7 @@ func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, 
 	}
 	meta.BillingStatus, meta.HasBuilderAttestation = attest.status, true
 	meta.AttestedBillingUnits, meta.OpsForceAudit, meta.AttestingBuilder = attest.units, attest.opsForce, attest.builder
+	meta.AttestedBillingDigest, meta.BillingAnomalyClass = attest.digest, attest.anomalyClass
 	revenue := uint64(0)
 	if attest.status == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED {
 		revenue = gross
@@ -248,7 +271,12 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 	if err != nil {
 		return 0, err
 	}
+	// A check that arrives after the slow-channel window expired records the
+	// Task Builder's figure (settlement takes min(receipt, figure)) but leaves
+	// the task billing-pending: its 100% audit stands and it takes no forced
+	// audit flag (C6 design section 4; ruling 5 of audit round 2).
 	meta.HasBuilderAttestation, meta.AttestedBillingUnits, meta.AttestingBuilder = true, attest.units, attest.builder
+	meta.AttestedBillingDigest, meta.BillingAnomalyClass = attest.digest, attest.anomalyClass
 	// The receipt came through the slow channel and is unchecked no longer.
 	if err := k.v1AddSlowCount(ctx, meta.Worker, meta.DispatchPeriod, -1); err != nil {
 		return 0, err
@@ -353,6 +381,7 @@ func (m msgServer) BatchSubmitInferReceipts(ctx context.Context, req *types.MsgB
 	for index, entry := range req.Entries {
 		attest := v1ReceiptAttestation{
 			status: entry.BillingStatus, opsForce: entry.OpsForceAudit, units: entry.AttestedBillingUnits,
+			digest: entry.AttestedBillingDigest, anomalyClass: entry.BillingAnomalyClass,
 			builder: authority.Binding.OperatorAddress,
 		}
 		if err := attest.validate(entry.Receipt.GeneratedTokenCount); err != nil {
@@ -422,6 +451,7 @@ func (m msgServer) AttestSlowReceipts(ctx context.Context, req *types.MsgAttestS
 		}
 		mutation, err := m.k.v1ApplyAttestation(cache, taskKey, v1ReceiptAttestation{
 			status: item.BillingStatus, opsForce: item.OpsForceAudit, units: item.AttestedBillingUnits,
+			digest: item.AttestedBillingDigest, anomalyClass: item.BillingAnomalyClass,
 			builder: authority.Binding.OperatorAddress,
 		}, height)
 		if err != nil {

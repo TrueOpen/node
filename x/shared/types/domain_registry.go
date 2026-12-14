@@ -198,6 +198,7 @@ const (
 	DomainV1TaskDrawSeedV1       = "TRUEOPEN_V1_TASK_DRAW_SEED_V1"
 	// V1 protocol, C3: a V1 panel reveal bound into verifier_value_root.
 	DomainV1PanelResultV1         = "TRUEOPEN_V1_PANEL_RESULT_V1"
+	DomainBillingAttestV2         = "TRUEOPEN_BILLING_ATTEST_V2"
 	DomainWorkerValueCommitmentV3 = "TRUEOPEN_WORKER_VALUE_COMMITMENT_V3"
 )
 
