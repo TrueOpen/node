@@ -183,9 +183,13 @@ func (c V1JudgeConfig) BillingDiffers(a, b V1Sample) bool {
 // ValidateV1SampleShape checks that a sample carries the fields of its mode.
 func (c V1JudgeConfig) ValidateV1SampleShape(s V1Sample) error {
 	switch s.BillingCheckVerdict {
-	case BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_MISMATCH:
+	case BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_MISMATCH,
+		// C6 (N-11): a digest clue is a valid panel reveal; the panel sends it
+		// to the reference group (AggregateV1Panel), the reference group never
+		// rules with it (SubmitReferenceVerdict).
+		BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB:
 	default:
-		return fmt.Errorf("billing_check_verdict must be PASSED or MISMATCH")
+		return fmt.Errorf("billing_check_verdict must be PASSED, MISMATCH or DIGEST_CLUE_REFER_ARB")
 	}
 	switch c.Mode {
 	case V1JudgeStep:
@@ -346,6 +350,14 @@ func (c V1JudgeConfig) RevealsDisagree(samples []V1Sample) bool {
 //     no tier with two votes -> SPLIT_VERDICTS; else that tier.
 func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleVerdictV1, referenceMajority bool) V1PanelAggregate {
 	out := V1PanelAggregate{Disagree: c.RevealsDisagree(samples)}
+	// C6 (N-11): any digest clue, even a unanimous one, goes to the reference
+	// group and never concludes the panel.
+	for _, sample := range samples {
+		if sample.BillingCheckVerdict == BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB {
+			out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
+			return out
+		}
+	}
 	if referenceMajority {
 		var refs []int
 		for index, sample := range samples {
@@ -449,8 +461,17 @@ func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleV
 // against the reference group's sample (§3.3 第 1 条, §14): its metrics
 // deviate from the reference beyond the tolerance, or its billing check or
 // measured units differ (H1).
+//
+// C6 (N-11): a member that revealed a digest clue is never a wrong voter on
+// its billing check (IsV1BillingVerdictWrongVote); its metrics still count.
 func (c V1JudgeConfig) V1ReferenceWrongVote(member, reference V1Sample) bool {
-	return c.MetricsDeviate(member, reference) || c.BillingDiffers(member, reference)
+	if c.MetricsDeviate(member, reference) {
+		return true
+	}
+	if member.BillingCheckVerdict == BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB {
+		return false
+	}
+	return c.BillingDiffers(member, reference)
 }
 
 // V1ConclusionOf maps a sample verdict to the audit conclusion.

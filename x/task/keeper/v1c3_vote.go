@@ -331,6 +331,11 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	if err != nil {
 		return nil, err
 	}
+	if req.BillingCheckVerdict == types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB {
+		// C6 (N-11): the reference group rules PASSED or MISMATCH; a clue
+		// would leave the task without a ruling.
+		return nil, errorsmod.Wrap(types.ErrInvalidReferenceVerdict, "a reference verdict rules PASSED or MISMATCH, never a digest clue")
+	}
 	sample := types.V1Sample{
 		MetricSummary: req.MetricSummary, PrimaryMetrics: req.StepPrimaryMetricsFp_1E6,
 		IsolatedPositionBreach: req.IsolatedPositionBreach, BillingCheckVerdict: req.BillingCheckVerdict,
