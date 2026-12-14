@@ -78,8 +78,37 @@ func (h *tc601RealSettlementHub) V1BeaconFacts(context.Context) (uint64, uint64,
 	return 100_000, 1, nil
 }
 
-func (h *tc601RealSettlementHub) GetModelAuditConfig(context.Context, []byte) (hubtypes.ModelAuditConfigState, bool, error) {
-	return hubtypes.ModelAuditConfigState{}, false, nil
+// tc601EnvClass is the environment class the merged C3 admission needs: the
+// Worker declares it and a reference Verifier covers it (integ/v1-chain).
+const tc601EnvClass = "gpu.h100-sxm.vllm-031"
+
+// GetModelAuditConfig is the model's V1 audit configuration as the merged C3
+// and C4 admission read it: the environment class the Worker declares and
+// the audit-material support. The floor tier stays the global default.
+func (h *tc601RealSettlementHub) GetModelAuditConfig(_ context.Context, modelID []byte) (hubtypes.ModelAuditConfigState, bool, error) {
+	return hubtypes.ModelAuditConfigState{ModelId: modelID, FloorTierAmount: shared.NewAmount(0), AllowedEnvClassIds: []string{tc601EnvClass},
+		DeviationConfig: &hubtypes.VerifierDeviationConfigV1{TolMeanLogprobDiffFp_1E6: 50_000}, V1AuditMaterialSupported: true}, true, nil
+}
+
+// The C3 Verifier-panel Hub view (integ/v1-chain merges C3 under C6): the
+// Worker has an active bond row locked to the Worker role; no Verifier is
+// suspended or slashed in this test; third-party validator separation is
+// off because the fixture has no validator set.
+func (h *tc601RealSettlementHub) V1VerifierBond(_ context.Context, operator string) (hubtypes.ServiceBondState, bool, error) {
+	return hubtypes.ServiceBondState{OperatorAddress: operator, Status: hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE,
+		RoleLock: hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER, BondVersion: 1}, true, nil
+}
+func (h *tc601RealSettlementHub) SuspendV1Verifier(context.Context, string, uint64) error        { return nil }
+func (h *tc601RealSettlementHub) LiftV1VerifierSuspension(context.Context, string, uint64) error { return nil }
+func (h *tc601RealSettlementHub) ApplyV1VerifierPenalty(context.Context, string, []byte, []byte, uint64, uint64) (uint64, bool, error) {
+	return 0, false, nil
+}
+func (h *tc601RealSettlementHub) V1BondSlashBase(context.Context, string) (uint64, error) { return 0, nil }
+func (h *tc601RealSettlementHub) SetV1Tombstone(context.Context, string, uint64) error     { return nil }
+func (h *tc601RealSettlementHub) V1HubParams(context.Context) (hubtypes.HubParamsV2, error) {
+	params := hubtypes.DefaultHubParams().WithV1C3Recommended()
+	params.Service.EnforceThirdPartyValidatorMinerSep = false
+	return params, nil
 }
 
 func (h *tc601RealSettlementHub) WorkerDeclaredInferenceModels(context.Context, string) ([][]byte, error) {
@@ -312,6 +341,16 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 
 	// At height 126 BOTH Order A and Order B are admitted through real MsgRecordDispatch.
 	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(126))
+	// The merged C3 admission: a reference Verifier covers the class and the
+	// Worker declares it.
+	authority, err := f.keeper.addressCodec.BytesToString(f.keeper.authority)
+	require.NoError(t, err)
+	_, err = msgSrv.SetReferenceVerifiers(f.ctx, &types.MsgSetReferenceVerifiers{Authority: authority, Entries: []types.ReferenceVerifierEntry{{
+		OperatorAddress: v1TestAddress(0xe7), Active: true, ModelIds: [][]byte{modelID}, EnvClassIds: []string{tc601EnvClass},
+	}}})
+	require.NoError(t, err)
+	_, err = msgSrv.DeclareOperatorEnvClass(f.ctx, &types.MsgDeclareOperatorEnvClass{OperatorAddress: f.worker, EnvClassId: tc601EnvClass, ModelId: modelID})
+	require.NoError(t, err)
 	recResp, err := msgSrv.RecordDispatch(f.ctx, &types.MsgRecordDispatch{
 		SubmitterAddress: f.hub.builders[0],
 		Entries:          []*types.DispatchRecordEntryV1{dispatchEntryItem(entryA), dispatchEntryItem(entryB)},
