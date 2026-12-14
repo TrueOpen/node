@@ -10335,6 +10335,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "speech_max_billing_duration_ms": {
+          "description": "Longest billing quantity, in milliseconds, a V1 speech receipt may state\n(C6, tag 127). For a SPEECH_GENERATION or SPEECH_TRANSCRIPTION task the\nreceipt's generated_token_count is the audio duration in milliseconds, so\nthe chain checks it against this bound instead of max_output_tokens.\n1000..86400000 when the V1 protocol is enabled.",
+          "format": "uint64",
+          "type": "string"
+        },
         "sporadic_hit_cheat_threshold": {
           "description": "Sporadic hits inside cheat_rolling_window_blocks that confirm a cheat.",
           "format": "int64",
