@@ -140,6 +140,13 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task was not sampled")
 	}
 	meta.Conclusion = outcome.Conclusion
+	if !v1ConclusionPaysWorker(outcome.Conclusion) {
+		// C4: the Worker's material self-rescue gas is paid by the user only
+		// when the Worker is paid; otherwise it goes back to the user.
+		if err := k.v1ReverseSelfRescueGas(ctx, taskKey); err != nil {
+			return err
+		}
+	}
 	if hold {
 		expire, overflow := checkedHeightAdd(height, params.Verification.BillingAttestMaxHoldBlocks)
 		if overflow {

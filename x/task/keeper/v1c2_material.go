@@ -296,6 +296,10 @@ type v1MaterialLockInput struct {
 	// lockedAt is the height the Task Builder locked the object at; a
 	// re-upload must have been locked after the re-upload was requested.
 	lockedAt uint64
+	// holder is the operator address of the Task Builder that holds the
+	// object (C4 code audit round 2 N1): the batch submitter's Task Builder,
+	// or the signer of a self-rescued receipt.
+	holder string
 }
 
 // v1LockMaterial applies the phase rules of §6.2 and locks the material.
@@ -348,12 +352,26 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	if err != nil {
 		return rejected, err
 	}
+	// C4 code audit round 1 M1: a receipt the Task Builder received before a
+	// timed-out window closed (its signed height is not after the height the
+	// late window opened at) is on time; only its chain submission was late.
+	// This applies only to a late window opened by a timeout, never to one
+	// opened because a re-upload was unusable (that one records the dispute
+	// height as both the re-upload request and the late opening).
+	onTime := awaitingLate && lock.LateOpenedHeight != lock.ReuploadRequestedHeight && in.lockedAt <= lock.LateOpenedHeight
 	panel := k.v1PanelOf()
 	windows := panel.MaterialWindows(params)
 	oldDue := lock.DueHeight
 	lock.BundleHash, lock.SizeBytes, lock.KeyFingerprint = append([]byte(nil), in.bundleHash...), in.sizeBytes, append([]byte(nil), in.keyFingerprint...)
 	lock.LockedHeight, lock.Phase, lock.DueHeight, lock.AwaitingReuploadReceipt = height, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED, 0, false
-	if awaitingLate || lock.LateRecoveryUsed {
+	lock.HolderBuilder = in.holder
+	if onTime {
+		// Undo the late window: no late period, no forced last verify window.
+		if err := k.V1C2.RecentLate.Remove(ctx, types.NewDeadlineIndexKey(lock.LateOpenedHeight, taskKey)); err != nil {
+			return rejected, err
+		}
+		lock.LateRecoveryUsed, lock.LateOpenedHeight, lock.LatePeriod = false, 0, 0
+	} else if awaitingLate || lock.LateRecoveryUsed {
 		// After a late window only one last verify window is left (§6.1).
 		lock.ReuploadUsed = true
 	}
@@ -369,8 +387,10 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 		if err := k.v1SetLate(ctx, lock.Worker, taskKey, false, height); err != nil {
 			return rejected, err
 		}
-		if err := k.v1ChargeLateSubmission(ctx, params, lock, taskKey, height); err != nil {
-			return rejected, err
+		if !onTime {
+			if err := k.v1ChargeLateSubmission(ctx, params, lock, taskKey, height); err != nil {
+				return rejected, err
+			}
 		}
 	}
 	if err := k.V1StartOutageWindow(ctx, taskKey); err != nil {
@@ -502,13 +522,13 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 		}
 		itemCtx, commit := sdkCtx.CacheContext()
 		cache := sdk.WrapSDKContext(itemCtx)
-		builder, err := m.k.isTaskBuilderSubmitter(cache, types.NewTaskKey(item.TaskId), item.TaskId, req.SubmitterAddress)
-		if err != nil || !builder {
+		holder, err := m.k.taskBuilderOfSubmitter(cache, types.NewTaskKey(item.TaskId), item.TaskId, req.SubmitterAddress)
+		if err != nil || holder == "" {
 			continue
 		}
 		mutation, err := m.k.v1LockMaterial(cache, v1MaterialLockInput{
 			taskID: item.TaskId, bundleHash: item.MaterialBundleHash, keyFingerprint: item.AuditKeyFingerprint,
-			sizeBytes: item.MaterialSizeBytes, isReupload: item.IsReupload, lockedAt: item.LockedAtHeight,
+			sizeBytes: item.MaterialSizeBytes, isReupload: item.IsReupload, lockedAt: item.LockedAtHeight, holder: holder,
 		}, height)
 		if err != nil {
 			sdkCtx.Logger().Debug("V1 material receipt refused", "index", index, "error", err.Error())
@@ -521,18 +541,6 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 		return nil, err
 	}
 	return &types.MsgBatchAttestMaterialReceiptsResponse{Results: results}, nil
-}
-
-// SubmitSignedMaterialReceipt is the Worker's self-rescue lock (§6.2). Its
-// signature is a Task Builder service signature under the C4 receipt domain
-// TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1, which is not registered yet: until C4
-// registers the domain and its canonical encoding, the chain cannot verify the
-// receipt and refuses every self-rescue (see IMPL_REPORT, "not done").
-func (m msgServer) SubmitSignedMaterialReceipt(ctx context.Context, req *types.MsgSubmitSignedMaterialReceipt) (*types.MsgSubmitSignedMaterialReceiptResponse, error) {
-	if req == nil {
-		return nil, status.Error(codes.InvalidArgument, "signed material receipt is required")
-	}
-	return nil, errorsmod.Wrap(types.ErrInvalidMaterialReceipt, "self-rescue material receipts are not accepted until the C4 receipt signing domain is registered")
 }
 
 // ResolveMaterialDispute is the Task Builder's ruling on a report that the
@@ -570,7 +578,8 @@ func (m msgServer) ResolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	if !v1TaskEnabled(params) {
 		return nil, errorsmod.Wrap(types.ErrV1ProtocolDisabled, "material disputes require the V1 protocol")
 	}
-	if builder, err := m.k.isTaskBuilderSubmitter(ctx, taskKey, req.TaskId, req.SubmitterAddress); err != nil || !builder {
+	ruler, err := m.k.taskBuilderOfSubmitter(ctx, taskKey, req.TaskId, req.SubmitterAddress)
+	if err != nil || ruler == "" {
 		return nil, status.Error(codes.PermissionDenied, "submitter is not a Task Builder of the task")
 	}
 	meta, err := m.k.V1.AuditMeta.Get(ctx, taskKey)
@@ -580,6 +589,12 @@ func (m msgServer) ResolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	lock, err := m.k.V1C2.MaterialLock.Get(ctx, taskKey)
 	if err != nil || lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
 		return nil, errorsmod.Wrap(types.ErrInvalidMaterialDispute, "no locked material is under verification")
+	}
+	// C4 code audit round 2 N1: only the Task Builder that holds the locked
+	// object can see it, so only it rules on it. A Task Builder that never
+	// received the object would rule cause A and let a split upload escape.
+	if lock.HolderBuilder != "" && ruler != lock.HolderBuilder {
+		return nil, status.Error(codes.PermissionDenied, "only the Task Builder holding the locked material rules on it")
 	}
 	panel := m.k.v1PanelOf()
 	inReference, err := panel.InReferenceStage(ctx, taskKey)

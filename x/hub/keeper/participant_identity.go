@@ -337,7 +337,22 @@ func serviceKeySnapshot(identity participantIdentityState, participantType strin
 		PreviousAuthorizationNonce: identity.PreviousAuthorizationNonce,
 		PreviousRetiredHeight:      identity.PreviousRetiredHeight,
 		RevokedHeight:              identity.RevokedHeight,
+		PreviousRevoked:            previousGenerationRevoked(identity, participantType),
 	}
+}
+
+// previousGenerationRevoked tells a Task Builder's previous generation that a
+// revocation retired from one an ordinary rotation retired. An ordinary
+// rotation sets PreviousRetiredHeight to the activation height of the new key,
+// which is the identity's UpdatedHeight; a rotation after a revocation sets it
+// to the earlier revoke height. A later revocation of the current key also
+// moves UpdatedHeight past it, which then refuses the previous generation as
+// well (the safe side). Only Task Builder identities keep UpdatedHeight at the
+// last key event; Cortex identities also move it on descriptor updates, so
+// they are never flagged.
+func previousGenerationRevoked(identity participantIdentityState, participantType string) bool {
+	return participantType == shared.ParticipantTypeBuilder && identity.PreviousRetiredHeight != 0 &&
+		identity.PreviousRetiredHeight < identity.UpdatedHeight
 }
 
 // evidenceProofSnapshot resolves a nonce only after the caller has validated its

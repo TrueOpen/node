@@ -224,6 +224,23 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}, {ProtoField: "verify_round"}},
 				},
 				{
+					RpcMethod:      "V1AuditMaterial",
+					Use:            "v1-audit-material [task-id]",
+					Short:          "Shows the material view of one task's V1 audit",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
+					RpcMethod:      "V1DrawHeightSeed",
+					Use:            "v1-draw-height-seed [anchor-height]",
+					Short:          "Shows the V1 audit draw seed of one anchor height",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "anchor_height"}},
+				},
+				{
+					RpcMethod: "V1OutageClock",
+					Use:       "v1-outage-clock",
+					Short:     "Shows the global V1 outage clock",
+				},
+				{
 					RpcMethod:      "EvidenceCleanup",
 					Use:            "evidence-cleanup [task-id]",
 					Short:          "Shows the bounded cleanup progress of one task",

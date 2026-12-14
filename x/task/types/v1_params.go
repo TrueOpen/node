@@ -136,7 +136,7 @@ func (p TaskParamsV1) WithV1Recommended(distinctProposers uint32) TaskParamsV1 {
 	p.Batch.MaxBatchReceiptBytes = RecommendedMaxBatchReceiptBytes
 	p.Cleanup.MaxFenwickPruneNodesPerBlock = RecommendedMaxFenwickPruneNodesPerBlock
 	p.Cleanup.MaxArrearsPayoutsPerBlock = RecommendedMaxArrearsPayoutsPerBlock
-	return p.withV1C2Recommended().withV1C3Recommended()
+	return p.withV1C2Recommended().withV1C3Recommended().withV1C4Recommended()
 }
 
 func v1AmountPtr(value uint64) *shared.Amount {
@@ -177,7 +177,10 @@ func (p TaskParamsV1) validateV1Params() error {
 	if err := p.validateV1C2Params(); err != nil {
 		return err
 	}
-	return p.validateV1C3Params()
+	if err := p.validateV1C3Params(); err != nil {
+		return err
+	}
+	return p.validateV1C4Params()
 }
 
 // validateV1C1Params checks the C1 fields.
@@ -354,6 +357,8 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	fields = append(fields, v1C2VerificationCanonicalFields(v)...)
 	// C3: fields 86-105, after 85.
 	fields = append(fields, v1C3VerificationCanonicalFields(v)...)
+	// C4: fields 106 and 107, after C3's 86-105.
+	fields = append(fields, v1C4VerificationCanonicalFields(v)...)
 	fields = append(fields, shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(v.BuilderHeartbeatIntervalBlocks),
 		shared.Uint64BE(v.BillingAttestMaxHoldBlocks),
