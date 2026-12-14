@@ -246,7 +246,11 @@ func TestV1C2GenesisRoundTrip(t *testing.T) {
 	f.blocks(t, 14, due)
 	require.NoError(t, f.keeper.v1OpenGrayReview(f.at(int64(due)), f.v1Params, f.workerKey(t), f.worker, f.modelID, due))
 	require.NoError(t, f.keeper.v1ConfirmCheat(f.at(int64(due+1)), f.v1Params, f.worker, f.modelID, f.meta(t).DispatchPeriod, types.NewTaskKey(bytes32(0x61)), due+1))
-	f.openEscalation(t, 1, due+2)
+	// The order that opens the escalation is dispatched after the confirmation (I3: one dispatched
+	// before it belongs to the confirmed cheat and opens nothing).
+	f.concludeSynth(t, due+2, f.synth(t, 1, 0x51, due+2, randomTier, 0, hardReject))
+	_, active := f.escalation(t)
+	require.True(t, active)
 	incident, err := f.keeper.v1NextSeq(f.ctx, func(s *types.V1ConsequenceSeqState) *uint64 { return &s.NextIncidentSeq })
 	require.NoError(t, err)
 	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(due+3)), f.v1Params, f.worker, incident, bytes32(9), 1, f.modelID, due+3))

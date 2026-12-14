@@ -162,11 +162,24 @@ func (k Keeper) v1ConsumeEscalationSlot(ctx context.Context, meta types.TaskAudi
 	return escalation.EscalationId, true, k.V1C2.Escalation.Set(ctx, worker, escalation)
 }
 
-// v1OnHardReject applies the three branches of §3.1 第 3 条.
+// v1OnHardReject applies the three branches of §3.1 第 3 条, after the
+// confirmed-cheat gate below.
 func (k Keeper) v1OnHardReject(ctx context.Context, params types.TaskParamsV1, worker types.AddrKey, meta types.TaskAuditMetaState,
 	sessionID, modelID []byte, escalation types.MinerEscalationState, active bool, height uint64,
 ) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
+	// I3 item 3 (INTEG2 S3): an order dispatched before the Worker's last
+	// confirmed cheat belongs to that cheat. Its hard reject is refunded (C1
+	// already moved the task's funds) and nothing more: no new escalation, no
+	// confirmation, no step on the 30-day ladder. The confirmation paused the
+	// Worker's dispatch in its block (the winner check refuses a paused
+	// Worker's record), so every record at or below that height predates it.
+	// Orders dispatched after the confirmation follow the rules below.
+	if confirmed, err := k.v1LastCheatConfirmedHeight(ctx, worker); err != nil {
+		return err
+	} else if confirmed != 0 && meta.RecordHeight <= confirmed {
+		return nil
+	}
 	switch {
 	case active && meta.RecordHeight < escalation.StartedHeight:
 		// Branch A: dispatched before the first hit reached the chain; it is
@@ -231,6 +244,24 @@ func (k Keeper) v1OnHardReject(ctx context.Context, params types.TaskParamsV1, w
 			Worker: meta.Worker, EscalationId: escalation.EscalationId, TaskId: append([]byte(nil), meta.TaskId...), SlotReturned: returned,
 		})
 	}
+}
+
+// v1LastCheatConfirmedHeight is the height of the Worker's latest confirmed
+// cheat still in its history (a withdrawn one is removed from it,
+// v1CancelEffect); 0 when there is none.
+func (k Keeper) v1LastCheatConfirmedHeight(ctx context.Context, worker types.AddrKey) (uint64, error) {
+	history, err := k.V1C2.CheatHistory.Get(ctx, worker)
+	if errIsNotFound(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var last uint64
+	for _, entry := range history.Entries {
+		last = max(last, entry.Height)
+	}
+	return last, nil
 }
 
 func (k Keeper) v1SetEscalation(ctx context.Context, worker types.AddrKey, escalation types.MinerEscalationState) error {
