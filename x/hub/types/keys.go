@@ -804,6 +804,8 @@ const (
 	ModelSupportDeactivateExpired       = "SUPPORT_EXPIRED"
 	ModelSupportDeactivateTombstoned    = "TOMBSTONED"
 	ModelSupportDeactivateFrozen        = "PROFILE_FROZEN"
+	// ModelSupportDeactivateWithdrawn is MsgWithdrawModelSupport (CHAINFIX1).
+	ModelSupportDeactivateWithdrawn = "WITHDRAWN"
 )
 
 const (

@@ -460,14 +460,17 @@ func TestV1ReceiptBatchAuthority(t *testing.T) {
 	require.Zero(t, f.meta(t).ReceiptHeight)
 
 	// A billing status the Builder may not write, and a verified check of a
-	// different quantity, fail the transaction.
+	// different quantity, are refused entry by entry (CHAINFIX1: one
+	// non-conforming entry no longer fails the batch).
 	for _, bad := range []types.BatchReceiptEntryV1{
 		{Receipt: entry.Receipt, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW},
 		{Receipt: entry.Receipt, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNSPECIFIED},
 		{Receipt: entry.Receipt, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED, AttestedBillingUnits: 1},
 	} {
-		_, err = f.server.BatchSubmitInferReceipts(f.at(10), &types.MsgBatchSubmitInferReceipts{SubmitterAddress: f.builders[0], Entries: []types.BatchReceiptEntryV1{bad}})
-		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		response, err := f.server.BatchSubmitInferReceipts(f.at(10), &types.MsgBatchSubmitInferReceipts{SubmitterAddress: f.builders[0], Entries: []types.BatchReceiptEntryV1{bad}})
+		require.NoError(t, err)
+		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, response.Results[0].Status)
+		require.Zero(t, f.meta(t).ReceiptHeight)
 	}
 	_, err = f.server.BatchSubmitInferReceipts(f.at(10), &types.MsgBatchSubmitInferReceipts{SubmitterAddress: f.builders[0]})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))

@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 197 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 198 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -50,6 +50,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Msg` | [`UpdateHubParams`](#rpc-hub-updatehubparams) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`UpdateServiceDescriptor`](#rpc-hub-updateservicedescriptor) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`UpdateTimeoutBucket`](#rpc-hub-updatetimeoutbucket) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `hub` | `Msg` | [`WithdrawModelSupport`](#rpc-hub-withdrawmodelsupport) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`WithdrawServiceUnbonded`](#rpc-hub-withdrawserviceunbonded) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Query` | [`Beacon`](#rpc-hub-beacon) | `/TrueOpen/hub/v1/beacon/{height}` |
 | `hub` | `Query` | [`BridgeStatus`](#rpc-hub-bridgestatus) | `/TrueOpen/hub/v1/bridge/status` |
@@ -936,6 +937,30 @@ Response fields:
 | `new_version` | `uint64` / JSON decimal string | new version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `effective_height` | `uint64` / JSON decimal string | effective height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `bucket_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-withdrawmodelsupport"></a> `hub.WithdrawModelSupport`
+
+- gRPC: `/hub.v1.Msg/WithdrawModelSupport`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `hub.v1.MsgWithdrawModelSupport` -> `hub.v1.MsgWithdrawModelSupportResponse`
+- Purpose: Performs the `WithdrawModelSupport` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The Cortex/service identity, bonding and model capability preparation stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `submitter_address` | `string` | The operator, or the operator's current Cortex service address. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+| `model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `support_version` | `uint64` / JSON decimal string | support version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-withdrawserviceunbonded"></a> `hub.WithdrawServiceUnbonded`

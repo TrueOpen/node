@@ -310,3 +310,75 @@ func TestV1ChainTxPathStepHardRejectAboveTheFailureValueIsRefused(t *testing.T) 
 	require.True(t, found)
 	require.Equal(t, hubtypes.V1StepRejectMetricFp1e6, got.StepSlotThresholds[0].HardRejectMinFp_1E6)
 }
+
+func init() {
+	v1Signers["/hub.v1.MsgWithdrawModelSupport"] = func(m sdk.Msg) string { return m.(*hubtypes.MsgWithdrawModelSupport).SubmitterAddress }
+}
+
+// CHAINFIX1 (package C round 3 R1): a Verifier withdraws its support of the
+// model while it holds a panel seat. The seat and its obligation stand and
+// the panel concludes with its vote; from then on it is never drawn again.
+func TestV1ChainWithdrawnSupportStopsTheDrawNotTheSeat(t *testing.T) {
+	c := bootV1Chain(t)
+	c.run(1)
+	c.register()
+	epochLength := c.app.HubKeeper.GetHubParams(c.ctx()).EpochLengthBlocks
+	c.runUntil(int(2*epochLength), "the first epoch with a candidate pool", func() bool {
+		pool, err := c.app.HubKeeper.CurrentCandidatePool.Get(c.ctx())
+		return err == nil && pool.Epoch >= 1 && uint64(c.height+1) > pool.Epoch*epochLength
+	})
+	session := c.openSessionFor(c.users[0])
+	c.run(1)
+
+	first := c.sampledWithPanel(session, c.workers[0], false)
+	c.attest(first)
+	panel := c.panel(first)
+	var seated string
+	for i, member := range panel.PrimaryVerifiers {
+		if !panel.PrimaryIsReference[i] {
+			seated = member
+		}
+	}
+	require.NotEmpty(t, seated, "the panel has an independent seat")
+
+	// Another node cannot withdraw it.
+	var stranger string
+	for _, verifier := range c.verifiers {
+		if verifier.address != seated {
+			stranger = verifier.address
+			break
+		}
+	}
+	_, err := c.exec(&hubtypes.MsgWithdrawModelSupport{SubmitterAddress: stranger, OperatorAddress: seated, ModelId: c.modelID})
+	require.ErrorIs(t, err, hubtypes.ErrInvalidSigner)
+
+	// Every independent Verifier but one withdraws.
+	withdrawn := map[string]bool{}
+	for _, verifier := range c.verifiers[:len(c.verifiers)-1] {
+		var response hubtypes.MsgWithdrawModelSupportResponse
+		c.mustExec(&hubtypes.MsgWithdrawModelSupport{SubmitterAddress: verifier.address, OperatorAddress: verifier.address, ModelId: c.modelID}, &response)
+		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Status)
+		withdrawn[verifier.address] = true
+	}
+	if !withdrawn[seated] {
+		var response hubtypes.MsgWithdrawModelSupportResponse
+		c.mustExec(&hubtypes.MsgWithdrawModelSupport{SubmitterAddress: seated, OperatorAddress: seated, ModelId: c.modelID}, &response)
+		withdrawn[seated] = true
+	}
+	open, err := c.app.TaskKeeper.WorkerHasOpenObligations(c.ctx(), seated)
+	require.NoError(t, err)
+	require.True(t, open, "the seat stays an obligation after the withdrawal")
+	c.passAll(first)
+	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(first).Conclusion, "the seated member still votes")
+
+	// The next panels draw none of the withdrawn Verifiers.
+	for i, worker := range []realOperator{c.workers[1], c.workers[2]} {
+		task := c.sampledWithPanel(session, worker, false)
+		next := c.panel(task)
+		members := append(append(append([]string(nil), next.PrimaryVerifiers...), next.BackupIndependentVerifiers...), next.BackupReferenceVerifier)
+		for _, member := range members {
+			require.Falsef(t, withdrawn[member], "panel %d draws %s, which withdrew its support", i, member)
+		}
+		t.Logf("panel %d after the withdrawals: %v (reference %v), backups %v", i, next.PrimaryVerifiers, next.PrimaryIsReference, next.BackupIndependentVerifiers)
+	}
+}

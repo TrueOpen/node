@@ -40,6 +40,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgSetVerifierServicePause{}, "trueopen/x/hub/MsgSetVerifierServicePause"},
 	{&MsgReactivateVerifier{}, "trueopen/x/hub/MsgReactivateVerifier"},
 	{&MsgSwitchServiceRoleLock{}, "trueopen/x/hub/MsgSwitchServiceRoleLock"},
+	{&MsgWithdrawModelSupport{}, "trueopen/x/hub/MsgWithdrawModelSupport"},
 }
 
 // RegisterInterfaces registers all Hub-owned transaction messages.
