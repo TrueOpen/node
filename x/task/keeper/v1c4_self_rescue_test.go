@@ -758,3 +758,37 @@ func TestV1C4SplitUploadToTwoTaskBuildersNamesTheHolder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, holderA, response.View.Material.HolderBuilder)
 }
+
+// ---- C4 code audit round 2 N2: the outage clock is readable ----------------
+
+// Task Builder A declares an outage; Task Builder B lifts the single manual
+// switch. The query shows the lift, which is what A's sender polls for.
+func TestV1C4OutageClockQueryShowsALiftByAnotherBuilder(t *testing.T) {
+	c := newC4Fixture(t)
+	q := &queryServer{k: c.keeper}
+	_, err := q.V1OutageClock(c.ctx, nil)
+	requireCode(t, err, codes.InvalidArgument, "nil request")
+
+	_, err = c.setOutage(40, types.MsgSetInfraOutage{
+		Active: true, MaxDurationBlocks: 100, SubmitterAddress: c.builders[0], Reason: "store down",
+	})
+	require.NoError(t, err)
+	got, err := q.V1OutageClock(c.at(41), &types.QueryV1OutageClockRequest{})
+	require.NoError(t, err)
+	require.True(t, got.Known)
+	require.True(t, got.ManualOutageInForce)
+	require.Equal(t, uint64(140), got.Clock.ManualOutageExpiresHeight)
+	require.Equal(t, uint64(41), got.Height)
+	// Past the expiry height the answer says it is no longer in force even
+	// before a BeginBlock cleared the flag.
+	got, err = q.V1OutageClock(c.at(140), &types.QueryV1OutageClockRequest{})
+	require.NoError(t, err)
+	require.False(t, got.ManualOutageInForce)
+
+	_, err = c.setOutage(42, types.MsgSetInfraOutage{Active: false, SubmitterAddress: c.builders[1], Reason: "RECOVERED"})
+	require.NoError(t, err)
+	got, err = q.V1OutageClock(c.at(43), &types.QueryV1OutageClockRequest{})
+	require.NoError(t, err)
+	require.True(t, got.Known)
+	require.False(t, got.ManualOutageInForce)
+}

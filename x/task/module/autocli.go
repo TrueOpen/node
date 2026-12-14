@@ -236,6 +236,11 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "anchor_height"}},
 				},
 				{
+					RpcMethod: "V1OutageClock",
+					Use:       "v1-outage-clock",
+					Short:     "Shows the global V1 outage clock",
+				},
+				{
 					RpcMethod:      "EvidenceCleanup",
 					Use:            "evidence-cleanup [task-id]",
 					Short:          "Shows the bounded cleanup progress of one task",

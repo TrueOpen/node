@@ -7214,6 +7214,53 @@
       ],
       "type": "string"
     },
+    "task.v1.OutagePauseClockState": {
+      "description": "OutagePauseClockState is the single global outage clock. A block is paused\nwhen a manual or an automatic outage is in force at its BeginBlock.",
+      "properties": {
+        "auto_outage_active": {
+          "type": "boolean"
+        },
+        "auto_triggered_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "bitmap_tip_height": {
+          "description": "Height bit 0 of the bitmap stands for; 0 before the first tick.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "cumulative_paused_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "last_builder_tx_height": {
+          "description": "Height of the last transaction of a registered, active Task Builder that\npassed admission (business batches and MsgBuilderHeartbeat alike).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "manual_outage_active": {
+          "type": "boolean"
+        },
+        "manual_outage_expires_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "recent_paused_bitmap_300": {
+          "description": "300-bit sliding window, five words. Bit i (word i/64, bit i%64) says\nwhether block bitmap_tip_height - i is counted in cumulative_paused_blocks.",
+          "items": {
+            "format": "uint64",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "watch_from_height": {
+          "description": "Height at which the clock started watching for Builder silence.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.PayloadModeV1": {
       "default": "PAYLOAD_MODE_V1_UNSPECIFIED",
       "description": "PayloadModeV1 reserves encrypted payload selection for a later activation.\nPayloadModeV1 is part of the TaskOrderV3 hash, and an order carries exactly\none value, so the value identifies the payload's encryption scheme without a\nseparate version field. A later scheme takes a new value; no existing value\nis ever redefined to mean a different scheme. Messages other than\nTaskOrderV3 - infer receipt, result receipt, handraises, the stream header,\nand any future key package - do not carry payload_mode; they follow the\ntask's accepted_payload_mode.\n\n - PAYLOAD_MODE_V1_UNSPECIFIED: An unset mode is invalid in an accepted order.\n - PAYLOAD_MODE_V1_PLAINTEXT: Phase 0 accepts only plaintext payloads.\n - PAYLOAD_MODE_V1_ENCRYPTED: Encryption scheme V1: the fixed HPKE suite and domains of the\ncorresponding contract, activated separately. Its suite and domains are\nfixed once and never change meaning.",
@@ -7785,6 +7832,28 @@
       "properties": {
         "seed": {
           "$ref": "#/definitions/task.v1.DrawHeightSeedState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1OutageClockResponse": {
+      "description": "QueryV1OutageClockResponse returns the global outage clock, so that a Task\nBuilder in a self-declared outage can see that another Builder lifted it\n(C4 code audit round 2 N2) and declare again at once.",
+      "properties": {
+        "clock": {
+          "$ref": "#/definitions/task.v1.OutagePauseClockState"
+        },
+        "height": {
+          "description": "Height of the state the answer was read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "known": {
+          "description": "False before the first V1 activity created the clock.",
+          "type": "boolean"
+        },
+        "manual_outage_in_force": {
+          "description": "manual_outage_active and height below manual_outage_expires_height.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -15588,6 +15657,29 @@
           }
         },
         "summary": "V1DrawHeightSeed returns the V1 audit draw seed of one anchor height (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_outage_clock": {
+      "get": {
+        "operationId": "Query_V1OutageClock",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1OutageClockResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1OutageClock returns the global V1 outage clock (C4).",
         "tags": [
           "Query"
         ]

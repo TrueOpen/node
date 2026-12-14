@@ -121,3 +121,27 @@ func (q *queryServer) V1DrawHeightSeed(ctx context.Context, req *types.QueryV1Dr
 	}
 	return &types.QueryV1DrawHeightSeedResponse{Seed: &seed}, nil
 }
+
+// V1OutageClock returns the global V1 outage clock (C4 code audit round 2 N2):
+// a Task Builder in a self-declared outage polls it to notice that another
+// Builder lifted the single manual outage switch.
+func (q *queryServer) V1OutageClock(ctx context.Context, req *types.QueryV1OutageClockRequest) (*types.QueryV1OutageClockResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	clock, found, err := q.k.v1Clock(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	if !found {
+		return &types.QueryV1OutageClockResponse{Height: height}, nil
+	}
+	return &types.QueryV1OutageClockResponse{
+		Known: true, Clock: &clock, Height: height,
+		ManualOutageInForce: clock.ManualOutageActive && height < clock.ManualOutageExpiresHeight,
+	}, nil
+}
