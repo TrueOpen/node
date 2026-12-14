@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -27,8 +28,10 @@ type v1TestPanel struct {
 	infra       int
 	closed      int
 	// Package B: every signer reports as itself in the current stage;
-	// evidence counts the hand-overs to the reference group.
+	// evidence counts the hand-overs to the reference group, recalled the
+	// freezes for a re-upload.
 	evidence int
+	recalled int
 }
 
 func (p *v1TestPanel) DataUnavailableReporter(_ context.Context, _ types.TaskKey, submitter string, _ uint64) (V1DataUnavailableReporter, error) {
@@ -38,8 +41,12 @@ func (p *v1TestPanel) DataUnavailableReporter(_ context.Context, _ types.TaskKey
 	}
 	return V1DataUnavailableReporter{Operator: submitter, Stage: stage}, nil
 }
-func (p *v1TestPanel) OnWorkerEvidenceInvalid(context.Context, types.TaskKey) error {
+func (p *v1TestPanel) OnWorkerEvidenceInvalid(context.Context, types.TaskKey, string) error {
 	p.evidence++
+	return nil
+}
+func (p *v1TestPanel) OnMaterialRecalled(context.Context, types.TaskKey) error {
+	p.recalled++
 	return nil
 }
 
@@ -142,11 +149,36 @@ func (f *v1Fixture) reportUnavailable(height uint64, reporter string) (*types.Ms
 	})
 }
 
+// ensureReport files the BUILDER_UNAVAILABLE report of reporter a ruling
+// answers. While a material is locked the report must be accepted (applied,
+// or a NOOP repeat of the open one); without a locked material there is
+// nothing to report and the ruling fails on its own grounds.
+func (f *v1Fixture) ensureReport(height uint64, reporter string) error {
+	lock, err := f.keeper.V1C2.MaterialLock.Get(f.at(int64(height)), f.taskKey)
+	if err != nil || lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+		return nil
+	}
+	if _, err := f.reportUnavailable(height, reporter); err != nil {
+		return fmt.Errorf("report before the ruling: %w", err)
+	}
+	return nil
+}
+
+// requireRuleRefused asserts a ruling was refused by the rule under test, not
+// for want of a report.
+func requireRuleRefused(t *testing.T, err error, msgAndArgs ...any) {
+	t.Helper()
+	require.Error(t, err, msgAndArgs...)
+	require.NotContains(t, err.Error(), "report before the ruling", msgAndArgs...)
+	require.NotContains(t, err.Error(), "no open BUILDER_UNAVAILABLE report", msgAndArgs...)
+}
+
 // dispute rules on the material as f.builders[0], answering a report of
-// f.verifiers[0] filed in the same block (a refused report leaves the ruling
-// to fail on its own grounds).
+// f.verifiers[0] filed in the same block.
 func (f *v1Fixture) dispute(height uint64, outcome types.MaterialDisputeOutcomeV1, observed []byte, item uint32, key []byte) error {
-	_, _ = f.reportUnavailable(height, f.verifiers[0])
+	if err := f.ensureReport(height, f.verifiers[0]); err != nil {
+		return err
+	}
 	_, err := f.server.ResolveMaterialDispute(f.at(int64(height)), &types.MsgResolveMaterialDispute{
 		TaskId: f.taskID, ReporterVerifier: f.verifiers[0], Outcome: outcome, SubmitterAddress: f.builders[0],
 		ObservedBundleHash: observed, FailedCheckItem: item, UsedKeyFingerprint: key,
@@ -359,10 +391,10 @@ func TestV1C2DisputeCauseARulesAreInfrastructureOnly(t *testing.T) {
 		types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD,
 		types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_SECOND_CORRUPT_EXPIRED,
 	} {
-		require.Error(t, f.dispute(20, outcome, wrong, 1, bytes32(0x4b)))
-		require.Error(t, f.dispute(20, outcome, nil, 1, bytes32(0x4b)))
+		requireRuleRefused(t, f.dispute(20, outcome, wrong, 1, bytes32(0x4b)))
+		requireRuleRefused(t, f.dispute(20, outcome, nil, 1, bytes32(0x4b)))
 	}
-	require.Error(t, f.dispute(20, types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND, wrong, 2, nil), "an infrastructure ruling carries no failed check")
+	requireRuleRefused(t, f.dispute(20, types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND, wrong, 2, nil), "an infrastructure ruling carries no failed check")
 	require.NoError(t, f.dispute(20, types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND, wrong, 0, nil))
 	require.Equal(t, 1, panel.infra)
 	lock := f.lock(t)
@@ -379,15 +411,15 @@ func TestV1C2DisputeKeyFingerprintMustMatch(t *testing.T) {
 	reupload := types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD
 	// The Task Builder's own key is broken and the Worker's cannot be
 	// fetched: only the infrastructure ruling is possible.
-	require.Error(t, f.dispute(20, reupload, bytes32(0xa1), 1, bytes32(0x99)))
-	require.Error(t, f.dispute(20, reupload, bytes32(0xa1), 1, nil))
+	requireRuleRefused(t, f.dispute(20, reupload, bytes32(0xa1), 1, bytes32(0x99)))
+	requireRuleRefused(t, f.dispute(20, reupload, bytes32(0xa1), 1, nil))
 	require.NoError(t, f.dispute(20, types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND, bytes32(0xa1), 0, nil))
 	// A false report on intact material marks it fetched: from then on the
 	// Worker can no longer be blamed for it.
 	require.NoError(t, f.dispute(21, types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_VALID_FALSE_REPORT, bytes32(0xa1), 0, nil))
 	require.True(t, f.lock(t).BundleVerifiedFetched)
-	require.Error(t, f.dispute(22, reupload, bytes32(0xa1), 1, bytes32(0x4b)))
-	require.Error(t, f.dispute(22, types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_SECOND_CORRUPT_EXPIRED, bytes32(0xa1), 1, bytes32(0x4b)))
+	requireRuleRefused(t, f.dispute(22, reupload, bytes32(0xa1), 1, bytes32(0x4b)))
+	requireRuleRefused(t, f.dispute(22, types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_SECOND_CORRUPT_EXPIRED, bytes32(0xa1), 1, bytes32(0x4b)))
 }
 
 func TestV1C2DisputeCauseBLadder(t *testing.T) {
@@ -396,10 +428,10 @@ func TestV1C2DisputeCauseBLadder(t *testing.T) {
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
 	reupload := types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD
 	expired := types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_SECOND_CORRUPT_EXPIRED
-	require.Error(t, f.dispute(20, reupload, bytes32(0xa1), 0, bytes32(0x4b)), "cause B needs a failed check")
-	require.Error(t, f.dispute(20, expired, bytes32(0xa1), 1, bytes32(0x4b)), "no late window yet")
+	requireRuleRefused(t, f.dispute(20, reupload, bytes32(0xa1), 0, bytes32(0x4b)), "cause B needs a failed check")
+	requireRuleRefused(t, f.dispute(20, expired, bytes32(0xa1), 1, bytes32(0x4b)), "no late window yet")
 	panel.reference = true
-	require.Error(t, f.dispute(20, reupload, bytes32(0xa1), 1, bytes32(0x4b)), "never once the reference group has the task")
+	requireRuleRefused(t, f.dispute(20, reupload, bytes32(0xa1), 1, bytes32(0x4b)), "never once the reference group has the task")
 	panel.reference = false
 
 	// First: one re-upload window.
@@ -419,7 +451,7 @@ func TestV1C2DisputeCauseBLadder(t *testing.T) {
 	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonLateSubmission))
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 40, 0xa3, true))
 	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonLateSubmission))
-	require.Error(t, f.dispute(41, reupload, bytes32(0xa3), 1, bytes32(0x4b)), "no re-upload after a late window")
+	requireRuleRefused(t, f.dispute(41, reupload, bytes32(0xa3), 1, bytes32(0x4b)), "no re-upload after a late window")
 
 	// Third: material expired, penalty pending.
 	require.NoError(t, f.dispute(41, expired, bytes32(0xa3), 5, bytes32(0x4b)))

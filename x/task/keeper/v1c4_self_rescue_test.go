@@ -709,7 +709,9 @@ func (c *c4Fixture) attestAs(t *testing.T, submitter string, height uint64, bund
 }
 
 func (c *c4Fixture) ruleAs(submitter string, height uint64, outcome types.MaterialDisputeOutcomeV1) error {
-	_, _ = c.reportUnavailable(height, c.verifiers[0])
+	if err := c.ensureReport(height, c.verifiers[0]); err != nil {
+		return err
+	}
 	_, err := c.server.ResolveMaterialDispute(c.at(int64(height)), &types.MsgResolveMaterialDispute{
 		TaskId: c.taskID, ReporterVerifier: c.verifiers[0], Outcome: outcome, SubmitterAddress: submitter,
 	})

@@ -67,8 +67,18 @@ func ValidateV1C3HubParamsForV1(p HubParamsV2) error {
 	if s.VerifierPauseCooldownBlocks == 0 || s.MaxOperatorsPerEntity == 0 {
 		return fmt.Errorf("service.verifier_pause_cooldown_blocks and service.max_operators_per_entity must be set while the V1 protocol is enabled")
 	}
+	// Wiring package B: the Task manual outage keeps one row per active Task
+	// Builder plus x/gov, at most V1MaxBuilderSetCap + 1.
+	if p.Builder.BuilderSetCap > V1MaxBuilderSetCap {
+		return fmt.Errorf("builder.builder_set_cap must be at most %d while the V1 protocol is enabled", V1MaxBuilderSetCap)
+	}
 	return nil
 }
+
+// V1MaxBuilderSetCap bounds builder.builder_set_cap while the Task V1
+// protocol is on: the per-declarer manual outage rows of x/task are at most
+// the active BuilderSet plus x/gov, V1MaxBuilderSetCap + 1.
+const V1MaxBuilderSetCap = uint32(255)
 
 // v1C3ServiceCanonicalValues frames ServiceParamsV1 fields 30-32 at schema
 // version 3 and nothing below it.

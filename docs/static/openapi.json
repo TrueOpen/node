@@ -7836,6 +7836,15 @@
       },
       "type": "object"
     },
+    "task.v1.QueryV1MaterialHolderStatsResponse": {
+      "description": "QueryV1MaterialHolderStatsResponse returns the holder's dispute counts;\nzero counts for a Task Builder that never held a disputed material.",
+      "properties": {
+        "stats": {
+          "$ref": "#/definitions/task.v1.V1HolderDisputeStatsState"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryV1OutageClockResponse": {
       "description": "QueryV1OutageClockResponse returns the global outage clock, so that a Task\nBuilder in a self-declared outage can see that another Builder lifted it\n(C4 code audit round 2 N2) and declare again at once.",
       "properties": {
@@ -10344,6 +10353,23 @@
           "type": "string"
         },
         "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1HolderDisputeStatsState": {
+      "description": "V1HolderDisputeStatsState counts, per holding Task Builder, its\nOBJECT_VALID_FALSE_REPORT rulings and the BUILDER_UNAVAILABLE reports it\nleft unruled until the audit concluded, for governance review.",
+      "properties": {
+        "false_report_rulings": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "holder_builder": {
+          "type": "string"
+        },
+        "unruled_reports": {
+          "format": "uint64",
           "type": "string"
         }
       },
@@ -15689,6 +15715,37 @@
           }
         },
         "summary": "V1DrawHeightSeed returns the V1 audit draw seed of one anchor height (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_material_holder_stats/{holder_builder}": {
+      "get": {
+        "operationId": "Query_V1MaterialHolderStats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "holder_builder",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1MaterialHolderStatsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1MaterialHolderStats returns a holding Task Builder's false-report\nrulings and unruled material reports (wiring package B).",
         "tags": [
           "Query"
         ]

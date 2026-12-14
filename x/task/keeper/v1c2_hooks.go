@@ -83,9 +83,14 @@ type V1PanelHooks interface {
 	// the reference deadline. Anyone else is refused.
 	DataUnavailableReporter(ctx context.Context, taskKey types.TaskKey, submitter string, height uint64) (V1DataUnavailableReporter, error)
 	// OnWorkerEvidenceInvalid hands a task in the panel stage to the
-	// reference group: a seat found the Worker's evidence in the locked
-	// material inconsistent (WORKER_EVIDENCE_INVALID).
-	OnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey) error
+	// reference group: the seat of reporter found the Worker's evidence in the
+	// locked material inconsistent (WORKER_EVIDENCE_INVALID). The reporter
+	// keeps its in-flight slot until the task concludes.
+	OnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey, reporter string) error
+	// OnMaterialRecalled freezes the panel while the Worker owes a re-upload
+	// after a corrupt-material ruling (package B, audit round 1 问题 2): no
+	// commit deadline runs out until OnMaterialLocked reopens the panel.
+	OnMaterialRecalled(ctx context.Context, taskKey types.TaskKey) error
 }
 
 // V1DataUnavailableReporter is who reports a V1 task's material unusable and
@@ -97,6 +102,8 @@ type V1DataUnavailableReporter struct {
 	// ReferenceSeat is set for a reference Verifier holding a panel seat
 	// (panel stage only): it is never charged a miss.
 	ReferenceSeat bool
+	// PanelExcused is whether the panel is excused when the report is made.
+	PanelExcused bool
 }
 
 // Stand-in values of the C3 windows, the C3 design's Recommended* values. They
@@ -137,9 +144,10 @@ func (NoopV1PanelHooks) OnAuditClosed(context.Context, types.TaskAuditMetaState)
 func (NoopV1PanelHooks) DataUnavailableReporter(context.Context, types.TaskKey, string, uint64) (V1DataUnavailableReporter, error) {
 	return V1DataUnavailableReporter{}, status.Error(codes.PermissionDenied, "the task has no Verifier panel")
 }
-func (NoopV1PanelHooks) OnWorkerEvidenceInvalid(context.Context, types.TaskKey) error {
+func (NoopV1PanelHooks) OnWorkerEvidenceInvalid(context.Context, types.TaskKey, string) error {
 	return status.Error(codes.FailedPrecondition, "the task has no Verifier panel")
 }
+func (NoopV1PanelHooks) OnMaterialRecalled(context.Context, types.TaskKey) error { return nil }
 
 // v1ConsequenceHooks is C2's implementation of the C1 hooks.
 type v1ConsequenceHooks struct {

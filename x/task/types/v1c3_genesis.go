@@ -28,6 +28,7 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 		panels[string(panel.TaskId)] = panel
 	}
 	seats := map[string]bool{}
+	heldInReference := map[string]bool{}
 	for _, vote := range gs.Votes {
 		panel, ok := panels[string(vote.TaskId)]
 		if !ok || vote.Verifier == "" {
@@ -41,8 +42,17 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 		if int(vote.SeatIndex) >= V1PanelPrimarySeats || (vote.Revealed && len(vote.CommitHash) != Hash32Len) {
 			return fmt.Errorf("V1 panel seat index or commit is invalid")
 		}
-		if vote.HoldsInflight && (vote.Revealed || vote.Missed || panel.Stage == V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE) {
+		// Package B: on a panel sent to the reference group by a
+		// WORKER_EVIDENCE_INVALID report the reporter keeps its slot.
+		evidenceHold := panel.ReferenceArbReason == ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID
+		if vote.HoldsInflight && (vote.Revealed || vote.Missed || (panel.Stage == V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE && !evidenceHold)) {
 			return fmt.Errorf("V1 panel seat holds an in-flight slot it released")
+		}
+		if vote.HoldsInflight && panel.Stage == V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE {
+			if heldInReference[string(vote.TaskId)] {
+				return fmt.Errorf("V1 panel in the reference group holds more than one in-flight slot")
+			}
+			heldInReference[string(vote.TaskId)] = true
 		}
 	}
 	seenBacklog := map[string]bool{}

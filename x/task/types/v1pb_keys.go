@@ -3,6 +3,8 @@ package types
 import (
 	"bytes"
 	"fmt"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 )
 
 // V1 protocol, off-chain wiring package B (chain part): store prefixes, limits
@@ -18,6 +20,9 @@ var (
 	// declarer).
 	V1PBOutageDeclarationKey    = MustVersionedStorePrefix("v1_manual_outage_decl", CurrentStoreSchemaVersion)
 	V1PBOutageDeclarationDueKey = MustVersionedStorePrefix("v1_manual_outage_decl_due", CurrentStoreSchemaVersion)
+	// V1PBHolderStatsKey holds V1HolderDisputeStatsState by holding Task
+	// Builder.
+	V1PBHolderStatsKey = MustVersionedStorePrefix("v1_material_holder_stats", CurrentStoreSchemaVersion)
 )
 
 const (
@@ -26,10 +31,9 @@ const (
 	// stage and at most V1MaxReferenceVerifiers reference Verifiers in the
 	// reference stage. The audit close deletes at most this many rows.
 	V1MaxDataUnavailableReportsPerTask = 2*V1PanelPrimarySeats + V1MaxReferenceVerifiers
-	// V1MaxManualOutageDeclarations is a hard bound on the declaration rows,
-	// above the bound the chain keeps (the active BuilderSet plus x/gov), for
-	// the genesis check.
-	V1MaxManualOutageDeclarations = 256
+	// V1MaxManualOutageDeclarations is the hard bound on the declaration
+	// rows: the largest active BuilderSet the V1 protocol allows plus x/gov.
+	V1MaxManualOutageDeclarations = int(hubtypes.V1MaxBuilderSetCap) + 1
 )
 
 // ValidateV1WiringGenesis checks the package B rows of a genesis on their
@@ -54,6 +58,13 @@ func ValidateV1WiringGenesis(gs V1WiringGenesisState) error {
 		if perTask[string(report.TaskId)] > V1MaxDataUnavailableReportsPerTask {
 			return fmt.Errorf("data_unavailable_reports holds more than %d rows of one task", V1MaxDataUnavailableReportsPerTask)
 		}
+	}
+	holders := make(map[string]bool, len(gs.HolderDisputeStats))
+	for index, stats := range gs.HolderDisputeStats {
+		if stats.HolderBuilder == "" || holders[stats.HolderBuilder] {
+			return fmt.Errorf("holder_dispute_stats[%d] is empty or repeats a holder", index)
+		}
+		holders[stats.HolderBuilder] = true
 	}
 	if len(gs.ManualOutageDeclarations) > V1MaxManualOutageDeclarations {
 		return fmt.Errorf("manual_outage_declarations holds more than %d rows", V1MaxManualOutageDeclarations)

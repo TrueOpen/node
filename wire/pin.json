@@ -16,8 +16,8 @@
   "release_commit": "65c35ca07e2edfa132398cde0fe73add18c22513",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1780941,
-    "sha256": "db7aff956969c43ca0d15b1fe3b1db199d0e6bb61f373a8ac93ed97802ad3129"
+    "bytes": 1784290,
+    "sha256": "196ed00f86a9217033c502be4c9e54c838d345e4477fb7afd0e9b8d203163551"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",

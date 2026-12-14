@@ -104,8 +104,12 @@ func (h v1PanelHooks) DataUnavailableReporter(ctx context.Context, taskKey types
 	return h.k.v1PanelDataUnavailableReporter(ctx, taskKey, submitter, height)
 }
 
-func (h v1PanelHooks) OnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey) error {
-	return h.k.v1PanelOnWorkerEvidenceInvalid(ctx, taskKey)
+func (h v1PanelHooks) OnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey, reporter string) error {
+	return h.k.v1PanelOnWorkerEvidenceInvalid(ctx, taskKey, reporter)
+}
+
+func (h v1PanelHooks) OnMaterialRecalled(ctx context.Context, taskKey types.TaskKey) error {
+	return h.k.v1PanelOnMaterialRecalled(ctx, taskKey)
 }
 
 func (h v1PanelHooks) OnMaterialInfraOutage(ctx context.Context, taskKey types.TaskKey) error {

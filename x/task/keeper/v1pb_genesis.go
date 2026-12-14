@@ -24,7 +24,13 @@ func (k Keeper) exportV1PBGenesis(ctx context.Context, genesis *types.GenesisSta
 		return err
 	}
 	out.ManualOutageDeclarations = rows
-	if len(out.DataUnavailableReports) == 0 && len(out.ManualOutageDeclarations) == 0 {
+	if err := k.V1PB.HolderStats.Walk(ctx, nil, func(_ types.AddrKey, v types.V1HolderDisputeStatsState) (bool, error) {
+		out.HolderDisputeStats = append(out.HolderDisputeStats, v)
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	if len(out.DataUnavailableReports) == 0 && len(out.ManualOutageDeclarations) == 0 && len(out.HolderDisputeStats) == 0 {
 		return nil
 	}
 	genesis.V1Wiring = &out
@@ -51,6 +57,15 @@ func (k Keeper) initV1PBGenesis(ctx context.Context, genesis types.GenesisState)
 			return fmt.Errorf("material report of task %X has no open V1 audit", report.TaskId)
 		}
 		if err := k.v1SetDataUnavailableReport(ctx, report); err != nil {
+			return err
+		}
+	}
+	for _, stats := range in.HolderDisputeStats {
+		key, err := k.sessionAddressToStore("holder_builder", stats.HolderBuilder)
+		if err != nil {
+			return err
+		}
+		if err := k.V1PB.HolderStats.Set(ctx, key, stats); err != nil {
 			return err
 		}
 	}

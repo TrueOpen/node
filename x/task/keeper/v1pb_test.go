@@ -304,8 +304,9 @@ func TestV1PBEvidenceReportGoesToTheReferenceGroup(t *testing.T) {
 		require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, panel.ReferenceArbReason)
 		report, _ := f.pbStored(t, reporter, pbPanel)
 		require.Equal(t, uint64(20), report.ResolvedHeight, "an evidence report is resolved when recorded")
-		for _, seat := range primaries {
-			require.Zero(t, f.inflight(t, seat), "the panel's slots are released")
+		require.Equal(t, uint64(1), f.inflight(t, reporter), "the reporter keeps its slot until the conclusion")
+		for _, seat := range primaries[1:] {
+			require.Zero(t, f.inflight(t, seat), "the other seats' slots are released")
 		}
 		// The holder has nothing to rule; no re-upload in the reference stage.
 		require.Error(t, f.pbRule(21, f.builders[0], reporter, pbReupload))
@@ -345,24 +346,31 @@ func TestV1PBEvidenceReportGoesToTheReferenceGroup(t *testing.T) {
 	}
 }
 
-// LEAD_DECISIONS 第 3 条: a false evidence report is not charged when the
-// panel is excused (an infrastructure ruling) or the outage clock reached the
-// audit (a declared outage in force at the conclusion).
+// LEAD_DECISIONS 第 3 条 (revised after audit round 1): a false evidence
+// report is not charged when the holder ruled an infrastructure fault, or the
+// outage clock was paused when it was made; an outage declared after it does
+// not spare it.
 func TestV1PBNoEvidenceChargeWhenExcusedOrPaused(t *testing.T) {
-	for _, excuse := range []string{"infra", "outage"} {
+	for _, excuse := range []string{"infra", "outage before", "outage after"} {
 		f := newV1C3Fixture(t)
 		primaries := pbPurePanel(t, f)
 		reporter := primaries[0]
+		if excuse == "outage before" {
+			_, err := f.setOutage(19, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: 100, SubmitterAddress: f.builders[0]})
+			require.NoError(t, err)
+		}
 		_, _, err := f.pbReport(20, reporter, pbEvidence)
 		require.NoError(t, err)
 		require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+		report, _ := f.pbStored(t, reporter, pbPanel)
+		require.Equal(t, excuse == "outage before", report.OutagePausedAtReport)
 		switch excuse {
 		case "infra":
 			_, _, err = f.pbReport(21, c3Addr(0xe1), pbUnavailable)
 			require.NoError(t, err)
 			require.NoError(t, f.pbRule(22, f.builders[0], c3Addr(0xe1), pbInfra))
 			require.True(t, f.panel(t).InfraOutageExcused)
-		case "outage":
+		case "outage after":
 			_, err = f.setOutage(22, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: 100, SubmitterAddress: f.builders[0]})
 			require.NoError(t, err)
 			require.True(t, f.clock(t).ManualOutageActive)
@@ -374,8 +382,13 @@ func TestV1PBNoEvidenceChargeWhenExcusedOrPaused(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
-		require.Empty(t, f.standing(t, reporter).MissedPeriods_30D, "%s: rather miss a charge than charge an honest Verifier", excuse)
+		if excuse == "outage after" {
+			require.Len(t, f.standing(t, reporter).MissedPeriods_30D, 1, "an outage after the report is no excuse")
+		} else {
+			require.Empty(t, f.standing(t, reporter).MissedPeriods_30D, "%s: rather miss a charge than charge an honest Verifier", excuse)
+		}
 		require.Zero(t, f.pbRows(t))
+		require.Zero(t, f.inflight(t, reporter), "the held slot is released at the conclusion")
 	}
 }
 

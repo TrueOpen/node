@@ -55,6 +55,10 @@ func (k Keeper) v1PanelDataUnavailableReporter(ctx context.Context, taskKey type
 	if panel.MaterialLockedHeight == 0 {
 		return V1DataUnavailableReporter{}, status.Error(codes.FailedPrecondition, "the panel has no locked material")
 	}
+	excused, err := k.v1PanelExcused(ctx, panel)
+	if err != nil {
+		return V1DataUnavailableReporter{}, err
+	}
 	switch panel.Stage {
 	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING:
 		if panel.EarlyRevealOpen {
@@ -80,7 +84,7 @@ func (k Keeper) v1PanelDataUnavailableReporter(ctx context.Context, taskKey type
 			}
 			return V1DataUnavailableReporter{
 				Operator: occupant, Stage: types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL,
-				ReferenceSeat: seat < len(panel.SeatIsReference) && panel.SeatIsReference[seat],
+				ReferenceSeat: seat < len(panel.SeatIsReference) && panel.SeatIsReference[seat], PanelExcused: excused,
 			}, nil
 		}
 		return V1DataUnavailableReporter{}, status.Error(codes.PermissionDenied, "the signer is not the current service of a seat occupant")
@@ -93,7 +97,7 @@ func (k Keeper) v1PanelDataUnavailableReporter(ctx context.Context, taskKey type
 		// MsgSubmitReferenceVerdict.
 		if raw, operator, err := k.canonicalAddress("submitter_address", submitter); err == nil {
 			if ref, err := k.V1C3.Reference.Get(ctx, raw); err == nil && v1ReferenceCovers(ref, panel.ModelId, panel.RequiredEnvClassId) {
-				return V1DataUnavailableReporter{Operator: operator, Stage: reference}, nil
+				return V1DataUnavailableReporter{Operator: operator, Stage: reference, PanelExcused: excused}, nil
 			} else if err != nil && !errIsNotFound(err) {
 				return V1DataUnavailableReporter{}, err
 			}
@@ -109,7 +113,7 @@ func (k Keeper) v1PanelDataUnavailableReporter(ctx context.Context, taskKey type
 				if err != nil {
 					return V1DataUnavailableReporter{}, err
 				}
-				return V1DataUnavailableReporter{Operator: operator, Stage: reference}, nil
+				return V1DataUnavailableReporter{Operator: operator, Stage: reference, PanelExcused: excused}, nil
 			}
 		}
 		return V1DataUnavailableReporter{}, status.Error(codes.PermissionDenied, "the signer is not a reference Verifier covering the task")
@@ -120,8 +124,11 @@ func (k Keeper) v1PanelDataUnavailableReporter(ctx context.Context, taskKey type
 // v1PanelOnWorkerEvidenceInvalid implements
 // V1PanelHooks.OnWorkerEvidenceInvalid: the task goes to the reference group
 // (C4 §3.1 分支 2). Unrevealed commits of the other seats are dropped without
-// fault, as for any move to the reference group.
-func (k Keeper) v1PanelOnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey) error {
+// fault, as for any move to the reference group. The reporter keeps its
+// in-flight slot until the task concludes (audit round 1, 问题 1): a Verifier
+// sending task after task to the reference group is held to its own
+// in-flight cap.
+func (k Keeper) v1PanelOnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey, reporter string) error {
 	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "the task has no Verifier panel")
@@ -138,10 +145,66 @@ func (k Keeper) v1PanelOnWorkerEvidenceInvalid(ctx context.Context, taskKey type
 		return err
 	}
 	oldDue := panel.NextDueHeight
+	vote, found, err := k.v1GetVote(ctx, panel.TaskId, reporter)
+	if err != nil {
+		return err
+	}
+	hadSlot := found && vote.HoldsInflight
 	if err := k.v1PanelToReference(ctx, &panel, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, params, height); err != nil {
 		return err
 	}
+	if hadSlot {
+		raw, err := k.v1C3AddrKey("verifier", reporter)
+		if err != nil {
+			return err
+		}
+		if err := k.v1AddInflight(ctx, raw, 1); err != nil {
+			return err
+		}
+		vote.HoldsInflight = true
+		if err := k.v1SetVote(ctx, vote); err != nil {
+			return err
+		}
+	}
 	return k.v1SavePanel(ctx, panel, oldDue)
+}
+
+// v1PanelOnMaterialRecalled implements V1PanelHooks.OnMaterialRecalled: a
+// verifying panel waits in AWAITING_MATERIAL, its deadlines off the index,
+// until the re-upload is locked; v1PanelOnMaterialLocked then opens a fresh
+// commit window for every seat still open (v1PanelStartVerify), which is
+// never shorter than what was left. Unrevealed commits are cleared then
+// without fault: they were made on the recalled material.
+func (k Keeper) v1PanelOnMaterialRecalled(ctx context.Context, taskKey types.TaskKey) error {
+	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING {
+		return nil
+	}
+	oldDue := panel.NextDueHeight
+	panel.Stage, panel.NextDueHeight, panel.MaterialLockedHeight = types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, 0, 0
+	panel.PrimaryCommitDeadlineHeight, panel.BackupCommitDeadlineHeight, panel.VerifyDeadlineHeight = 0, 0, 0
+	panel.EarlyRevealOpen = false
+	return k.v1SavePanel(ctx, panel, oldDue)
+}
+
+// v1WithdrawOpenReport removes the seat's own open BUILDER_UNAVAILABLE report
+// once its commit is accepted (audit round 1, 问题 5).
+func (k Keeper) v1WithdrawOpenReport(ctx context.Context, taskKey types.TaskKey, verifier string) error {
+	report, found, err := k.v1DataUnavailableReport(ctx, taskKey, verifier, types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL)
+	if err != nil || !found || report.Reason != types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE || report.ResolvedHeight != 0 {
+		return err
+	}
+	raw, err := k.v1C3AddrKey("reporter", verifier)
+	if err != nil {
+		return err
+	}
+	return k.V1PB.DataUnavailable.Remove(ctx, v1DataUnavailableKey(taskKey, raw, report.Stage))
 }
 
 // v1DeferMissOnOpenReport reports whether the seat of verifier has an open
@@ -173,7 +236,8 @@ func (k Keeper) v1DeferMissOnOpenReport(ctx context.Context, taskID []byte, veri
 }
 
 // v1ChargeDeferredMiss charges the miss deferred by v1DeferMissOnOpenReport
-// once the ruling found the report false. Called for a seat already vacated.
+// once the ruling found the report false, in any stage before the conclusion
+// (audit round 1, 问题 3). Called for a seat already vacated.
 func (k Keeper) v1ChargeDeferredMiss(ctx context.Context, panel types.V1PanelAssignmentState, vote types.V1PanelVoteState) error {
 	taskKey := types.NewTaskKey(panel.TaskId)
 	report, found, err := k.v1DataUnavailableReport(ctx, taskKey, vote.Verifier, types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL)
@@ -185,9 +249,12 @@ func (k Keeper) v1ChargeDeferredMiss(ctx context.Context, panel types.V1PanelAss
 	if err := k.v1SetDataUnavailableReport(ctx, report); err != nil {
 		return err
 	}
-	excused, err := k.v1PanelExcused(ctx, panel)
-	if err != nil || excused || vote.IsReference || report.ReporterIsReferenceSeat {
-		return err
+	// The seat was not excused when its deadline deferred the miss
+	// (v1MissSeat checks first). Only an infrastructure ruling since then
+	// spares it; a backlog pause that arose later does not (audit round 1,
+	// 问题 1).
+	if panel.InfraOutageExcused || vote.IsReference || report.ReporterIsReferenceSeat {
+		return nil
 	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
@@ -202,14 +269,19 @@ func (k Keeper) v1ChargeDeferredMiss(ctx context.Context, panel types.V1PanelAss
 }
 
 // v1DataUnavailableOnClose deletes the report rows of a concluded audit (at
-// most V1MaxDataUnavailableReportsPerTask). When the reference group
-// concluded PASS, a non-reference seat that reported WORKER_EVIDENCE_INVALID
-// in the panel stage is charged one miss (C4 §3.1 分支 2: the evidence was
-// found valid). Called before the panel is released. Nobody is charged when
-// the panel is excused (infrastructure ruling, backlog pause or lost
-// coverage) or the outage clock touched the audit (an outage extension was
-// used, or the clock is paused now): rather miss a charge than charge an
-// honest Verifier (LEAD_DECISIONS 第 3 条).
+// most V1MaxDataUnavailableReportsPerTask), called before the panel is
+// released.
+//
+//   - When the reference group concluded PASS, a non-reference seat that
+//     reported WORKER_EVIDENCE_INVALID in the panel stage is charged one miss
+//     (C4 §3.1 分支 2: the evidence was found valid), unless an excuse already
+//     held when it reported (panel excused, outage clock paused), or the
+//     audit used outage extension, or the holder ruled an infrastructure
+//     fault. An excuse arising after the report (a backlog pause its own
+//     reports caused, a later outage) does not count (audit round 1, 问题 1;
+//     LEAD_DECISIONS 第 3 条 as revised).
+//   - A BUILDER_UNAVAILABLE report still unruled is counted against its
+//     holder (audit round 1, 问题 4).
 func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAuditMetaState) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
 	iter, err := k.V1PB.DataUnavailable.Iterate(ctx, collections.NewPrefixedTripleRange[types.Hash32Key, types.AddrKey, uint32](types.Hash32Key(taskKey)))
@@ -242,18 +314,28 @@ func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAud
 	}
 	var charge []string
 	if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS {
-		excused, err := k.v1EvidenceChargeExcused(ctx, taskKey, meta)
-		if err != nil {
+		infra := false
+		if panel, err := k.V1C3.Panel.Get(ctx, taskKey); err == nil {
+			infra = panel.InfraOutageExcused
+		} else if !errIsNotFound(err) {
 			return err
 		}
 		for _, r := range rows {
-			if !excused && r.report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID &&
-				r.report.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL && !r.report.ReporterIsReferenceSeat {
-				charge = append(charge, r.report.Reporter)
+			report := r.report
+			excused := infra || meta.OutageExtUsed != 0 || report.PanelExcusedAtReport || report.OutagePausedAtReport
+			if !excused && report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID &&
+				report.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL && !report.ReporterIsReferenceSeat {
+				charge = append(charge, report.Reporter)
 			}
 		}
 	}
 	for _, r := range rows {
+		report := r.report
+		if report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE && report.ResolvedHeight == 0 {
+			if err := k.v1CountHolderDispute(ctx, report.HolderBuilder, meta.TaskId, report.Reporter, true); err != nil {
+				return err
+			}
+		}
 		if err := k.V1PB.DataUnavailable.Remove(ctx, r.key); err != nil {
 			return err
 		}
@@ -277,27 +359,33 @@ func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAud
 	return nil
 }
 
-// v1EvidenceChargeExcused reports whether a false WORKER_EVIDENCE_INVALID
-// report of the task goes uncharged: the panel is excused, or an outage
-// pause reached the audit (its windows were extended, or the clock is paused
-// now).
-func (k Keeper) v1EvidenceChargeExcused(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState) (bool, error) {
-	if meta.OutageExtUsed != 0 {
-		return true, nil
+// v1CountHolderDispute adds one OBJECT_VALID_FALSE_REPORT ruling (unruled
+// false) or one report left unruled at the conclusion (unruled true) to the
+// holder's counts (audit round 1, 问题 4). A lock without a holder counts
+// nowhere.
+func (k Keeper) v1CountHolderDispute(ctx context.Context, holder string, taskID []byte, reporter string, unruled bool) error {
+	if holder == "" {
+		return nil
 	}
-	clock, found, err := k.v1Clock(ctx)
+	key, err := k.v1C3AddrKey("holder_builder", holder)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if found && v1ClockPaused(clock) {
-		return true, nil
+	stats, err := k.V1PB.HolderStats.Get(ctx, key)
+	if err != nil && !errIsNotFound(err) {
+		return err
 	}
-	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
-	if errIsNotFound(err) {
-		return false, nil
+	stats.HolderBuilder = holder
+	if unruled {
+		stats.UnruledReports++
+	} else {
+		stats.FalseReportRulings++
 	}
-	if err != nil {
-		return false, err
+	if err := k.V1PB.HolderStats.Set(ctx, key, stats); err != nil {
+		return err
 	}
-	return k.v1PanelExcused(ctx, panel)
+	return emitTypedEvent(ctx, &types.EventV1HolderDisputeCounted{
+		HolderBuilder: holder, TaskId: v1CloneBytes(taskID), Reporter: reporter, Unruled: unruled,
+		FalseReportRulings: stats.FalseReportRulings, UnruledReports: stats.UnruledReports,
+	})
 }

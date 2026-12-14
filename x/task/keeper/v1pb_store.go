@@ -19,6 +19,10 @@ type v1PBStores struct {
 	// BuilderSet at the last declaration plus x/gov.
 	OutageDecl    collections.Map[types.AddrKey, types.V1ManualOutageDeclarationState]
 	OutageDeclDue collections.KeySet[collections.Pair[uint64, types.AddrKey]]
+	// HolderStats counts a holding Task Builder's false-report rulings and
+	// the reports it left unruled (one row per Task Builder that held a
+	// disputed material).
+	HolderStats collections.Map[types.AddrKey, types.V1HolderDisputeStatsState]
 }
 
 func newV1PBStores(sb *collections.SchemaBuilder, cdc codec.Codec) v1PBStores {
@@ -30,5 +34,7 @@ func newV1PBStores(sb *collections.SchemaBuilder, cdc codec.Codec) v1PBStores {
 			codec.CollValue[types.V1ManualOutageDeclarationState](cdc)),
 		OutageDeclDue: collections.NewKeySet(sb, types.V1PBOutageDeclarationDueKey, "v1_manual_outage_decl_due",
 			collections.PairKeyCodec(collections.Uint64Key, types.AddrKeyCodec)),
+		HolderStats: collections.NewMap(sb, types.V1PBHolderStatsKey, "v1_material_holder_stats", types.AddrKeyCodec,
+			codec.CollValue[types.V1HolderDisputeStatsState](cdc)),
 	}
 }

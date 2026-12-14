@@ -605,7 +605,13 @@ func (m msgServer) resolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	// C4 code audit round 2 N1: only the Task Builder that holds the locked
 	// object can see it, so only it rules on it. A Task Builder that never
 	// received the object would rule cause A and let a split upload escape.
-	if lock.HolderBuilder != "" && ruler != lock.HolderBuilder {
+	// Package B (audit round 1, 问题 6): a lock that names no holder (written
+	// before the field existed) takes no ruling at all; the task runs out its
+	// windows instead.
+	if lock.HolderBuilder == "" {
+		return nil, status.Error(codes.FailedPrecondition, "the locked material names no holding Task Builder")
+	}
+	if ruler != lock.HolderBuilder {
 		return nil, status.Error(codes.PermissionDenied, "only the Task Builder holding the locked material rules on it")
 	}
 	panel := m.k.v1PanelOf()
@@ -644,6 +650,11 @@ func (m msgServer) resolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	case types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD:
 		if !causeB || lock.LateRecoveryUsed {
 			return nil, status.Error(codes.FailedPrecondition, "a re-upload ruling needs cause B (locked hash, a failed check under the locked key), before any verified fetch or reference stage, and before a late window")
+		}
+		// Package B (audit round 1, 问题 2): the panel waits for the new
+		// material; no seat's commit deadline runs out meanwhile.
+		if err := panel.OnMaterialRecalled(ctx, taskKey); err != nil {
+			return nil, err
 		}
 		windows := panel.MaterialWindows(params)
 		if !lock.ReuploadUsed {

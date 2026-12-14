@@ -103,10 +103,15 @@ func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgRe
 	default:
 		return nil, err
 	}
+	clock, found, err := m.k.v1Clock(cache)
+	if err != nil {
+		return nil, err
+	}
 	report := types.V1DataUnavailableReportState{
 		TaskId: v1CloneBytes(taskKey), Reporter: reporter.Operator, Stage: reporter.Stage, Reason: req.Reason,
 		MaterialLockedHeight: lock.LockedHeight, ReportHeight: height, ReporterIsReferenceSeat: reporter.ReferenceSeat,
-		HolderBuilder: lock.HolderBuilder,
+		HolderBuilder: lock.HolderBuilder, PanelExcusedAtReport: reporter.PanelExcused,
+		OutagePausedAtReport: found && v1ClockPaused(clock),
 	}
 	if req.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID {
 		report.ResolvedHeight = height
@@ -116,7 +121,7 @@ func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgRe
 	}
 	if req.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID &&
 		reporter.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL {
-		if err := panel.OnWorkerEvidenceInvalid(cache, taskKey); err != nil {
+		if err := panel.OnWorkerEvidenceInvalid(cache, taskKey, reporter.Operator); err != nil {
 			return nil, err
 		}
 	}
@@ -147,9 +152,11 @@ func (k Keeper) v1CountDataUnavailableReports(ctx context.Context, taskKey types
 
 // v1TakeOpenBuilderReport finds the open BUILDER_UNAVAILABLE report a
 // material ruling answers: reporter's report in the task's current stage on
-// the current locked material. It marks the report resolved with outcome; the
-// caller applies the ruling after this (a ruling that concludes the audit
-// deletes the row with the others).
+// the current locked material, or, in the reference stage, a panel-stage
+// report whose miss was deferred (audit round 1, 问题 3). It marks the report
+// resolved with outcome and counts a false-report ruling against the holder;
+// the caller applies the ruling after this, atomically (a ruling that
+// concludes the audit deletes the row with the others).
 func (k Keeper) v1TakeOpenBuilderReport(ctx context.Context, taskKey types.TaskKey, reporter string, inReference bool,
 	lock types.MaterialLockState, outcome types.MaterialDisputeOutcomeV1, height uint64,
 ) error {
@@ -157,15 +164,31 @@ func (k Keeper) v1TakeOpenBuilderReport(ctx context.Context, taskKey types.TaskK
 	if inReference {
 		stage = types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_REFERENCE
 	}
+	open := func(report types.V1DataUnavailableReportState, found bool) bool {
+		return found && report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE &&
+			report.ResolvedHeight == 0 && report.MaterialLockedHeight == lock.LockedHeight
+	}
 	report, found, err := k.v1DataUnavailableReport(ctx, taskKey, reporter, stage)
 	if err != nil {
 		return err
 	}
-	if !found || report.Reason != types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE ||
-		report.ResolvedHeight != 0 || report.MaterialLockedHeight != lock.LockedHeight {
+	if !open(report, found) && inReference {
+		report, found, err = k.v1DataUnavailableReport(ctx, taskKey, reporter, types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL)
+		if err != nil {
+			return err
+		}
+		found = found && report.MissDeferred
+	}
+	if !open(report, found) {
 		return errorsmod.Wrap(types.ErrInvalidMaterialDispute,
 			"reporter_verifier has no open BUILDER_UNAVAILABLE report in the task's current stage on the locked material")
 	}
 	report.ResolvedHeight, report.ResolvedOutcome = height, outcome
-	return k.v1SetDataUnavailableReport(ctx, report)
+	if err := k.v1SetDataUnavailableReport(ctx, report); err != nil {
+		return err
+	}
+	if outcome == types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_VALID_FALSE_REPORT {
+		return k.v1CountHolderDispute(ctx, lock.HolderBuilder, taskKey, reporter, false)
+	}
+	return nil
 }
