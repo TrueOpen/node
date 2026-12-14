@@ -100,6 +100,18 @@ func (h v1PanelHooks) OnFalseMaterialReport(ctx context.Context, taskKey types.T
 	return h.k.v1PanelOnFalseReport(ctx, taskKey, verifier)
 }
 
+func (h v1PanelHooks) DataUnavailableReporter(ctx context.Context, taskKey types.TaskKey, submitter string, height uint64) (V1DataUnavailableReporter, error) {
+	return h.k.v1PanelDataUnavailableReporter(ctx, taskKey, submitter, height)
+}
+
+func (h v1PanelHooks) OnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey, reporter string) error {
+	return h.k.v1PanelOnWorkerEvidenceInvalid(ctx, taskKey, reporter)
+}
+
+func (h v1PanelHooks) OnMaterialRecalled(ctx context.Context, taskKey types.TaskKey) error {
+	return h.k.v1PanelOnMaterialRecalled(ctx, taskKey)
+}
+
 func (h v1PanelHooks) OnMaterialInfraOutage(ctx context.Context, taskKey types.TaskKey) error {
 	panel, err := h.k.V1C3.Panel.Get(ctx, taskKey)
 	if errIsNotFound(err) {
@@ -114,6 +126,12 @@ func (h v1PanelHooks) OnMaterialInfraOutage(ctx context.Context, taskKey types.T
 
 func (h v1PanelHooks) OnAuditClosed(ctx context.Context, meta types.TaskAuditMetaState) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
+	// Package B: the task's material-unavailable reports go (and a false
+	// WORKER_EVIDENCE_INVALID report is charged) while the panel is still
+	// there to tell whether it was excused.
+	if err := h.k.v1DataUnavailableOnClose(ctx, meta); err != nil {
+		return err
+	}
 	if err := h.k.V1C3.TaskEnv.Remove(ctx, taskKey); err != nil {
 		return err
 	}

@@ -259,10 +259,16 @@ func (k Keeper) v1PanelOnFalseReport(ctx context.Context, taskKey types.TaskKey,
 	if err != nil {
 		return err
 	}
+	vote, found, err := k.v1GetVote(ctx, panel.TaskId, verifier)
+	if err == nil && found && vote.Missed && !vote.Revealed {
+		// Package B: the seat was vacated at its commit deadline while this
+		// report waited for the ruling; the miss deferred then is due now,
+		// in whatever stage the panel has reached (audit round 1, 问题 3).
+		return k.v1ChargeDeferredMiss(ctx, panel, vote)
+	}
 	if panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING {
 		return nil
 	}
-	vote, found, err := k.v1GetVote(ctx, panel.TaskId, verifier)
 	if err != nil || !found || vote.Missed || vote.Revealed || !v1IsOccupant(panel, vote) {
 		return err
 	}
@@ -309,6 +315,11 @@ func (k Keeper) v1MissSeat(ctx context.Context, panel *types.V1PanelAssignmentSt
 	}
 	if excused || vote.IsReference {
 		return nil
+	}
+	// Package B: a seat waiting for the ruling on its BUILDER_UNAVAILABLE
+	// report is not charged now; a false-report ruling charges it.
+	if deferred, err := k.v1DeferMissOnOpenReport(ctx, panel.TaskId, vote.Verifier); err != nil || deferred {
+		return err
 	}
 	_, err = k.v1FaultMiss(ctx, vote.Verifier, panel.TaskId, params, height, true)
 	return err

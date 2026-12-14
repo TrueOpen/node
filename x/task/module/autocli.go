@@ -241,6 +241,12 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Short:     "Shows the global V1 outage clock",
 				},
 				{
+					RpcMethod:      "V1MaterialHolderStats",
+					Use:            "v1-material-holder-stats [holder-builder]",
+					Short:          "Shows a Task Builder's false-report rulings and unruled V1 material reports",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "holder_builder"}},
+				},
+				{
 					RpcMethod:      "EvidenceCleanup",
 					Use:            "evidence-cleanup [task-id]",
 					Short:          "Shows the bounded cleanup progress of one task",

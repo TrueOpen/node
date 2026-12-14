@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"google.golang.org/grpc/codes"
@@ -23,6 +24,16 @@ import (
 //
 // The clock exists from the first V1 dispatch record or the first accepted
 // MsgBuilderHeartbeat on; before that no block hook writes anything.
+//
+// Declared outages are kept per declarer (V1 off-chain wiring, package B, 第
+// 10 项): one V1ManualOutageDeclarationState row per Task Builder operator (and
+// one for x/gov). The manual outage is in force while any row has not expired;
+// a Task Builder lifts only its own row, x/gov lifts all of them. The clock's
+// manual_outage_active and manual_outage_expires_height are the aggregate
+// (any row, latest expiry). Rows never outnumber the active BuilderSet at the
+// last new declaration plus x/gov: a new row that would exceed it first evicts
+// the rows of declarers no longer in the active BuilderSet. The block hook
+// touches only the rows that fall due.
 
 const v1BitmapBits = types.V1OutageBitmapWords * 64
 
@@ -113,7 +124,7 @@ func (k Keeper) v1EnsureClock(ctx context.Context, height uint64) error {
 	return k.V1.OutageClock.Set(ctx, clock)
 }
 
-// v1BeginBlock expires a declared outage that reached its expiry and records
+// v1BeginBlock expires the declarations that reached their expiry and records
 // whether this block is paused.
 func (k Keeper) v1BeginBlock(ctx context.Context) error {
 	clock, found, err := k.v1Clock(ctx)
@@ -124,6 +135,12 @@ func (k Keeper) v1BeginBlock(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := k.v1ExpireDeclarations(ctx, &clock, height); err != nil {
+		return err
+	}
+	// A manual outage without declaration rows (state written before the rows
+	// existed) expires as one declaration. With rows the aggregate expiry is
+	// above height here, so this never fires.
 	if clock.ManualOutageActive && height >= clock.ManualOutageExpiresHeight {
 		clock.ManualOutageActive = false
 		clock.ManualOutageExpiresHeight = 0
@@ -271,11 +288,21 @@ func (m msgServer) SetInfraOutage(ctx context.Context, req *types.MsgSetInfraOut
 		return nil, err
 	}
 	fromBuilder := false
+	declarer, err := m.k.addressCodec.BytesToString(m.k.authority)
+	if err != nil {
+		return nil, err
+	}
 	if !bytes.Equal(submitterBytes, m.k.authority) {
-		if _, err := m.k.dispatchSubmitterAuthority(ctx, req.SubmitterAddress, height); err != nil {
+		authority, err := m.k.dispatchSubmitterAuthority(ctx, req.SubmitterAddress, height)
+		if err != nil {
 			return nil, status.Error(codes.PermissionDenied, "submitter is neither an active Task Builder service nor the governance authority")
 		}
 		fromBuilder = true
+		declarer = authority.Binding.OperatorAddress
+	}
+	declarerKey, err := m.k.sessionAddressToStore("declarer", declarer)
+	if err != nil {
+		return nil, err
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, write := sdkCtx.CacheContext()
@@ -288,7 +315,11 @@ func (m msgServer) SetInfraOutage(ctx context.Context, req *types.MsgSetInfraOut
 		return nil, err
 	}
 	v1ClockTick(&clock, height)
+	if err := m.k.v1AdoptUndeclaredManualOutage(cache, &clock, height); err != nil {
+		return nil, err
+	}
 	added, from := uint64(0), uint64(0)
+	own := uint64(0)
 	if req.Active {
 		if req.MaxDurationBlocks == 0 || req.MaxDurationBlocks > params.Verification.OutageExtensionMaxBlocks {
 			return nil, errorsmod.Wrap(types.ErrInvalidInfraOutage, "max_duration_blocks must be in 1..outage_extension_max_blocks")
@@ -317,14 +348,27 @@ func (m msgServer) SetInfraOutage(ctx context.Context, req *types.MsgSetInfraOut
 			}
 			clock.CumulativePausedBlocks += added
 		}
-		clock.ManualOutageActive = true
-		clock.ManualOutageExpiresHeight = expires
+		if err := m.k.v1PutDeclaration(cache, declarerKey, types.V1ManualOutageDeclarationState{
+			Declarer: declarer, DeclaredHeight: height, ExpiresHeight: expires, RetroactiveFromHeight: from,
+		}, height); err != nil {
+			return nil, err
+		}
+		own = expires
 	} else {
 		if req.RetroactiveFromHeight != 0 || req.MaxDurationBlocks != 0 {
 			return nil, errorsmod.Wrap(types.ErrInvalidInfraOutage, "lifting an outage carries no retroactive height and no duration")
 		}
-		clock.ManualOutageActive = false
-		clock.ManualOutageExpiresHeight = 0
+		if fromBuilder {
+			if err := m.k.v1DropDeclaration(cache, declarerKey); err != nil {
+				return nil, err
+			}
+		} else if err := m.k.v1DropAllDeclarations(cache); err != nil {
+			return nil, err
+		}
+	}
+	inForce, err := m.k.v1RefreshManualAggregate(cache, &clock)
+	if err != nil {
+		return nil, err
 	}
 	if err := m.k.V1.OutageClock.Set(cache, clock); err != nil {
 		return nil, err
@@ -340,8 +384,9 @@ func (m msgServer) SetInfraOutage(ctx context.Context, req *types.MsgSetInfraOut
 		}
 	}
 	if err := emitTypedEvent(cache, &types.EventManualInfraOutageUpdated{
-		Height: height, Active: req.Active, ExpiresHeight: clock.ManualOutageExpiresHeight,
+		Height: height, Active: req.Active, ExpiresHeight: own,
 		RetroactiveFromHeight: from, RetroactiveBlocksAdded: added, Submitter: req.SubmitterAddress, Reason: req.Reason,
+		Declarer: declarer, InForceDeclarations: inForce,
 	}); err != nil {
 		return nil, err
 	}
@@ -349,7 +394,241 @@ func (m msgServer) SetInfraOutage(ctx context.Context, req *types.MsgSetInfraOut
 	return &types.MsgSetInfraOutageResponse{
 		ManualOutageExpiresHeight: clock.ManualOutageExpiresHeight,
 		CumulativePausedBlocks:    clock.CumulativePausedBlocks, RetroactiveBlocksAdded: added,
+		DeclarerExpiresHeight: own,
 	}, nil
+}
+
+// ---- per-declarer rows (package B, 第 10 项) ---------------------------------
+
+// v1PutDeclaration writes the declarer's row and its due index entry. A new
+// declarer that would make the rows exceed the active BuilderSet plus x/gov
+// first evicts the rows of declarers no longer in the active BuilderSet.
+func (k Keeper) v1PutDeclaration(ctx context.Context, key types.AddrKey, row types.V1ManualOutageDeclarationState, height uint64) error {
+	old, err := k.V1PB.OutageDecl.Get(ctx, key)
+	switch {
+	case err == nil:
+		if err := k.V1PB.OutageDeclDue.Remove(ctx, collections.Join(old.ExpiresHeight, key)); err != nil {
+			return err
+		}
+	case errIsNotFound(err):
+		if err := k.v1MakeDeclarationRoom(ctx, height); err != nil {
+			return err
+		}
+	default:
+		return err
+	}
+	if err := k.V1PB.OutageDecl.Set(ctx, key, row); err != nil {
+		return err
+	}
+	return k.V1PB.OutageDeclDue.Set(ctx, collections.Join(row.ExpiresHeight, key))
+}
+
+// v1MakeDeclarationRoom keeps the rows at most the active BuilderSet plus
+// x/gov once a new row is added. Every row but x/gov's belongs to a declarer
+// that was an active Task Builder when it declared; when the rows already
+// reach the bound, those whose declarer left the active BuilderSet are
+// evicted (their own outage is no longer the chain's business). The new
+// declarer is active and has no row, so this always leaves room.
+func (k Keeper) v1MakeDeclarationRoom(ctx context.Context, height uint64) error {
+	rows, keys, err := k.v1Declarations(ctx)
+	if err != nil {
+		return err
+	}
+	set, err := k.hubKeeper.GetBuilderSetForHeight(sdkContextFrom(ctx), height)
+	if err != nil {
+		return err
+	}
+	bound := len(set.ActiveBuilders) + 1
+	if len(rows) < bound && len(rows) < types.V1MaxManualOutageDeclarations {
+		return nil
+	}
+	governance, err := k.addressCodec.BytesToString(k.authority)
+	if err != nil {
+		return err
+	}
+	active := make(map[string]bool, len(set.ActiveBuilders))
+	for _, operator := range set.ActiveBuilders {
+		active[operator] = true
+	}
+	kept := len(rows)
+	for index, row := range rows {
+		if row.Declarer == governance || active[row.Declarer] {
+			continue
+		}
+		if err := k.v1RemoveDeclaration(ctx, keys[index], row); err != nil {
+			return err
+		}
+		kept--
+		if err := emitTypedEvent(ctx, &types.EventManualInfraOutageExpired{Height: height, Declarer: row.Declarer, Evicted: true}); err != nil {
+			return err
+		}
+	}
+	if kept >= types.V1MaxManualOutageDeclarations {
+		return status.Error(codes.ResourceExhausted, "the manual outage declarations are full")
+	}
+	return nil
+}
+
+// v1Declarations lists every row in store order (declarer address bytes).
+// There are at most the active BuilderSet plus one.
+func (k Keeper) v1Declarations(ctx context.Context) ([]types.V1ManualOutageDeclarationState, []types.AddrKey, error) {
+	iter, err := k.V1PB.OutageDecl.Iterate(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer iter.Close()
+	var rows []types.V1ManualOutageDeclarationState
+	var keys []types.AddrKey
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			return nil, nil, err
+		}
+		row, err := iter.Value()
+		if err != nil {
+			return nil, nil, err
+		}
+		rows, keys = append(rows, row), append(keys, key)
+	}
+	return rows, keys, nil
+}
+
+func (k Keeper) v1RemoveDeclaration(ctx context.Context, key types.AddrKey, row types.V1ManualOutageDeclarationState) error {
+	if err := k.V1PB.OutageDeclDue.Remove(ctx, collections.Join(row.ExpiresHeight, key)); err != nil {
+		return err
+	}
+	return k.V1PB.OutageDecl.Remove(ctx, key)
+}
+
+// v1DropDeclaration lifts one declarer's row; lifting none is a no-op.
+func (k Keeper) v1DropDeclaration(ctx context.Context, key types.AddrKey) error {
+	row, err := k.V1PB.OutageDecl.Get(ctx, key)
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return k.v1RemoveDeclaration(ctx, key, row)
+}
+
+// v1DropAllDeclarations is the x/gov lift.
+func (k Keeper) v1DropAllDeclarations(ctx context.Context) error {
+	rows, keys, err := k.v1Declarations(ctx)
+	if err != nil {
+		return err
+	}
+	for index, row := range rows {
+		if err := k.v1RemoveDeclaration(ctx, keys[index], row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// v1RefreshManualAggregate sets the clock's manual_outage_* to the aggregate
+// of the rows and returns how many are in force. Callers that may meet a
+// manual outage without rows adopt it first (v1AdoptUndeclaredManualOutage).
+func (k Keeper) v1RefreshManualAggregate(ctx context.Context, clock *types.OutagePauseClockState) (uint32, error) {
+	rows, _, err := k.v1Declarations(ctx)
+	if err != nil {
+		return 0, err
+	}
+	clock.ManualOutageActive, clock.ManualOutageExpiresHeight = types.V1ManualOutageAggregate(rows)
+	return uint32(len(rows)), nil
+}
+
+// v1ExpireDeclarations removes the rows that expire at or below height (the
+// due index up to height: at most every row) and refreshes the aggregate
+// when one went.
+func (k Keeper) v1ExpireDeclarations(ctx context.Context, clock *types.OutagePauseClockState, height uint64) error {
+	iter, err := k.V1PB.OutageDeclDue.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	var due []collections.Pair[uint64, types.AddrKey]
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			iter.Close()
+			return err
+		}
+		if key.K1() > height {
+			break
+		}
+		due = append(due, key)
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	if len(due) == 0 {
+		return nil
+	}
+	for _, key := range due {
+		if err := k.V1PB.OutageDeclDue.Remove(ctx, key); err != nil {
+			return err
+		}
+		row, err := k.V1PB.OutageDecl.Get(ctx, key.K2())
+		if errIsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if row.ExpiresHeight != key.K1() {
+			continue
+		}
+		if err := k.V1PB.OutageDecl.Remove(ctx, key.K2()); err != nil {
+			return err
+		}
+		if err := emitTypedEvent(ctx, &types.EventManualInfraOutageExpired{Height: height, Declarer: row.Declarer}); err != nil {
+			return err
+		}
+	}
+	_, err = k.v1RefreshManualAggregate(ctx, clock)
+	return err
+}
+
+// v1AdoptUndeclaredManualOutage turns a manual outage that has no row (state
+// written before the rows existed) into an x/gov row with the same expiry, so
+// that a new declaration or lift never drops it unseen. Nothing to do on a
+// clock with rows, or without a manual outage in force.
+func (k Keeper) v1AdoptUndeclaredManualOutage(ctx context.Context, clock *types.OutagePauseClockState, height uint64) error {
+	if !clock.ManualOutageActive {
+		return nil
+	}
+	iter, err := k.V1PB.OutageDecl.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	hasRows := iter.Valid()
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	if hasRows {
+		return nil
+	}
+	if clock.ManualOutageExpiresHeight <= height {
+		clock.ManualOutageActive, clock.ManualOutageExpiresHeight = false, 0
+		return nil
+	}
+	governance, err := k.addressCodec.BytesToString(k.authority)
+	if err != nil {
+		return err
+	}
+	key, err := k.sessionAddressToStore("declarer", governance)
+	if err != nil {
+		return err
+	}
+	declared := height
+	if declared == 0 {
+		declared = 1
+	}
+	row := types.V1ManualOutageDeclarationState{Declarer: governance, DeclaredHeight: declared, ExpiresHeight: clock.ManualOutageExpiresHeight}
+	if err := k.V1PB.OutageDecl.Set(ctx, key, row); err != nil {
+		return err
+	}
+	return k.V1PB.OutageDeclDue.Set(ctx, collections.Join(row.ExpiresHeight, key))
 }
 
 // V1WindowOutcome is what an outage-aware window does when it falls due.

@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 190 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 191 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -203,6 +203,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`TaskStage`](#rpc-task-taskstage) | `/TrueOpen/task/v1/task/{task_id}/stage` |
 | `task` | `Query` | [`V1AuditMaterial`](#rpc-task-v1auditmaterial) | `/TrueOpen/task/v1/task/{task_id}/v1_audit_material` |
 | `task` | `Query` | [`V1DrawHeightSeed`](#rpc-task-v1drawheightseed) | `/TrueOpen/task/v1/v1_draw_height_seed/{anchor_height}` |
+| `task` | `Query` | [`V1MaterialHolderStats`](#rpc-task-v1materialholderstats) | `/TrueOpen/task/v1/v1_material_holder_stats/{holder_builder}` |
 | `task` | `Query` | [`V1OutageClock`](#rpc-task-v1outageclock) | `/TrueOpen/task/v1/v1_outage_clock` |
 | `task` | `Query` | [`VerificationRound`](#rpc-task-verificationround) | `/TrueOpen/task/v1/task/{task_id}/verification_round/{verify_round}` |
 | `task` | `Query` | [`VerifierAssignment`](#rpc-task-verifierassignment) | `/TrueOpen/task/v1/task/{task_id}/verifier_assignment/{verify_round}` |
@@ -3740,6 +3741,7 @@ Response fields:
 | `manual_outage_expires_height` | `uint64` / JSON decimal string | manual outage expires height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `cumulative_paused_blocks` | `uint64` / JSON decimal string | cumulative paused blocks; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `retroactive_blocks_added` | `uint64` / JSON decimal string | retroactive blocks added; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `declarer_expires_height` | `uint64` / JSON decimal string | declarer expires height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-setoperatorexemptvalidators"></a> `task.SetOperatorExemptValidators`
 
@@ -5948,6 +5950,30 @@ Response fields:
 | `seed.beacon_degraded` | `bool` | beacon degraded; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `seed.pending_count` | `uint64` / JSON decimal string | pending count; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-v1materialholderstats"></a> `task.V1MaterialHolderStats`
+
+- gRPC: `/task.v1.Query/V1MaterialHolderStats`
+- REST: `GET /TrueOpen/task/v1/v1_material_holder_stats/{holder_builder}`
+- Request/response: `task.v1.QueryV1MaterialHolderStatsRequest` -> `task.v1.QueryV1MaterialHolderStatsResponse`
+- Purpose: Reads the authoritative on-chain state behind `V1MaterialHolderStats`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `holder_builder` | `string` | holder builder; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `stats` | `task.v1.V1HolderDisputeStatsState` object | stats; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `stats.holder_builder` | `string` | holder builder; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `stats.false_report_rulings` | `uint64` / JSON decimal string | false report rulings; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `stats.unruled_reports` | `uint64` / JSON decimal string | unruled reports; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-v1outageclock"></a> `task.V1OutageClock`
 
 - gRPC: `/task.v1.Query/V1OutageClock`
@@ -5980,6 +6006,7 @@ Response fields:
 | `clock.watch_from_height` | `uint64` / JSON decimal string | Height at which the clock started watching for Builder silence. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `height` | `uint64` / JSON decimal string | Height of the state the answer was read at. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `manual_outage_in_force` | `bool` | manual_outage_active and height below manual_outage_expires_height. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `declarations` | array<`task.v1.V1ManualOutageDeclarationState` object> | Every declaration row, ordered by declarer address bytes. A Task Builder checks its own row to see whether its declaration is still in force. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
 
 ### <a id="rpc-task-verificationround"></a> `task.VerificationRound`
 

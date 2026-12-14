@@ -7836,11 +7836,28 @@
       },
       "type": "object"
     },
+    "task.v1.QueryV1MaterialHolderStatsResponse": {
+      "description": "QueryV1MaterialHolderStatsResponse returns the holder's dispute counts;\nzero counts for a Task Builder that never held a disputed material.",
+      "properties": {
+        "stats": {
+          "$ref": "#/definitions/task.v1.V1HolderDisputeStatsState"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryV1OutageClockResponse": {
       "description": "QueryV1OutageClockResponse returns the global outage clock, so that a Task\nBuilder in a self-declared outage can see that another Builder lifted it\n(C4 code audit round 2 N2) and declare again at once.",
       "properties": {
         "clock": {
           "$ref": "#/definitions/task.v1.OutagePauseClockState"
+        },
+        "declarations": {
+          "description": "Every declaration row, ordered by declarer address bytes. A Task Builder\nchecks its own row to see whether its declaration is still in force.",
+          "items": {
+            "$ref": "#/definitions/task.v1.V1ManualOutageDeclarationState",
+            "type": "object"
+          },
+          "type": "array"
         },
         "height": {
           "description": "Height of the state the answer was read at.",
@@ -8013,7 +8030,7 @@
     },
     "task.v1.ReferenceArbReasonV1": {
       "default": "REFERENCE_ARB_REASON_V1_UNSPECIFIED",
-      "description": "ReferenceArbReasonV1 is why a task went to the reference group.\n\n - REFERENCE_ARB_REASON_V1_UNSPECIFIED: Never written.\n - REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL: No initial panel of three could be drawn.\n - REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS: Fewer than two valid reveals, or fewer than two reference reveals on a\nreference-majority panel.\n - REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS: No two-thirds tier, or the billing check verdicts disagree (R3-04).\n - REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED: A revealed metric deviates beyond the model's tolerance (§14).\n - REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY: The task was drawn without a verified beacon: only the reference group\nverifies it.\n - REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT: No pool snapshot of the task's (model, environment class) predates its\ndraw seed: only the reference group verifies it.",
+      "description": "ReferenceArbReasonV1 is why a task went to the reference group.\n\n - REFERENCE_ARB_REASON_V1_UNSPECIFIED: Never written.\n - REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL: No initial panel of three could be drawn.\n - REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS: Fewer than two valid reveals, or fewer than two reference reveals on a\nreference-majority panel.\n - REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS: No two-thirds tier, or the billing check verdicts disagree (R3-04).\n - REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED: A revealed metric deviates beyond the model's tolerance (§14).\n - REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY: The task was drawn without a verified beacon: only the reference group\nverifies it.\n - REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT: No pool snapshot of the task's (model, environment class) predates its\ndraw seed: only the reference group verifies it.\n - REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID: A panel seat reported the Worker's evidence in the locked material\ninconsistent (MsgReportDataUnavailable WORKER_EVIDENCE_INVALID): the\nreference group checks it in depth.",
       "enum": [
         "REFERENCE_ARB_REASON_V1_UNSPECIFIED",
         "REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL",
@@ -8021,7 +8038,8 @@
         "REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS",
         "REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED",
         "REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY",
-        "REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT"
+        "REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT",
+        "REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID"
       ],
       "type": "string"
     },
@@ -10340,6 +10358,23 @@
       },
       "type": "object"
     },
+    "task.v1.V1HolderDisputeStatsState": {
+      "description": "V1HolderDisputeStatsState counts, per holding Task Builder, its\nOBJECT_VALID_FALSE_REPORT rulings and the BUILDER_UNAVAILABLE reports it\nleft unruled until the audit concluded, for governance review.",
+      "properties": {
+        "false_report_rulings": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "holder_builder": {
+          "type": "string"
+        },
+        "unruled_reports": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.V1JudgeSnapshotV1": {
       "description": "V1JudgeSnapshotV1 is a model's judge configuration frozen on a panel when\nthe task is sampled (ModelAuditConfigState 10-11).",
       "properties": {
@@ -10381,6 +10416,29 @@
           "type": "integer"
         },
         "tol_verified_billing_units": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1ManualOutageDeclarationState": {
+      "description": "V1ManualOutageDeclarationState is one declarer's manual outage\n(MsgSetInfraOutage). The manual outage is in force while any row has not\nexpired (block height below expires_height); OutagePauseClockState\nmanual_outage_active and manual_outage_expires_height are kept as the\naggregate (any row, and the latest expiry). A Task Builder lifts only its\nown row; x/gov lifts every row.",
+      "properties": {
+        "declared_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "declarer": {
+          "description": "Operator address of the declaring Task Builder, or the x/gov authority.",
+          "type": "string"
+        },
+        "expires_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "retroactive_from_height": {
+          "description": "First height the declaration back-dated the pause to, after the 300-block\nand clock-start limits; zero when it did not back-date.",
           "format": "uint64",
           "type": "string"
         }
@@ -15657,6 +15715,37 @@
           }
         },
         "summary": "V1DrawHeightSeed returns the V1 audit draw seed of one anchor height (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_material_holder_stats/{holder_builder}": {
+      "get": {
+        "operationId": "Query_V1MaterialHolderStats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "holder_builder",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1MaterialHolderStatsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1MaterialHolderStats returns a holding Task Builder's false-report\nrulings and unruled material reports (wiring package B).",
         "tags": [
           "Query"
         ]

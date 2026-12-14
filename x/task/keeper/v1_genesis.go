@@ -157,7 +157,11 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 		return err
 	}
 	// C5: the probe refusal ledgers and the probe root holds.
-	return k.exportV1C5Genesis(ctx, genesis)
+	if err := k.exportV1C5Genesis(ctx, genesis); err != nil {
+		return err
+	}
+	// Package B: material reports and manual outage declaration rows.
+	return k.exportV1PBGenesis(ctx, genesis)
 }
 
 func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) error {
@@ -338,7 +342,11 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 		return err
 	}
 	// C5: the probe refusal ledgers and the probe root holds.
-	return k.initV1C5Genesis(ctx, genesis)
+	if err := k.initV1C5Genesis(ctx, genesis); err != nil {
+		return err
+	}
+	// Package B: material reports and manual outage declaration rows.
+	return k.initV1PBGenesis(ctx, genesis)
 }
 
 // EnsureAuditPoolCustodyInvariant checks that the audit pool ledger equals the

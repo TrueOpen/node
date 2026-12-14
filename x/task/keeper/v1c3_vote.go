@@ -103,6 +103,12 @@ func (k Keeper) applyV1PanelCommit(ctx context.Context, plan verifyCommitPlan) e
 		return err
 	}
 	taskKey := types.NewTaskKey(plan.v1Vote.TaskId)
+	// Package B (audit round 1, 问题 5): the accepted commit proves the
+	// material usable to this seat; its own open report is withdrawn, so a
+	// later ruling cannot erase the commit.
+	if err := k.v1WithdrawOpenReport(ctx, taskKey, plan.v1Vote.Verifier); err != nil {
+		return err
+	}
 	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
 	if err != nil {
 		return err

@@ -140,8 +140,35 @@ func (q *queryServer) V1OutageClock(ctx context.Context, req *types.QueryV1Outag
 	if !found {
 		return &types.QueryV1OutageClockResponse{Height: height}, nil
 	}
+	// Package B (第 10 项): the per-declarer rows; a Task Builder checks its
+	// own. At most the active BuilderSet plus x/gov.
+	declarations, _, err := q.k.v1Declarations(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
 	return &types.QueryV1OutageClockResponse{
 		Known: true, Clock: &clock, Height: height,
 		ManualOutageInForce: clock.ManualOutageActive && height < clock.ManualOutageExpiresHeight,
+		Declarations:        declarations,
 	}, nil
+}
+
+// V1MaterialHolderStats returns a holding Task Builder's false-report rulings
+// and the material reports it left unruled (package B, audit round 1 问题 4).
+func (q *queryServer) V1MaterialHolderStats(ctx context.Context, req *types.QueryV1MaterialHolderStatsRequest) (*types.QueryV1MaterialHolderStatsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	raw, holder, err := q.k.canonicalAddress("holder_builder", req.HolderBuilder)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	stats, err := q.k.V1PB.HolderStats.Get(ctx, raw)
+	if errIsNotFound(err) {
+		return &types.QueryV1MaterialHolderStatsResponse{Stats: types.V1HolderDisputeStatsState{HolderBuilder: holder}}, nil
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryV1MaterialHolderStatsResponse{Stats: stats}, nil
 }

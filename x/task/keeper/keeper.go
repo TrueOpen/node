@@ -249,6 +249,9 @@ type Keeper struct {
 	V1C3 v1C3Stores
 	// V1C5 holds the probe refusal ledger and the probe root holds (C5).
 	V1C5 v1C5Stores
+	// V1PB holds the material-unavailable reports of V1 tasks and the
+	// per-declarer manual outage rows (V1 off-chain wiring, package B).
+	V1PB v1PBStores
 	// testV1ProbeOrderAdmission replaces the probe order admission of a
 	// refusal report in keeper tests whose fixtures hold no real session. It
 	// is nil in every production keeper.
@@ -474,6 +477,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 	k.V1C2 = newV1C2Stores(sb, cdc)
 	k.V1C3 = newV1C3Stores(sb, cdc)
 	k.V1C5 = newV1C5Stores(sb, cdc)
+	k.V1PB = newV1PBStores(sb, cdc)
 
 	schema, err := sb.Build()
 	if err != nil {

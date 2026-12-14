@@ -546,8 +546,20 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 // ResolveMaterialDispute is the Task Builder's ruling on a report that the
 // locked material is unusable (§6.1 第 3 条). The chain cannot fetch the
 // object; it checks the ruling against the facts it states and refuses an
-// inconsistent one.
+// inconsistent one. The ruling applies atomically: package B closes the
+// answered report before the ruling's consequences read it.
 func (m msgServer) ResolveMaterialDispute(ctx context.Context, req *types.MsgResolveMaterialDispute) (*types.MsgResolveMaterialDisputeResponse, error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	cacheCtx, write := sdkCtx.CacheContext()
+	response, err := m.resolveMaterialDispute(sdk.WrapSDKContext(cacheCtx), req)
+	if err != nil {
+		return nil, err
+	}
+	write()
+	return response, nil
+}
+
+func (m msgServer) resolveMaterialDispute(ctx context.Context, req *types.MsgResolveMaterialDispute) (*types.MsgResolveMaterialDisputeResponse, error) {
 	if req == nil || len(req.TaskId) != types.Hash32Len {
 		return nil, status.Error(codes.InvalidArgument, "task_id must be Hash32")
 	}
@@ -593,13 +605,25 @@ func (m msgServer) ResolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	// C4 code audit round 2 N1: only the Task Builder that holds the locked
 	// object can see it, so only it rules on it. A Task Builder that never
 	// received the object would rule cause A and let a split upload escape.
-	if lock.HolderBuilder != "" && ruler != lock.HolderBuilder {
+	// Package B (audit round 1, 问题 6): a lock that names no holder (written
+	// before the field existed) takes no ruling at all; the task runs out its
+	// windows instead.
+	if lock.HolderBuilder == "" {
+		return nil, status.Error(codes.FailedPrecondition, "the locked material names no holding Task Builder")
+	}
+	if ruler != lock.HolderBuilder {
 		return nil, status.Error(codes.PermissionDenied, "only the Task Builder holding the locked material rules on it")
 	}
 	panel := m.k.v1PanelOf()
 	inReference, err := panel.InReferenceStage(ctx, taskKey)
 	if err != nil {
 		return nil, err
+	}
+	// Package B (第 9 项): a ruling answers an open BUILDER_UNAVAILABLE report
+	// of reporter_verifier in the current stage on this locked material, and
+	// closes it.
+	if err := m.k.v1TakeOpenBuilderReport(ctx, taskKey, req.ReporterVerifier, inReference, lock, req.Outcome, height); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	hashMatches := bytes.Equal(req.ObservedBundleHash, lock.BundleHash)
 	keyMatches := len(req.UsedKeyFingerprint) == types.Hash32Len && bytes.Equal(req.UsedKeyFingerprint, lock.KeyFingerprint)
@@ -626,6 +650,11 @@ func (m msgServer) ResolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	case types.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD:
 		if !causeB || lock.LateRecoveryUsed {
 			return nil, status.Error(codes.FailedPrecondition, "a re-upload ruling needs cause B (locked hash, a failed check under the locked key), before any verified fetch or reference stage, and before a late window")
+		}
+		// Package B (audit round 1, 问题 2): the panel waits for the new
+		// material; no seat's commit deadline runs out meanwhile.
+		if err := panel.OnMaterialRecalled(ctx, taskKey); err != nil {
+			return nil, err
 		}
 		windows := panel.MaterialWindows(params)
 		if !lock.ReuploadUsed {
