@@ -59,7 +59,7 @@ func TestCF1WithdrawModelSupportBySignerOfTheNode(t *testing.T) {
 	ctx := sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(12))
 
 	for name, submitter := range map[string]string{
-		"another operator":                other,
+		"another operator":               other,
 		"another node's service address": otherService.Address,
 	} {
 		_, err := server.WithdrawModelSupport(ctx, &types.MsgWithdrawModelSupport{SubmitterAddress: submitter, OperatorAddress: operator, ModelId: modelID})
