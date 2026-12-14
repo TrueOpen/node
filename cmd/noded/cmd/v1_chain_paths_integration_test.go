@@ -84,6 +84,12 @@ func (c *v1Chain) attestBy(task *v1Task, builder string, bundle []byte, reupload
 	return response.Results[0].Status
 }
 
+// reportUnavailable is a seat's MsgReportDataUnavailable on the V1 task.
+func (c *v1Chain) reportUnavailable(task *v1Task, reporter string, reason tasktypes.DataUnavailableReasonV1) error {
+	_, err := c.exec(&tasktypes.MsgReportDataUnavailable{TaskId: task.id, VerifyRound: 1, SubmitterAddress: reporter, Reason: reason})
+	return err
+}
+
 func (c *v1Chain) rule(task *v1Task, builder, reporter string, outcome tasktypes.MaterialDisputeOutcomeV1, observed []byte, failed uint32) error {
 	_, err := c.exec(&tasktypes.MsgResolveMaterialDispute{TaskId: task.id, ReporterVerifier: reporter, Outcome: outcome,
 		SubmitterAddress: builder, ObservedBundleHash: observed, FailedCheckItem: failed, UsedKeyFingerprint: realHash("audit-key", task.id)})
@@ -131,6 +137,9 @@ func TestV1ChainMaterialAndPanelPaths(t *testing.T) {
 
 	// ---- M2. disputes: only the holder rules; a hash mismatch is an infrastructure ruling ----
 	reporter := c.panel(rescued).PrimaryVerifiers[2]
+	err = c.rule(rescued, c.builders[1], reporter, tasktypes.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND, realHash("seen", rescued.id), 0)
+	require.Error(t, err, "a ruling needs an open report of the named Verifier (package B)")
+	require.NoError(t, c.reportUnavailable(rescued, reporter, tasktypes.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE))
 	err = c.rule(rescued, c.builders[0], reporter, tasktypes.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND, realHash("seen", rescued.id), 0)
 	require.ErrorContains(t, err, "holding the locked material", "a Task Builder that does not hold the object cannot rule")
 	err = c.rule(rescued, c.builders[1], reporter, tasktypes.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD, realHash("seen", rescued.id), 3)
@@ -145,6 +154,7 @@ func TestV1ChainMaterialAndPanelPaths(t *testing.T) {
 	reuploaded := c.sampledWithPanel(session, c.workers[1], false)
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, c.attestBy(reuploaded, c.builders[0], realHash("material", reuploaded.id), false))
 	reporter = c.panel(reuploaded).PrimaryVerifiers[2]
+	require.NoError(t, c.reportUnavailable(reuploaded, reporter, tasktypes.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE))
 	require.NoError(t, c.rule(reuploaded, c.builders[0], reporter, tasktypes.MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD, realHash("material", reuploaded.id), 3))
 	lock = c.materialLock(reuploaded)
 	require.Equal(t, tasktypes.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_REUPLOAD, lock.Phase)
@@ -257,7 +267,14 @@ func TestV1ChainMaterialAndPanelPaths(t *testing.T) {
 	// ---- B1. billing pending: always audited, settled at the verified quantity ----
 	pending := c.dispatchTask(c.users[0], session, c.workers[5])
 	c.run(1)
-	c.receiptBilling(pending, false, tasktypes.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, 0)
+	// C6: a pending billing check names its anomaly class; a rule the
+	// Builder cannot check carries the receipt's quantity and no digest.
+	var pendingResponse tasktypes.MsgBatchSubmitInferReceiptsResponse
+	c.mustExec(&tasktypes.MsgBatchSubmitInferReceipts{SubmitterAddress: c.builders[0], Entries: []tasktypes.BatchReceiptEntryV1{{
+		Receipt: c.signedReceipt(pending), BillingStatus: tasktypes.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING,
+		AttestedBillingUnits: v1cGenerated, BillingAnomalyClass: tasktypes.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED,
+	}}}, &pendingResponse)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, pendingResponse.Results[0].Status)
 	pendingMeta := c.drawn(pending)
 	require.True(t, pendingMeta.Sampled)
 	require.Equal(t, tasktypes.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING, pendingMeta.TriggerKind)

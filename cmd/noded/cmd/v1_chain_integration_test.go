@@ -313,6 +313,10 @@ var v1Signers = map[string]func(sdk.Msg) string{
 	"/task.v1.MsgReportProbeRefusal":          func(m sdk.Msg) string { return m.(*tasktypes.MsgReportProbeRefusal).SubmitterAddress },
 	"/task.v1.MsgCommitProbeBatchRoot":        func(m sdk.Msg) string { return m.(*tasktypes.MsgCommitProbeBatchRoot).SubmitterAddress },
 	"/task.v1.MsgRevealProbeTask":             func(m sdk.Msg) string { return m.(*tasktypes.MsgRevealProbeTask).SubmitterAddress },
+	"/task.v1.MsgReportDataUnavailable":       func(m sdk.Msg) string { return m.(*tasktypes.MsgReportDataUnavailable).SubmitterAddress },
+	"/task.v1.MsgSetInfraOutage":              func(m sdk.Msg) string { return m.(*tasktypes.MsgSetInfraOutage).SubmitterAddress },
+	"/task.v1.MsgWithdrawSession":             func(m sdk.Msg) string { return m.(*tasktypes.MsgWithdrawSession).SignerAddress },
+	"/task.v1.MsgDeclareProbeBatch":           func(m sdk.Msg) string { return m.(*tasktypes.MsgDeclareProbeBatch).SubmitterAddress },
 	"/hub.v1.MsgSwitchServiceRoleLock":        func(m sdk.Msg) string { return m.(*hubtypes.MsgSwitchServiceRoleLock).OperatorAddress },
 	"/hub.v1.MsgSetModelAuditConfig":          func(m sdk.Msg) string { return m.(*hubtypes.MsgSetModelAuditConfig).Authority },
 }
