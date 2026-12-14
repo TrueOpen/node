@@ -405,3 +405,49 @@ func InputTokensWithinV1AuditTolerance(minerReportedInputTokens, verifierInputTo
 	}
 	return minerReportedInputTokens-verifierInputTokens <= V1InputTokenExactTolerance
 }
+
+// IsV1SpeechTaskType reports whether a task type is billed by audio duration
+// under the V1 protocol: speech generation (TTS) and speech transcription
+// (ASR). For such a task the receipt's generated_token_count is the audio
+// duration in milliseconds (unit kind 2), not a count of the order's work
+// units.
+func IsV1SpeechTaskType(taskType shared.TaskType) bool {
+	return taskType == shared.TaskType_TASK_TYPE_SPEECH_GENERATION ||
+		taskType == shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION
+}
+
+// V1SpeechMaxBillingDurationMs is the bound a V1 speech receipt's duration is
+// checked against: verification.speech_max_billing_duration_ms, or its
+// Recommended value for a parameter body frozen before the field existed.
+func V1SpeechMaxBillingDurationMs(params TaskParamsV1) uint64 {
+	if params.Verification.SpeechMaxBillingDurationMs == 0 {
+		return RecommendedSpeechMaxBillingDurationMs
+	}
+	return params.Verification.SpeechMaxBillingDurationMs
+}
+
+// V1SpeechPayableWorkUnits converts the duration a V1 speech task is settled
+// at into the work units its price applies to. The order's price, budget and
+// reservation are stated in work units (max_output_tokens, W); the receipt and
+// the billing check state milliseconds. A task settled at its full receipt
+// duration is paid W units, exactly what it was paid before the receipt
+// carried milliseconds; one settled at a smaller duration (the minimum of the
+// receipt and a Task Builder or audit figure) is paid
+// floor(W * settledMs / receiptMs). The result never exceeds W, so the
+// settlement stays inside the task's reservation.
+func V1SpeechPayableWorkUnits(orderWorkUnits, receiptDurationMs, settledDurationMs uint64) (uint64, error) {
+	if settledDurationMs > receiptDurationMs {
+		return 0, fmt.Errorf("settled duration %d ms exceeds the receipt duration %d ms", settledDurationMs, receiptDurationMs)
+	}
+	if settledDurationMs == 0 {
+		return 0, nil
+	}
+	if settledDurationMs == receiptDurationMs {
+		return orderWorkUnits, nil
+	}
+	hi, lo := bits.Mul64(orderWorkUnits, settledDurationMs)
+	// settledDurationMs < receiptDurationMs, so hi < receiptDurationMs and the
+	// quotient fits in 64 bits.
+	quotient, _ := bits.Div64(hi, lo, receiptDurationMs)
+	return quotient, nil
+}

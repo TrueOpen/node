@@ -299,7 +299,13 @@ func newV1Fixture(t *testing.T, anchorSchema bool) *v1Fixture {
 
 func newV1FixtureUndispatched(t *testing.T, anchorSchema bool) *v1Fixture {
 	t.Helper()
-	aof := newAnchorOnlyFixture(t, 1_000_000, anchorSchema)
+	return newV1FixtureOn(t, newAnchorOnlyFixture(t, 1_000_000, anchorSchema))
+}
+
+// newV1FixtureOn stages an anchor-only fixture under the V1 protocol, as
+// newV1FixtureUndispatched does.
+func newV1FixtureOn(t *testing.T, aof *anchorOnlyFixture) *v1Fixture {
+	t.Helper()
 	st := &v1HubState{
 		beacons: map[uint64]hubtypes.BeaconState{}, configs: map[string]hubtypes.ModelAuditConfigState{},
 		builders: aof.builders, retention: 100_000, vrfFrom: 1, earnings: map[string]uint64{},

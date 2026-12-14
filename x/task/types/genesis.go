@@ -91,7 +91,7 @@ func (gs GenesisState) Validate() error {
 	if err := validateTaskBudgets(gs.TaskBudgets, assignments, cores); err != nil {
 		return err
 	}
-	if err := validateInferReceipts(gs.InferReceipts, assignments, gs.TaskBudgets, gs.Params.Evidence.MaxOutputMmrLeaves); err != nil {
+	if err := validateInferReceipts(gs.InferReceipts, assignments, gs.TaskBudgets, gs.Params.Evidence.MaxOutputMmrLeaves, cores, genesisTaskParamsLookup(gs)); err != nil {
 		return err
 	}
 	if err := validateWorkerEvidenceReceipts(gs.WorkerEvidenceReceipts, gs.InferReceipts, gs.Params.Evidence.MaxOutputMmrLeaves); err != nil {
@@ -535,7 +535,9 @@ func validateTaskBudgets(states []TaskBudgetState, assignments map[string]TaskAs
 // validated here. evidence_commitment_count vs
 // len(required_evidence_commitments) and the evidence_commitments_hash
 // derivation itself are not checked here.
-func validateInferReceipts(states []InferReceiptState, assignments map[string]TaskAssignmentState, budgets []TaskBudgetState, maxOutputMMRLeaves uint64) error {
+func validateInferReceipts(states []InferReceiptState, assignments map[string]TaskAssignmentState, budgets []TaskBudgetState, maxOutputMMRLeaves uint64,
+	cores map[string]TaskCoreState, taskParams func([]byte) (TaskParamsV1, error),
+) error {
 	seen := map[string]struct{}{}
 	budgetByTask := make(map[string]TaskBudgetState, len(budgets))
 	for _, budget := range budgets {
@@ -582,8 +584,22 @@ func validateInferReceipts(states []InferReceiptState, assignments map[string]Ta
 		if s.WinnerWorker != assignment.WinnerWorker {
 			return fmt.Errorf("infer receipt %s winner_worker does not match task assignment", tid)
 		}
+		// V1 protocol, C6: a speech receipt of a V1 task states milliseconds,
+		// bounded by its frozen speech_max_billing_duration_ms instead of
+		// max_output_tokens (as MsgSubmitInferReceipt admitted it).
+		speechDuration := false
+		if core, ok := cores[tid]; ok && IsV1SpeechTaskType(core.TaskType) {
+			params, err := taskParams(s.TaskId)
+			if err != nil {
+				return fmt.Errorf("infer receipt %s: %w", tid, err)
+			}
+			speechDuration = params.Verification.V1ProtocolEnabled
+			if speechDuration && (s.GeneratedTokenCount == 0 || s.GeneratedTokenCount > V1SpeechMaxBillingDurationMs(params)) {
+				return fmt.Errorf("infer receipt %s speech duration is outside [1, speech_max_billing_duration_ms]", tid)
+			}
+		}
 		budget, hasBudget := budgetByTask[tid]
-		if !hasBudget || budget.MaxOutputTokens == 0 || s.GeneratedTokenCount > budget.MaxOutputTokens {
+		if !hasBudget || budget.MaxOutputTokens == 0 || (!speechDuration && s.GeneratedTokenCount > budget.MaxOutputTokens) {
 			return fmt.Errorf("infer receipt %s generated_token_count exceeds its frozen Task budget", tid)
 		}
 		if s.OutputLeafCount == 0 || s.OutputLeafCount > maxOutputMMRLeaves {

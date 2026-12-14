@@ -14,7 +14,7 @@ import (
 // proposal writes into a schema version 3 body.
 
 // TaskParamsSchemaVersionV3 additionally frames the V1 protocol fields of
-// VerificationParamsV1 (44-57, 126, 150-152), TaskCleanupParamsV1 (8, 12) and
+// VerificationParamsV1 (44-57, 126, 127, 150-152), TaskCleanupParamsV1 (8, 12) and
 // BatchParamsV1 (5, 6) in TRUEOPEN_TASK_PARAMS_V1.
 const TaskParamsSchemaVersionV3 = uint32(3)
 
@@ -58,6 +58,8 @@ const (
 	v1OutageExtensionMaximum                      = uint64(1_000_000)
 	v1AudioDurationToleranceMinBps                = uint32(10)
 	v1AudioDurationToleranceMaxBps                = uint32(2_000)
+	v1SpeechMaxBillingDurationMinimumMs           = uint64(1_000)
+	v1SpeechMaxBillingDurationMaximumMs           = uint64(86_400_000)
 	v1HeartbeatIntervalMinimum                    = uint64(5)
 	v1HeartbeatIntervalMaximum                    = uint64(200)
 	v1BillingHoldMinimum                          = uint64(1_000)
@@ -88,6 +90,12 @@ const (
 	// a V1 body always sets it, and the parameter is what applies.
 	V1QuarantineLifecycleBlocks = uint64(195_000)
 )
+
+// V1 protocol, C6: the bound of a speech receipt's duration (tag 127). A V1
+// SPEECH_GENERATION or SPEECH_TRANSCRIPTION receipt states the audio duration
+// in milliseconds in generated_token_count; RecommendedSpeechMaxBillingDurationMs
+// (one hour) is the value WithV1Recommended writes.
+const RecommendedSpeechMaxBillingDurationMs = uint64(3_600_000)
 
 // V1QuarantineBackoff is the wait of an item's count-th quarantine.
 func V1QuarantineBackoff(count uint32) uint64 {
@@ -130,6 +138,7 @@ func (p TaskParamsV1) WithV1Recommended(distinctProposers uint32) TaskParamsV1 {
 	v.BuilderSilentOutageThresholdBlocks = RecommendedBuilderSilentOutageThresholdBlocks
 	v.OutageExtensionMaxBlocks = RecommendedOutageExtensionMaxBlocks
 	v.AudioDurationHeaderToleranceBps = RecommendedAudioDurationHeaderToleranceBps
+	v.SpeechMaxBillingDurationMs = RecommendedSpeechMaxBillingDurationMs
 	v.BuilderHeartbeatIntervalBlocks = RecommendedBuilderHeartbeatIntervalBlocks
 	v.BillingAttestMaxHoldBlocks = RecommendedBillingAttestMaxHoldBlocks
 	v.AuditPoolTreasuryMinReserve = v1AmountPtr(RecommendedAuditPoolTreasuryMinReserve)
@@ -165,7 +174,7 @@ func (p TaskParamsV1) v1FieldsUnset() bool {
 		v.Tier2AuditRateBps == 0 && v.Tier3AuditRateBps == 0 && v.DefaultFloorTierAmount == nil &&
 		v.AuditPoolNetworkFeeShareBps == 0 && v.AuditPoolTargetReserve == nil &&
 		v.AuditPoolAutoTopupMaxPerBlock == nil && v.BuilderSilentOutageThresholdBlocks == 0 &&
-		v.OutageExtensionMaxBlocks == 0 && v.AudioDurationHeaderToleranceBps == 0 &&
+		v.OutageExtensionMaxBlocks == 0 && v.AudioDurationHeaderToleranceBps == 0 && v.SpeechMaxBillingDurationMs == 0 &&
 		v.BuilderHeartbeatIntervalBlocks == 0 && v.BillingAttestMaxHoldBlocks == 0 &&
 		v.AuditPoolTreasuryMinReserve == nil &&
 		p.Batch.MaxBatchReceiptItems == 0 && p.Batch.MaxBatchReceiptBytes == 0 &&
@@ -281,6 +290,10 @@ func (p TaskParamsV1) validateV1C1Params() error {
 		return fmt.Errorf("verification.audio_duration_header_tolerance_bps must be in [%d, %d]",
 			v1AudioDurationToleranceMinBps, v1AudioDurationToleranceMaxBps)
 	}
+	if v.SpeechMaxBillingDurationMs < v1SpeechMaxBillingDurationMinimumMs || v.SpeechMaxBillingDurationMs > v1SpeechMaxBillingDurationMaximumMs {
+		return fmt.Errorf("verification.speech_max_billing_duration_ms must be in [%d, %d]",
+			v1SpeechMaxBillingDurationMinimumMs, v1SpeechMaxBillingDurationMaximumMs)
+	}
 	if v.BillingAttestMaxHoldBlocks < v1BillingHoldMinimum || v.BillingAttestMaxHoldBlocks > v1BillingHoldMaximum {
 		return fmt.Errorf("verification.billing_attest_max_hold_blocks must be in [%d, %d]", v1BillingHoldMinimum, v1BillingHoldMaximum)
 	}
@@ -337,7 +350,7 @@ func (p TaskParamsV1) ValidateV1CrossModule(facts V1CrossModuleFacts) error {
 }
 
 // v1VerificationCanonicalFields frames VerificationParamsV1 fields 44-57, 58-85
-// (C2), 126 (C6) and 150-152 in field-number order. Fields the later V1 tasks add between 57
+// (C2), 126 and 127 (C6) and 150-152 in field-number order. Fields the later V1 tasks add between 57
 // and 150 are inserted here, in field-number order, by those tasks.
 func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
 	fields := shared.RawCanonicalFieldsV1(
@@ -360,8 +373,9 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	// C2: fields 58-85, between 57 and 126.
 	fields = append(fields, v1C2VerificationCanonicalFields(v)...)
 	fields = append(fields, shared.RawCanonicalFieldsV1(
-		// C6: field 126.
+		// C6: fields 126 and 127.
 		shared.Uint32BE(v.AudioDurationHeaderToleranceBps),
+		shared.Uint64BE(v.SpeechMaxBillingDurationMs),
 		shared.Uint64BE(v.BuilderHeartbeatIntervalBlocks),
 		shared.Uint64BE(v.BillingAttestMaxHoldBlocks),
 	)...)

@@ -47,6 +47,23 @@ func (a *v1ReceiptAttestation) validate(receiptUnits uint64) error {
 	return nil
 }
 
+// v1PayableUnits is the quantity a V1 task's price applies to when it is
+// settled at units of its billing quantity. A speech task (TTS or ASR) bills
+// milliseconds while its price, budget and reservation are stated in the
+// order's work units; types.V1SpeechPayableWorkUnits converts. Every other
+// task is priced in the unit it bills.
+func v1PayableUnits(taskType shared.TaskType, budget types.TaskBudgetState, receiptUnits, units uint64) (uint64, error) {
+	if !types.IsV1SpeechTaskType(taskType) {
+		return units, nil
+	}
+	payable, err := types.V1SpeechPayableWorkUnits(budget.MaxOutputTokens, receiptUnits, units)
+	if err != nil {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
+	return payable, nil
+}
+
+// v1ReceiptGross prices payable units (see v1PayableUnits) at the task's bid.
 func v1ReceiptGross(units uint64, budget types.TaskBudgetState) (uint64, error) {
 	priceBid, err := shared.ParseAmount(budget.PriceBid)
 	if err != nil {
@@ -172,8 +189,12 @@ func (k Keeper) v1FenwickNote(ctx context.Context, meta *types.TaskAuditMetaStat
 //
 // Slow channel: the receipt is entered without revenue and waits for the Task
 // Builder's check.
-func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, receipt types.InferReceiptV3, budget types.TaskBudgetState, attest *v1ReceiptAttestation, _ string, height uint64, params types.TaskParamsV1) error {
-	gross, err := v1ReceiptGross(receipt.GeneratedTokenCount, budget)
+func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, receipt types.InferReceiptV3, budget types.TaskBudgetState, attest *v1ReceiptAttestation, taskType shared.TaskType, height uint64, params types.TaskParamsV1) error {
+	payable, err := v1PayableUnits(taskType, budget, receipt.GeneratedTokenCount, receipt.GeneratedTokenCount)
+	if err != nil {
+		return err
+	}
+	gross, err := v1ReceiptGross(payable, budget)
 	if err != nil {
 		return err
 	}

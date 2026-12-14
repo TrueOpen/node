@@ -169,7 +169,11 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	// the period's subsidy, which a later cheat slash pays back.
 	verifyIn := uint64(0)
 	if pay && units > 0 {
-		gross, err := v1ReceiptGross(units, budget)
+		payable, err := v1PayableUnits(core.TaskType, budget, infer.GeneratedTokenCount, units)
+		if err != nil {
+			return err
+		}
+		gross, err := v1ReceiptGross(payable, budget)
 		if err != nil {
 			return err
 		}
@@ -231,8 +235,13 @@ func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, me
 // v1SettleTask closes round 1, settles the task in this block and writes the
 // audit record. With pay false the user is refunded in full and the Worker is
 // paid nothing, without a fault.
+//
+// units is the task's billing quantity (milliseconds for a speech task); the
+// round and the settlement carry the payable units v1CloseRoundOne derives
+// from it, and SettledUnits keeps the billing quantity.
 func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units, height uint64) error {
-	if err := k.v1CloseRoundOne(ctx, taskKey, *meta, pay, units, height); err != nil {
+	payable, err := k.v1CloseRoundOne(ctx, taskKey, *meta, pay, units, height)
+	if err != nil {
 		return err
 	}
 	inputs, err := k.loadSettlementInputs(ctx, taskKey, height)
@@ -256,7 +265,7 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	meta.SettlementHeldForBilling = false
 	if pay {
 		meta.SettledUnits = units
-		if err := k.v1BackfillRevenue(ctx, meta, inputs.Budget, units); err != nil {
+		if err := k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable); err != nil {
 			return err
 		}
 	}
@@ -298,30 +307,46 @@ func (k Keeper) v1BackfillRevenue(ctx context.Context, meta *types.TaskAuditMeta
 // assignment that selects no Verifier, and a closed round with no challenge
 // window. The assignment carries V1DrawRoundMarker so that settlement tells it
 // from an anchor-only assignment.
-func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, pay bool, units, height uint64) error {
+func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, pay bool, units, height uint64) (uint64, error) {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	core, err := k.TaskCore.Get(ctx, taskKey)
 	if err != nil {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 task state is unavailable")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task state is unavailable")
+	}
+	// A speech task bills milliseconds but is priced in the order's work
+	// units: the round carries the payable units (v1PayableUnits).
+	payable := units
+	if types.IsV1SpeechTaskType(core.TaskType) {
+		infer, err := k.ReadInferReceipt(ctx, taskKey)
+		if err != nil {
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 speech task has no receipt")
+		}
+		budget, err := k.TaskBudget.Get(ctx, taskKey)
+		if err != nil {
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 speech task has no budget")
+		}
+		if payable, err = v1PayableUnits(core.TaskType, budget, infer.GeneratedTokenCount, units); err != nil {
+			return 0, err
+		}
 	}
 	if err := k.validateActiveVerifierStage(ctx, taskKey, core, types.VerifyRoundV1,
 		types.VerificationStatus_VERIFICATION_STATUS_VERIFIER_SELECTION_PENDING); err != nil {
-		return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	assignmentKey := types.NewVerifyRoundKey(taskKey, types.VerifyRoundV1)
 	window, err := k.VerifierCandidateWindow.Get(ctx, assignmentKey)
 	if err != nil || !isAnchorOnlyWindow(window) {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no receipt window")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no receipt window")
 	}
 	workerAssignment, err := k.ReadTaskAssignment(ctx, taskKey)
 	if err != nil {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 worker assignment is unavailable")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 worker assignment is unavailable")
 	}
 	zero := make([]byte, types.Hash32Len)
 	beacon := meta.DrawSeed
 	if len(beacon) != types.Hash32Len {
 		if meta.ForceClosedHeight == 0 {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no draw seed")
+			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no draw seed")
 		}
 		// A task closed in quarantine before its draw has no seed; the round
 		// it is refunded through selects nobody.
@@ -330,7 +355,7 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 	commitDeadline, overflowCommit := checkedHeightAdd(height, 1)
 	verifyDeadline, overflowVerify := checkedHeightAdd(height, 2)
 	if overflowCommit || overflowVerify {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 round deadline overflows")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 round deadline overflows")
 	}
 	assignment := types.VerifierAssignmentState{
 		TaskId: append([]byte(nil), core.TaskId...), VerifyRound: types.VerifyRoundV1, OpenVerifyHeight: height,
@@ -343,12 +368,12 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 	}
 	if exists, err := k.VerifierAssignment.Has(ctx, assignmentKey); err != nil || exists {
 		if err != nil {
-			return err
+			return 0, err
 		}
-		return errorsmod.Wrap(types.ErrInvariantBroken, "verifier assignment already exists")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "verifier assignment already exists")
 	}
 	if err := k.WriteVerifierAssignment(ctx, assignmentKey, assignment); err != nil {
-		return err
+		return 0, err
 	}
 	verdict, failure := types.TaskVerdict_TASK_VERDICT_PASS, types.TaskFailureClass_TASK_FAILURE_CLASS_NONE
 	if !pay {
@@ -358,7 +383,7 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 	}
 	roundID, err := types.VerifyRoundID(sdkCtx.ChainID(), core.AcceptedTaskHash, types.VerifyRoundV1)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	round := types.VerificationRoundState{
 		TaskId: append([]byte(nil), core.TaskId...), TaskHash: append([]byte(nil), core.AcceptedTaskHash...),
@@ -366,7 +391,7 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 		RoundCloseDeadlineHeight: verifyDeadline, InferReceiptRef: append([]byte(nil), window.InferReceiptHash...),
 		ProfileExecutionSnapshotHash: append([]byte(nil), workerAssignment.ProfileExecutionSnapshotHash...),
 		GenerationParamsDigest:       append([]byte(nil), workerAssignment.GenerationParamsDigest...),
-		GeneratedTokenCount:          units,
+		GeneratedTokenCount:          payable,
 		XClosedHeight:                &types.VerificationRoundState_ClosedHeight{ClosedHeight: height},
 		XResultReceiptRefsHash:       &types.VerificationRoundState_ResultReceiptRefsHash{ResultReceiptRefsHash: append([]byte(nil), zero...)},
 		XConsensusClusterHash:        &types.VerificationRoundState_ConsensusClusterHash{ConsensusClusterHash: append([]byte(nil), zero...)},
@@ -375,32 +400,32 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 	}
 	factsHash, err := types.VerifyRoundFactsHash(sdkCtx.ChainID(), round)
 	if err != nil {
-		return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	round.XRoundFactsHash = &types.VerificationRoundState_RoundFactsHash{RoundFactsHash: factsHash[:]}
 	if exists, err := k.VerificationRound.Has(ctx, assignmentKey); err != nil || exists {
 		if err != nil {
-			return err
+			return 0, err
 		}
-		return errorsmod.Wrap(types.ErrInvariantBroken, "round 1 header already exists")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "round 1 header already exists")
 	}
 	if err := k.WriteVerificationRound(ctx, assignmentKey, round); err != nil {
-		return err
+		return 0, err
 	}
 	advanceTaskPhase(&core, types.TaskPhase_TASK_PHASE_VERIFIER_ASSIGNED)
 	core.UpdatedHeight = height
 	if err := k.TaskCore.Set(ctx, taskKey, core); err != nil {
-		return err
+		return 0, err
 	}
 	selection, err := k.GetTaskBuilderSelection(ctx, taskKey)
 	if err != nil {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "Task Builder selection is unavailable at the V1 round close")
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "Task Builder selection is unavailable at the V1 round close")
 	}
 	if err := k.reserveBuilderStageResponsibilities(ctx, core, selection, serviceKeyResponsibilitySettleBuilder, height); err != nil {
-		return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	if err := k.releaseBuilderStageResponsibilities(ctx, core, selection, serviceKeyResponsibilityOpenVerifyBuilder); err != nil {
-		return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	if err := emitTypedEvent(ctx, &types.EventVerifierAssignmentFinalized{
 		SessionId: append([]byte(nil), core.SessionId...), TaskId: append([]byte(nil), core.TaskId...),
@@ -409,13 +434,13 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 		SelectionRandomnessHeight: assignment.SelectionRandomnessHeight,
 		CommitDeadline:            assignment.CommitDeadlineHeight, VerifyDeadline: assignment.VerifyDeadlineHeight,
 	}); err != nil {
-		return err
+		return 0, err
 	}
 	result, err := v1RoundResult(round)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return k.closeRoundOneSummary(ctx, taskKey, round, result, false)
+	return payable, k.closeRoundOneSummary(ctx, taskKey, round, result, false)
 }
 
 // v1SettlementPoolShare splits the maintenance of a V1 settlement plan: the

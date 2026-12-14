@@ -78,20 +78,31 @@ func ValidateParamsVersionGenesis(genesis GenesisState) error {
 
 // Index once per validation pass; retained Session bindings can be large.
 func genesisSessionParamsLookup(genesis GenesisState) func([]byte) (TaskParamsV1, error) {
+	return genesisParamsLookup(genesis, genesis.SessionParamsVersionBindings, "Session")
+}
+
+// genesisTaskParamsLookup returns the parameters each Task froze, read the
+// way ParamsForTask reads them: its binding's historical body, else the
+// current one.
+func genesisTaskParamsLookup(genesis GenesisState) func([]byte) (TaskParamsV1, error) {
+	return genesisParamsLookup(genesis, genesis.TaskParamsVersionBindings, "Task")
+}
+
+func genesisParamsLookup(genesis GenesisState, rows []ParamsVersionBindingState, object string) func([]byte) (TaskParamsV1, error) {
 	history := make(map[uint64]TaskParamsV1, len(genesis.ParamsHistory))
-	bindings := make(map[string]uint64, len(genesis.SessionParamsVersionBindings))
+	bindings := make(map[string]uint64, len(rows))
 	for _, row := range genesis.ParamsHistory {
 		history[row.ParamsVersion] = row.Params
 	}
-	for _, row := range genesis.SessionParamsVersionBindings {
+	for _, row := range rows {
 		bindings[string(row.ObjectId)] = row.ParamsVersion
 	}
-	return func(session []byte) (TaskParamsV1, error) {
-		if version, ok := bindings[string(session)]; ok {
+	return func(id []byte) (TaskParamsV1, error) {
+		if version, ok := bindings[string(id)]; ok {
 			if params, ok := history[version]; ok {
 				return params, nil
 			}
-			return TaskParamsV1{}, fmt.Errorf("Session parameter history is missing")
+			return TaskParamsV1{}, fmt.Errorf("%s parameter history is missing", object)
 		}
 		return genesis.Params, nil
 	}
