@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -200,6 +201,23 @@ func (k Keeper) v1PanelMaybeResolve(ctx context.Context, taskKey types.TaskKey, 
 	if !final && len(unrevealed) > 0 {
 		return nil
 	}
+	// I4 item 4: the reveal that completes the panel (or the verify deadline)
+	// concludes the audit: aggregation, faults, the reference hand-off or the
+	// settlement and the seat fees. That work is bounded (at most 5 vote rows,
+	// 6 fees, ledgers trimmed to 64) and runs under an infinite gas meter, so
+	// the closing reveal does not pay for the whole panel and no reveal has to
+	// reserve gas for a close its simulation cannot see. Everything above (the
+	// reveal itself and the decision to close) stays metered.
+	return v1RunUnmetered(ctx, func(ctx context.Context) error {
+		return k.v1PanelResolve(ctx, panel, params, revealed, unrevealed, height)
+	})
+}
+
+// v1PanelResolve is the closing half of v1PanelMaybeResolve: every committed
+// seat revealed (or the deadline passed, final).
+func (k Keeper) v1PanelResolve(ctx context.Context, panel types.V1PanelAssignmentState, params types.TaskParamsV1,
+	revealed, unrevealed []types.V1PanelVoteState, height uint64,
+) error {
 	cfg, err := k.v1PanelJudgeConfig(ctx, panel)
 	if err != nil {
 		return err
@@ -385,4 +403,17 @@ func (k Keeper) v1PanelFees(ctx context.Context, panel types.V1PanelAssignmentSt
 		return 0, 0, errorsmod.Wrap(types.ErrInvariantBroken, "reference fee overflows")
 	}
 	return slot, reference, nil
+}
+
+// v1RunUnmetered runs fn under an infinite gas meter (I4 item 4). sdk.Context
+// is a value: only the context handed to fn carries the infinite meter, the
+// caller's context and meter are unchanged, so gas the caller consumes before
+// and after fn is charged as usual and nothing fn consumes reaches the
+// transaction's meter. The multistore, event manager and every other field
+// are shared, so fn's writes and events are the caller's. Every node runs the
+// same fn on the same state, so the gas the transaction reports is the same
+// everywhere (deterministic). Only bounded work may run here.
+func v1RunUnmetered(ctx context.Context, fn func(context.Context) error) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	return fn(sdk.WrapSDKContext(sdkCtx.WithGasMeter(storetypes.NewInfiniteGasMeter())))
 }

@@ -392,13 +392,32 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	if err != nil {
 		return nil, err
 	}
-	params, _, err := m.k.v1C3TaskParams(ctx, taskKey)
-	if err != nil {
+	// I4 item 4: everything above validated the verdict (metered); from here
+	// the verdict concludes the panel: the wrong-vote and false-clue faults,
+	// the seat and arbitration fees and the settlement. That work is bounded
+	// (at most 5 vote rows, 6 fees) and runs under an infinite gas meter, as
+	// the close of a panel by its last reveal does (v1PanelMaybeResolve).
+	conclusion := types.V1ConclusionOf(verdict)
+	if err := v1RunUnmetered(ctx, func(ctx context.Context) error {
+		return m.k.v1ReferenceConclude(ctx, panel, meta, cfg, sample, req, operator, conclusion, height)
+	}); err != nil {
 		return nil, err
 	}
-	votes, err := m.k.v1PanelVotes(ctx, panel.TaskId)
+	return &types.MsgSubmitReferenceVerdictResponse{Conclusion: conclusion, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
+}
+
+// v1ReferenceConclude is the closing half of SubmitReferenceVerdict.
+func (k Keeper) v1ReferenceConclude(ctx context.Context, panel types.V1PanelAssignmentState, meta types.TaskAuditMetaState, cfg types.V1JudgeConfig,
+	sample types.V1Sample, req *types.MsgSubmitReferenceVerdict, operator string, conclusion types.AuditConclusionV1, height uint64,
+) error {
+	taskKey := types.NewTaskKey(panel.TaskId)
+	params, _, err := k.v1C3TaskParams(ctx, taskKey)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	votes, err := k.v1PanelVotes(ctx, panel.TaskId)
+	if err != nil {
+		return err
 	}
 	// §3.3 第 1 条, §14: every revealed member whose metrics deviate from the
 	// reference beyond the tolerance, or whose billing check or measured
@@ -418,24 +437,20 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 			continue
 		}
 		if !vote.IsReference && cfg.V1ReferenceWrongVote(v1SampleOf(vote), sample) {
-			if err := m.k.v1FaultWrongVote(ctx, vote.Verifier, panel.TaskId, vote.CommitHeight, params, height); err != nil {
-				return nil, err
+			if err := k.v1FaultWrongVote(ctx, vote.Verifier, panel.TaskId, vote.CommitHeight, params, height); err != nil {
+				return err
 			}
 			continue
 		}
 		if !vote.IsReference && vote.BillingCheckVerdict == types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB &&
 			req.DigestMismatchFinding == types.DigestMismatchFindingV1_DIGEST_MISMATCH_FINDING_V1_NOT_CONFIRMED &&
 			!panel.InfraOutageExcused && !vote.OutagePausedAtReveal && meta.OutageExtUsed == 0 {
-			if _, err := m.k.v1FaultMiss(ctx, vote.Verifier, panel.TaskId, params, height, true); err != nil {
-				return nil, err
+			if _, err := k.v1FaultMiss(ctx, vote.Verifier, panel.TaskId, params, height, true); err != nil {
+				return err
 			}
 			continue
 		}
 		paid = append(paid, vote)
 	}
-	conclusion := types.V1ConclusionOf(verdict)
-	if err := m.k.v1PanelConclude(ctx, panel, conclusion, paid, operator, req.VerifiedBillingUnits); err != nil {
-		return nil, err
-	}
-	return &types.MsgSubmitReferenceVerdictResponse{Conclusion: conclusion, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
+	return k.v1PanelConclude(ctx, panel, conclusion, paid, operator, req.VerifiedBillingUnits)
 }
