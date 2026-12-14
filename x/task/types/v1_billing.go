@@ -374,8 +374,9 @@ func IsV1BillingVerdictWrongVote(panelVerdict, referenceVerdict BillingCheckVerd
 }
 
 // AudioDurationWithinHeaderTolerance checks using pure integer arithmetic
-// whether minerDurationMs is within max(500 ms, floor(scannedDurationMs * toleranceBps / 10000))
-// of scannedDurationMs (C6 §2.3 & §3.2).
+// whether minerDurationMs exceeds scannedDurationMs by no more than
+// max(500 ms, floor(scannedDurationMs * toleranceBps / 10000)) (C6 §2.3 & §3.2);
+// any minerDurationMs at or below the scan passes (only over-reporting fails).
 func AudioDurationWithinHeaderTolerance(minerDurationMs, scannedDurationMs uint64, toleranceBps uint32) (bool, error) {
 	if toleranceBps < v1AudioDurationToleranceMinBps || toleranceBps > v1AudioDurationToleranceMaxBps {
 		return false, fmt.Errorf("audio_duration_header_tolerance_bps %d outside [%d, %d]",
@@ -384,13 +385,12 @@ func AudioDurationWithinHeaderTolerance(minerDurationMs, scannedDurationMs uint6
 	hi, lo := bits.Mul64(scannedDurationMs, uint64(toleranceBps))
 	bpsAllow, _ := bits.Div64(hi, lo, uint64(BasisPointsMaximum))
 	allow := max(V1AudioDurationFloorMs, bpsAllow)
-	var diff uint64
-	if minerDurationMs >= scannedDurationMs {
-		diff = minerDurationMs - scannedDurationMs
-	} else {
-		diff = scannedDurationMs - minerDurationMs
+	// Only over-reporting fails (D5/C6 round 3, second revision): reporting less than the scan only
+	// bills the Worker less, as the Builder's check (wire CheckAudioDurationBilling) also judges.
+	if minerDurationMs <= scannedDurationMs {
+		return true, nil
 	}
-	return diff <= allow, nil
+	return minerDurationMs-scannedDurationMs <= allow, nil
 }
 
 // InputTokensWithinV1AuditTolerance checks the C6 §3.2 (C6-03) Verifier prompt

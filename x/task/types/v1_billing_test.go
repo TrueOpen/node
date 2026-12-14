@@ -331,6 +331,13 @@ func TestAudioDurationHeaderToleranceAndInputTokenTolerance(t *testing.T) {
 	require.False(t, ok)
 
 	// Overflow safety on huge uint64 duration.
+	// Round 3, second revision: under-reporting, however far, passes; only over-reporting fails.
+	for _, under := range []uint64{0, 1, 5_000, 99_999} {
+		ok, err = AudioDurationWithinHeaderTolerance(under, 100_000, RecommendedAudioDurationHeaderToleranceBps)
+		if err != nil || !ok {
+			t.Fatalf("under-report %d of 100000 ms must pass: %v %v", under, ok, err)
+		}
+	}
 	ok, err = AudioDurationWithinHeaderTolerance(math.MaxUint64, math.MaxUint64-100, RecommendedAudioDurationHeaderToleranceBps)
 	require.NoError(t, err)
 	require.True(t, ok)
