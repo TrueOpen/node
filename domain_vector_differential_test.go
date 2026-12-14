@@ -688,6 +688,14 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	shared.DomainRotateBridgeSignerV1:     "Wire bridge action vectors missing",
 	shared.DomainSetBridgeFreezeV1:        "Wire bridge action vectors missing",
 	shared.DomainSetBridgeLimitV1:         "Wire bridge action vectors missing",
+	// D5 off-chain billing check and inline media domains (vendored with the
+	// C6 wire at 4c54295). Node has no producer or consumer; the Wire release
+	// carries no testdata vector, the producers are tested in Wire's dispatch
+	// package (billing_check_test.go, inline_media_test.go).
+	"TRUEOPEN_INLINE_MEDIA_DELIVERY_V1":       "D5 off-chain inline media delivery digest; no Node producer, no released testdata vector",
+	"TRUEOPEN_SDK_BODY_FETCH_INLINE_MEDIA_V1": "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",
+	"TRUEOPEN_SDK_BODY_GET_BILLING_USAGE_V1":  "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",
+	"TRUEOPEN_WORKER_BILLING_META_V1":         "D5 Worker billing metadata signature digest (Cortex to Nexus); no Node producer, no released testdata vector",
 }
 
 // wirePublishedDomainVectorCoverage records cross-language vectors published
