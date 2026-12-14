@@ -238,7 +238,11 @@ func (c V1JudgeConfig) JudgeV1Sample(s V1Sample) (V1SampleVerdictV1, error) {
 		}
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, nil
 	}
-	verdict, err := JudgeMetricSample(s.MetricSummary, c.Spec, c.Thresholds)
+	// I5 item 1: an output shorter than pass_min_finite_count is judged with
+	// the averaged metrics' denominator floored at it (v1ShortOutputSummary),
+	// not sent to GRAY for being short.
+	summary, thresholds := v1ShortOutputSummary(s.MetricSummary, c.Spec, c.Thresholds)
+	verdict, err := JudgeMetricSample(summary, c.Spec, thresholds)
 	if err != nil {
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED, err
 	}
