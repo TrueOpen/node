@@ -915,3 +915,20 @@ func TestCF1ALockBeforeThePanelDrawStillReachesTheReferenceGroup(t *testing.T) {
 	require.NoError(t, err, "the reference group rules on the locked material")
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
 }
+
+// Round 1 H1: the model audit rules of the V1 switch are checked when the
+// protocol is switched on (not on start-up): a step slot whose
+// hard_reject_min is above 1e6 is refused there; with V1 already on, a
+// parameter update does not re-read them.
+func TestCF1ModelAuditRulesAreCheckedWhenV1IsSwitchedOn(t *testing.T) {
+	f := newV1Fixture(t, false)
+	require.NoError(t, f.keeper.v1ValidateModelAuditConfigsForV1(f.ctx))
+	bad := hubtypes.ModelAuditConfigState{ModelId: f.modelID, FloorTierAmount: shared.NewAmount(0),
+		StepSlotThresholds: []hubtypes.StepSlotThresholdV1{{SlotIndex: 0, PassMaxFp_1E6: 100_000, HardRejectMinFp_1E6: hubtypes.V1StepRejectMetricFp1e6 + 1}},
+		DeviationConfig:    &hubtypes.VerifierDeviationConfigV1{StepPrimaryTolerancesFp_1E6: []uint32{50_000}}}
+	f.st.configs[string(f.modelID)] = bad
+	require.ErrorContains(t, f.keeper.v1ValidateModelAuditConfigsForV1(f.ctx), "hard_reject_min_fp_1e6 must be at most")
+	// V1 already on: a parameter update leaves the configurations alone.
+	require.NoError(t, f.updateParams(func() types.TaskParamsV1 { p := f.v1Params; p.Verification.MaxDrawsPerBlock = 64; return p }()))
+	require.NoError(t, f.keeper.EnsureV1SwitchConsistent(f.ctx), "the start-up check does not read model audit rules")
+}

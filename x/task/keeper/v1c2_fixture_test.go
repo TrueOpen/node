@@ -105,6 +105,12 @@ func (s v1HubStub) V1ServiceFacts(context.Context) (uint64, bool, bool, bool, er
 	return c.unbonding, c.serviceFlags, c.serviceFlags, c.serviceFlags, nil
 }
 
+// ValidateV1AuditMaterialSupport: the stub Hub registers no media-input
+// profile, so every flag is accepted.
+func (s v1HubStub) ValidateV1AuditMaterialSupport(context.Context, hubtypes.ModelAuditConfigState) error {
+	return nil
+}
+
 func (s v1HubStub) V1ModelAuditConfigs(context.Context) ([]hubtypes.ModelAuditConfigState, error) {
 	keys := make([]string, 0, len(s.st.configs))
 	for key := range s.st.configs {
