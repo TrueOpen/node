@@ -345,6 +345,40 @@ func TestV1PBEvidenceReportGoesToTheReferenceGroup(t *testing.T) {
 	}
 }
 
+// LEAD_DECISIONS 第 3 条: a false evidence report is not charged when the
+// panel is excused (an infrastructure ruling) or the outage clock reached the
+// audit (a declared outage in force at the conclusion).
+func TestV1PBNoEvidenceChargeWhenExcusedOrPaused(t *testing.T) {
+	for _, excuse := range []string{"infra", "outage"} {
+		f := newV1C3Fixture(t)
+		primaries := pbPurePanel(t, f)
+		reporter := primaries[0]
+		_, _, err := f.pbReport(20, reporter, pbEvidence)
+		require.NoError(t, err)
+		require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+		switch excuse {
+		case "infra":
+			_, _, err = f.pbReport(21, c3Addr(0xe1), pbUnavailable)
+			require.NoError(t, err)
+			require.NoError(t, f.pbRule(22, f.builders[0], c3Addr(0xe1), pbInfra))
+			require.True(t, f.panel(t).InfraOutageExcused)
+		case "outage":
+			_, err = f.setOutage(22, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: 100, SubmitterAddress: f.builders[0]})
+			require.NoError(t, err)
+			require.True(t, f.clock(t).ManualOutageActive)
+		}
+		ref := c3Pass()
+		_, err = f.server.SubmitReferenceVerdict(f.at(30), &types.MsgSubmitReferenceVerdict{
+			TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: ref.summary(),
+			BillingCheckVerdict: ref.billing, VerifiedBillingUnits: ref.units,
+		})
+		require.NoError(t, err)
+		require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
+		require.Empty(t, f.standing(t, reporter).MissedPeriods_30D, "%s: rather miss a charge than charge an honest Verifier", excuse)
+		require.Zero(t, f.pbRows(t))
+	}
+}
+
 // A reference seat of the panel that reports evidence invalid is never
 // charged, whatever the reference group finds.
 func TestV1PBAReferenceSeatIsNeverChargedForAnEvidenceReport(t *testing.T) {

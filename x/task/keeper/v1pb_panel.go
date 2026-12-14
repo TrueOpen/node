@@ -205,7 +205,11 @@ func (k Keeper) v1ChargeDeferredMiss(ctx context.Context, panel types.V1PanelAss
 // most V1MaxDataUnavailableReportsPerTask). When the reference group
 // concluded PASS, a non-reference seat that reported WORKER_EVIDENCE_INVALID
 // in the panel stage is charged one miss (C4 §3.1 分支 2: the evidence was
-// found valid). Called before the panel is released.
+// found valid). Called before the panel is released. Nobody is charged when
+// the panel is excused (infrastructure ruling, backlog pause or lost
+// coverage) or the outage clock touched the audit (an outage extension was
+// used, or the clock is paused now): rather miss a charge than charge an
+// honest Verifier (LEAD_DECISIONS 第 3 条).
 func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAuditMetaState) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
 	iter, err := k.V1PB.DataUnavailable.Iterate(ctx, collections.NewPrefixedTripleRange[types.Hash32Key, types.AddrKey, uint32](types.Hash32Key(taskKey)))
@@ -238,12 +242,8 @@ func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAud
 	}
 	var charge []string
 	if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS {
-		excused := false
-		if panel, err := k.V1C3.Panel.Get(ctx, taskKey); err == nil {
-			if excused, err = k.v1PanelExcused(ctx, panel); err != nil {
-				return err
-			}
-		} else if !errIsNotFound(err) {
+		excused, err := k.v1EvidenceChargeExcused(ctx, taskKey, meta)
+		if err != nil {
 			return err
 		}
 		for _, r := range rows {
@@ -275,4 +275,29 @@ func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAud
 		}
 	}
 	return nil
+}
+
+// v1EvidenceChargeExcused reports whether a false WORKER_EVIDENCE_INVALID
+// report of the task goes uncharged: the panel is excused, or an outage
+// pause reached the audit (its windows were extended, or the clock is paused
+// now).
+func (k Keeper) v1EvidenceChargeExcused(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState) (bool, error) {
+	if meta.OutageExtUsed != 0 {
+		return true, nil
+	}
+	clock, found, err := k.v1Clock(ctx)
+	if err != nil {
+		return false, err
+	}
+	if found && v1ClockPaused(clock) {
+		return true, nil
+	}
+	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return k.v1PanelExcused(ctx, panel)
 }
