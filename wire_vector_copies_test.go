@@ -20,11 +20,6 @@ var nodeOwnedFixtures = map[string]string{
 	"x/task/keeper/testdata/c4_material_vectors_v1.json":    "C4 signing vectors (receipt and the four material-plane requests) published by the C4 wire branch but not yet by the pinned wire release; replaced by the vendored release copy once tagged",
 	"x/shield/types/testdata/real_groth16_vectors.json":     "Circom/snarkjs BN254 Groth16 cross-language proof fixture for x/shield; node owns the test",
 	"x/shield/types/testdata/real_groth16_v2_vectors.json":  "Circom 2.2.3 ShieldJoinSplitV2 BN254 Groth16 cross-language proof fixture for x/shield; node owns the test",
-	// C5: a byte copy of wire testdata/v1/task/probe_commitment_v1.json from the
-	// C5 wire branch (a750e42), which the pinned release does not publish yet.
-	// Move it back under the release-byte check when node pins a wire release
-	// that carries it.
-	"x/task/keeper/testdata/probe_commitment_v1.json": "C5 probe commitment vectors; wire feat/v1-C5-probes a750e42, not yet in the pinned release",
 }
 
 // pinnedWireModuleDir returns the module-cache directory of the wire release
