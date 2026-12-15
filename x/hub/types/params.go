@@ -204,8 +204,11 @@ func DefaultHubParams() HubParamsV2 {
 }
 
 func (p HubParamsV2) Validate() error {
-	if p.SchemaVersion != 2 {
-		return fmt.Errorf("schema_version must be 2")
+	if p.SchemaVersion != 2 && p.SchemaVersion != HubParamsSchemaVersionV3 {
+		return fmt.Errorf("schema_version must be 2 or %d", HubParamsSchemaVersionV3)
+	}
+	if err := validateV1C3ServiceParams(p); err != nil {
+		return err
 	}
 	if p.Epoch.EpochLengthBlocks == 0 || p.Epoch.DeltaWBlocks == 0 || p.Epoch.DeltaMBlocks == 0 ||
 		p.Epoch.DeltaWBlocks >= p.Epoch.EpochLengthBlocks || p.Epoch.DeltaMBlocks >= p.Epoch.EpochLengthBlocks {
@@ -652,7 +655,7 @@ func canonicalHubParamsValues(p HubParamsV2) []canonicalHubParamsValue {
 			hubParamsScalar(shared.BoolByte(p.Service.MinValidatorSeparation)),
 			hubParamsRepeated(hubParamsWorkerBondFloors(p.Service.WorkerBondFloorByTier)),
 			hubParamsScalar(shared.Uint32BE(p.Service.WorkerBondOrderValueMultiple)),
-		),
+		).withTail(v1C3ServiceCanonicalValues(p)...),
 		hubParamsMessage(
 			hubParamsScalar(shared.Uint32BE(p.Builder.BuilderSetCap)),
 			hubParamsScalar(shared.Uint64BE(p.Builder.BuilderSetUpdateLeadBlocks)),

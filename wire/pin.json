@@ -1,7 +1,7 @@
 {
   "schema": "trueopen-node-wire-pin-v1",
   "notes": [
-    "Wire v0.6.3 is the immutable, reviewed release. The descriptor and domain registry below match the published release manifest.",
+    "release_tag and release_commit pin the exact published TrueOpen/wire Go module revision (tag or Go module pseudo-version and 40-hex commit SHA), while the vendored descriptor and domain registry below match the reviewed v0.6.3+ protobuf contract manifest.",
     "wire.binpb is the descriptor image built by TrueOpen/wire for this pin. Every protobuf artifact this repository generates - Go, OpenAPI, the node API document - is generated from it, so Wire is the single source of the contract and this repository holds no .proto of its own for those packages.",
     "It is vendored rather than downloaded at build time so that generation is reproducible offline and at any past commit, and so no credential sits in the path of a local `make proto-gen`. The blob itself is not reviewable, but its effect is: the regenerated .pb.go diff is what a reviewer reads.",
     "The one exception is internal/proto, which holds node-private messages that never cross a process boundary and are therefore not part of the wire contract. A separate buf invocation generates them.",
@@ -12,17 +12,17 @@
     "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.6.4-0.20261210073641-df59314b7844",
-  "release_commit": "df59314b7844c5da151948ad8354e04a1a5d9ddc",
+  "release_tag": "v0.7.0",
+  "release_commit": "0bb9ccb1731a13e2d9e160e1cd5273a5e6583d7d",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1558855,
-    "sha256": "1de4491e8cefe70f2bac57159a5ccb1cbd56dc2caed1922c99a50bc078a1b08f"
+    "bytes": 1806524,
+    "sha256": "a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 193830,
-    "sha256": "fbc4b0cf71a7566f02b3825fbb463b54ec3a0c3666438c066e407a30308ae5c3"
+    "bytes": 217248,
+    "sha256": "d9921adc07b66084315940964b9ecb6dfc9d0b668af0b9380c072cf0c38dd017"
   },
   "released_packages": [
     "hub.module.v1",

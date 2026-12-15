@@ -233,6 +233,17 @@ func (k Keeper) DeclareModelSupport(
 	if err := k.syncLiveServiceBondStatus(ctx, operatorAddress); err != nil {
 		return DeclareModelSupportResult{}, err
 	}
+	if inferenceCapability && capabilityChanged {
+		// V1 protocol: a newly declared model raises the Worker's audit floor of
+		// the running settlement period. A no-op until the V1 protocol is active.
+		if hook, ok := k.workerSettlement.(interface {
+			V1RaiseWorkerPeriodFloor(ctx context.Context, worker string, modelID []byte, height uint64) error
+		}); ok {
+			if err := hook.V1RaiseWorkerPeriodFloor(ctx, operatorAddress, modelID, height); err != nil {
+				return DeclareModelSupportResult{}, err
+			}
+		}
+	}
 	return DeclareModelSupportResult{Capability: capability, Support: newSupport, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
 }
 

@@ -1053,7 +1053,7 @@
       "type": "object"
     },
     "hub.v1.DispatchWeightParamsV1": {
-      "description": "DispatchWeightParamsV1 governs candidate weights, method-version-2\nperformance scores, per-duty penalty factors and admission without a bond.\nweight_rule_version only moves from 1 to 2 and stakeless_admission only from\nfalse to true; stakeless_admission true requires weight_rule_version 2. Both\nare frozen into each candidate pool snapshot header on activation.\n\nThe group has no unset state: counting runs from the upgrade under rule 1,\nso the scores have history before rule 2 is switched on. The values the\nupgrade writes are starting points that governance calibrates, not fixed\nnetwork constants.",
+      "description": "DispatchWeightParamsV1 governs candidate weights, method-version-2\nperformance scores, per-duty penalty factors and admission without a bond.\nweight_rule_version only moves from 1 to 2 and stakeless_admission only from\nfalse to true; stakeless_admission true requires weight_rule_version 2. Both\nare frozen into each candidate pool snapshot header on activation.\n\nV1 protocol: TaskParamsV1.verification.v1_protocol_enabled requires\nstakeless_admission == false, and stakeless_admission cannot be switched on\nwhile the V1 protocol is enabled. A chain that already switched\nstakeless_admission on cannot enable the V1 protocol by a parameter update,\nbecause the false-to-true rule above forbids switching it back; such a chain\nneeds an upgrade handler that rewrites the Hub parameter body.\n\nThe group has no unset state: counting runs from the upgrade under rule 1,\nso the scores have history before rule 2 is switched on. The values the\nupgrade writes are starting points that governance calibrates, not fixed\nnetwork constants.",
       "properties": {
         "anchor_verifier_effective_week_min_settled": {
           "format": "int64",
@@ -3235,6 +3235,13 @@
           "format": "uint64",
           "type": "string"
         },
+        "authorized_funder_addresses": {
+          "description": "Third-party bond funders the stake owner authorized, at most four.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "bond_funder_addresses": {
           "description": "Accounts that funded the bond: the signer of the first stake message and\nof later top-ups from other accounts, at most four. A Verifier whose bond\nshares a funder with a Worker's bond is not drawn to audit that Worker.",
           "items": {
@@ -3270,6 +3277,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "max_concurrent_verifications": {
+          "description": "Declared in-flight verification cap; 0 inherits\ndefault_verifier_max_concurrent.",
+          "format": "int64",
+          "type": "integer"
+        },
         "normal_action_count_since_jail": {
           "format": "int64",
           "type": "integer"
@@ -3290,8 +3302,38 @@
           "format": "uint64",
           "type": "string"
         },
+        "revenue_recipient_address": {
+          "description": "Recipient of the operator's verification fees; empty means\noperator_address.",
+          "type": "string"
+        },
+        "role_lock": {
+          "$ref": "#/definitions/hub.v1.ServiceRoleLockV1",
+          "description": "One-way role of the operator."
+        },
+        "stake_owner_address": {
+          "description": "V1 protocol, C3. Every field below is written only while the V1 protocol\nis on; a bond that never saw it keeps them all at zero.\nOwner of the stake; empty means operator_address.",
+          "type": "string"
+        },
         "status": {
           "$ref": "#/definitions/hub.v1.ServiceBondStatus"
+        },
+        "verifier_auto_suspended": {
+          "description": "The Verifier was suspended for misses or a wrong vote.",
+          "type": "boolean"
+        },
+        "verifier_pause_changed_height": {
+          "description": "Height of the last pause change, the start of the resume cooldown.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_paused": {
+          "description": "The Verifier asked not to be drawn (MsgSetVerifierServicePause).",
+          "type": "boolean"
+        },
+        "verifier_suspended_until_height": {
+          "description": "Height the suspension ends at; the Verifier then reactivates itself.",
+          "format": "uint64",
+          "type": "string"
         }
       },
       "type": "object"
@@ -3408,11 +3450,20 @@
     "hub.v1.ServiceParamsV1": {
       "description": "ServiceParamsV1 groups service bond, unbonding and jail parameters.",
       "properties": {
+        "enforce_third_party_validator_miner_sep": {
+          "description": "V1 protocol, C3. Framed only by a Hub parameter body at schema_version 3.\nA third-party validator may not be a Worker or share an address with one;\nvalidators the operator registered are exempt.",
+          "type": "boolean"
+        },
         "jail_clear_normal_action_count": {
           "format": "int64",
           "type": "integer"
         },
         "max_open_unbonding_entries_per_operator": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_operators_per_entity": {
+          "description": "Most operators one independent entity may link.",
           "format": "int64",
           "type": "integer"
         },
@@ -3508,6 +3559,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "verifier_pause_cooldown_blocks": {
+          "description": "Blocks a paused Verifier waits before it may resume.",
+          "format": "uint64",
+          "type": "string"
+        },
         "worker_bond_floor_by_tier": {
           "description": "Minimum effective bond of a Worker dispatch candidate per resource tier.",
           "items": {
@@ -3534,23 +3590,36 @@
       },
       "type": "object"
     },
+    "hub.v1.ServiceRoleLockV1": {
+      "default": "SERVICE_ROLE_LOCK_V1_UNSPECIFIED",
+      "description": "ServiceRoleLockV1 is the one role an operator may hold under the V1\nprotocol (C3).\n\n - SERVICE_ROLE_LOCK_V1_UNSPECIFIED: Not chosen yet.\n - SERVICE_ROLE_LOCK_V1_WORKER: A Worker; never drawn as a Verifier.\n - SERVICE_ROLE_LOCK_V1_VERIFIER: A Verifier; never dispatched as a Worker.",
+      "enum": [
+        "SERVICE_ROLE_LOCK_V1_UNSPECIFIED",
+        "SERVICE_ROLE_LOCK_V1_WORKER",
+        "SERVICE_ROLE_LOCK_V1_VERIFIER"
+      ],
+      "type": "string"
+    },
     "hub.v1.SlashDestination": {
       "default": "SLASH_DESTINATION_UNSPECIFIED",
-      "description": "SlashDestination is the custody account that receives every layer debit.\nKeeper code maps this enum to a module account; callers cannot supply an\narbitrary module name.\nSlashDestination defines the SlashDestination wire type.\n\n - SLASH_DESTINATION_UNSPECIFIED: Never written.\nSLASH_DESTINATION_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_DESTINATION_TREASURY: Treasury custody; the only destination allowed for a role-fault slash.\nSLASH_DESTINATION_TREASURY identifies the corresponding protocol value.\n - SLASH_DESTINATION_CHALLENGE_EFFECT_POOL: Challenge effect pool custody; the only destination allowed for a challenge\neffect slash.\nSLASH_DESTINATION_CHALLENGE_EFFECT_POOL identifies the corresponding protocol value.",
+      "description": "SlashDestination is the custody account that receives every layer debit.\nKeeper code maps this enum to a module account; callers cannot supply an\narbitrary module name.\nSlashDestination defines the SlashDestination wire type.\n\n - SLASH_DESTINATION_UNSPECIFIED: Never written.\nSLASH_DESTINATION_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_DESTINATION_TREASURY: Treasury custody; the only destination allowed for a role-fault slash.\nSLASH_DESTINATION_TREASURY identifies the corresponding protocol value.\n - SLASH_DESTINATION_CHALLENGE_EFFECT_POOL: Challenge effect pool custody; the only destination allowed for a challenge\neffect slash.\nSLASH_DESTINATION_CHALLENGE_EFFECT_POOL identifies the corresponding protocol value.\n - SLASH_DESTINATION_SECURITY_FUND: V1 protocol: the security fund (hub_security_fund); a paid batch taken\nback after a confirmed cheat.\n - SLASH_DESTINATION_V1_CHEAT_WATERFALL: V1 protocol: the proportional slash of a confirmed cheat. It is paid out\nin priority order: the unpaid routing fee and gas of the refunded task,\nthe audit pool's unreimbursed subsidy of the period, then the security\nfund.",
       "enum": [
         "SLASH_DESTINATION_UNSPECIFIED",
         "SLASH_DESTINATION_TREASURY",
-        "SLASH_DESTINATION_CHALLENGE_EFFECT_POOL"
+        "SLASH_DESTINATION_CHALLENGE_EFFECT_POOL",
+        "SLASH_DESTINATION_SECURITY_FUND",
+        "SLASH_DESTINATION_V1_CHEAT_WATERFALL"
       ],
       "type": "string"
     },
     "hub.v1.SlashSourceKind": {
       "default": "SLASH_SOURCE_KIND_UNSPECIFIED",
-      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.",
+      "description": "SlashSourceKind is the closed idempotency namespace for one unified service\nslash. The primary key is (source_kind, source_id, effect_index).\nSlashSourceKind defines the SlashSourceKind wire type.\n\n - SLASH_SOURCE_KIND_UNSPECIFIED: Never written.\nSLASH_SOURCE_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_ROLE_FAULT: Sourced by a role fault receipt; source_id is the raw fault Hash32 and\neffect_index is always 0.\nSLASH_SOURCE_KIND_ROLE_FAULT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_CHALLENGE_EFFECT: Sourced by an applied challenge economic effect; source_id is the raw\nchallenge Hash32 and effect_index starts at 1.\nSLASH_SOURCE_KIND_CHALLENGE_EFFECT identifies the corresponding protocol value.\n - SLASH_SOURCE_KIND_V1_PENALTY: V1 protocol (C2): a V1 penalty (confirmed cheat, undelivered material,\nlate submission); source_id is the Hash32 the Task module derives for the\npenalty step and effect_index is always 0. No role fault row exists; the\nTask module schedules the summary's removal.",
       "enum": [
         "SLASH_SOURCE_KIND_UNSPECIFIED",
         "SLASH_SOURCE_KIND_ROLE_FAULT",
-        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT"
+        "SLASH_SOURCE_KIND_CHALLENGE_EFFECT",
+        "SLASH_SOURCE_KIND_V1_PENALTY"
       ],
       "type": "string"
     },
@@ -5528,6 +5597,20 @@
       ],
       "type": "string"
     },
+    "task.v1.AuditConclusionV1": {
+      "default": "AUDIT_CONCLUSION_V1_UNSPECIFIED",
+      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.",
+      "enum": [
+        "AUDIT_CONCLUSION_V1_UNSPECIFIED",
+        "AUDIT_CONCLUSION_V1_UNSELECTED_PASS",
+        "AUDIT_CONCLUSION_V1_PASS",
+        "AUDIT_CONCLUSION_V1_GRAY",
+        "AUDIT_CONCLUSION_V1_HARD_REJECT",
+        "AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED",
+        "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT"
+      ],
+      "type": "string"
+    },
     "task.v1.BatchParamsV1": {
       "description": "BatchParamsV1 bounds verification batch item counts and canonical bytes.",
       "properties": {
@@ -5536,6 +5619,15 @@
           "type": "string"
         },
         "max_batch_commit_items": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_batch_receipt_bytes": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_batch_receipt_items": {
+          "description": "V1 protocol, C1; framed only when TaskParamsV1.schema_version \u003e= 3.",
           "format": "int64",
           "type": "integer"
         },
@@ -5549,6 +5641,38 @@
         }
       },
       "type": "object"
+    },
+    "task.v1.BillingAnomalyClassV1": {
+      "default": "BILLING_ANOMALY_CLASS_V1_UNSPECIFIED",
+      "description": "BillingAnomalyClassV1 distinguishes why a Task Builder reported a receipt as\nBILLING_CHECK_STATUS_V1_PENDING (C6). Both non-zero classes require\nbilling_status == PENDING and trigger a mandatory 100% audit draw.\n\n - BILLING_ANOMALY_CLASS_V1_UNSPECIFIED: Required when billing_status is VERIFIED (and on an unattested slow receipt).\n - BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH: Deterministic rule mismatch (inflated token count, illegal empty special\ntokens, trailing tokens past a stop token, or media/header duration out of\ntolerance). Carries a 32-byte attested_billing_digest\n(TRUEOPEN_BILLING_ATTEST_V2) used only as a clue to escalate to reference\narbitration, never as a direct single-sample hard reject (N-11).\n - BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED: Rare template or headerless proprietary container not covered by fast\nscanning rules: 100% audited for exact measurement, skips\nattested_billing_digest comparison completely (N-11), and counts 0 toward\nthe Worker's off-chain billing anomaly rate (N-12).",
+      "enum": [
+        "BILLING_ANOMALY_CLASS_V1_UNSPECIFIED",
+        "BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH",
+        "BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED"
+      ],
+      "type": "string"
+    },
+    "task.v1.BillingCheckStatusV1": {
+      "default": "BILLING_CHECK_STATUS_V1_UNSPECIFIED",
+      "description": "BillingCheckStatusV1 is the Task Builder's billing check of one receipt.\n\n - BILLING_CHECK_STATUS_V1_UNSPECIFIED: Never written by a Task Builder.\n - BILLING_CHECK_STATUS_V1_VERIFIED: The Task Builder checked the billed quantity and it matches the receipt.\n - BILLING_CHECK_STATUS_V1_PENDING: Billing is pending: the task is always audited.\n - BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW: Chain-internal only: a slow-channel receipt awaiting the Task Builder check.",
+      "enum": [
+        "BILLING_CHECK_STATUS_V1_UNSPECIFIED",
+        "BILLING_CHECK_STATUS_V1_VERIFIED",
+        "BILLING_CHECK_STATUS_V1_PENDING",
+        "BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW"
+      ],
+      "type": "string"
+    },
+    "task.v1.BillingCheckVerdictV1": {
+      "default": "BILLING_CHECK_VERDICT_V1_UNSPECIFIED",
+      "description": "BillingCheckVerdictV1 is the Verifier's billing quantity check outcome under\nthe V1 protocol (C3, C6). Value 3 (DIGEST_CLUE_REFER_ARB) is registered to C6\nper ruling N-11: when the audit material bundle is internally consistent but\nits recomputed canonical content digest (TRUEOPEN_BILLING_ATTEST_V2, with\nbilling_rule_version \u003e 0; 0 is disallowed) differs from\nTaskAuditMetaState.attested_billing_digest, the mismatch is never a direct\nsingle-sample hard reject; it escalates the panel to reference arbitration.\nFor audio tasks (TTS and ASR, unit_kind == 2), both receipt\ngenerated_token_count and attested_billing_units are measured in milliseconds\n(ms).\n\n - BILLING_CHECK_VERDICT_V1_UNSPECIFIED: Never written on a valid V1 audit reveal.\n - BILLING_CHECK_VERDICT_V1_PASSED: Billed work quantity in the audit material bundle matches the receipt (and\nno canonical content digest clue mismatch was observed).\n - BILLING_CHECK_VERDICT_V1_MISMATCH: The audit material bundle itself directly proves inflated or invalid billed\nquantity (single-sample HARD_REJECT).\n - BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB: The audit material bundle is internally self-consistent, but its recomputed\ncanonical content digest disagrees with attested_billing_digest: forces\nescalation to the reference verifier group without penalizing an honest\nWorker or marking the Verifier as a wrong voter (N-11).",
+      "enum": [
+        "BILLING_CHECK_VERDICT_V1_UNSPECIFIED",
+        "BILLING_CHECK_VERDICT_V1_PASSED",
+        "BILLING_CHECK_VERDICT_V1_MISMATCH",
+        "BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB"
+      ],
+      "type": "string"
     },
     "task.v1.BuilderDataUnavailableAggregateState": {
       "description": "aggregate_hash = H_FIELDS_V1(\"TRUEOPEN_DATA_UNAVAILABLE_AGGREGATE_V1\",\n    chain_id, task_id, verify_round, builder_operator_address,\n    valid_report_count, required_report_count,\n    uint32_be(selected_verifier_count), repeated(optional report_digest))\n\nrequired_report_count is ceil(2 * the round's stored\nselected_verifier_count / 3). status and threshold_reached_height are not\npart of the hash. Only a confirmed round-1 row for an actual data-ready\nattester may later produce tag 5; self-rescue and challenge-round rows remain\nround failure/audit facts and never produce a Builder fault.\nBuilderDataUnavailableAggregateState defines the BuilderDataUnavailableAggregateState wire type.",
@@ -6524,6 +6648,74 @@
       },
       "type": "object"
     },
+    "task.v1.DrawHeightSeedState": {
+      "description": "DrawHeightSeedState is the draw seed every receipt anchored at one height\nshares. Queueing a task later never changes the seed.",
+      "properties": {
+        "anchor_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "beacon_degraded": {
+          "type": "boolean"
+        },
+        "force_sample_all": {
+          "type": "boolean"
+        },
+        "h1": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "h2": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "height_seed": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pending_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposer1_bech32": {
+          "type": "string"
+        },
+        "proposer2_bech32": {
+          "type": "string"
+        },
+        "rand1": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "rand2": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.DrawSeedStatusV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.DrawSeedStatusV1": {
+      "default": "DRAW_SEED_STATUS_V1_UNSPECIFIED",
+      "description": "DrawSeedStatusV1 is the state of one receipt height's shared draw seed.\n\n - DRAW_SEED_STATUS_V1_UNSPECIFIED: Never written.\n - DRAW_SEED_STATUS_V1_COLLECTING: Still waiting for the proposer beacons of later heights.\n - DRAW_SEED_STATUS_V1_READY: height_seed is final; queued tasks are drawn in key order.",
+      "enum": [
+        "DRAW_SEED_STATUS_V1_UNSPECIFIED",
+        "DRAW_SEED_STATUS_V1_COLLECTING",
+        "DRAW_SEED_STATUS_V1_READY"
+      ],
+      "type": "string"
+    },
     "task.v1.EpochTaskSummaryReceiptState": {
       "description": "EpochTaskSummaryReceiptState prevents replay from dispatching an epoch twice\nand retains the bounded payload plus its complete source commitment.\nEpochTaskSummaryReceiptState defines the EpochTaskSummaryReceiptState wire type.",
       "properties": {
@@ -6856,6 +7048,101 @@
       },
       "type": "object"
     },
+    "task.v1.MaterialLockState": {
+      "description": "MaterialLockState is the audit material record of one sampled task. Fields\n1-12 are the design's MaterialLockState; 13-20 carry the window the Worker\nis in before a material receipt is locked.",
+      "properties": {
+        "awaiting_reupload_receipt": {
+          "description": "A re-upload (or the late submission that followed an unusable re-upload)\nis awaited.",
+          "type": "boolean"
+        },
+        "bundle_hash": {
+          "description": "SHA-256 of the locked ciphertext object; empty until the first lock.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "bundle_verified_fetched": {
+          "description": "A Verifier revealed on the locked material, or a dispute found it intact:\nfrom then on the Worker cannot be blamed for it.",
+          "type": "boolean"
+        },
+        "dispatch_period": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "due_height": {
+          "description": "Deadline of the current Worker-side window; zero while LOCKED or CLOSED.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "holder_builder": {
+          "description": "V1 protocol, C4: operator address of the Task Builder that holds the\nlocked material (the batch submitter, or the signer of a self-rescued\nreceipt). Verifiers download from it and only it rules on the material.",
+          "type": "string"
+        },
+        "key_fingerprint": {
+          "description": "Fingerprint of the per-object audit key the locking receipt names.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "late_opened_height": {
+          "description": "Height the late window opened; zero when it never did.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_period": {
+          "description": "Settlement period the late submission of this task was counted in; zero\nwhen the task never went late.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_recovery_used": {
+          "description": "The late window was opened once; it is never opened again.",
+          "type": "boolean"
+        },
+        "locked_height": {
+          "description": "Height of the latest lock; zero until the first lock.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/definitions/task.v1.V1MaterialPhaseV1"
+        },
+        "reupload_deadline_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reupload_requested_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reupload_used": {
+          "type": "boolean"
+        },
+        "sampled_height": {
+          "description": "Height the audit was sampled at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "size_bytes": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.MetricSummaryV1": {
       "description": "MetricSummaryV1 is the typed canonical verification summary. Field numbers and\norder are frozen because they are part of both\nmetric_summary_hash = H_FIELDS_V1(\"TRUEOPEN_METRIC_SUMMARY_V1\", canonical\nMetricSummaryV1) and result_receipt_signing_digest. Maps, free JSON, floats and\nimplementation-defined extensions are forbidden; whether fields 7 and 8 are\npresent is decided solely by the locked profile MetricSpec.\nMetricSummaryV1 defines the MetricSummaryV1 wire type.",
       "properties": {
@@ -6898,6 +7185,26 @@
         "union_js_p99_fp_1e6": {
           "format": "int64",
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.OperatorEnvClassState": {
+      "description": "OperatorEnvClassState is the environment class an operator declared (key\noperator_address).",
+      "properties": {
+        "declared_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "env_class_id": {
+          "type": "string"
+        },
+        "in_pool": {
+          "description": "The operator was locked to the Verifier role when it declared, and is in\nthe class's panel pool.",
+          "type": "boolean"
+        },
+        "operator_address": {
+          "type": "string"
         }
       },
       "type": "object"
@@ -6958,6 +7265,53 @@
         "ORDER_SEQUENCE_STATUS_CANCEL_PENDING"
       ],
       "type": "string"
+    },
+    "task.v1.OutagePauseClockState": {
+      "description": "OutagePauseClockState is the single global outage clock. A block is paused\nwhen a manual or an automatic outage is in force at its BeginBlock.",
+      "properties": {
+        "auto_outage_active": {
+          "type": "boolean"
+        },
+        "auto_triggered_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "bitmap_tip_height": {
+          "description": "Height bit 0 of the bitmap stands for; 0 before the first tick.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "cumulative_paused_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "last_builder_tx_height": {
+          "description": "Height of the last transaction of a registered, active Task Builder that\npassed admission (business batches and MsgBuilderHeartbeat alike).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "manual_outage_active": {
+          "type": "boolean"
+        },
+        "manual_outage_expires_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "recent_paused_bitmap_300": {
+          "description": "300-bit sliding window, five words. Bit i (word i/64, bit i%64) says\nwhether block bitmap_tip_height - i is counted in cumulative_paused_blocks.",
+          "items": {
+            "format": "uint64",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "watch_from_height": {
+          "description": "Height at which the clock started watching for Builder silence.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "task.v1.PayloadModeV1": {
       "default": "PAYLOAD_MODE_V1_UNSPECIFIED",
@@ -7033,6 +7387,10 @@
           "$ref": "#/definitions/task.v1.AnchorAbstainReasonV1",
           "description": "Set exactly when verdict is NO_VERDICT."
         },
+        "isolated_position_breach": {
+          "description": "Every primary slot passes but an isolated position (single pixel L-inf,\nphoneme, frame or edge box) is out of bounds: the sample is capped at\nGRAY.",
+          "type": "boolean"
+        },
         "opening_hash": {
           "description": "Must equal the opening hash recorded for the audit.",
           "format": "trueopen-hash32",
@@ -7040,6 +7398,14 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        },
+        "primary_metrics_fp_1e6": {
+          "description": "V1 protocol, C3. Used only on a V1 panel reveal of a step-sampled\n(image, video, continuous audio) profile, where fields 1-5 stay empty:\nthe measured primary metrics, at most four, in the slot order of the\nmodel's step_slot_thresholds, fixed point 1e-6.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
         },
         "proof_hash": {
           "description": "Must equal the Worker proof hash recorded for the audit. For commitment\nschema version 3 that is the opening hash.",
@@ -7290,6 +7656,28 @@
       },
       "type": "object"
     },
+    "task.v1.QueryOperatorEnvClassResponse": {
+      "description": "QueryOperatorEnvClassResponse returns the environment class the operator\ndeclared through MsgDeclareOperatorEnvClass. The chain keeps one class per\noperator: MsgDeclareOperatorEnvClass.model_id only names a model whose\naudit configuration must allow the class at declaration time. A dispatcher\nreads it to apply a (model, environment class) dispatch pause to the right\nWorkers.",
+      "properties": {
+        "allowed_for_model": {
+          "description": "model_id was given, the class is declared, and the model's audit\nconfiguration lists it in allowed_env_class_ids (the environment class\nhalf of the V1 dispatch admission).",
+          "type": "boolean"
+        },
+        "declared": {
+          "description": "False when the operator never declared a class; state is then empty.",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "Height of the state the answer was read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/task.v1.OperatorEnvClassState"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryOrderSequenceResponse": {
       "description": "QueryOrderSequenceResponse returns the row only inside the detail retention\nwindow; NotFound once it has been folded into sequence_root, which defines no\nmember proof.\nQueryOrderSequenceResponse defines the QueryOrderSequenceResponse wire type.",
       "properties": {
@@ -7415,6 +7803,39 @@
       },
       "type": "object"
     },
+    "task.v1.QueryTaskBillingAttestationResponse": {
+      "description": "QueryTaskBillingAttestationResponse returns the public V1 billing check\nattestation fields of one task for Verifiers and off-chain auditors (C6).\nPer ruling R3-N3, audit draw trigger reasons (trigger_kind) and internal\nforced-audit flags are strictly excluded.",
+      "properties": {
+        "attested_billing_digest": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "billing_anomaly_class": {
+          "$ref": "#/definitions/task.v1.BillingAnomalyClassV1"
+        },
+        "billing_check_status": {
+          "$ref": "#/definitions/task.v1.BillingCheckStatusV1"
+        },
+        "builder_attested_billing_units": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "has_builder_billing_attestation": {
+          "type": "boolean"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryTaskBudgetResponse": {
       "description": "QueryTaskBudgetResponse returns the authoritative budget row; an amount\nconservation failure is Internal.\nQueryTaskBudgetResponse defines the QueryTaskBudgetResponse wire type.",
       "properties": {
@@ -7500,6 +7921,150 @@
       "properties": {
         "stage": {
           "$ref": "#/definitions/task.v1.TaskStageViewV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1AuditMaterialResponse": {
+      "description": "QueryV1AuditMaterialResponse answers QueryV1AuditMaterialRequest. An unknown\ntask is NotFound; a known task without a V1 audit has audit_known false.",
+      "properties": {
+        "view": {
+          "$ref": "#/definitions/task.v1.V1AuditMaterialViewV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1DispatchPausesResponse": {
+      "description": "QueryV1DispatchPausesResponse lists the V1 dispatch pauses in force, in\n(model, SHA-256(environment class)) store order. A dispatcher reconciles\nits pause set with it at start-up and then follows the pause and resume\nevents.",
+      "properties": {
+        "height": {
+          "description": "Height of the state the answer was read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "pauses": {
+          "items": {
+            "$ref": "#/definitions/task.v1.V1DispatchPauseEntryV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "description": "The scan stopped at its row bound before the end; query per model.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1DrawHeightSeedResponse": {
+      "description": "QueryV1DrawHeightSeedResponse returns the draw seed row of one anchor height.\nA height without a row (nothing anchored there, or already pruned) is\nNotFound.",
+      "properties": {
+        "seed": {
+          "$ref": "#/definitions/task.v1.DrawHeightSeedState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1MaterialHolderStatsResponse": {
+      "description": "QueryV1MaterialHolderStatsResponse returns the holder's dispute counts;\nzero counts for a Task Builder that never held a disputed material.",
+      "properties": {
+        "stats": {
+          "$ref": "#/definitions/task.v1.V1HolderDisputeStatsState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1OutageClockResponse": {
+      "description": "QueryV1OutageClockResponse returns the global outage clock, so that a Task\nBuilder in a self-declared outage can see that another Builder lifted it\n(C4 code audit round 2 N2) and declare again at once.",
+      "properties": {
+        "clock": {
+          "$ref": "#/definitions/task.v1.OutagePauseClockState"
+        },
+        "declarations": {
+          "description": "Every declaration row, ordered by declarer address bytes. A Task Builder\nchecks its own row to see whether its declaration is still in force.",
+          "items": {
+            "$ref": "#/definitions/task.v1.V1ManualOutageDeclarationState",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "height": {
+          "description": "Height of the state the answer was read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "known": {
+          "description": "False before the first V1 activity created the clock.",
+          "type": "boolean"
+        },
+        "manual_outage_in_force": {
+          "description": "manual_outage_active and height below manual_outage_expires_height.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1PanelVoteResponse": {
+      "description": "QueryV1PanelVoteResponse returns the seat row (commit_hash, commit_height,\nrevealed, missed and the rest); found is false when the Verifier holds no\nseat of the task, or the panel is concluded and released.",
+      "properties": {
+        "found": {
+          "type": "boolean"
+        },
+        "vote": {
+          "$ref": "#/definitions/task.v1.V1PanelVoteState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1TaskBillingInputsResponse": {
+      "description": "QueryV1TaskBillingInputsResponse returns what a Verifier's billing check\nneeds of the order.",
+      "properties": {
+        "input_token_count": {
+          "description": "OrderInputTokensAttestationV1.input_token_count, when known.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "input_token_count_known": {
+          "description": "The order carried a valid OrderInputTokensAttestationV1 and the task's\nparameters apply the input-token rule (input_token_tolerance \u003e 0); the\ncount is kept until the task is final.",
+          "type": "boolean"
+        },
+        "task_type": {
+          "$ref": "#/definitions/shared.v1.TaskType"
+        },
+        "work_units": {
+          "description": "The order's work units W: TaskBudgetState.max_output_tokens (a speech\ntask's receipt states milliseconds; its price is in these units).",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1VerifierTasksResponse": {
+      "description": "QueryV1VerifierTasksResponse lists the Verifier's seats and standing\nsubstitutions on panels not concluded, then, for an active reference\nVerifier, the tasks with the reference group it covers, in task order.",
+      "properties": {
+        "height": {
+          "description": "Height of the state the answer was read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "reference_scan_next": {
+          "description": "The reference-group scan stopped at its row bound: ask again with\nreference_scan_after set to this task id.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "seats_truncated": {
+          "description": "The seat and substitute scan stopped at its row bound: the list of the\nVerifier's own seats is incomplete; follow the panel events instead.",
+          "type": "boolean"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/definitions/task.v1.V1VerifierTaskEntryV1",
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -7654,6 +8219,21 @@
         "RECEIPT_STATUS_NONE",
         "RECEIPT_STATUS_RECEIPT_ACCEPTED",
         "RECEIPT_STATUS_RECEIPT_TIMEOUT"
+      ],
+      "type": "string"
+    },
+    "task.v1.ReferenceArbReasonV1": {
+      "default": "REFERENCE_ARB_REASON_V1_UNSPECIFIED",
+      "description": "ReferenceArbReasonV1 is why a task went to the reference group.\n\n - REFERENCE_ARB_REASON_V1_UNSPECIFIED: Never written.\n - REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL: No initial panel of three could be drawn.\n - REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS: Fewer than two valid reveals, or fewer than two reference reveals on a\nreference-majority panel.\n - REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS: No two-thirds tier, or the billing check verdicts disagree (R3-04).\n - REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED: A revealed metric deviates beyond the model's tolerance (§14).\n - REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY: The task was drawn without a verified beacon: only the reference group\nverifies it.\n - REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT: No pool snapshot of the task's (model, environment class) predates its\ndraw seed: only the reference group verifies it.\n - REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID: A panel seat reported the Worker's evidence in the locked material\ninconsistent (MsgReportDataUnavailable WORKER_EVIDENCE_INVALID): the\nreference group checks it in depth.",
+      "enum": [
+        "REFERENCE_ARB_REASON_V1_UNSPECIFIED",
+        "REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL",
+        "REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS",
+        "REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS",
+        "REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED",
+        "REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY",
+        "REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT",
+        "REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID"
       ],
       "type": "string"
     },
@@ -8747,6 +9327,11 @@
     "task.v1.TaskCleanupParamsV1": {
       "description": "TaskCleanupParamsV1 bounds terminal Task cleanup and summary retention.",
       "properties": {
+        "max_arrears_payouts_per_block": {
+          "description": "Verifier arrears EndBlock pays per block.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_epoch_task_summary_bytes": {
           "format": "uint64",
           "type": "string"
@@ -8759,6 +9344,16 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_fenwick_prune_nodes_per_block": {
+          "description": "V1 protocol, C1; framed only when TaskParamsV1.schema_version \u003e= 3.\nRevenue tree nodes EndBlock removes per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_probe_root_prune_per_block": {
+          "description": "V1 protocol, C2; framed only when TaskParamsV1.schema_version \u003e= 3.\nProbe roots EndBlock removes per block.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_task_cleanup_items_per_block": {
           "format": "int64",
           "type": "integer"
@@ -8768,6 +9363,16 @@
           "type": "integer"
         },
         "max_task_terminal_summary_prune_items_per_block": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_v1_fault_ledger_prune_per_block": {
+          "description": "Expired Worker fault ledger entries EndBlock removes per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_worker_batch_prune_per_block": {
+          "description": "Ended Worker batches and audit subsidy rows EndBlock removes per block.",
           "format": "int64",
           "type": "integer"
         },
@@ -9233,7 +9838,7 @@
         },
         "isolated_session": {
           "$ref": "#/definitions/task.v1.IsolatedSessionParamsV1",
-          "description": "Present and framed in TRUEOPEN_TASK_PARAMS_V1 only when schema_version \u003e= 2.\nHistorical schema_version 1 bodies frame fields 1-13 and leave these values\ndisabled/empty/zero so their published parameter commitments stay unchanged."
+          "description": "schema_version 3 additionally frames the V1 protocol fields of\nVerificationParamsV1, TaskCleanupParamsV1 and BatchParamsV1.\n\nPresent and framed in TRUEOPEN_TASK_PARAMS_V1 only when schema_version \u003e= 2.\nHistorical schema_version 1 bodies frame fields 1-13 and leave these values\ndisabled/empty/zero so their published parameter commitments stay unchanged."
         },
         "proposals": {
           "$ref": "#/definitions/task.v1.TaskProposalParamsV1"
@@ -9302,7 +9907,7 @@
     },
     "task.v1.TaskReimbursementKindV1": {
       "default": "TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED",
-      "description": "TaskReimbursementKindV1 identifies an accepted Task maintenance action whose\npost-handler may record gas reimbursement.\nTaskReimbursementKindV1 defines the TaskReimbursementKindV1 wire type.\n\n - TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED: Unset; rejected.\nTASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD: Gas for an accepted dispatch record entry.\n - TASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT: Gas for an infer receipt submission.\nTASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE: Gas for a Verifier handraise submission, in either round.\nTASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT: Gas for a data unavailability report.\nTASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT: Gas for a verify commit, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT: Gas for a verify result, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT identifies the corresponding protocol value.",
+      "description": "TaskReimbursementKindV1 identifies an accepted Task maintenance action whose\npost-handler may record gas reimbursement.\nTaskReimbursementKindV1 defines the TaskReimbursementKindV1 wire type.\n\n - TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED: Unset; rejected.\nTASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD: Gas for an accepted dispatch record entry.\n - TASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT: Gas for an infer receipt submission.\nTASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE: Gas for a Verifier handraise submission, in either round.\nTASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT: Gas for a data unavailability report.\nTASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT: Gas for a verify commit, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT: Gas for a verify result, single or batched.\nTASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT identifies the corresponding protocol value.\n - TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE: Gas for a Worker's self-rescue material receipt (V1, C4); recorded only\nwhen the receipt changed the material lock (never for a NOOP).\n - TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST: Gas for a Task Builder's material receipt item of\nMsgBatchAttestMaterialReceipts (V1, C4; CHAINFIX1), by item index;\nrecorded only when the item changed the material lock.",
       "enum": [
         "TASK_REIMBURSEMENT_KIND_V1_UNSPECIFIED",
         "TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD",
@@ -9310,7 +9915,9 @@
         "TASK_REIMBURSEMENT_KIND_V1_VERIFIER_HANDRAISE",
         "TASK_REIMBURSEMENT_KIND_V1_DATA_UNAVAILABLE_REPORT",
         "TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT",
-        "TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT"
+        "TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT",
+        "TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE",
+        "TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST"
       ],
       "type": "string"
     },
@@ -9889,6 +10496,489 @@
       },
       "type": "object"
     },
+    "task.v1.V1AuditMaterialViewV1": {
+      "description": "V1AuditMaterialViewV1 is the material-relevant part of one task's V1 audit.",
+      "properties": {
+        "anchor_height": {
+          "description": "Anchor height whose beacons seed the draw; zero before the task is queued.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "audit_known": {
+          "description": "True when the task has a V1 audit record at all.",
+          "type": "boolean"
+        },
+        "conclusion": {
+          "$ref": "#/definitions/task.v1.AuditConclusionV1",
+          "description": "UNSPECIFIED while the audit is open."
+        },
+        "draw_height": {
+          "description": "Height the task was drawn at; zero before the draw.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "material": {
+          "$ref": "#/definitions/task.v1.MaterialLockState",
+          "description": "The material row, when material_known."
+        },
+        "material_known": {
+          "description": "True when a material row exists (sampled V1 audits only).",
+          "type": "boolean"
+        },
+        "panel": {
+          "$ref": "#/definitions/task.v1.V1PanelAssignmentState",
+          "description": "The C3 Verifier panel of a sampled task, once drawn. The Task Builder\nserves a version-pinned download only to a current seat occupant, or to an\nactive reference Verifier of the model and environment class while the\nreference stage is open."
+        },
+        "reference_verifiers": {
+          "description": "Active reference Verifiers registered for the panel's model and\nenvironment class (at most 64), when a panel exists.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sampled": {
+          "description": "True when the draw sampled the task.",
+          "type": "boolean"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1DispatchPauseEntryV1": {
+      "description": "V1DispatchPauseEntryV1 is one V1 dispatch pause in force on a (model,\nenvironment class). A pair paused for both reasons has two entries; the\nadmission cut-off is the smaller since_height of the pair.",
+      "properties": {
+        "env_class_id": {
+          "type": "string"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pause_seq": {
+          "description": "ModelEnvVerifyBacklogState.pause_seq of the pair.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "description": "EventModelEnvDispatchPaused.reason: 1 = reference backlog, 2 = lost\nreference coverage.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "since_height": {
+          "description": "Height the pause started (EventModelEnvDispatchPaused.height).",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1HolderDisputeStatsState": {
+      "description": "V1HolderDisputeStatsState counts, per holding Task Builder, its\nOBJECT_VALID_FALSE_REPORT rulings and the BUILDER_UNAVAILABLE reports it\nleft unruled until the audit concluded, for governance review.",
+      "properties": {
+        "false_report_rulings": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "holder_builder": {
+          "type": "string"
+        },
+        "unruled_reports": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1JudgeSnapshotV1": {
+      "description": "V1JudgeSnapshotV1 is a model's judge configuration frozen on a panel when\nthe task is sampled (ModelAuditConfigState 10-11).",
+      "properties": {
+        "configured": {
+          "description": "The model had an audit configuration with a deviation configuration.",
+          "type": "boolean"
+        },
+        "step_hard_reject_min_fp_1e6": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "step_pass_max_fp_1e6": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "step_primary_tolerances_fp_1e6": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "tol_mean_logprob_diff_fp_1e6": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "tol_rank_delta_rate_fp_1e6": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "tol_topk_jaccard_mean_fp_1e6": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "tol_verified_billing_units": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1ManualOutageDeclarationState": {
+      "description": "V1ManualOutageDeclarationState is one declarer's manual outage\n(MsgSetInfraOutage). The manual outage is in force while any row has not\nexpired (block height below expires_height); OutagePauseClockState\nmanual_outage_active and manual_outage_expires_height are kept as the\naggregate (any row, and the latest expiry). A Task Builder lifts only its\nown row; x/gov lifts every row.",
+      "properties": {
+        "declared_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "declarer": {
+          "description": "Operator address of the declaring Task Builder, or the x/gov authority.",
+          "type": "string"
+        },
+        "expires_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "retroactive_from_height": {
+          "description": "First height the declaration back-dated the pause to, after the 300-block\nand clock-start limits; zero when it did not back-date.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1MaterialPhaseV1": {
+      "default": "V1_MATERIAL_PHASE_V1_UNSPECIFIED",
+      "description": "V1MaterialPhaseV1 is where a sampled task's audit material stands.\n\n - V1_MATERIAL_PHASE_V1_UNSPECIFIED: Never written.\n - V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD: Waiting for the first material receipt (upload window).\n - V1_MATERIAL_PHASE_V1_AWAITING_REUPLOAD: Waiting for the single re-upload (re-upload window).\n - V1_MATERIAL_PHASE_V1_AWAITING_LATE: Waiting for a late submission (late window); the Worker is paused.\n - V1_MATERIAL_PHASE_V1_LOCKED: A material receipt is locked; the Verifiers work on it.\n - V1_MATERIAL_PHASE_V1_CLOSED: The audit concluded.",
+      "enum": [
+        "V1_MATERIAL_PHASE_V1_UNSPECIFIED",
+        "V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD",
+        "V1_MATERIAL_PHASE_V1_AWAITING_REUPLOAD",
+        "V1_MATERIAL_PHASE_V1_AWAITING_LATE",
+        "V1_MATERIAL_PHASE_V1_LOCKED",
+        "V1_MATERIAL_PHASE_V1_CLOSED"
+      ],
+      "type": "string"
+    },
+    "task.v1.V1PanelAssignmentState": {
+      "description": "V1PanelAssignmentState is the panel of one sampled task (key task_id).\nFields 1-17 are the design's; 18 onwards are the implementation's. The\noutage extension of the task is kept only in TaskAuditMetaState (R3-06).",
+      "properties": {
+        "awaiting_reference_arb": {
+          "type": "boolean"
+        },
+        "backlog_pause_seq_at_assign": {
+          "description": "pause_seq of the (model, environment class) backlog when the panel was\ndrawn: a later pause excuses misses (§3.3 第 3 条).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "backup_commit_deadline_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "backup_ind_activated": {
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        },
+        "backup_independent_verifiers": {
+          "description": "Independent substitutes in draw order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "backup_ref_activated": {
+          "type": "boolean"
+        },
+        "backup_reference_verifier": {
+          "description": "Reference-group substitute (reference-majority panel only).",
+          "type": "string"
+        },
+        "early_reveal_open": {
+          "description": "Every current seat has committed: reveals are open.",
+          "type": "boolean"
+        },
+        "infra_outage_excused": {
+          "description": "The Task Builder found the material unreachable for infrastructure\nreasons: no seat of this panel is charged for a miss (§3.3 第 3 条).",
+          "type": "boolean"
+        },
+        "is_reference_majority": {
+          "type": "boolean"
+        },
+        "judge": {
+          "$ref": "#/definitions/task.v1.V1JudgeSnapshotV1",
+          "description": "The judge configuration frozen when the task was sampled."
+        },
+        "material_locked_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "next_due_height": {
+          "description": "Height the panel or the reference stage falls due next; 0 when none\n(the deadline index is rebuilt from it).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "primary_commit_deadline_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "primary_is_reference": {
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        },
+        "primary_verifiers": {
+          "description": "The three primary Verifiers as drawn.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reference_arb_deadline_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reference_arb_reason": {
+          "$ref": "#/definitions/task.v1.ReferenceArbReasonV1"
+        },
+        "reference_requested_height": {
+          "description": "Height the task entered the reference stage.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "required_env_class_id": {
+          "type": "string"
+        },
+        "reveal_open_height": {
+          "description": "Height the reveals opened; 0 before.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "sampled_height": {
+          "description": "Sampled height (queue key of AWAITING_ASSIGNMENT).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "seat_is_reference": {
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        },
+        "seat_occupants": {
+          "description": "Current occupant of each of the three seats; empty once its Verifier\nmissed and no substitute took it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stage": {
+          "$ref": "#/definitions/task.v1.V1PanelStageV1"
+        },
+        "step_seed": {
+          "description": "Seed of the step-sampled positions every Verifier and reference\nVerifier of a step-sampled task checks (CHAINFIX1). It is drawn after the\nmaterial is first locked, by the audit draw's rule: from the first two\nverified proposer VRF beacons of distinct proposers at heights from\nstep_seed_height + 2 on (one when a single validator is bonded), or the\ndegraded or forced seed once max_vrf_wait_blocks has passed. Until it is\ndrawn the panel waits with its material locked (no commit, no reference\nverdict) and its window then runs from the block that drew it. A re-lock\nafter a re-upload keeps it. Empty for a logprob panel and while waiting.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "step_seed_degraded": {
+          "description": "step_seed comes from the degraded (one beacon) or forced (no beacon)\nheight seed of the draw rule.",
+          "type": "boolean"
+        },
+        "step_seed_height": {
+          "description": "Height of the first material lock, the anchor of step_seed; set (with\nan empty step_seed) while the panel waits for its seed.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "upload_deadline_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "verify_deadline_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1PanelStageV1": {
+      "default": "V1_PANEL_STAGE_V1_UNSPECIFIED",
+      "description": "V1PanelStageV1 is where a panel stands.\n\n - V1_PANEL_STAGE_V1_UNSPECIFIED: Never written.\n - V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT: Sampled; the panel is drawn in a later block (bounded work per block).\n - V1_PANEL_STAGE_V1_AWAITING_MATERIAL: Panel drawn; the Worker's material is not locked yet.\n - V1_PANEL_STAGE_V1_VERIFYING: Material locked: commits, then reveals.\n - V1_PANEL_STAGE_V1_REFERENCE: With the reference group.\n - V1_PANEL_STAGE_V1_CLOSED: Concluded.",
+      "enum": [
+        "V1_PANEL_STAGE_V1_UNSPECIFIED",
+        "V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT",
+        "V1_PANEL_STAGE_V1_AWAITING_MATERIAL",
+        "V1_PANEL_STAGE_V1_VERIFYING",
+        "V1_PANEL_STAGE_V1_REFERENCE",
+        "V1_PANEL_STAGE_V1_CLOSED"
+      ],
+      "type": "string"
+    },
+    "task.v1.V1PanelVoteState": {
+      "description": "V1PanelVoteState is one Verifier's seat on one panel (key (task_id,\nverifier)).",
+      "properties": {
+        "billing_check_verdict": {
+          "$ref": "#/definitions/task.v1.BillingCheckVerdictV1"
+        },
+        "commit_deadline_height": {
+          "description": "The commit deadline of this seat.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "commit_hash": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "commit_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "holds_inflight": {
+          "description": "The seat holds one of the Verifier's in-flight slots.",
+          "type": "boolean"
+        },
+        "is_backup": {
+          "type": "boolean"
+        },
+        "is_reference": {
+          "type": "boolean"
+        },
+        "isolated_position_breach": {
+          "type": "boolean"
+        },
+        "metric_summary": {
+          "$ref": "#/definitions/task.v1.MetricSummaryV1"
+        },
+        "missed": {
+          "description": "The seat was given up: a missed commit, or a reported false material\nreport.",
+          "type": "boolean"
+        },
+        "outage_paused_at_reveal": {
+          "description": "The seat revealed a digest clue while the outage clock was paused: a\nreference verdict that finds the digests matching does not charge it\n(CHAINFIX1).",
+          "type": "boolean"
+        },
+        "primary_metrics_fp_1e6": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "reveal_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "revealed": {
+          "type": "boolean"
+        },
+        "sample_verdict": {
+          "$ref": "#/definitions/task.v1.V1SampleVerdictV1"
+        },
+        "seat_index": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "verified_billing_units": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1SampleVerdictV1": {
+      "default": "V1_SAMPLE_VERDICT_V1_UNSPECIFIED",
+      "description": "V1SampleVerdictV1 is the tier JudgeV1Sample gives one revealed sample.\n\n - V1_SAMPLE_VERDICT_V1_UNSPECIFIED: Never written on a valid reveal.\n - V1_SAMPLE_VERDICT_V1_PASS: Every locked threshold holds.\n - V1_SAMPLE_VERDICT_V1_GRAY: Between the pass and the hard-reject lines (review zone).\n - V1_SAMPLE_VERDICT_V1_HARD_REJECT: A hard-reject line is crossed, or the billing check is MISMATCH.",
+      "enum": [
+        "V1_SAMPLE_VERDICT_V1_UNSPECIFIED",
+        "V1_SAMPLE_VERDICT_V1_PASS",
+        "V1_SAMPLE_VERDICT_V1_GRAY",
+        "V1_SAMPLE_VERDICT_V1_HARD_REJECT"
+      ],
+      "type": "string"
+    },
+    "task.v1.V1VerifierTaskEntryV1": {
+      "description": "V1VerifierTaskEntryV1 is one V1 task not concluded that the Verifier is\nbound to.",
+      "properties": {
+        "is_reference": {
+          "description": "The Verifier serves as a reference Verifier: a reference seat or\nsubstitute, or the reference group.",
+          "type": "boolean"
+        },
+        "reference_stage": {
+          "description": "The task is with the reference group and the Verifier is an active\nreference Verifier covering its model and environment class.",
+          "type": "boolean"
+        },
+        "seated": {
+          "description": "It holds a seat of the panel now (otherwise it is a substitute not yet\nwoken, or, with reference_stage, a covering reference Verifier).",
+          "type": "boolean"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.VerificationParamsV1": {
       "description": "VerificationParamsV1 defines registered timeout and fault consequences.",
       "properties": {
@@ -10023,6 +11113,43 @@
           "format": "int64",
           "type": "integer"
         },
+        "audio_duration_header_tolerance_bps": {
+          "description": "V1 protocol, C6 (126, 127).\nAllowed deviation, in basis points (with a 500 ms floor), between the audio\ncontainer/frame-header duration scanned by the Task Builder and the\nduration reported on the Worker's receipt (C6, tag 126). 10..2000 when the\nV1 protocol is enabled.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "audit_pool_auto_topup_max_per_block": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most the Treasury tops the audit pool up by in one block."
+        },
+        "audit_pool_network_fee_share_bps": {
+          "description": "Share of the Worker network fee routed to the audit pool.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "audit_pool_target_reserve": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Audit pool balance the automatic top-up restores."
+        },
+        "audit_pool_treasury_min_reserve": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Treasury balance the automatic audit pool top-up never draws below."
+        },
+        "backup_commit_window_blocks": {
+          "description": "Commit window of a substitute after it is woken.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "backup_verifier_count": {
+          "description": "Substitute Verifiers drawn with a purely random panel.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "batch_publication_window_blocks": {
+          "description": "Publication window after a V1 batch closes.",
+          "format": "uint64",
+          "type": "string"
+        },
         "batch_settlement_max_workers_per_block": {
           "format": "int64",
           "type": "integer"
@@ -10032,12 +11159,134 @@
           "format": "uint64",
           "type": "string"
         },
+        "billing_attest_max_hold_blocks": {
+          "description": "Longest a settlement is held for a missing Task Builder billing check; at\nexpiry the task is refunded to the user in full.",
+          "format": "uint64",
+          "type": "string"
+        },
         "builder_fault_slash_bps": {
           "format": "int64",
           "type": "integer"
         },
+        "builder_heartbeat_interval_blocks": {
+          "description": "Interval at which an idle Task Builder sends MsgBuilderHeartbeat.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "builder_silent_outage_threshold_blocks": {
+          "description": "Blocks without any Task Builder transaction after which the outage clock\npauses by itself. Greater than twice builder_heartbeat_interval_blocks.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "cheat_review_authority": {
+          "description": "V1 protocol, C2.\nSecurity review multisig that may CANCEL or HOLD a pending cheat effect\n(never APPLY); empty leaves the decision to x/gov alone.",
+          "type": "string"
+        },
+        "cheat_rolling_window_blocks": {
+          "description": "Rolling window of the transition ladder and of the sporadic hits.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "default_floor_tier_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Floor tier threshold of a model without its own override."
+        },
+        "default_gray_probe_trigger_count": {
+          "description": "A gray review with more bad probes than this records a sporadic hit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_gray_rate_honest_bps": {
+          "description": "Honest gray rate of a model without its own value.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_gray_watch_trigger_count": {
+          "description": "A gray watch batch with more bad probes than this records a sporadic hit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_gray_window_trigger_count": {
+          "description": "A gray window with more GRAY audits than this opens a gray review.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "default_verifier_max_concurrent": {
+          "description": "In-flight verification cap of a Verifier that declared none.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "escalation_orders": {
+          "description": "Orders audited after a hard reject.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "escalation_supplement_blocks": {
+          "description": "Phase SUPPLEMENT of an escalation.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "escalation_window_blocks": {
+          "description": "Phase NATURAL of an escalation.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "force_reference_majority": {
+          "description": "Every panel is reference-majority (no purely random panel). It stays on\nuntil the persistent entity graph is in place.",
+          "type": "boolean"
+        },
+        "gray_probe_orders": {
+          "description": "Probe orders of one gray review, and of one gray watch batch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gray_review_max_blocks": {
+          "description": "Deadline of a gray review; it only releases the unbonding gate.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gray_watch_blocks": {
+          "description": "Length of the gray watch.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gray_watch_max_batches": {
+          "description": "Most probe batches one gray watch can run.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gray_watch_probe_rate_bps": {
+          "description": "Share of the Worker's traffic the Task Builder probes during the watch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gray_window_size": {
+          "description": "Randomly drawn audits per gray window of one Worker and model.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "inline_input_max_bytes": {
+          "description": "Largest input (bytes) pushed inline with the dispatch instead of through\npresigned storage. Read by Nexus and Cortex; the chain only checks its range.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "inline_output_max_bytes": {
+          "description": "V1 protocol, C4 (106, 107; 108-115 reserved for C4).\nLargest output (bytes) the Task Builder relays inline instead of through\nthe output bucket. Read by Nexus and Cortex; the chain only checks its range.",
+          "format": "uint64",
+          "type": "string"
+        },
         "input_token_tolerance": {
           "description": "Tolerance of the signed input token count: a receipt whose prompt token\ncount is below the attested count minus this value is refused. Zero means\nthe attestation is ignored.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_unsubmitted_slash_tier1_bps": {
+          "description": "Slash of the first undelivered material inside the 30-day window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_window_blocks": {
+          "description": "Rolling window of the undelivered materials.",
           "format": "uint64",
           "type": "string"
         },
@@ -10050,9 +11299,210 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_audit_lifecycle_blocks": {
+          "description": "Hard cap on the life of one audit, counted from its draw height.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_draws_per_block": {
+          "description": "Draws EndBlock performs per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_gray_false_trigger_ppm": {
+          "description": "Bound on the false trigger probability of one gray window, in ppm.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_unattested_slow_receipts_per_period": {
+          "description": "Unchecked slow-channel receipts one Worker may hold per settlement period.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_verifier_inflight_cap": {
+          "description": "Highest in-flight verification count a Verifier may declare.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_vrf_wait_blocks": {
+          "description": "Longest wait, counted from receipt height + 2, for the proposer beacons\nthat seed a draw.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "min_avail_entity_share_bps_pure": {
+          "description": "V1 protocol, C3.\nIdle entities of a (model, environment class) pool, as a share of its\nactive entities, a purely random panel needs (R3-07).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_distinct_vrf_proposers": {
+          "description": "Distinct block proposers whose beacons are combined: 2, or 1 only on a\nchain with a single bonded validator.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_independent_verifiers_pure": {
+          "description": "V1 protocol, C3: Verifier panel, reference group and Verifier faults.\nIndependent Verifier entities a (model, environment class) pool needs,\nidle, for a purely random panel; below it the reference group takes the\nmajority of the panel.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_ref_backlog_pause_floor": {
+          "description": "Floor of the reference backlog that pauses new dispatch of a (model,\nenvironment class).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outage_extension_max_blocks": {
+          "description": "Cap on the outage extension one task may use, shared by C1, C2 and C3.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "pause_propagation_grace_blocks": {
+          "description": "Propagation grace of a dispatch pause, against the order's\nearliest_submit_height.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "primary_commit_window_blocks": {
+          "description": "Commit window of the three primary Verifiers after the material lock.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "probe_refusal_threshold": {
+          "description": "Probe refusals inside the window that count as one late submission.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "probe_refusal_window_blocks": {
+          "description": "Rolling window of the probe refusals.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "probe_root_cadence_blocks": {
+          "description": "Cadence of the probe commitment roots.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "probe_root_ttl_blocks": {
+          "description": "Validity of a probe commitment root.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "reference_arb_fee_bps_of_panel": {
+          "description": "Reference arbitration fee as a share of the three-seat panel fee.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "reference_window_blocks": {
+          "description": "Window the reference group has for an arbitration.",
+          "format": "uint64",
+          "type": "string"
+        },
         "result_reveal_missing_slash_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "reupload_window_blocks": {
+          "description": "Worker re-upload window after a corrupt-material ruling.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "slow_receipt_check_window_blocks": {
+          "description": "Blocks a slow-channel receipt waits for the Task Builder billing check.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "speech_max_billing_duration_ms": {
+          "description": "Longest billing quantity, in milliseconds, a V1 speech receipt may state\n(C6, tag 127). For a SPEECH_GENERATION or SPEECH_TRANSCRIPTION task the\nreceipt's generated_token_count is the audio duration in milliseconds, so\nthe chain checks it against this bound instead of max_output_tokens.\n1000..86400000 when the V1 protocol is enabled.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "sporadic_hit_cheat_threshold": {
+          "description": "Sporadic hits inside cheat_rolling_window_blocks that confirm a cheat.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tier2_audit_rate_bps": {
+          "description": "Audit rate before the Worker's period revenue reaches its floor tier.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tier3_audit_rate_bps": {
+          "description": "Steady-state audit rate.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "transition_cheat_jail_tier1_blocks": {
+          "description": "Transition ladder: stop after the first and the second confirmed cheat,\ncounted from the confirmation height.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "transition_cheat_jail_tier2_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "transition_cheat_slash_tier1_bps": {
+          "description": "Transition ladder: slash of the first, second and third confirmed cheat.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "transition_cheat_slash_tier2_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "transition_cheat_slash_tier3_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "upload_window_blocks": {
+          "description": "Worker upload window after the draw.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "v1_protocol_enabled": {
+          "description": "Master switch of the V1 protocol. While false the chain behaves exactly as\nbefore these fields existed. True requires schema_version \u003e= 3 and\nHubParamsV2.dispatch_weight.stakeless_admission == false.",
+          "type": "boolean"
+        },
+        "verifier_consecutive_miss_evict": {
+          "description": "Consecutive missed seats that suspend a Verifier.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_miss_free_periods": {
+          "description": "Missed periods inside the miss window that are not charged.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_miss_slash_bps": {
+          "description": "Slash of every further missed period inside the window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_miss_suspend_blocks": {
+          "description": "Suspension after consecutive misses or a missed period.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_miss_window_blocks": {
+          "description": "Rolling window of the missed periods.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_wrong_vote_slash_tier1_bps": {
+          "description": "Slash of a Verifier's first revealed wrong vote inside the window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verifier_wrong_vote_suspend_blocks": {
+          "description": "Suspension after a revealed wrong vote or an escalated unrevealed commit.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier_wrong_vote_window_blocks": {
+          "description": "Rolling window of the revealed wrong votes.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verify_window_blocks": {
+          "description": "Whole verification window after the material is locked.",
+          "format": "uint64",
+          "type": "string"
         },
         "worker_infer_timeout_slash_bps": {
           "format": "int64",
@@ -10599,6 +12049,15 @@
           "format": "int64",
           "type": "integer"
         },
+        "clawback_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Amount taken back after a paid batch was found cheating; unset until then."
+        },
+        "close_height": {
+          "description": "V1 protocol: height the batch's settlement period closes at, fixed when\nthe batch is created from the settlement period schedule. Zero on a batch\ncreated before the schedule existed, whose close is period * length + length.",
+          "format": "uint64",
+          "type": "string"
+        },
         "forfeited_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Amount redirected to the treasury by a forfeiture."
@@ -10619,7 +12078,21 @@
         "operator_address": {
           "type": "string"
         },
+        "paid_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "V1 protocol, C2. What a V1 batch paid the Worker; unset until a V1 batch\nis SETTLED. Nullable so that a batch outside the V1 protocol encodes\nexactly as before."
+        },
+        "pending_cheat_hold_count": {
+          "description": "Field 16 (close_height in the C2 design) is not used: C1 stores the close\nheight in field 18.\nPending cheat effects that hold this batch; while non-zero the batch is\nnever queued for payment.",
+          "format": "int64",
+          "type": "integer"
+        },
         "period": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "publication_end_height": {
+          "description": "End of the publication window of a V1 batch; zero otherwise.",
           "format": "uint64",
           "type": "string"
         },
@@ -10647,7 +12120,7 @@
     },
     "task.v1.WorkerBatchStatusV1": {
       "default": "WORKER_BATCH_STATUS_V1_UNSPECIFIED",
-      "description": "WorkerBatchStatusV1 is the life cycle of one Worker's batch of one\nsettlement period.\n\n - WORKER_BATCH_STATUS_V1_UNSPECIFIED: WORKER_BATCH_STATUS_V1_UNSPECIFIED identifies the corresponding protocol value.\n - WORKER_BATCH_STATUS_V1_OPEN: The period is current; tasks are still being added.\n - WORKER_BATCH_STATUS_V1_CLOSING: The period ended; some member task has no final verdict yet.\n - WORKER_BATCH_STATUS_V1_SUSPENDED: A member task awaits a late submission.\n - WORKER_BATCH_STATUS_V1_QUEUED: Every member task is final; the batch waits in the settlement queue.\n - WORKER_BATCH_STATUS_V1_SETTLED: worker_due was paid.\n - WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT: A member task ended with a final REJECT; the Worker is paid nothing for\nthe period.\n - WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT: A member task ended LATE_EXPIRED; the Worker is paid nothing for the period.",
+      "description": "WorkerBatchStatusV1 is the life cycle of one Worker's batch of one\nsettlement period.\n\n - WORKER_BATCH_STATUS_V1_UNSPECIFIED: WORKER_BATCH_STATUS_V1_UNSPECIFIED identifies the corresponding protocol value.\n - WORKER_BATCH_STATUS_V1_OPEN: The period is current; tasks are still being added.\n - WORKER_BATCH_STATUS_V1_CLOSING: The period ended; some member task has no final verdict yet.\n - WORKER_BATCH_STATUS_V1_SUSPENDED: A member task awaits a late submission.\n - WORKER_BATCH_STATUS_V1_QUEUED: Every member task is final; the batch waits in the settlement queue.\n - WORKER_BATCH_STATUS_V1_SETTLED: worker_due was paid.\n - WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT: A member task ended with a final REJECT; the Worker is paid nothing for\nthe period.\n - WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT: A member task ended LATE_EXPIRED; the Worker is paid nothing for the period.\n - WORKER_BATCH_STATUS_V1_PUBLISHING: V1 protocol: the period ended; the batch is in its 24-hour publication\nwindow before it can be queued.",
       "enum": [
         "WORKER_BATCH_STATUS_V1_UNSPECIFIED",
         "WORKER_BATCH_STATUS_V1_OPEN",
@@ -10656,7 +12129,8 @@
         "WORKER_BATCH_STATUS_V1_QUEUED",
         "WORKER_BATCH_STATUS_V1_SETTLED",
         "WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT",
-        "WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT"
+        "WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT",
+        "WORKER_BATCH_STATUS_V1_PUBLISHING"
       ],
       "type": "string"
     },
@@ -13326,6 +14800,48 @@
         ]
       }
     },
+    "/TrueOpen/task/v1/operator_env_class/{operator_address}": {
+      "get": {
+        "operationId": "Query_OperatorEnvClass",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Optional. When set, the answer also says whether the model's audit\nconfiguration allows the declared class.",
+            "format": "trueopen-hash32",
+            "in": "query",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryOperatorEnvClassResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "OperatorEnvClass returns the environment class an operator declared and,\nfor a given model, whether the model allows it (CHAINFIX1).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/params": {
       "get": {
         "operationId": "Query_Params",
@@ -13732,6 +15248,41 @@
           }
         },
         "summary": "TaskAssignment returns the Worker assignment projection of one task.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/task/{task_id}/billing_attestation": {
+      "get": {
+        "operationId": "Query_TaskBillingAttestation",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryTaskBillingAttestationResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "TaskBillingAttestation returns the public V1 billing check attestation of\none task without exposing any audit draw trigger reason (C6 / R3-N3).",
         "tags": [
           "Query"
         ]
@@ -14313,6 +15864,117 @@
         ]
       }
     },
+    "/TrueOpen/task/v1/task/{task_id}/v1_audit_material": {
+      "get": {
+        "operationId": "Query_V1AuditMaterial",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1AuditMaterialResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1AuditMaterial returns the material view of one task's V1 audit (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/task/{task_id}/v1_billing_inputs": {
+      "get": {
+        "operationId": "Query_V1TaskBillingInputs",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1TaskBillingInputsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1TaskBillingInputs returns the order's attested input token count and\nwork units (CHAINFIX1).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/task/{task_id}/v1_panel_vote/{verifier}": {
+      "get": {
+        "operationId": "Query_V1PanelVote",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "path",
+            "name": "verifier",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1PanelVoteResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1PanelVote returns one V1 panel seat row (CHAINFIX1).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/task/{task_id}/verification_round/{verify_round}": {
       "get": {
         "operationId": "Query_VerificationRound",
@@ -14547,6 +16209,169 @@
           }
         },
         "summary": "WorkerEvidence returns one compact objective-evidence receipt.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_dispatch_pauses": {
+      "get": {
+        "operationId": "Query_V1DispatchPauses",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "query",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1DispatchPausesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1DispatchPauses lists the V1 dispatch pauses in force (CHAINFIX1).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_draw_height_seed/{anchor_height}": {
+      "get": {
+        "operationId": "Query_V1DrawHeightSeed",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "anchor_height",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1DrawHeightSeedResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1DrawHeightSeed returns the V1 audit draw seed of one anchor height (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_material_holder_stats/{holder_builder}": {
+      "get": {
+        "operationId": "Query_V1MaterialHolderStats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "holder_builder",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1MaterialHolderStatsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1MaterialHolderStats returns a holding Task Builder's false-report\nrulings and unruled material reports (wiring package B).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_outage_clock": {
+      "get": {
+        "operationId": "Query_V1OutageClock",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1OutageClockResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1OutageClock returns the global V1 outage clock (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_verifier_tasks/{verifier}": {
+      "get": {
+        "operationId": "Query_V1VerifierTasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "verifier",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Continues the reference-group scan after this task id (the previous\nanswer's reference_scan_next); empty starts it.",
+            "format": "trueopen-hash32",
+            "in": "query",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "reference_scan_after",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1VerifierTasksResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1VerifierTasks lists the V1 tasks not concluded that a Verifier is bound\nto: seats, standing substitutions and, for a reference Verifier, the\ncovered tasks with the reference group (CHAINFIX1).",
         "tags": [
           "Query"
         ]

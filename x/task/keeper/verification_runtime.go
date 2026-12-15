@@ -27,6 +27,10 @@ type verifyCommitPlan struct {
 	isReplay   bool
 	// panel marks a commit of an anchor-audit panel round.
 	panel bool
+	// v1 marks a commit of a V1 audit panel seat (C3); v1Vote is the seat
+	// with the commit.
+	v1     bool
+	v1Vote types.V1PanelVoteState
 }
 
 type verifyResultPlan struct {
@@ -40,6 +44,10 @@ type verifyResultPlan struct {
 	isReplay    bool
 	// panel marks a result of an anchor-audit panel round.
 	panel bool
+	// v1 marks a reveal of a V1 audit panel seat (C3); v1Vote is the seat
+	// with the reveal.
+	v1     bool
+	v1Vote types.V1PanelVoteState
 }
 
 func (k Keeper) planVerifyCommit(ctx context.Context, commit types.VerifyCommitV1, submitter string) (verifyCommitPlan, error) {
@@ -51,6 +59,9 @@ func (k Keeper) planVerifyCommitForBuilder(ctx context.Context, commit types.Ver
 }
 
 func (k Keeper) planVerifyCommitWithAuthority(ctx context.Context, commit types.VerifyCommitV1, submitter string, builderRelay bool) (verifyCommitPlan, error) {
+	if k.v1PanelRound(ctx, commit.TaskId, commit.VerifyRound) {
+		return k.planV1PanelCommit(ctx, commit, submitter, builderRelay)
+	}
 	if audit, index, ok := k.anchorPanelRoundOf(ctx, commit.TaskId, commit.VerifyRound); ok {
 		return k.planAnchorPanelCommit(ctx, commit, submitter, builderRelay, audit, index)
 	}
@@ -141,6 +152,9 @@ func (k Keeper) planVerifyCommitWithAuthority(ctx context.Context, commit types.
 }
 
 func (k Keeper) applyVerifyCommit(ctx context.Context, plan verifyCommitPlan) error {
+	if plan.v1 {
+		return k.applyV1PanelCommit(ctx, plan)
+	}
 	if plan.panel {
 		return k.applyAnchorPanelCommit(ctx, plan)
 	}
@@ -194,6 +208,9 @@ func (k Keeper) planVerifyResultForBuilder(ctx context.Context, receipt types.Re
 }
 
 func (k Keeper) planVerifyResultWithAuthority(ctx context.Context, receipt types.ResultReceiptV3, submitter string, builderRelay bool) (verifyResultPlan, error) {
+	if k.v1PanelRound(ctx, receipt.TaskId, receipt.VerifyRound) {
+		return k.planV1PanelResult(ctx, receipt, submitter, builderRelay)
+	}
 	if audit, index, ok := k.anchorPanelRoundOf(ctx, receipt.TaskId, receipt.VerifyRound); ok {
 		return k.planAnchorPanelResult(ctx, receipt, submitter, builderRelay, audit, index)
 	}
@@ -354,6 +371,9 @@ func (k Keeper) requireVerificationSubmitter(
 }
 
 func (k Keeper) applyVerifyResult(ctx context.Context, plan verifyResultPlan) error {
+	if plan.v1 {
+		return k.applyV1PanelResult(ctx, plan)
+	}
 	if plan.panel {
 		return k.applyAnchorPanelResult(ctx, plan)
 	}
@@ -509,7 +529,7 @@ func (k Keeper) validateMetricSummaryAgainstFrozenProfile(sdkCtx sdk.Context, co
 	verification := profile.ExecutionSnapshot.VerificationProfile
 	if verification.MetricAggregateProofVersion != assignment.MetricAggregateProofVersion ||
 		verification.CanonicalEncodingVersion != assignment.CanonicalEncodingVersion ||
-		verification.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 ||
+		!shared.IsTextMetricAggregateProofVersion(verification.MetricAggregateProofVersion) ||
 		verification.TokenScope != shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS {
 		return fmt.Errorf("verification profile versions do not match task assignment")
 	}

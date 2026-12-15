@@ -52,6 +52,17 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if group, changed := types.RuntimeImmutableTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, group)
 	}
+	if err := m.k.validateV1Switch(ctx, req.Params); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
+	if !current.Verification.V1ProtocolEnabled && req.Params.Verification.V1ProtocolEnabled {
+		// Switching the V1 protocol on: the model audit configurations must
+		// meet the V1 rules (CHAINFIX1; checked here only, see
+		// v1ValidateModelAuditConfigsForV1).
+		if err := m.k.v1ValidateModelAuditConfigsForV1(ctx); err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		}
+	}
 	hubParams := m.k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx))
 	windows, err := m.k.GetTaskSafetyWindows(ctx)
 	if err != nil {
@@ -109,6 +120,11 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	// Rows created under the version being replaced keep reading it from the history.
 	if err := m.k.archiveParamsForUpdate(cache, meta.ParamsVersion, current); err != nil {
 		return nil, err
+	}
+	// V1 protocol: a switch to V1 or a change of the period length under it
+	// opens a new segment of the settlement period schedule.
+	if err := m.k.v1OnParamsUpdate(cache, current, req.Params, uint64(sdkCtx.BlockHeight())); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}
 	if err := m.k.Params.Set(cache, req.Params); err != nil {
 		return nil, err

@@ -54,4 +54,5 @@ var (
 	ErrLimitExceeded            = errors.Register(ModuleName, 1155, "configured limit exceeded")
 	ErrUnbondingNotFound        = errors.Register(ModuleName, 1156, "unbonding entry not found")
 	ErrCandidatePoolUnavailable = errors.Register(ModuleName, 1157, "candidate pool body is unavailable for acquisition")
+	ErrDuplicateBeaconHeight    = errors.Register(ModuleName, 1158, "duplicate beacon at height")
 )

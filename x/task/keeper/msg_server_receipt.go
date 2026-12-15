@@ -19,6 +19,19 @@ import (
 // SubmitInferReceipt validates every frozen receipt boundary and derives the
 // complete verifier-window source without writing partial state.
 func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitInferReceipt) (*types.MsgSubmitInferReceiptResponse, error) {
+	return m.submitInferReceipt(ctx, req, nil, 0)
+}
+
+// submitInferReceipt is the one receipt admission path. attest is nil for
+// MsgSubmitInferReceipt and carries the Task Builder's billing check for an
+// entry of MsgBatchSubmitInferReceipts (V1 protocol).
+//
+// itemIndex is the receipt's position in its message: 0 for
+// MsgSubmitInferReceipt, the entry index for MsgBatchSubmitInferReceipts. It
+// keys the receipt's gas reimbursement intent, which the post handler requires
+// to be unique within one transaction: with a constant index every batch of
+// two or more applied entries failed DeliverTx.
+func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitInferReceipt, attest *v1ReceiptAttestation, itemIndex uint32) (*types.MsgSubmitInferReceiptResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "infer receipt request is required")
 	}
@@ -83,6 +96,11 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		if !inferReceiptReplayMatches(existing, receipt, evidenceHash[:], signingDigest[:], signatureDigest[:]) {
 			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "conflicting infer receipt replay")
 		}
+		if attest != nil {
+			// A Task Builder resubmits a receipt the Worker already filed on
+			// the slow channel: that is its billing check.
+			return m.k.v1ReplayedReceipt(ctx, taskKey, existing, *attest, req.SubmitterAddress, height)
+		}
 		window, err := m.k.VerifierCandidateWindow.Get(ctx, types.NewVerifyRoundKey(taskKey, types.VerifyRoundV1))
 		if err != nil || !bytes.Equal(window.TaskId, receipt.TaskId) || window.VerifyRound != types.VerifyRoundV1 ||
 			!bytes.Equal(window.InferReceiptHash, existing.InferReceiptHash) || window.AssignmentDeadlineHeight == 0 {
@@ -100,6 +118,15 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	params, err := m.k.ParamsForTask(ctx, taskKey)
 	if err != nil {
 		return nil, err
+	}
+	v1 := v1TaskEnabled(params)
+	if attest != nil {
+		if !v1 {
+			return nil, errorsmod.Wrap(types.ErrV1ProtocolDisabled, "the task does not run under the V1 protocol")
+		}
+		if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
+		}
 	}
 	if uint64(len(receipt.RequiredEvidenceCommitments)) > uint64(params.Evidence.MaxInferEvidenceCommitmentsPerReceipt) {
 		return nil, status.Error(codes.InvalidArgument, "required evidence commitment count exceeds the registered limit")
@@ -129,9 +156,17 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	if !bytes.Equal(receipt.DispatchTicketHash, assignment.DispatchTicketHash) {
 		return nil, invalidDispatchTicket("infer receipt does not bind the accepted dispatch attempt")
 	}
+	// V1 protocol, C6: a speech receipt (TTS or ASR) states the audio duration
+	// in milliseconds, so it is bounded by speech_max_billing_duration_ms, not
+	// by the order's work units. With the V1 protocol off every receipt keeps
+	// the max_output_tokens bound.
+	speechDuration := v1 && types.IsV1SpeechTaskType(core.TaskType)
 	budget, err := m.k.TaskBudget.Get(ctx, taskKey)
-	if err != nil || budget.MaxOutputTokens == 0 || receipt.GeneratedTokenCount > budget.MaxOutputTokens {
+	if err != nil || budget.MaxOutputTokens == 0 || (!speechDuration && receipt.GeneratedTokenCount > budget.MaxOutputTokens) {
 		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "generated_token_count exceeds the frozen Task limit")
+	}
+	if speechDuration && (receipt.GeneratedTokenCount == 0 || receipt.GeneratedTokenCount > types.V1SpeechMaxBillingDurationMs(params)) {
+		return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "speech receipt duration is outside [1, speech_max_billing_duration_ms]")
 	}
 	if err := m.k.requireCurrentCortexAuthorization(ctx, sdkCtx, workerBytes, worker, receipt.ServiceAuthorizationNonce); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
@@ -155,7 +190,13 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
 			return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
 		}
-		if receipt.GeneratedTokenCount != budget.MaxOutputTokens || receipt.OutputLeafCount != 1 {
+		if v1 && attest == nil {
+			// V1 protocol: such a receipt has no slow channel.
+			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "a receipt of anchor commitment schema version 3 is submitted through MsgBatchSubmitInferReceipts")
+		}
+		// A V1 speech receipt counts milliseconds, bounded above; every other
+		// one counts the order's work units.
+		if (!speechDuration && receipt.GeneratedTokenCount != budget.MaxOutputTokens) || receipt.OutputLeafCount != 1 {
 			return nil, status.Error(codes.InvalidArgument, "a receipt of anchor commitment schema version 3 counts the order's work units and one output file")
 		}
 	} else if err := validateAnchorTokenCommitment(types.InferReceiptState{
@@ -183,6 +224,14 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 			Status: shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED,
 		}, nil
 	}
+	var v1Meta types.TaskAuditMetaState
+	if v1 {
+		// V1 protocol: the audit decision is drawn after the receipt, by the
+		// audit draw; no Verifier window and no sampling height is scheduled.
+		if v1Meta, err = m.k.v1ReceiptAdmission(ctx, taskKey, worker, attest, params, height); err != nil {
+			return nil, err
+		}
+	}
 	hubParams := m.k.hubKeeper.GetHubParams(sdkCtx)
 	clock, err := freezeVerifierWindowClock(height, verifierWindowClockParams{
 		DeltaWBlocks:                hubParams.DeltaWBlocks,
@@ -199,7 +248,7 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	anchorOnly := receiptIsAnchorOnly(receipt.RequiredEvidenceCommitments)
 	var header types.VerifierCandidateWindowState
 	var segments []types.VerifierCandidateEligibilitySegmentState
-	if anchorOnly {
+	if anchorOnly || v1 {
 		header = anchorOnlyWindowHeader(receipt.TaskId, signingDigest[:], assignment, height, clock)
 	} else {
 		slotCapacity, segmentBytes, candidates, err := m.k.deriveVerifierEligibilityCandidates(
@@ -289,7 +338,7 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	core.TaskPhase = types.TaskPhase_TASK_PHASE_RECEIPT_COMMITTED
 	core.ReceiptStatus = types.ReceiptStatus_RECEIPT_STATUS_RECEIPT_ACCEPTED
 	core.VerificationStatus = types.VerificationStatus_VERIFICATION_STATUS_VERIFIER_WINDOW_PENDING
-	if anchorOnly {
+	if anchorOnly || v1 {
 		// No window to build and no handraise to wait for: the next step is the
 		// sampling beacon.
 		core.VerificationStatus = types.VerificationStatus_VERIFICATION_STATUS_VERIFIER_SELECTION_PENDING
@@ -325,7 +374,11 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	if err := removeDeadlineIndex(cache, m.k.InferDeadlineIndex, taskKey, assignment.InferDeadlineHeight); err != nil {
 		return nil, err
 	}
-	if anchorOnly {
+	if v1 {
+		if err := m.k.v1OnReceiptAccepted(cache, taskKey, v1Meta, receipt, budget, attest, core.TaskType, height, params); err != nil {
+			return nil, err
+		}
+	} else if anchorOnly {
 		if err := m.k.VerifierSelectionRandomnessIndex.Set(cache, selectionKey); err != nil {
 			return nil, err
 		}
@@ -337,8 +390,12 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 			return nil, err
 		}
 	}
-	if err := m.k.VerifyOpenDeadlineIndex.Set(cache, deadlineKey); err != nil {
-		return nil, err
+	if !v1 {
+		// A V1 task has no verify-open deadline: its draw is bounded by the
+		// audit draw's own wait, and outage extensions may outlast this window.
+		if err := m.k.VerifyOpenDeadlineIndex.Set(cache, deadlineKey); err != nil {
+			return nil, err
+		}
 	}
 	// The Hub's beacon consumer ref is still a string identity (A-15b), so the
 	// task is rendered at the boundary instead of the raw key being handed over.
@@ -374,7 +431,7 @@ func (m msgServer) SubmitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	}); err != nil {
 		return nil, err
 	}
-	if err := m.k.recordTaskGasReimbursementIntent(cache, receipt.TaskId, 0,
+	if err := m.k.recordTaskGasReimbursementIntent(cache, receipt.TaskId, itemIndex,
 		types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_INFER_RECEIPT); err != nil {
 		return nil, err
 	}
@@ -509,16 +566,24 @@ func (k Keeper) requireTaskBuilderSubmitter(ctx context.Context, taskKey types.T
 // isTaskBuilderSubmitter reports whether submitter is the current service
 // address of one of the task's selected Task Builders.
 func (k Keeper) isTaskBuilderSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, submitter string) (bool, error) {
+	builder, err := k.taskBuilderOfSubmitter(ctx, taskKey, taskID, submitter)
+	return builder != "", err
+}
+
+// taskBuilderOfSubmitter returns the operator address of the selected Task
+// Builder whose current service address is submitter, or "" when there is
+// none. Selected Task Builders are tried in their stored order.
+func (k Keeper) taskBuilderOfSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, submitter string) (string, error) {
 	selection, err := k.loadActiveTaskBuilderSelection(ctx, taskKey, taskID)
 	if err != nil {
-		return false, errorsmod.Wrap(types.ErrInvalidAssignment, "active Task Builder selection is unavailable")
+		return "", errorsmod.Wrap(types.ErrInvalidAssignment, "active Task Builder selection is unavailable")
 	}
 	for _, builder := range selection.SelectedTaskBuilders {
 		if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeBuilder, builder, submitter); err == nil {
-			return true, nil
+			return builder, nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 func inferReceiptReplayMatches(

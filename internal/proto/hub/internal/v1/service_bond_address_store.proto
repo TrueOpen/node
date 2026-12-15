@@ -21,6 +21,17 @@ message ServiceBondStoreState {
   repeated bytes bond_funder_addresses = 13;
   bool dispatch_paused = 14;
   uint32 pause_reasons = 15;
+  // V1 protocol, C3 (hub.v1.ServiceBondState 16-24); addresses as codec
+  // bytes. All zero on a bond that never saw the V1 protocol.
+  bytes stake_owner_address = 16;
+  bytes revenue_recipient_address = 17;
+  int32 role_lock = 18;
+  bool verifier_paused = 19;
+  uint64 verifier_pause_changed_height = 20;
+  bool verifier_auto_suspended = 21;
+  uint64 verifier_suspended_until_height = 22;
+  repeated bytes authorized_funder_addresses = 23;
+  uint32 max_concurrent_verifications = 24;
 }
 
 // UnbondingStoreState stores the operator as codec bytes.

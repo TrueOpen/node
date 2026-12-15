@@ -238,7 +238,8 @@ func (k Keeper) applyAnchorPanelMemberFaults(
 	rows []types.TaskFailureClassState,
 	height uint64,
 ) []taskRoleFaultRecord {
-	if inputs.Anchor == nil || !isAnchorPanelAudit(*inputs.Anchor) || len(rows) == 0 {
+	if inputs.Anchor == nil || !isAnchorPanelAudit(*inputs.Anchor) || len(rows) == 0 || inputs.V1Draw {
+		// V1 tasks (C2 §1, R3-01) are never judged by the anchor panel rules.
 		return nil
 	}
 	row := rows[0]

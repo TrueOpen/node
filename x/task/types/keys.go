@@ -128,6 +128,7 @@ var (
 	// ---- Session / Order ----
 	SessionNonceKey                     = MustVersionedStorePrefix("session_nonce", CurrentStoreSchemaVersion)
 	StreamStateKey                      = MustVersionedStorePrefix("stream_state", CurrentStoreSchemaVersion)
+	EscrowBalanceTotalKey               = MustVersionedStorePrefix("escrow_balance_total", CurrentStoreSchemaVersion)
 	SessionByOwnerIndexKey              = MustVersionedStorePrefix("session_by_owner_index", CurrentStoreSchemaVersion)
 	SessionByFunderIndexKey             = MustVersionedStorePrefix("session_by_funder_index", CurrentStoreSchemaVersion)
 	IsolatedOwnerAccountsKey            = MustVersionedStorePrefix("isolated_owner_accounts", CurrentStoreSchemaVersion)

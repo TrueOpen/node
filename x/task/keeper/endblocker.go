@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
 	"cosmossdk.io/collections"
@@ -20,10 +21,6 @@ const (
 	endBlockPriorityVerifierWindowBuild endBlockQueuePriority = iota
 	endBlockPriorityVerifierHandraiseClose
 	endBlockPriorityVerifierSelectionRandomness
-	// Panel audits are advanced just before the settlement deadlines of the
-	// same height, so a verdict that becomes final at a height is recorded
-	// before a settlement at that height reads it.
-	endBlockPriorityAnchorPanel endBlockQueuePriority = 39
 	// Worker batches: period ends, then payment of queued batches.
 	endBlockPriorityWorkerBatchClose    endBlockQueuePriority = 40
 	endBlockPriorityWorkerBatchQueue    endBlockQueuePriority = 41
@@ -225,11 +222,14 @@ func (k Keeper) sweepExpiredVerifyRoundIndexWithBudget(
 			return usage, err
 		}
 		switch outcome {
-		case deadlineSweepStale:
+		case deadlineSweepStale, deadlineSweepAdvanced:
+			// Also remove row.height on deadlineSweepAdvanced so a deferred index
+			// key (row.height > original state height) is never left behind after
+			// advancing (R2-node-01). No handler re-inserts the same due height <= currentHeight.
 			if err := set.Remove(cache, types.NewVerifyRoundIndexKey(row.height, row.taskID, row.round)); err != nil {
 				return usage, err
 			}
-		case deadlineSweepAdvanced, deadlineSweepPending:
+		case deadlineSweepPending:
 		default:
 			return usage, errorsmod.Wrap(types.ErrInvariantBroken, "unknown verifier round sweep outcome")
 		}
@@ -296,13 +296,13 @@ func (k Keeper) processVerifierWindowBuildIndexWithBudget(ctx context.Context, c
 			if err != nil || !found {
 				return deadlineSweepStale, rowBytes, err
 			}
-			if window.WindowRandomnessHeight != height {
+			if window.WindowRandomnessHeight == 0 || height < window.WindowRandomnessHeight || currentHeight < height {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier window build height mismatch")
 			}
 			switch window.Status {
 			case types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_READY:
 				if len(window.GetWindowRandomnessBeacon()) != types.Hash32Len ||
-					len(window.GetVerifierWindowHash()) != types.Hash32Len || window.WindowSize == 0 || window.GeneratedHeight < height {
+					len(window.GetVerifierWindowHash()) != types.Hash32Len || window.WindowSize == 0 || window.GeneratedHeight < window.WindowRandomnessHeight {
 					return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "READY verifier window body is incomplete")
 				}
 				return deadlineSweepStale, rowBytes, nil
@@ -331,7 +331,7 @@ func (k Keeper) processVerifierWindowBuildIndexWithBudget(ctx context.Context, c
 					// there is no later terminal key left to check.
 					return deadlineSweepStale, rowBytes, nil
 				}
-				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.WindowRandomnessHeight, rowBytes)
 			default:
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "invalid verifier window status")
 			}
@@ -411,7 +411,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 			if err != nil || !found {
 				return deadlineSweepStale, rowBytes, err
 			}
-			if window.HandraiseCloseHeight != height {
+			if window.HandraiseCloseHeight == 0 || height < window.HandraiseCloseHeight || currentHeight < height {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier handraise close height mismatch")
 			}
 			if window.Status == types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_PRUNED {
@@ -423,12 +423,19 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 				return deadlineSweepStale, rowBytes, nil
 			}
 			if window.Status == types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_SOURCE_FROZEN {
+				if window.AssignmentDeadlineHeight <= currentHeight {
+					if retired, retErr := k.verifierRowTaskRetired(ctx, taskID); retErr != nil {
+						return deadlineSweepPending, rowBytes, retErr
+					} else if retired {
+						return deadlineSweepStale, rowBytes, nil
+					}
+				}
 				fallbackKey := types.NewDeadlineIndexKey(window.AssignmentDeadlineHeight, taskID)
 				scheduled, err := k.VerifyOpenDeadlineIndex.Has(ctx, fallbackKey)
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
 				}
-				if window.AssignmentDeadlineHeight <= height || !scheduled {
+				if window.AssignmentDeadlineHeight <= window.HandraiseCloseHeight || !scheduled {
 					return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "unready verifier window has no later verify-open deadline")
 				}
 				// No candidate window can open after handraises close. Drop this old
@@ -443,12 +450,19 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 			union, err := k.TaskStageHandraiseUnion.Get(ctx, unionKey)
 			if err != nil {
 				if errIsNotFound(err) {
+					if window.AssignmentDeadlineHeight <= currentHeight {
+						if retired, retErr := k.verifierRowTaskRetired(ctx, taskID); retErr != nil {
+							return deadlineSweepPending, rowBytes, retErr
+						} else if retired {
+							return deadlineSweepStale, rowBytes, nil
+						}
+					}
 					fallbackKey := types.NewDeadlineIndexKey(window.AssignmentDeadlineHeight, taskID)
 					scheduled, fallbackErr := k.VerifyOpenDeadlineIndex.Has(ctx, fallbackKey)
 					if fallbackErr != nil {
 						return deadlineSweepPending, rowBytes, fallbackErr
 					}
-					if window.AssignmentDeadlineHeight <= height || !scheduled {
+					if window.AssignmentDeadlineHeight <= window.HandraiseCloseHeight || !scheduled {
 						return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "empty verifier union has no later verify-open deadline")
 					}
 					// Nobody entered the frozen window. The union cannot become
@@ -462,7 +476,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 			if err := validateOpenVerifyUnionIndexScope(union, taskID); err != nil {
 				return deadlineSweepPending, rowBytes, err
 			}
-			if union.WindowCloseHeight != height || union.GetSelectionRandomnessHeight() != window.SelectionRandomnessHeight {
+			if union.WindowCloseHeight != window.HandraiseCloseHeight || union.GetSelectionRandomnessHeight() != window.SelectionRandomnessHeight {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier union/index scope mismatch")
 			}
 			if union.Status == types.TaskCandidateStageStatusV1_TASK_CANDIDATE_STAGE_STATUS_V1_OPEN {
@@ -476,7 +490,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 				)
 				rowBytes += applyBytes
 				if errors.Is(err, ErrInsufficientVerifierHandraises) {
-					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.HandraiseCloseHeight, rowBytes)
 				}
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
@@ -508,7 +522,7 @@ func (k Keeper) processVerifierHandraiseCloseIndexWithBudget(ctx context.Context
 				)
 				rowBytes += applyBytes
 				if errors.Is(err, ErrInsufficientVerifierHandraises) {
-					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.HandraiseCloseHeight, rowBytes)
 				}
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
@@ -553,7 +567,7 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 			if err != nil || !found {
 				return deadlineSweepStale, rowBytes, err
 			}
-			if window.SelectionRandomnessHeight != height {
+			if window.SelectionRandomnessHeight == 0 || height < window.SelectionRandomnessHeight || currentHeight < height {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier selection height mismatch")
 			}
 			if window.Status == types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_PRUNED {
@@ -571,7 +585,7 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 					// The sampling beacon never became available, or the audit
 					// could not be written: the round is not closed, and the
 					// verify-open deadline retires the task (refund, no fault).
-					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+					return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.SelectionRandomnessHeight, rowBytes)
 				}
 				if err != nil {
 					return deadlineSweepPending, rowBytes, err
@@ -598,9 +612,9 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 				return deadlineSweepPending, rowBytes, err
 			}
 			if union.Status != types.TaskCandidateStageStatusV1_TASK_CANDIDATE_STAGE_STATUS_V1_FINALIZING ||
-				union.WindowCloseHeight != window.HandraiseCloseHeight || union.GetSelectionRandomnessHeight() != height ||
+				union.WindowCloseHeight != window.HandraiseCloseHeight || union.GetSelectionRandomnessHeight() != window.SelectionRandomnessHeight ||
 				cursor.Status != types.FinalizeCursorStatusV1_FINALIZE_CURSOR_STATUS_V1_WAITING_RANDOMNESS ||
-				cursor.GetRandomnessHeight() != height {
+				cursor.GetRandomnessHeight() != window.SelectionRandomnessHeight {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "verifier selection frozen state is non-canonical")
 			}
 			advanced, applyBytes, err := k.finalizeVerifierAssignmentAtHeight(ctx, taskID, window, union, cursor, currentHeight)
@@ -609,7 +623,7 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 				// A selected verifier lost its live backing after the legal set
 				// froze. There is no redraw, so retire this row like a short
 				// window and let the verify-open deadline fail the task.
-				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, height, rowBytes)
+				return k.retireVerifierRowToFallbackDeadline(ctx, taskID, window, window.SelectionRandomnessHeight, rowBytes)
 			}
 			if err != nil {
 				return deadlineSweepPending, rowBytes, err
@@ -622,16 +636,11 @@ func (k Keeper) processVerifierSelectionRandomnessIndexWithBudget(ctx context.Co
 }
 
 func (k Keeper) BeginBlocker(ctx context.Context) error {
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	if sdkCtx.BlockHeight() <= 0 {
-		return nil
-	}
-	if curMs := sdkCtx.BlockTime().UnixMilli(); curMs > 0 {
-		if _, err := k.RecordBlockConsensusTimestampMs(ctx, curMs); err != nil {
-			return err
-		}
-	}
-	return nil
+	// ADR-0047 consensus timestamp tracking is disabled pending design
+	// finalization and a dedicated governance upgrade plan (F-05).
+	//
+	// V1 protocol: the outage clock ticks. A no-op until the clock exists.
+	return k.v1BeginBlock(ctx)
 }
 
 func (k Keeper) EndBlocker(ctx context.Context) error {
@@ -642,11 +651,6 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}
 	if err := k.EnsureCurrentStoreSchema(ctx); err != nil {
 		return err
-	}
-	if curMs := sdkCtx.BlockTime().UnixMilli(); curMs > 0 {
-		if _, err := k.RecordBlockConsensusTimestampMs(ctx, curMs); err != nil {
-			return err
-		}
 	}
 	currentHeight := uint64(blockHeight)
 	params, err := k.Params.Get(ctx)
@@ -669,11 +673,16 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := k.hubKeeper.ConsumeEndBlockBudget(ctx, currentHeight, result.Total, serializedBytes); err != nil {
+	sharedVisited := uint64(0)
+	if result.Total > result.AnchorPanel {
+		sharedVisited = result.Total - result.AnchorPanel
+	}
+	if err := k.hubKeeper.ConsumeEndBlockBudget(ctx, currentHeight, sharedVisited, serializedBytes); err != nil {
 		return err
 	}
-	_, err = k.AdvanceDueWorkerEpochAudits(ctx, min(maxPerBlock, DefaultMaxWorkerEpochAuditsPerBlock))
-	return err
+	// V1 protocol: the audit draw and its queues. A no-op until the outage
+	// clock exists.
+	return k.v1EndBlock(ctx)
 }
 
 // RunEndBlockDeadlineSweeps is the fixed EndBlock schedule. `maxPerBlock` is the
@@ -686,12 +695,67 @@ func (k Keeper) RunEndBlockDeadlineSweeps(ctx context.Context, currentHeight uin
 	return result, err
 }
 
+// maxAnchorPanelSweepBytesPerBlockV1 is the dedicated per-block serialized-byte
+// budget for the anchor panel queue (AnchorPanelDueIndex), isolated from the
+// task expiry/prune queues so deadline backlogs cannot starve panel formation
+// or draws (P-02).
+const maxAnchorPanelSweepBytesPerBlockV1 = uint64(1 << 20)
+
+// deferFailedVerifyRoundRow moves a failing VerifyRoundIndexKey row forward by
+// deadlineSweepFailureRetryBlocksV1 and logs the failure so a single corrupt
+// round-index row cannot halt EndBlocker or starve rows behind it (P-03).
+func (k Keeper) deferFailedVerifyRoundRow(
+	ctx context.Context,
+	set collections.KeySet[types.VerifyRoundIndexKey],
+	key types.VerifyRoundIndexKey,
+	currentHeight uint64,
+	cause error,
+) error {
+	retryHeight, overflow := checkedAddUint64(currentHeight, deadlineSweepFailureRetryBlocksV1)
+	if overflow {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "verify round sweep retry height overflow")
+	}
+	sdk.UnwrapSDKContext(ctx).Logger().Error(
+		"verify round index sweep deferred a failing row",
+		"task_id", fmt.Sprintf("%x", []byte(key.K2())),
+		"verify_round", key.K3(),
+		"deadline_height", key.K1(),
+		"current_height", currentHeight,
+		"retry_height", retryHeight,
+		"error", cause,
+	)
+	if err := set.Remove(ctx, key); err != nil {
+		return err
+	}
+	return set.Set(ctx, types.NewVerifyRoundIndexKey(retryHeight, key.K2(), key.K3()))
+}
+
+func (k Keeper) runDedicatedAnchorPanelSweep(ctx context.Context, currentHeight, maxPerBlock uint64) (uint64, error) {
+	if maxPerBlock == 0 {
+		return 0, nil
+	}
+	maxByBytes := maxAnchorPanelSweepBytesPerBlockV1 / anchorPanelSweepConservativeBytesV1
+	if maxByBytes == 0 {
+		maxByBytes = 1
+	}
+	limit := min(maxPerBlock, maxByBytes)
+	return k.processAnchorPanelDue(ctx, currentHeight, limit)
+}
+
 func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	ctx context.Context,
 	currentHeight, maxPerBlock, maxSerializedBytes, globalBudget uint64,
 ) (EndBlockSweepResult, uint64, error) {
 	var result EndBlockSweepResult
+	// P-02: Run the anchor panel queue under its own dedicated per-block step
+	// and byte budget independent of the shared task expiry/prune budget.
+	panelVisited, err := k.runDedicatedAnchorPanelSweep(ctx, currentHeight, maxPerBlock)
+	if err != nil {
+		return result, 0, err
+	}
+	result.AnchorPanel = panelVisited
 	if maxPerBlock == 0 || maxSerializedBytes == 0 || globalBudget == 0 {
+		result.Total = panelVisited
 		return result, 0, nil
 	}
 	if maxPerBlock > globalBudget {
@@ -784,6 +848,43 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 			return deadlineQueueHead{deadline: key.K1(), primaryID: key.K2()}, true, nil
 		}
 	}
+	isolatedVerifyRoundRun := func(
+		set collections.KeySet[types.VerifyRoundIndexKey],
+		processor func(context.Context, uint64, uint64, uint64) (deadlineSweepUsage, error),
+	) func(context.Context, uint64, uint64, uint64) (deadlineSweepUsage, error) {
+		return func(ctx context.Context, height, limit, bytesLimit uint64) (deadlineSweepUsage, error) {
+			iter, iterErr := set.Iterate(ctx, nil)
+			if iterErr != nil {
+				return deadlineSweepUsage{}, iterErr
+			}
+			var headKey types.VerifyRoundIndexKey
+			hasHead := false
+			if iter.Valid() {
+				if k, kErr := iter.Key(); kErr == nil && k.K1() <= height {
+					headKey = k
+					hasHead = true
+				}
+			}
+			_ = iter.Close()
+			if !hasHead {
+				return deadlineSweepUsage{}, nil
+			}
+			sdkCtx := sdk.UnwrapSDKContext(ctx)
+			cacheCtx, write := sdkCtx.CacheContext()
+			usage, runErr := processor(sdk.WrapSDKContext(cacheCtx), height, limit, bytesLimit)
+			if runErr != nil {
+				if defErr := k.deferFailedVerifyRoundRow(ctx, set, headKey, height, runErr); defErr != nil {
+					return deadlineSweepUsage{}, defErr
+				}
+				return deadlineSweepUsage{
+					visited:         1,
+					serializedBytes: deadlineIndexRowBytes(headKey.K2(), true),
+				}, nil
+			}
+			write()
+			return usage, nil
+		}
+	}
 	withdraw := k.newSessionPendingQueue(sessionPendingWithdraw)
 	keyChange := k.newSessionPendingQueue(sessionPendingKeyChange)
 	cancel := k.newSessionPendingQueue(sessionPendingCancel)
@@ -794,9 +895,9 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		{endBlockPrioritySessionKeyChange, keyChange.head, keyChange.run, func(n uint64) { result.SessionKeyChange += n }},
 		{endBlockPriorityOrderCancel, cancel.head, cancel.run, func(n uint64) { result.OrderCancel += n }},
 		{endBlockPriorityTakeoverActivation, takeover.head, takeover.run, func(n uint64) { result.TakeoverActivation += n }},
-		{endBlockPriorityVerifierWindowBuild, verifyRoundHead(k.VerifierWindowBuildIndex), k.processVerifierWindowBuildIndexWithBudget, func(n uint64) { result.VerifierWindowBuild += n }},
-		{endBlockPriorityVerifierHandraiseClose, verifyRoundHead(k.VerifierHandraiseCloseIndex), k.processVerifierHandraiseCloseIndexWithBudget, func(n uint64) { result.VerifierHandraiseClose += n }},
-		{endBlockPriorityVerifierSelectionRandomness, verifyRoundHead(k.VerifierSelectionRandomnessIndex), k.processVerifierSelectionRandomnessIndexWithBudget, func(n uint64) { result.VerifierSelectionRandomness += n }},
+		{endBlockPriorityVerifierWindowBuild, verifyRoundHead(k.VerifierWindowBuildIndex), isolatedVerifyRoundRun(k.VerifierWindowBuildIndex, k.processVerifierWindowBuildIndexWithBudget), func(n uint64) { result.VerifierWindowBuild += n }},
+		{endBlockPriorityVerifierHandraiseClose, verifyRoundHead(k.VerifierHandraiseCloseIndex), isolatedVerifyRoundRun(k.VerifierHandraiseCloseIndex, k.processVerifierHandraiseCloseIndexWithBudget), func(n uint64) { result.VerifierHandraiseClose += n }},
+		{endBlockPriorityVerifierSelectionRandomness, verifyRoundHead(k.VerifierSelectionRandomnessIndex), isolatedVerifyRoundRun(k.VerifierSelectionRandomnessIndex, k.processVerifierSelectionRandomnessIndexWithBudget), func(n uint64) { result.VerifierSelectionRandomness += n }},
 		{endBlockPriorityAnchorSampling, taskHead(k.AnchorSamplingDueIndex), conservativeRun(k.processAnchorSamplingDue, anchorSamplingSweepConservativeBytesV1), func(n uint64) { result.AnchorSampling += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_WORKER_INFER), taskHead(k.InferDeadlineIndex), recordedRun(k.processExpiredInferDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.InferDeadline += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_VERIFY_OPEN), taskHead(k.VerifyOpenDeadlineIndex), recordedRun(k.processExpiredVerifyOpenDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.VerifyOpenDeadline += n }},
@@ -805,10 +906,9 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_VERIFY_FINAL), taskHead(k.VerifyDeadlineIndex), recordedRun(k.processExpiredVerifyDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.VerifyDeadline += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_CHALLENGE_WINDOW_CLOSE), taskHead(k.ChallengeWindowCloseIndex), recordedRun(k.processExpiredChallengeWindowCloses, taskDeadlineConservativeBytesV1), func(n uint64) { result.ChallengeWindowClose += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_VERIFIER_VALUE_EVIDENCE_WINDOW_CLOSE), taskHead(k.ValueEvidenceWindowCloseIndex), recordedRun(k.processValueEvidenceWindowCloses, taskDeadlineConservativeBytesV1), func(n uint64) { result.ValueEvidenceClose += n }},
-		{endBlockPriorityAnchorPanel, taskHead(k.AnchorPanelDueIndex), conservativeRun(k.processAnchorPanelDue, anchorPanelSweepConservativeBytesV1), func(n uint64) { result.AnchorPanel += n }},
 		{endBlockPriorityWorkerBatchClose, batchHead(k.WorkerBatchCloseIndex), conservativeRun(k.processWorkerBatchCloses, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
 		{endBlockPriorityWorkerBatchQueue, batchHead(k.WorkerBatchQueue), conservativeRun(k.processWorkerBatchQueue, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
-		{endBlockQueuePriority(21), verifyRoundHead(k.RoundEconomicEffectApplyIndex), k.processRoundEconomicEffectApplyIndexWithBudget, func(n uint64) { result.RoundEconomicEffect += n }},
+		{endBlockQueuePriority(21), verifyRoundHead(k.RoundEconomicEffectApplyIndex), isolatedVerifyRoundRun(k.RoundEconomicEffectApplyIndex, k.processRoundEconomicEffectApplyIndexWithBudget), func(n uint64) { result.RoundEconomicEffect += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_TASK_SETTLEMENT), taskHead(k.SettlementDeadlineIndex), recordedRun(k.processExpiredSettlementDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.Settlement += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_EVIDENCE_CLEANUP), taskHead(k.EvidenceCleanupIndex), conservativeRun(k.processEvidenceCleanupEndBlock, evidenceCleanupConservativeBytesV1), func(n uint64) { result.EvidenceCleanup += n }},
 		{endBlockPriorityParamsHistoryPrune, paramsPrune.head, paramsPrune.run, func(n uint64) { result.ParamsHistoryPrune += n }},
@@ -930,6 +1030,7 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		}
 	}
 
+	result.Total += panelVisited
 	return result, serializedBytes, nil
 }
 

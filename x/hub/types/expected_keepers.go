@@ -154,6 +154,26 @@ type TaskSafetyWindows struct {
 	VerifyOpenDeadlineBlocks     uint64
 	SelfRescueMarginBlocks       uint64
 	MinimumBuilderSetLeadBlocks  uint64
+	// V1ProtocolEnabled and V1MaxVrfWaitBlocks carry the Task V1 switch of the
+	// parameters in force, for the two-way check against the Hub parameters.
+	V1ProtocolEnabled  bool
+	V1MaxVrfWaitBlocks uint64
+	// V1 protocol, C2: the settlement period and publication window the Hub
+	// unbonding period must cover, and the gray sizes a model audit
+	// configuration is checked against.
+	V1BatchSettlementPeriodBlocks  uint64
+	V1BatchPublicationWindowBlocks uint64
+	V1GrayWindowSize               uint32
+	V1GrayProbeOrders              uint32
+	V1GrayWatchMaxBatches          uint32
+	V1MaxGrayFalseTriggerPpm       uint32
+	V1DefaultGrayRateHonestBps     uint32
+	V1DefaultGrayWindowTrigger     uint32
+	V1DefaultGrayProbeTrigger      uint32
+	V1DefaultGrayWatchTrigger      uint32
+	// V1 protocol, C3: the cap a Verifier's declared in-flight count is
+	// checked against.
+	V1MaxVerifierInflightCap uint32
 }
 
 type MsgServerDependencies struct {

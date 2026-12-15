@@ -47,7 +47,7 @@ func TestRegisterModelProfileManifestURI(t *testing.T) {
 	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithChainID(chainID).WithBlockHeight(25))
 	registrant := hubIdentity(t, 172)
 	registerHubTestAccount(t, f, registrant)
-	server := keeper.NewMsgServerImpl(f.keeper)
+	server := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{TaskSafetyWindowProvider: staticTaskSafetyWindows{}})
 	query := keeper.NewQueryServerImpl(f.keeper)
 
 	register := func(label, uri string) (*types.MsgRegisterModelProfileResponse, error) {
@@ -107,7 +107,7 @@ func TestRegisterModelProfileManifestURIUsesParam(t *testing.T) {
 	registrant := hubIdentity(t, 173)
 	registerHubTestAccount(t, f, registrant)
 	f.bank.add(registrant.Address, businessDenom, modelFee)
-	server := keeper.NewMsgServerImpl(f.keeper)
+	server := keeper.NewMsgServerImpl(f.keeper, types.MsgServerDependencies{TaskSafetyWindowProvider: staticTaskSafetyWindows{}})
 
 	profile := testModelProfileProjection(chainID, registrant.Address, "model-param", 1, testServiceBondMinInitial)
 	profile.MinStake.Denom = businessDenom

@@ -41,6 +41,13 @@ func (m msgServer) OpenChallengeRound(ctx context.Context, req *types.MsgOpenCha
 	} else if found {
 		return replay, nil
 	}
+	// V1 protocol (C2 §1): the paid re-audit is closed while the V1 protocol is
+	// on. A challenge round opened before stays and finishes as before.
+	if current, err := m.k.Params.Get(ctx); err != nil {
+		return nil, err
+	} else if v1TaskEnabled(current) {
+		return nil, errorsmod.Wrap(types.ErrInvalidOpenVerify, "challenge rounds are closed while the V1 protocol is enabled")
+	}
 
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	height, err := currentBlockHeight(ctx)

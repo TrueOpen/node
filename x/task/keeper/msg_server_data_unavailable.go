@@ -24,6 +24,12 @@ func (m msgServer) ReportDataUnavailable(ctx context.Context, req *types.MsgRepo
 	if len(req.TaskId) != types.Hash32Len || bytes.Equal(req.TaskId, make([]byte, types.Hash32Len)) {
 		return nil, status.Errorf(codes.InvalidArgument, "task_id must be a non-zero %d-byte hash", types.Hash32Len)
 	}
+	// V1 off-chain wiring, package B: a task whose frozen parameters enable
+	// the V1 protocol reports on its locked audit material
+	// (v1pb_data_unavailable.go). Every other task keeps the rules below.
+	if taskKey := types.NewTaskKey(req.TaskId); m.k.v1TaskForDataUnavailable(ctx, taskKey) {
+		return m.reportV1DataUnavailable(ctx, req, taskKey)
+	}
 	if !isPhase0VerifyRound(req.VerifyRound) {
 		return nil, status.Error(codes.InvalidArgument, "verify_round is unsupported")
 	}

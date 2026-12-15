@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	"github.com/TrueOpen/wire/dispatch"
@@ -310,5 +311,172 @@ func (k Keeper) ProcessServiceKeyRotations(ctx context.Context, nextHeight uint6
 		mustEmitHubEvent(cache, &types.EventServiceKeyRotated{ParticipantType: identity.ParticipantType, Operator: identity.OperatorAddress, OldServiceAddress: oldAddress, NewServiceAddress: identity.ServiceAddress, AuthorizationNonce: identity.AuthorizationNonce})
 	}
 	commit()
+	return nil
+}
+
+// EventTypeServiceKeyRotationCancelled is emitted when a due service-key
+// rotation fails validation at the epoch boundary and is atomically cancelled
+// instead of halting consensus (R3-node-03).
+const EventTypeServiceKeyRotationCancelled = "service_key_rotation_cancelled"
+
+// EventTypeServiceKeyRotationIndexDropped is emitted when both due service-key
+// rotation activation and pending-state cancellation fail on an inconsistent
+// row, and EndBlocker drops only the stale activation index entry so subsequent
+// operators' rotations still execute (R4-node-01).
+const EventTypeServiceKeyRotationIndexDropped = "service_key_rotation_index_dropped"
+
+// processServiceKeyRotationsEndBlock isolates per-operator rotation errors
+// inside CacheContext during EndBlocker so one malformed rotation entry logs,
+// atomically cancels its pending rotation + activation index (or, if
+// cancellation itself fails on inconsistent state, drops only the corrupt
+// activation index entry), and continues without blocking healthy sibling
+// operators (P-03, R3-node-03, R4-node-01).
+func (k Keeper) processServiceKeyRotationsEndBlock(ctx context.Context, nextHeight uint64) error {
+	length, err := k.epochLengthBlocks(ctx)
+	if err != nil {
+		return err
+	}
+	start, _, err := epochHeightRange(epochForHeight(nextHeight, length), length)
+	if err != nil || start != nextHeight {
+		return err
+	}
+	iter, err := k.ServiceKeyRotationActivationIndex.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	keys := make([]types.ServiceKeyRotationActivationKey, 0)
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			_ = iter.Close()
+			return err
+		}
+		if key.K1() > nextHeight {
+			break
+		}
+		keys = append(keys, key)
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range keys {
+		cacheCtx, write := sdkCtx.CacheContext()
+		cache := sdk.WrapSDKContext(cacheCtx)
+		if rotErr := k.applySingleServiceKeyRotation(cache, key, nextHeight, length); rotErr != nil {
+			sdkCtx.Logger().Error("service key rotation failed in EndBlocker; atomically cancelling pending rotation",
+				"participant_type", key.K2(), "operator", key.K3(), "effective_height", key.K1(), "err", rotErr)
+			if cancelErr := k.cancelFailedServiceKeyRotation(ctx, key, rotErr); cancelErr != nil {
+				sdkCtx.Logger().Error("service key rotation cancellation also failed; dropping corrupt activation index row and continuing",
+					"participant_type", key.K2(), "operator", key.K3(), "effective_height", key.K1(),
+					"activation_err", rotErr, "cancel_err", cancelErr)
+				if dropErr := k.dropCorruptServiceKeyRotationIndex(ctx, key, rotErr, cancelErr); dropErr != nil {
+					return dropErr
+				}
+			}
+			continue
+		}
+		write()
+	}
+	return nil
+}
+
+func (k Keeper) dropCorruptServiceKeyRotationIndex(
+	ctx context.Context,
+	key types.ServiceKeyRotationActivationKey,
+	rotErr, cancelErr error,
+) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	dropCacheCtx, writeDrop := sdkCtx.CacheContext()
+	dropCache := sdk.WrapSDKContext(dropCacheCtx)
+	if err := k.ServiceKeyRotationActivationIndex.Remove(dropCache, key); err != nil {
+		return err
+	}
+	dropCacheCtx.EventManager().EmitEvent(sdk.NewEvent(
+		EventTypeServiceKeyRotationIndexDropped,
+		sdk.NewAttribute("operator", key.K3()),
+		sdk.NewAttribute("participant_type", strconv.FormatInt(int64(key.K2()), 10)),
+		sdk.NewAttribute("effective_height", strconv.FormatUint(key.K1(), 10)),
+		sdk.NewAttribute("activation_error", rotErr.Error()),
+		sdk.NewAttribute("cancel_error", cancelErr.Error()),
+	))
+	writeDrop()
+	return nil
+}
+
+func (k Keeper) cancelFailedServiceKeyRotation(ctx context.Context, key types.ServiceKeyRotationActivationKey, rotErr error) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	cancelCacheCtx, writeCancel := sdkCtx.CacheContext()
+	cancelCache := sdk.WrapSDKContext(cancelCacheCtx)
+	role, operator := shared.ParticipantType(key.K2()), key.K3()
+	if err := k.cancelPendingServiceKeyRotation(cancelCache, role, operator); err != nil {
+		return err
+	}
+	hasIndex, err := k.ServiceKeyRotationActivationIndex.Has(cancelCache, key)
+	if err != nil {
+		return err
+	}
+	if hasIndex {
+		if err := k.ServiceKeyRotationActivationIndex.Remove(cancelCache, key); err != nil {
+			return err
+		}
+	}
+	cancelCacheCtx.EventManager().EmitEvent(sdk.NewEvent(
+		EventTypeServiceKeyRotationCancelled,
+		sdk.NewAttribute("operator", operator),
+		sdk.NewAttribute("participant_type", strconv.FormatInt(int64(key.K2()), 10)),
+		sdk.NewAttribute("effective_height", strconv.FormatUint(key.K1(), 10)),
+		sdk.NewAttribute("reason", rotErr.Error()),
+	))
+	writeCancel()
+	return nil
+}
+
+func (k Keeper) applySingleServiceKeyRotation(
+	cache context.Context,
+	key types.ServiceKeyRotationActivationKey,
+	nextHeight, length uint64,
+) error {
+	pending, err := k.ReadPendingServiceKeyRotation(cache, shared.ParticipantType(key.K2()), key.K3())
+	if err != nil {
+		return err
+	}
+	if pending.EffectiveHeight != key.K1() || key.K1() > nextHeight {
+		return fmt.Errorf("service key activation index does not match its fixed height")
+	}
+	identity, err := k.loadParticipantIdentity(cache, pending.ParticipantType, pending.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	if err := pending.Validate(length, identity.AuthorizationNonce, identity.ServiceAddress); err != nil {
+		return err
+	}
+	oldAddress, oldNonce := identity.ServiceAddress, identity.AuthorizationNonce
+	identity.PreviousServicePubkey = bytes.Clone(identity.ServicePubkey)
+	identity.PreviousAuthorizationNonce = oldNonce
+	identity.PreviousRetiredHeight = nextHeight
+	if identity.RevokedHeight != 0 {
+		identity.PreviousRetiredHeight = min(nextHeight, identity.RevokedHeight)
+	}
+	identity.RevokedHeight = 0
+	identity.ServiceAddress, err = k.pendingServiceAddress(pending)
+	if err != nil {
+		return err
+	}
+	identity.ServicePubkey = bytes.Clone(pending.NewServicePubkey)
+	identity.AuthorizationNonce = pending.NextServiceAuthorizationNonce
+	identity.ServiceKeyStatus = types.ServiceKeyStatusActive
+	identity.UpdatedHeight = nextHeight
+	if err := k.cancelPendingServiceKeyRotation(cache, pending.ParticipantType, pending.OperatorAddress); err != nil {
+		return err
+	}
+	if err := k.persistParticipantIdentity(cache, identity, oldAddress, oldNonce); err != nil {
+		return err
+	}
+	mustEmitHubEvent(cache, &types.EventServiceKeyRotated{
+		ParticipantType: identity.ParticipantType, Operator: identity.OperatorAddress,
+		OldServiceAddress: oldAddress, NewServiceAddress: identity.ServiceAddress,
+		AuthorizationNonce: identity.AuthorizationNonce,
+	})
 	return nil
 }

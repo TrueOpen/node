@@ -95,6 +95,13 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.EnsureParamsVersionInvariant(cache); err != nil {
 		return err
 	}
+	if _, err := k.rebuildEscrowBalanceTotal(cache); err != nil {
+		return err
+	}
+	// V1 protocol: audit draw state. Nothing is written for a genesis without it.
+	if err := k.initV1Genesis(cache, genesis); err != nil {
+		return err
+	}
 	write()
 	return nil
 }
@@ -775,6 +782,10 @@ func (k Keeper) rebuildGenesisIndexes(ctx context.Context, genesis types.Genesis
 	}
 
 	coreByTask := make(map[string]types.TaskCoreState, len(genesis.TaskCores))
+	v1Tasks := make(map[string]struct{}, len(genesis.TaskAuditMetas))
+	for _, meta := range genesis.TaskAuditMetas {
+		v1Tasks[genesisHex(meta.TaskId)] = struct{}{}
+	}
 	terminalByTask := make(map[string]types.TaskTerminalSummaryState, len(genesis.TaskTerminalSummaries))
 
 	for _, core := range genesis.TaskCores {
@@ -901,6 +912,11 @@ func (k Keeper) rebuildGenesisIndexes(ctx context.Context, genesis types.Genesis
 			if err := setGenesisVerifyRoundIndex(ctx, k.VerifierWindowBuildIndex, "verifier_window_build_index", window.WindowRandomnessHeight, taskID, window.VerifyRound); err != nil {
 				return err
 			}
+		}
+		// V1 protocol: a V1 task waits for the audit draw (or its conclusion),
+		// not for a sampling height or a verify-open deadline.
+		if _, v1 := v1Tasks[genesisHex(window.TaskId)]; v1 && window.VerifyRound == types.VerifyRoundV1 {
+			continue
 		}
 		if !assigned && window.Status != types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_PRUNED {
 			core := coreByTask[genesisHex(window.TaskId)]
@@ -1237,6 +1253,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if err := k.exportParamsVersionGenesis(ctx, genesis); err != nil {
+		return nil, err
+	}
+	if err := k.exportV1Genesis(ctx, genesis); err != nil {
 		return nil, err
 	}
 	if err := genesis.Validate(); err != nil {

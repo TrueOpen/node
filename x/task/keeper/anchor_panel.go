@@ -131,10 +131,16 @@ func (k Keeper) clearAnchorPanelDue(ctx context.Context, taskKey types.TaskKey) 
 }
 
 func (k Keeper) setAnchorPanelMemberIndex(ctx context.Context, taskKey types.TaskKey, members []string, present bool) error {
-	ext, hasExt := k.hubKeeper.(types.ADR0047HubKeeper)
-	var workUnits uint64
-	if hasExt {
-		workUnits = k.taskVerifyWorkUnits(ctx, taskKey)
+	var (
+		ext       types.ADR0047HubKeeper
+		hasExt    bool
+		workUnits uint64
+	)
+	if adr0047LiveHooksEnabled {
+		ext, hasExt = k.hubKeeper.(types.ADR0047HubKeeper)
+		if hasExt {
+			workUnits = k.taskVerifyWorkUnits(ctx, taskKey)
+		}
 	}
 	for _, member := range members {
 		raw, err := k.sessionAddressToStore("panel member index", member)
@@ -142,9 +148,13 @@ func (k Keeper) setAnchorPanelMemberIndex(ctx context.Context, taskKey types.Tas
 			return err
 		}
 		key := types.NewVerifierActiveJobKey(raw, taskKey)
-		alreadyPresent, hasErr := k.AnchorPanelMemberIndex.Has(ctx, key)
-		if hasErr != nil {
-			return hasErr
+		var alreadyPresent bool
+		if hasExt {
+			var hasErr error
+			alreadyPresent, hasErr = k.AnchorPanelMemberIndex.Has(ctx, key)
+			if hasErr != nil {
+				return hasErr
+			}
 		}
 		if present {
 			err = k.AnchorPanelMemberIndex.Set(ctx, key)
@@ -569,6 +579,35 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 			case !ready:
 				err = k.setAnchorPanelDue(ctx, taskKey, height+1)
 			default:
+				if height > window.WindowRandomnessHeight {
+					// P-02: Under EndBlock backlog, measure the hand-raise window and draw
+					// retry deadline from the actual materialization visit height rather
+					// than the original enqueue height so Builders/Verifiers still get a
+					// full hand-raise window and draw beacon deadline.
+					handraiseClose, o1 := checkedHeightAdd(height, params.Challenge.HandraiseWindowBlocks)
+					selectionHeight, o2 := checkedHeightAdd(handraiseClose, params.Challenge.AssignmentDelayBlocks)
+					assignmentDeadline, o3 := checkedHeightAdd(selectionHeight, params.Challenge.AssignmentDelayBlocks)
+					if o1 || o2 || o3 {
+						err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)
+						break
+					}
+					oldSelectionHeight := selection.Window.SelectionRandomnessHeight
+					if selectionHeight != oldSelectionHeight {
+						consumer := fmt.Sprintf("%x", []byte(taskKey))
+						if err = k.hubKeeper.AcquireBeaconConsumerRef(ctx, selectionHeight,
+							hubtypes.BeaconConsumerKindVerifierSelection, consumer); err != nil {
+							break
+						}
+						if err = k.hubKeeper.ReleaseBeaconConsumerRef(ctx, oldSelectionHeight,
+							hubtypes.BeaconConsumerKindVerifierSelection, consumer); err != nil {
+							break
+						}
+					}
+					selection.Window.HandraiseCloseHeight = handraiseClose
+					selection.Window.BuilderProposalCloseHeight = handraiseClose
+					selection.Window.SelectionRandomnessHeight = selectionHeight
+					selection.Window.AssignmentDeadlineHeight = assignmentDeadline
+				}
 				if err = k.saveAnchorPanelSelection(ctx, taskKey, selection); err == nil {
 					err = k.setAnchorPanelDue(ctx, taskKey, selection.Window.SelectionRandomnessHeight)
 				}
@@ -600,7 +639,10 @@ func (k Keeper) advanceAnchorPanel(ctx context.Context, taskKey types.TaskKey, h
 				countWindow()
 			}
 		default:
-			voteWindowBlocks := k.ComputeTaskScaledVerifyVoteWindowBlocks(ctx, taskKey, params.Verification.AnchorPanelVoteWindowBlocks)
+			voteWindowBlocks := params.Verification.AnchorPanelVoteWindowBlocks
+			if adr0047LiveHooksEnabled {
+				voteWindowBlocks = k.ComputeTaskScaledVerifyVoteWindowBlocks(ctx, taskKey, voteWindowBlocks)
+			}
 			deadline, overflow := checkedHeightAdd(height, voteWindowBlocks)
 			if overflow {
 				err = k.closeAnchorPanelRound(ctx, taskKey, &audit, noConclusion, height)

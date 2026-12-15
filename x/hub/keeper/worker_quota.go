@@ -188,6 +188,14 @@ func (k Keeper) workerQuotaAnswer(ctx context.Context, operatorAddress string, r
 		}
 	}
 	current, hasPeriod := types.WorkerSettlementPeriod(height, periodBlocks)
+	// V1 protocol: the Task module numbers settlement periods from a schedule.
+	if scheduled, ok := k.workerSettlement.(interface {
+		CurrentWorkerSettlementPeriod(ctx context.Context, height uint64) (uint64, bool, error)
+	}); ok {
+		if current, hasPeriod, err = scheduled.CurrentWorkerSettlementPeriod(ctx, height); err != nil {
+			return nil, err
+		}
+	}
 	if requestedPeriod == 0 {
 		answer.Period = current
 	}

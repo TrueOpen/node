@@ -218,10 +218,16 @@ func (s ProfileState) validateTextExecution() error {
 		s.BatchVerification.RejectMinSampleRejectRatioBps != 0 {
 		return fmt.Errorf("only SINGLE_SAMPLE with disabled zero batch configuration is supported")
 	}
-	if s.VerificationProfile.JudgmentFunctionVersion != shared.JudgmentFunctionVersionV1 ||
-		s.VerificationProfile.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 ||
-		s.VerificationProfile.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 {
+	if !shared.IsTextVerificationVersions(s.VerificationProfile.JudgmentFunctionVersion, s.VerificationProfile.MetricAggregateProofVersion) ||
+		s.VerificationProfile.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 {
 		return fmt.Errorf("unsupported profile verification wire identifiers")
+	}
+	// I8 (audit M3): an anomaly-budget profile's averaged reject lines must
+	// be reachable after the budget's discount.
+	if shared.IsAnomalyBudgetJudgment(s.VerificationProfile.JudgmentFunctionVersion) {
+		if err := shared.ValidateAnomalyBudgetRejectLines(s.VerificationProfile.Metrics, s.VerificationThresholds); err != nil {
+			return err
+		}
 	}
 	if s.VerificationProfile.TokenScope != shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS ||
 		s.VerificationProfile.Metrics.NumericScale != shared.NumericScale_NUMERIC_SCALE_FP_1E6 {

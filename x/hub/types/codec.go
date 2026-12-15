@@ -26,6 +26,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgRegisterModelProfile{}, "trueopen/x/hub/MsgRegisterModelProfile"},
 	{&MsgSetModelStatus{}, "trueopen/x/hub/MsgSetModelStatus"},
 	{&MsgSetProfileStatus{}, "trueopen/x/hub/MsgSetProfileStatus"},
+	{&MsgSetModelAuditConfig{}, "trueopen/x/hub/MsgSetModelAuditConfig"},
 	{&MsgStakeService{}, "trueopen/x/hub/MsgStakeService"},
 	{&MsgBeginServiceUnstake{}, "trueopen/x/hub/MsgBeginServiceUnstake"},
 	{&MsgWithdrawServiceUnbonded{}, "trueopen/x/hub/MsgWithdrawServiceUnbonded"},
@@ -35,6 +36,11 @@ var msgRegistrations = []msgRegistration{
 	{&MsgEmergencyFreezeVote{}, "trueopen/x/hub/MsgEmergencyFreezeVote"},
 	{&MsgUpdateTimeoutBucket{}, "trueopen/x/hub/MsgUpdateTimeoutBucket"},
 	{&MsgRunRewardEpoch{}, "trueopen/x/hub/MsgRunRewardEpoch"},
+	{&MsgSetVerifierCapacity{}, "trueopen/x/hub/MsgSetVerifierCapacity"},
+	{&MsgSetVerifierServicePause{}, "trueopen/x/hub/MsgSetVerifierServicePause"},
+	{&MsgReactivateVerifier{}, "trueopen/x/hub/MsgReactivateVerifier"},
+	{&MsgSwitchServiceRoleLock{}, "trueopen/x/hub/MsgSwitchServiceRoleLock"},
+	{&MsgWithdrawModelSupport{}, "trueopen/x/hub/MsgWithdrawModelSupport"},
 }
 
 // RegisterInterfaces registers all Hub-owned transaction messages.

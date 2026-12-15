@@ -20,6 +20,42 @@ import (
 // SetOperatorADR0047Capability validates and persists an operator's ADR-0047
 // hardware env_class_id, verification tracks, quantization spheres, staked Pool-P
 // Prover bond ($2,000 floor), and 60% in-flight verification work-unit capacity.
+
+// ResetDisabledADR0047InFlightWorkUnits zeroes any stale InFlightVerifyWorkUnits
+// counters accumulated under pre-disablement binaries during the
+// v0.6.12-multimodal-asr upgrade (R2-node-03).
+func (k Keeper) ResetDisabledADR0047InFlightWorkUnits(ctx context.Context) error {
+	iter, err := k.OperatorADR0047Capability.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	type update struct {
+		key string
+		rec internaltypes.OperatorADR0047CapabilityRecord
+	}
+	var dirty []update
+	for ; iter.Valid(); iter.Next() {
+		kv, kvErr := iter.KeyValue()
+		if kvErr != nil {
+			_ = iter.Close()
+			return kvErr
+		}
+		if kv.Value.InFlightVerifyWorkUnits != 0 {
+			rec := kv.Value
+			rec.InFlightVerifyWorkUnits = 0
+			dirty = append(dirty, update{key: kv.Key, rec: rec})
+		}
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	for _, u := range dirty {
+		if err := k.OperatorADR0047Capability.Set(ctx, u.key, u.rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 func (k Keeper) SetOperatorADR0047Capability(ctx context.Context, cap types.OperatorADR0047Capability) error {
 	addrBytes, canonicalAddr, err := k.requireCanonicalAddress("operator_address", cap.OperatorAddress)
 	if err != nil {

@@ -333,8 +333,10 @@ func (k Keeper) loadAnchorPanelEligibilityFacts(
 			return zero, fmt.Errorf("panel member is not separate from block production")
 		}
 	}
-	if err := k.checkADR0047PanelOperatorEligibility(ctx, core, assignment, profile, operator, uint64(sdkCtx.BlockHeight())); err != nil {
-		return zero, err
+	if adr0047LiveHooksEnabled {
+		if err := k.checkADR0047PanelOperatorEligibility(ctx, core, assignment, profile, operator, uint64(sdkCtx.BlockHeight())); err != nil {
+			return zero, err
+		}
 	}
 	return anchorPanelEligibilityFacts{
 		Capability: capability, Support: support, Bond: bond, MinStake: minStake,
@@ -428,12 +430,14 @@ func (k Keeper) freezeAnchorPanelSelection(
 	if err != nil || uint32(len(candidates)) < panelSize {
 		return none, false, nil
 	}
-	if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignment); reqErr != nil {
-		return none, false, nil
-	} else if enforceEnv {
-		candidates = k.filterHomogeneousWindowCandidates(ctx, candidates, requiredEnv)
-		if uint32(len(candidates)) < panelSize {
+	if adr0047LiveHooksEnabled {
+		if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignment); reqErr != nil {
 			return none, false, nil
+		} else if enforceEnv {
+			candidates = k.filterHomogeneousWindowCandidates(ctx, candidates, requiredEnv)
+			if uint32(len(candidates)) < panelSize {
+				return none, false, nil
+			}
 		}
 	}
 	windowSize, err := verifierWindowSize(uint32(len(candidates)), params.Weights.VerifierCandidateRatioPpm,
@@ -672,14 +676,16 @@ func (k Keeper) drawAnchorPanel(
 		params.Weights.MaxWeightedDrawAttemptsPerSelection == 0 {
 		return nil, nil, true, false
 	}
-	if core, err := k.TaskCore.Get(ctx, types.NewTaskKey(selection.TaskID)); err == nil {
-		assignmentState, _ := k.ReadTaskAssignment(ctx, types.NewTaskKey(selection.TaskID))
-		if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignmentState); reqErr != nil {
-			return nil, nil, true, false
-		} else if enforceEnv {
-			homogeneous := k.FilterHomogeneousPanelFacts(ctx, selection.Facts, requiredEnv)
-			if uint32(len(homogeneous)) < panelSize || len(homogeneous) != len(selection.Facts) {
+	if adr0047LiveHooksEnabled {
+		if core, err := k.TaskCore.Get(ctx, types.NewTaskKey(selection.TaskID)); err == nil {
+			assignmentState, _ := k.ReadTaskAssignment(ctx, types.NewTaskKey(selection.TaskID))
+			if requiredEnv, _, enforceEnv, reqErr := k.resolveTaskADR0047PanelRequirements(ctx, core, assignmentState); reqErr != nil {
 				return nil, nil, true, false
+			} else if enforceEnv {
+				homogeneous := k.FilterHomogeneousPanelFacts(ctx, selection.Facts, requiredEnv)
+				if uint32(len(homogeneous)) < panelSize || len(homogeneous) != len(selection.Facts) {
+					return nil, nil, true, false
+				}
 			}
 		}
 	}
@@ -749,12 +755,7 @@ func (k Keeper) resolveTaskADR0047PanelRequirements(
 			workerEnv = wCap.EnvClassID
 		}
 	}
-	profileEnvMatch := false
-	if profile, found := k.hubKeeper.GetProfileState(sdkCtx, core.ModelId, core.ProfileVersion); found {
-		if profile.ExecutionSnapshot.VerificationProfile.JudgmentFunctionVersion == shared.EnvClassMatchSentinel {
-			profileEnvMatch = true
-		}
-	}
+	_ = sdkCtx
 	gate, hasGate, gateErr := ext.GetProfileADR0047Gate(ctx, core.ModelId, core.ProfileVersion)
 	if gateErr != nil {
 		return "", 0, false, gateErr
@@ -772,10 +773,6 @@ func (k Keeper) resolveTaskADR0047PanelRequirements(
 			enforceEnvMatch = true
 			requiredEnvClassID = workerEnv
 		}
-	}
-	if profileEnvMatch && !enforceEnvMatch {
-		enforceEnvMatch = true
-		requiredEnvClassID = workerEnv
 	}
 	if enforceEnvMatch && requiredEnvClassID == "" {
 		return "", baselineVerifyWorkUnits, true, fmt.Errorf("homogeneous env_class_id required for profile %x/%d, but winner worker env_class_id is missing",
@@ -805,22 +802,8 @@ func (k Keeper) checkADR0047PanelOperatorEligibility(
 		}
 	}
 	workUnits := k.taskVerifyWorkUnits(ctx, types.NewTaskKey(core.TaskId))
-	if err := ext.CheckOperatorADR0047ProfileEligibility(ctx, operator, core.ModelId, core.ProfileVersion, workerEnv, workUnits, currentHeight); err != nil {
-		return err
-	}
-	if profile.ExecutionSnapshot.VerificationProfile.JudgmentFunctionVersion == shared.EnvClassMatchSentinel {
-		if workerEnv == "" {
-			return fmt.Errorf("winner worker lacks env_class_id for IVC_ENV_CLASS_MATCH")
-		}
-		opCap, found, err := ext.GetOperatorADR0047Capability(ctx, operator)
-		if err != nil {
-			return err
-		}
-		if !found || opCap.EnvClassID != workerEnv {
-			return fmt.Errorf("verifier %s env_class_id does not match worker env_class_id %q", operator, workerEnv)
-		}
-	}
-	return nil
+	_ = profile
+	return ext.CheckOperatorADR0047ProfileEligibility(ctx, operator, core.ModelId, core.ProfileVersion, workerEnv, workUnits, currentHeight)
 }
 
 func (k Keeper) filterHomogeneousWindowCandidates(

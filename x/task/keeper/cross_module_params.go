@@ -64,6 +64,21 @@ func taskSafetyWindowsFromParams(params types.TaskParamsV1) (hubtypes.TaskSafety
 		VerifyOpenDeadlineBlocks:     params.Deadlines.VerifyOpenDeadlineBlocks,
 		SelfRescueMarginBlocks:       params.Deadlines.SelfRescueMarginBlocks,
 		MinimumBuilderSetLeadBlocks:  notice,
+		V1ProtocolEnabled:            v1TaskEnabled(params),
+		V1MaxVrfWaitBlocks:           params.Verification.MaxVrfWaitBlocks,
+		// C2.
+		V1BatchSettlementPeriodBlocks:  params.Verification.BatchSettlementPeriodBlocks,
+		V1BatchPublicationWindowBlocks: params.Verification.BatchPublicationWindowBlocks,
+		V1GrayWindowSize:               params.Verification.GrayWindowSize,
+		V1GrayProbeOrders:              params.Verification.GrayProbeOrders,
+		V1GrayWatchMaxBatches:          params.Verification.GrayWatchMaxBatches,
+		V1MaxGrayFalseTriggerPpm:       params.Verification.MaxGrayFalseTriggerPpm,
+		V1DefaultGrayRateHonestBps:     params.Verification.DefaultGrayRateHonestBps,
+		V1DefaultGrayWindowTrigger:     params.Verification.DefaultGrayWindowTriggerCount,
+		V1DefaultGrayProbeTrigger:      params.Verification.DefaultGrayProbeTriggerCount,
+		V1DefaultGrayWatchTrigger:      params.Verification.DefaultGrayWatchTriggerCount,
+		// C3.
+		V1MaxVerifierInflightCap: params.Verification.MaxVerifierInflightCap,
 	}, nil
 }
 
@@ -71,6 +86,8 @@ func mergeTaskSafetyWindows(left, right hubtypes.TaskSafetyWindows) hubtypes.Tas
 	left.ChallengeResolveWindowBlocks = max(left.ChallengeResolveWindowBlocks, right.ChallengeResolveWindowBlocks)
 	left.EvidenceResponseWindowBlocks = max(left.EvidenceResponseWindowBlocks, right.EvidenceResponseWindowBlocks)
 	left.MinimumBuilderSetLeadBlocks = max(left.MinimumBuilderSetLeadBlocks, right.MinimumBuilderSetLeadBlocks)
+	// The V1 switch binds the Hub only while it is on in the parameters in
+	// force, which is always the left operand; a retired body does not.
 	if right.VerifyOpenDeadlineBlocks-right.SelfRescueMarginBlocks < left.VerifyOpenDeadlineBlocks-left.SelfRescueMarginBlocks {
 		left.VerifyOpenDeadlineBlocks, left.SelfRescueMarginBlocks = right.VerifyOpenDeadlineBlocks, right.SelfRescueMarginBlocks
 	}

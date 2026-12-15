@@ -169,64 +169,81 @@ func (k Keeper) ProcessParameterBucketActivations(ctx context.Context, currentHe
 	if err != nil {
 		return 0, 0, err
 	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	var firstErr error
 	for _, key := range keys {
 		if budget.exhausted() {
 			break
 		}
-		kind := shared.BucketKind(key.K2())
-		pointerKey := types.NewParameterBucketPointerKey(kind, key.K3())
-		pending, err := k.ParameterBucketPendingPointer.Get(ctx, pointerKey)
-		if errors.Is(err, collections.ErrNotFound) {
-			if err := k.ParameterBucketEffectiveIndex.Remove(ctx, key); err != nil {
-				return budgetErrorResult(budget, err)
+		rowCacheCtx, commitRow := sdkCtx.CacheContext()
+		rowBytes, rowErr := k.activateSingleParameterBucketRow(sdk.WrapSDKContext(rowCacheCtx), key, currentHeight)
+		if rowErr != nil {
+			sdkCtx.Logger().Error("parameter bucket activation row failed; isolating row",
+				"effective_height", key.K1(), "bucket_kind", key.K2(), "bucket_key", key.K3(), "version", key.K4(), "err", rowErr)
+			if firstErr == nil {
+				firstErr = rowErr
 			}
 			budget.charge(0)
 			continue
 		}
-		if err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		if pending.BucketKind != kind || pending.BucketKey != key.K3() || pending.PendingVersion != key.K4() || pending.EffectiveHeight != key.K1() {
-			return budgetErrorResult(budget, errorsmod.Wrap(types.ErrInvariantBroken, "parameter bucket effective index mismatch"))
-		}
-		body, err := k.GetParameterBucketVersion(ctx, kind, pending.BucketKey, pending.PendingVersion)
-		if err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		if body.EffectiveHeight != pending.EffectiveHeight || !bytes.Equal(body.ContentHash, pending.PendingContentHash) {
-			return budgetErrorResult(budget, errorsmod.Wrap(types.ErrInvariantBroken, "parameter bucket pending body mismatch"))
-		}
-		current, err := k.ParameterBucketCurrentPointer.Get(ctx, pointerKey)
-		if err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		old, err := k.GetParameterBucketVersion(ctx, kind, current.BucketKey, current.CurrentVersion)
-		if err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		if current.BucketKind != kind || current.BucketKey != pending.BucketKey ||
-			current.CurrentVersion == math.MaxUint64 || pending.PendingVersion != current.CurrentVersion+1 ||
-			!bytes.Equal(current.CurrentContentHash, old.ContentHash) {
-			return budgetErrorResult(budget, errorsmod.Wrap(types.ErrInvariantBroken, "parameter bucket current pointer does not match activation"))
-		}
-		if err := k.ParameterBucketCurrentPointer.Set(ctx, pointerKey, types.ParameterBucketCurrentPointerState{
-			BucketKind: kind, BucketKey: pending.BucketKey, CurrentVersion: pending.PendingVersion, CurrentContentHash: append([]byte(nil), pending.PendingContentHash...),
-		}); err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		if err := k.ParameterBucketPendingPointer.Remove(ctx, pointerKey); err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		if err := k.ParameterBucketEffectiveIndex.Remove(ctx, key); err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		if err := k.scheduleParameterBucketPruneIfEligible(ctx, old, currentHeight); err != nil {
-			return budgetErrorResult(budget, err)
-		}
-		budget.charge(pending.Size() + body.Size() + current.Size() + old.Size())
+		commitRow()
+		budget.charge(rowBytes)
 	}
 	visited, consumed := budget.result()
-	return visited, consumed, nil
+	return visited, consumed, firstErr
+}
+
+func (k Keeper) activateSingleParameterBucketRow(ctx context.Context, key types.ParameterBucketEffectiveIndexKeyQuad, currentHeight uint64) (int, error) {
+	kind := shared.BucketKind(key.K2())
+	pointerKey := types.NewParameterBucketPointerKey(kind, key.K3())
+	pending, err := k.ParameterBucketPendingPointer.Get(ctx, pointerKey)
+	if errors.Is(err, collections.ErrNotFound) {
+		if err := k.ParameterBucketEffectiveIndex.Remove(ctx, key); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if pending.BucketKind != kind || pending.BucketKey != key.K3() || pending.PendingVersion != key.K4() || pending.EffectiveHeight != key.K1() {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "parameter bucket effective index mismatch")
+	}
+	body, err := k.GetParameterBucketVersion(ctx, kind, pending.BucketKey, pending.PendingVersion)
+	if err != nil {
+		return 0, err
+	}
+	if body.EffectiveHeight != pending.EffectiveHeight || !bytes.Equal(body.ContentHash, pending.PendingContentHash) {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "parameter bucket pending body mismatch")
+	}
+	current, err := k.ParameterBucketCurrentPointer.Get(ctx, pointerKey)
+	if err != nil {
+		return 0, err
+	}
+	old, err := k.GetParameterBucketVersion(ctx, kind, current.BucketKey, current.CurrentVersion)
+	if err != nil {
+		return 0, err
+	}
+	if current.BucketKind != kind || current.BucketKey != pending.BucketKey ||
+		current.CurrentVersion == math.MaxUint64 || pending.PendingVersion != current.CurrentVersion+1 ||
+		!bytes.Equal(current.CurrentContentHash, old.ContentHash) {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "parameter bucket current pointer does not match activation")
+	}
+	if err := k.ParameterBucketCurrentPointer.Set(ctx, pointerKey, types.ParameterBucketCurrentPointerState{
+		BucketKind: kind, BucketKey: pending.BucketKey, CurrentVersion: pending.PendingVersion, CurrentContentHash: append([]byte(nil), pending.PendingContentHash...),
+	}); err != nil {
+		return 0, err
+	}
+	if err := k.ParameterBucketPendingPointer.Remove(ctx, pointerKey); err != nil {
+		return 0, err
+	}
+	if err := k.ParameterBucketEffectiveIndex.Remove(ctx, key); err != nil {
+		return 0, err
+	}
+	if err := k.scheduleParameterBucketPruneIfEligible(ctx, old, currentHeight); err != nil {
+		return 0, err
+	}
+	return pending.Size() + body.Size() + current.Size() + old.Size(), nil
 }
 
 func (k Keeper) ProcessParameterBucketPrunes(ctx context.Context, currentHeight, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {

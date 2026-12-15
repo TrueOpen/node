@@ -37,6 +37,43 @@ func (q *queryServer) InferReceipt(ctx context.Context, req *types.QueryInferRec
 	return &types.QueryInferReceiptResponse{Receipt: receipt}, nil
 }
 
+// TaskBillingAttestation returns the public V1 billing check attestation fields
+// of one task that has an accepted V1 receipt (C6). Per ruling R3-N3, audit
+// draw trigger reasons (trigger_kind / ops_force_audit) are strictly excluded.
+// For audio tasks (TTS and ASR, unit_kind == 2), builder_attested_billing_units
+// and InferReceiptV3.generated_token_count are both measured in milliseconds.
+func (q *queryServer) TaskBillingAttestation(ctx context.Context, req *types.QueryTaskBillingAttestationRequest) (*types.QueryTaskBillingAttestationResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	taskKey, err := requireQueryHash32("task_id", req.TaskId)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := q.k.V1.AuditMeta.Get(ctx, types.TaskKey(taskKey))
+	if err != nil {
+		return nil, queryVerificationStoreError(err, "task billing attestation")
+	}
+	if !bytes.Equal(meta.TaskId, req.TaskId) {
+		return nil, status.Error(codes.Internal, "task audit metadata primary key does not match task_id")
+	}
+	if meta.ReceiptHeight == 0 {
+		return nil, status.Error(codes.NotFound, "task billing attestation not found")
+	}
+	var digest []byte
+	if len(meta.AttestedBillingDigest) > 0 {
+		digest = append([]byte(nil), meta.AttestedBillingDigest...)
+	}
+	return &types.QueryTaskBillingAttestationResponse{
+		TaskId:                       append([]byte(nil), meta.TaskId...),
+		BillingCheckStatus:           meta.BillingStatus,
+		HasBuilderBillingAttestation: meta.HasBuilderAttestation,
+		BuilderAttestedBillingUnits:  meta.AttestedBillingUnits,
+		AttestedBillingDigest:        digest,
+		BillingAnomalyClass:          meta.BillingAnomalyClass,
+	}, nil
+}
+
 // VerifierCandidateWindow: SOURCE_FROZEN must be
 // FailedPrecondition, READY must return exactly window_size members in rank
 // order, PRUNED must return the header with empty members.
@@ -412,7 +449,18 @@ func (q *queryServer) loadVerifierAssignment(ctx context.Context, taskKey types.
 	if err != nil {
 		return types.VerifierAssignmentState{}, queryVerificationStoreError(err, "verifier assignment")
 	}
-	if err := q.validateVerifierAssignmentQueryRow(assignment, sdkContextFrom(ctx).ChainID(), taskKey, verifyRound); err != nil {
+	// A V1 round-1 assignment (v1CloseRoundOne) carries V1DrawRoundMarker.
+	// It is read as one only on a task frozen under the V1 protocol, so a
+	// marker anywhere else stays the invariant break it is.
+	v1Draw := false
+	if isV1DrawAssignment(assignment) {
+		params, err := q.k.ParamsForTask(ctx, taskKey)
+		if err != nil {
+			return types.VerifierAssignmentState{}, status.Error(codes.Internal, "V1 verifier assignment has no frozen task parameters")
+		}
+		v1Draw = v1TaskEnabled(params)
+	}
+	if err := q.validateVerifierAssignmentQueryRow(assignment, sdkContextFrom(ctx).ChainID(), taskKey, verifyRound, v1Draw); err != nil {
 		return types.VerifierAssignmentState{}, err
 	}
 	core, err := q.k.TaskCore.Get(ctx, taskKey)
@@ -434,6 +482,17 @@ func (q *queryServer) loadVerifierAssignment(ctx context.Context, taskKey types.
 		window.Status != types.VerifierCandidateWindowStatusV1_VERIFIER_CANDIDATE_WINDOW_STATUS_V1_PRUNED {
 		return types.VerifierAssignmentState{}, status.Error(codes.Internal, "verifier assignment candidate window is not materialized")
 	}
+	if v1Draw {
+		// The V1 round opens at the audit conclusion, which is not bounded by
+		// the receipt window's assignment deadline, and it records the
+		// window's selection height capped at that opening (a task closed
+		// before it reached the window's selection height: v1CloseRoundOne).
+		if assignment.SelectionRandomnessHeight != min(window.SelectionRandomnessHeight, assignment.OpenVerifyHeight) ||
+			assignment.OpenVerifyHeight < window.GeneratedHeight {
+			return types.VerifierAssignmentState{}, status.Error(codes.Internal, "V1 verifier assignment clock does not match its receipt window")
+		}
+		return assignment, nil
+	}
 	if assignment.SelectionRandomnessHeight != window.SelectionRandomnessHeight ||
 		assignment.SelectionRandomnessHeight <= window.WindowRandomnessHeight ||
 		assignment.OpenVerifyHeight > window.AssignmentDeadlineHeight {
@@ -442,7 +501,10 @@ func (q *queryServer) loadVerifierAssignment(ctx context.Context, taskKey types.
 	return assignment, nil
 }
 
-func (q *queryServer) validateVerifierAssignmentQueryRow(assignment types.VerifierAssignmentState, chainID string, taskID []byte, round uint32) error {
+// v1Draw admits the V1 round-1 assignment, whose verifier_legal_set_hash is
+// V1DrawRoundMarker instead of zero32; the caller sets it only for a task
+// frozen under the V1 protocol.
+func (q *queryServer) validateVerifierAssignmentQueryRow(assignment types.VerifierAssignmentState, chainID string, taskID []byte, round uint32, v1Draw bool) error {
 	if !bytes.Equal(assignment.TaskId, taskID) || assignment.VerifyRound != round {
 		return status.Error(codes.Internal, "verifier assignment primary key does not match its scope")
 	}
@@ -465,7 +527,11 @@ func (q *queryServer) validateVerifierAssignmentQueryRow(assignment types.Verifi
 		// Anchor-only task: nothing was selected, and the three
 		// commitments are the zero32 "nothing selected" value.
 		zero := make([]byte, types.Hash32Len)
-		if !bytes.Equal(assignment.VerifierCandidateWindowHash, zero) || !bytes.Equal(assignment.VerifierLegalSetHash, zero) ||
+		legalSet := zero
+		if v1Draw {
+			legalSet = types.V1DrawRoundMarker
+		}
+		if !bytes.Equal(assignment.VerifierCandidateWindowHash, zero) || !bytes.Equal(assignment.VerifierLegalSetHash, legalSet) ||
 			!bytes.Equal(assignment.SelectedVerifiersHash, zero) {
 			return status.Error(codes.Internal, "anchor-only verifier assignment carries a selection commitment")
 		}

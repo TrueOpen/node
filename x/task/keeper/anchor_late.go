@@ -96,7 +96,10 @@ func (k Keeper) countAnchorWorkerTimeout(ctx context.Context, worker string, hei
 	if err != nil && !errIsNotFound(err) {
 		return 0, false, err
 	}
-	period := height / v.BatchSettlementPeriodBlocks
+	period, _, err := k.periodOf(ctx, height, params)
+	if err != nil {
+		return 0, false, err
+	}
 	kept := types.WorkerTimeoutLedgerState{OperatorAddress: worker}
 	listed := false
 	for index, entry := range ledger.Periods {
@@ -165,6 +168,15 @@ func (k Keeper) refreshAnchorLatePause(ctx context.Context, worker string, taskK
 		if err := iter.Close(); err != nil {
 			return err
 		}
+	}
+	if !waiting {
+		// V1 protocol (C2): a V1 audit waiting for a late submission holds the
+		// same pause. The V1 list is empty on a chain without V1 tasks.
+		v1Waiting, err := k.v1HasV1Late(ctx, raw, taskKey)
+		if err != nil {
+			return err
+		}
+		waiting = v1Waiting
 	}
 	reasons, changed, err := k.hubKeeper.SetWorkerDispatchPause(ctx, worker, hubtypes.WorkerPauseReasonLateSubmission, waiting)
 	if err != nil || !changed {

@@ -59,7 +59,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-CHAIN_ID="${CHAIN_ID:-trueopen-testnet-1}"
+# Default to trueopen-test-1 (allowlisted non-mainnet test prefix under S-06 / R2-node-05)
+# so local multi-node runs support TRUEOPEN_SCHEDULE_UPGRADE and embedded dev VKs.
+# Note: "trueopen-testnet-1" is intentionally classified on the production/mainnet side
+# of IsMainnetChainID, requiring governance upgrade proposals and non-dev VKs.
+CHAIN_ID="${CHAIN_ID:-trueopen-test-1}"
 WORK_DIR="${WORK_DIR:-$REPO_ROOT/build/testnet-homes}"
 KEYRING="${KEYRING:-test}"
 GENESIS_SEED_FILE="${GENESIS_SEED_FILE:-$REPO_ROOT/config/testnet_genesis_seed.json}"

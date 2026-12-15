@@ -29,6 +29,12 @@ func (s SlashSummaryState) Validate() error {
 			s.Destination != SlashDestination_SLASH_DESTINATION_TREASURY {
 			return fmt.Errorf("role-fault slash summary source identity is invalid")
 		}
+	case SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY:
+		if _, err := SlashSummarySourceKey(s.SourceKind, s.SourceId); err != nil ||
+			s.EffectIndex != 0 || len(s.GetTaskId()) != 32 || !bytes.Equal(s.SlashSummaryId, s.SourceId) ||
+			!IsV1PenaltyDestination(s.Destination) {
+			return fmt.Errorf("V1 penalty slash summary source identity is invalid")
+		}
 	case SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
 		if _, err := SlashSummarySourceKey(s.SourceKind, s.SourceId); err != nil ||
 			s.EffectIndex == 0 || len(s.GetTaskId()) != 32 ||
@@ -39,7 +45,7 @@ func (s SlashSummaryState) Validate() error {
 		return fmt.Errorf("slash summary source_kind is invalid")
 	}
 	if s.Destination != SlashDestination_SLASH_DESTINATION_TREASURY &&
-		s.Destination != SlashDestination_SLASH_DESTINATION_CHALLENGE_EFFECT_POOL {
+		s.Destination != SlashDestination_SLASH_DESTINATION_CHALLENGE_EFFECT_POOL && !IsV1PenaltyDestination(s.Destination) {
 		return fmt.Errorf("slash summary destination is invalid")
 	}
 	requested, err := shared.ParseAmount(s.RequestedAmount)
@@ -100,7 +106,7 @@ func (s SlashSummaryState) Validate() error {
 // raw now, so the validation is all that is left.
 func SlashSummarySourceKey(kind SlashSourceKind, sourceID []byte) (shared.Hash32Key, error) {
 	switch kind {
-	case SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
+	case SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT, SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY:
 		if err := validateRequiredHash32("slash summary source_id", sourceID); err != nil {
 			return nil, err
 		}
@@ -119,4 +125,12 @@ func checkedSlashSummaryAdd(values ...uint64) (uint64, error) {
 		total += value
 	}
 	return total, nil
+}
+
+// IsV1PenaltyDestination reports the two destinations of a V1 penalty (C2):
+// the security fund for a paid batch taken back, the waterfall for the
+// proportional slash. Neither is ever written while the V1 protocol is off.
+func IsV1PenaltyDestination(destination SlashDestination) bool {
+	return destination == SlashDestination_SLASH_DESTINATION_SECURITY_FUND ||
+		destination == SlashDestination_SLASH_DESTINATION_V1_CHEAT_WATERFALL
 }

@@ -76,6 +76,12 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
 				},
 				{
+					RpcMethod:      "TaskBillingAttestation",
+					Use:            "task-billing-attestation [task-id]",
+					Short:          "Shows one task's public V1 billing check attestation",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
 					RpcMethod:      "AnchorAudit",
 					Use:            "anchor-audit [task-id]",
 					Short:          "Shows one task's anchor commitment audit record (ADR-0040)",
@@ -222,6 +228,58 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Use:            "task-failure-class [task-id] [verify-round]",
 					Short:          "Shows one task failure classification",
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}, {ProtoField: "verify_round"}},
+				},
+				{
+					RpcMethod:      "V1AuditMaterial",
+					Use:            "v1-audit-material [task-id]",
+					Short:          "Shows the material view of one task's V1 audit",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
+					RpcMethod:      "V1DrawHeightSeed",
+					Use:            "v1-draw-height-seed [anchor-height]",
+					Short:          "Shows the V1 audit draw seed of one anchor height",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "anchor_height"}},
+				},
+				{
+					RpcMethod: "V1OutageClock",
+					Use:       "v1-outage-clock",
+					Short:     "Shows the global V1 outage clock",
+				},
+				{
+					RpcMethod:      "V1MaterialHolderStats",
+					Use:            "v1-material-holder-stats [holder-builder]",
+					Short:          "Shows a Task Builder's false-report rulings and unruled V1 material reports",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "holder_builder"}},
+				},
+				{
+					RpcMethod:      "OperatorEnvClass",
+					Use:            "operator-env-class [operator-address]",
+					Short:          "Shows the environment class an operator declared (--model-id: whether the model allows it)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}},
+				},
+				{
+					RpcMethod: "V1DispatchPauses",
+					Use:       "v1-dispatch-pauses",
+					Short:     "Lists the V1 (model, environment class) dispatch pauses in force (--model-id to restrict)",
+				},
+				{
+					RpcMethod:      "V1VerifierTasks",
+					Use:            "v1-verifier-tasks [verifier]",
+					Short:          "Lists the V1 tasks not concluded a Verifier is bound to (seats, substitutions, reference group)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "verifier"}},
+				},
+				{
+					RpcMethod:      "V1PanelVote",
+					Use:            "v1-panel-vote [task-id] [verifier]",
+					Short:          "Shows one V1 panel seat row",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}, {ProtoField: "verifier"}},
+				},
+				{
+					RpcMethod:      "V1TaskBillingInputs",
+					Use:            "v1-task-billing-inputs [task-id]",
+					Short:          "Shows a task's attested input token count and work units",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
 				},
 				{
 					RpcMethod:      "EvidenceCleanup",

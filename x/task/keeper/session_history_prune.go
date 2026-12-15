@@ -292,6 +292,13 @@ func (k Keeper) compactSessionHistory(ctx context.Context, sessionKey types.Sess
 	if err := k.SessionTerminalSummaryPruneIndex.Set(ctx, types.NewSessionTerminalSummaryPruneIndexKey(pruneHeight, sessionKey)); err != nil {
 		return false, err
 	}
+	oldBalance, err := shared.ParseAmount(stream.Balance)
+	if err != nil {
+		return false, err
+	}
+	if err := k.adjustEscrowBalanceTotalIfTracked(ctx, oldBalance, 0); err != nil {
+		return false, err
+	}
 	if err := k.Stream.Remove(ctx, sessionKey); err != nil {
 		return false, err
 	}

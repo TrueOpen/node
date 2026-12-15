@@ -66,6 +66,12 @@ func ProvideKeeper(in KeeperInputs) KeeperOutputs {
 		in.BankKeeper,
 		in.HubKeeper,
 	).WithStakingKeeper(in.StakingKeeper).WithDistributionWithdrawAddrChecker(in.DistrWithdrawChecker)
+	// V1 protocol: the complete audit hook set (C2's consequences with the C3
+	// Verifier panel) is bound and marked wired, which is what lets the V1
+	// switch be turned on.
+	if err := k.WireV1Audit(); err != nil {
+		panic(err)
+	}
 
 	return KeeperOutputs{TaskKeeper: k}
 }

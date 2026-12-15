@@ -263,43 +263,71 @@ func (k Keeper) deriveEligibilityCandidates(
 		return 0, 0, nil, err
 	}
 
-	eligible := make([]verifierWindowCandidate, 0)
 	var activeSlots uint32
-	for slot := uint32(0); slot < slotCapacity; slot++ {
+	for _, seg := range poolSegments {
+		for _, b := range seg.Bitmap {
+			activeSlots += uint32(bitsSet8(b))
+		}
+	}
+	if activeSlots != snapshot.ActiveCount {
+		return 0, 0, nil, fmt.Errorf("Task-locked candidate pool active count does not match its bitmap")
+	}
+
+	inspectSlot := func(slot uint32, eligible *[]verifierWindowCandidate) error {
 		segmentIndex, byteIndex, mask, err := bitmapLocation(slot, slotCapacity, segmentBytes)
 		if err != nil {
-			return 0, 0, nil, err
+			return err
 		}
 		if poolSegments[segmentIndex].Bitmap[byteIndex]&mask == 0 {
-			continue
+			return nil
 		}
-		activeSlots++
 		member, binding, err := k.hubKeeper.ResolveCandidatePoolMember(ctx, assignment.CandidatePoolSnapshotId, slot)
 		if err != nil {
-			return 0, 0, nil, fmt.Errorf("active candidate pool slot %d: %w", slot, err)
+			return fmt.Errorf("active candidate pool slot %d: %w", slot, err)
 		}
 		operatorBytes, operator, err := k.canonicalAddress("verifier_operator_address", member.OperatorAddress)
 		if err != nil || member.Slot != slot || member.SlotVersion == 0 || binding.Slot != slot ||
 			binding.SlotVersion != member.SlotVersion || binding.OperatorAddress != operator ||
 			!bytes.Equal(member.BindingHash, binding.BindingHash) {
-			return 0, 0, nil, fmt.Errorf("active candidate pool slot %d has an invalid immutable binding", slot)
+			return fmt.Errorf("active candidate pool slot %d has an invalid immutable binding", slot)
 		}
 		if operator == assignment.WinnerWorker {
-			continue
+			return nil
 		}
 		if !eligibleOperator(operatorBytes, operator) {
-			continue
+			return nil
 		}
 		unbonded, err := memberUnbonded(snapshot.StakelessAdmission, member)
 		if err != nil {
-			return 0, 0, nil, err
+			return err
 		}
-		eligible = append(eligible, verifierWindowCandidate{
+		*eligible = append(*eligible, verifierWindowCandidate{
 			Slot: slot, SlotVersion: member.SlotVersion, OperatorAddress: operator, Unbonded: unbonded,
 		})
+		return nil
 	}
-	if activeSlots != snapshot.ActiveCount {
-		return 0, 0, nil, fmt.Errorf("Task-locked candidate pool active count does not match its bitmap")
+
+	eligible := make([]verifierWindowCandidate, 0)
+	if modelIdx, ok := k.hubKeeper.(types.ModelCandidateSlotIndex); ok {
+		modelSlots, err := modelIdx.ModelSupportedCandidatePoolSlots(ctx, assignment.CandidatePoolSnapshotId, core.ModelId)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		for _, slot := range modelSlots {
+			if slot >= slotCapacity {
+				continue
+			}
+			if err := inspectSlot(slot, &eligible); err != nil {
+				return 0, 0, nil, err
+			}
+		}
+		return slotCapacity, segmentBytes, eligible, nil
+	}
+
+	for slot := uint32(0); slot < slotCapacity; slot++ {
+		if err := inspectSlot(slot, &eligible); err != nil {
+			return 0, 0, nil, err
+		}
 	}
 	return slotCapacity, segmentBytes, eligible, nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -261,4 +262,166 @@ func (k Keeper) ActivateDueVrfKeys(ctx context.Context, epoch uint64) error {
 	}
 	commit()
 	return nil
+}
+
+// EventTypeVrfKeyActivationCancelled is emitted when a due VRF key activation
+// fails at the epoch boundary and its pending fields + activation index are
+// atomically cancelled (R3-node-03).
+const EventTypeVrfKeyActivationCancelled = "vrf_key_activation_cancelled"
+
+// EventTypeVrfKeyActivationIndexDropped is emitted when both due VRF key
+// activation and pending-state cancellation fail on an inconsistent row, and
+// EndBlocker drops only the stale activation index entry so subsequent
+// operators' activations still execute (R4-node-01).
+const EventTypeVrfKeyActivationIndexDropped = "vrf_key_activation_index_dropped"
+
+// activateDueVrfKeysEndBlock isolates per-operator VRF activation errors inside
+// CacheContext during EndBlocker so one malformed VRF activation entry logs,
+// atomically clears its pending rotation fields + activation index (or, if
+// cancellation itself fails on inconsistent state, drops only the corrupt
+// activation index entry), and continues without blocking healthy sibling
+// activations (P-03, R3-node-03, R4-node-01).
+func (k Keeper) activateDueVrfKeysEndBlock(ctx context.Context, epoch uint64) error {
+	iter, err := k.VrfKeyActivationIndex.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	due := make([]types.VrfKeyActivationKeyTriple, 0)
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			_ = iter.Close()
+			return err
+		}
+		if key.K1() > epoch {
+			break
+		}
+		due = append(due, key)
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range due {
+		cacheCtx, write := sdkCtx.CacheContext()
+		cache := sdk.WrapSDKContext(cacheCtx)
+		if actErr := k.applySingleVrfKeyActivation(cache, key, epoch, params); actErr != nil {
+			sdkCtx.Logger().Error("vrf key activation failed in EndBlocker; atomically cancelling pending VRF key activation",
+				"participant_type", key.K2(), "operator", key.K3(), "epoch", key.K1(), "err", actErr)
+			if cancelErr := k.cancelFailedVrfKeyActivation(ctx, key, actErr); cancelErr != nil {
+				sdkCtx.Logger().Error("vrf key activation cancellation also failed; dropping corrupt activation index row and continuing",
+					"participant_type", key.K2(), "operator", key.K3(), "epoch", key.K1(),
+					"activation_err", actErr, "cancel_err", cancelErr)
+				if dropErr := k.dropCorruptVrfKeyActivationIndex(ctx, key, actErr, cancelErr); dropErr != nil {
+					return dropErr
+				}
+			}
+			continue
+		}
+		write()
+	}
+	return nil
+}
+
+func (k Keeper) dropCorruptVrfKeyActivationIndex(
+	ctx context.Context,
+	key types.VrfKeyActivationKeyTriple,
+	actErr, cancelErr error,
+) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	dropCacheCtx, writeDrop := sdkCtx.CacheContext()
+	dropCache := sdk.WrapSDKContext(dropCacheCtx)
+	if err := k.VrfKeyActivationIndex.Remove(dropCache, key); err != nil {
+		return err
+	}
+	dropCacheCtx.EventManager().EmitEvent(sdk.NewEvent(
+		EventTypeVrfKeyActivationIndexDropped,
+		sdk.NewAttribute("operator", key.K3()),
+		sdk.NewAttribute("participant_type", strconv.FormatInt(int64(key.K2()), 10)),
+		sdk.NewAttribute("epoch", strconv.FormatUint(key.K1(), 10)),
+		sdk.NewAttribute("activation_error", actErr.Error()),
+		sdk.NewAttribute("cancel_error", cancelErr.Error()),
+	))
+	writeDrop()
+	return nil
+}
+
+func (k Keeper) cancelFailedVrfKeyActivation(ctx context.Context, key types.VrfKeyActivationKeyTriple, actErr error) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	cancelCacheCtx, writeCancel := sdkCtx.CacheContext()
+	cancelCache := sdk.WrapSDKContext(cancelCacheCtx)
+	role, operator := shared.ParticipantType(key.K2()), key.K3()
+	state, found, err := k.getVrfKeyState(cancelCache, role, operator)
+	if err != nil {
+		return err
+	}
+	if found && state.XPendingVrfPubkey != nil && state.GetPendingFromEpoch() == key.K1() {
+		state.XPendingVrfPubkey = nil
+		state.XPendingFromEpoch = nil
+		if err := types.ValidateVrfKeyState(state); err != nil {
+			return err
+		}
+		if err := k.StoreVrfKey(cancelCache, state); err != nil {
+			return err
+		}
+	}
+	if err := k.VrfKeyActivationIndex.Remove(cancelCache, key); err != nil {
+		return err
+	}
+	cancelCacheCtx.EventManager().EmitEvent(sdk.NewEvent(
+		EventTypeVrfKeyActivationCancelled,
+		sdk.NewAttribute("operator", operator),
+		sdk.NewAttribute("participant_type", strconv.FormatInt(int64(key.K2()), 10)),
+		sdk.NewAttribute("epoch", strconv.FormatUint(key.K1(), 10)),
+		sdk.NewAttribute("reason", actErr.Error()),
+	))
+	writeCancel()
+	return nil
+}
+
+func (k Keeper) applySingleVrfKeyActivation(
+	cache context.Context,
+	key types.VrfKeyActivationKeyTriple,
+	epoch uint64,
+	params types.HubParamsV2,
+) error {
+	role, operator := shared.ParticipantType(key.K2()), key.K3()
+	state, found, err := k.getVrfKeyState(cache, role, operator)
+	if err != nil {
+		return err
+	}
+	if !found || state.XPendingVrfPubkey == nil || state.GetPendingFromEpoch() != key.K1() {
+		return k.VrfKeyActivationIndex.Remove(cache, key)
+	}
+	if len(state.ActiveVrfPubkey) == types.VrfPubkeyLen {
+		pruneEpoch, err := checkedAdd(epoch, uint64(params.Beacon.MaxVrfKeyHistoryEpochs))
+		if err != nil {
+			return err
+		}
+		history := types.VrfKeyHistoryState{
+			ParticipantType: role, OperatorAddress: operator, EffectiveFromEpoch: state.ActiveFromEpoch,
+			VrfPubkey: append([]byte(nil), state.ActiveVrfPubkey...), RetiredAtEpoch: epoch,
+		}
+		if err := k.StoreVrfKeyHistory(cache, history); err != nil {
+			return err
+		}
+		if err := k.VrfKeyPruneIndex.Set(cache, types.NewVrfKeyPruneKey(pruneEpoch, role, operator, state.ActiveFromEpoch)); err != nil {
+			return err
+		}
+	}
+	state.ActiveVrfPubkey = append([]byte(nil), state.GetPendingVrfPubkey()...)
+	state.ActiveFromEpoch = epoch
+	state.XPendingVrfPubkey = nil
+	state.XPendingFromEpoch = nil
+	if err := types.ValidateVrfKeyState(state); err != nil {
+		return err
+	}
+	if err := k.StoreVrfKey(cache, state); err != nil {
+		return err
+	}
+	return k.VrfKeyActivationIndex.Remove(cache, key)
 }

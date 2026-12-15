@@ -77,9 +77,11 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err := validateExecutionProfile(profile); err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_VERIFICATION_PROFILE_UNSUPPORTED, err)
 	}
-	if ext, ok := k.hubKeeper.(types.ADR0047HubKeeper); ok {
-		if err := ext.CheckProfileADR0047Admission(sdkCtx, order.ModelId, order.ProfileVersion, height); err != nil {
-			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, err)
+	if adr0047LiveHooksEnabled {
+		if ext, ok := k.hubKeeper.(types.ADR0047HubKeeper); ok {
+			if err := ext.CheckProfileADR0047Admission(sdkCtx, order.ModelId, order.ProfileVersion, height); err != nil {
+				return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_PROFILE_UNAVAILABLE, err)
+			}
 		}
 	}
 	if shared.IsDiffusionRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) {
@@ -264,9 +266,8 @@ func validateExecutionProfile(profile hubtypes.ProfileStateSnapshot) error {
 	}
 	if len(profile.ExecutionSnapshotHash) != types.Hash32Len || len(verification.EvidenceSchemaHash) != types.Hash32Len ||
 		!shared.IsTextRuntimeClass(profile.ExecutionSnapshot.RuntimeClass) ||
-		verification.JudgmentFunctionVersion != shared.JudgmentFunctionVersionV1 ||
+		!shared.IsTextVerificationVersions(verification.JudgmentFunctionVersion, verification.MetricAggregateProofVersion) ||
 		verification.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 ||
-		verification.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 ||
 		verification.VerificationMode != shared.VerificationMode_VERIFICATION_MODE_SINGLE_SAMPLE ||
 		verification.TokenScope != shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS || batch.Enabled {
 		return fmt.Errorf("verification profile is unsupported by the Task executor")

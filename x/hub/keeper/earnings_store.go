@@ -3,7 +3,10 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+
+	"cosmossdk.io/collections"
 
 	internaltypes "github.com/TrueOpen/node/x/hub/internal/types"
 	"github.com/TrueOpen/node/x/hub/types"
@@ -76,6 +79,26 @@ func (k Keeper) setEarnings(ctx context.Context, state types.EarningsState) erro
 	if err != nil {
 		return err
 	}
+	newClaimable, err := shared.ParseAmount(state.ClaimableAmount)
+	if err != nil {
+		return err
+	}
+	var oldClaimable uint64
+	if existing, getErr := k.Earnings.Get(ctx, state.Address); getErr == nil {
+		prev, projErr := k.earningsStorePublicProjection(existing)
+		if projErr != nil {
+			return projErr
+		}
+		oldClaimable, err = shared.ParseAmount(prev.ClaimableAmount)
+		if err != nil {
+			return err
+		}
+	} else if !errors.Is(getErr, collections.ErrNotFound) {
+		return getErr
+	}
+	if err := k.adjustRewardsEarningsBalanceIfTracked(ctx, oldClaimable, newClaimable); err != nil {
+		return err
+	}
 	return k.Earnings.Set(ctx, state.Address, stored)
 }
 
@@ -83,6 +106,21 @@ func (k Keeper) removeEarnings(ctx context.Context, address string) error {
 	_, canonical, err := k.requireCanonicalAddress("earnings address", address)
 	if err != nil {
 		return err
+	}
+	if existing, getErr := k.Earnings.Get(ctx, canonical); getErr == nil {
+		prev, projErr := k.earningsStorePublicProjection(existing)
+		if projErr != nil {
+			return projErr
+		}
+		oldClaimable, parseErr := shared.ParseAmount(prev.ClaimableAmount)
+		if parseErr != nil {
+			return parseErr
+		}
+		if err := k.adjustRewardsEarningsBalanceIfTracked(ctx, oldClaimable, 0); err != nil {
+			return err
+		}
+	} else if !errors.Is(getErr, collections.ErrNotFound) {
+		return getErr
 	}
 	return k.Earnings.Remove(ctx, canonical)
 }

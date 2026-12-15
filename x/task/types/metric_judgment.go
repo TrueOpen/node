@@ -20,34 +20,8 @@ func JudgeMetricSample(
 		return MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_UNSPECIFIED, err
 	}
 
-	passes := summary.FiniteCount >= thresholds.PassMinFiniteCount &&
-		summary.MissingComparedCount <= thresholds.PassMaxMissingComparedCount
-	rejects := false
-
-	if spec.CompareLogprobDiff {
-		passes = passes &&
-			summary.MeanAbsLogprobDiffFp_1E6 <= thresholds.PassMeanAbsLogprobDiffMax &&
-			summary.AbsLogprobDiffP95Fp_1E6 <= thresholds.PassAbsLogprobDiffP95Max &&
-			summary.AbsLogprobDiffP99Fp_1E6 <= thresholds.PassAbsLogprobDiffP99Max
-		rejects = summary.MeanAbsLogprobDiffFp_1E6 >= thresholds.RejectMeanAbsLogprobDiffMin ||
-			summary.AbsLogprobDiffP95Fp_1E6 >= thresholds.RejectAbsLogprobDiffP95Min ||
-			summary.AbsLogprobDiffP99Fp_1E6 >= thresholds.RejectAbsLogprobDiffP99Min
-	}
-	if spec.CompareRankDelta {
-		passes = passes && summary.RankDeltaNonzeroRateFp_1E6 <= thresholds.PassRankDeltaNonzeroRateMax
-		rejects = rejects || summary.RankDeltaNonzeroRateFp_1E6 >= thresholds.RejectRankDeltaNonzeroRateMin
-	}
-	if spec.CompareTopkJaccard {
-		value := summary.GetTopkJaccardMeanFp_1E6()
-		passes = passes && value >= thresholds.PassTopkJaccardMeanMin
-		rejects = rejects || value <= thresholds.RejectTopkJaccardMeanMax
-	}
-	if spec.CompareUnionJs {
-		value := summary.GetUnionJsP99Fp_1E6()
-		passes = passes && value <= thresholds.PassUnionJsP99Max
-		rejects = rejects || value >= thresholds.RejectUnionJsP99Min
-	}
-
+	rejects := metricRejects(summary, spec, thresholds)
+	passes := metricPasses(summary, spec, thresholds)
 	if rejects {
 		return MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_REJECT, nil
 	}
@@ -55,6 +29,50 @@ func JudgeMetricSample(
 		return MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_PASS, nil
 	}
 	return MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_INCONCLUSIVE, nil
+}
+
+// metricPasses reports whether every enabled pass threshold holds (the
+// PASS side of JudgeMetricSample; inputs already validated).
+func metricPasses(summary MetricSummaryV1, spec shared.MetricSpec, thresholds shared.VerificationThresholds) bool {
+	passes := summary.FiniteCount >= thresholds.PassMinFiniteCount &&
+		summary.MissingComparedCount <= thresholds.PassMaxMissingComparedCount
+	if spec.CompareLogprobDiff {
+		passes = passes &&
+			summary.MeanAbsLogprobDiffFp_1E6 <= thresholds.PassMeanAbsLogprobDiffMax &&
+			summary.AbsLogprobDiffP95Fp_1E6 <= thresholds.PassAbsLogprobDiffP95Max &&
+			summary.AbsLogprobDiffP99Fp_1E6 <= thresholds.PassAbsLogprobDiffP99Max
+	}
+	if spec.CompareRankDelta {
+		passes = passes && summary.RankDeltaNonzeroRateFp_1E6 <= thresholds.PassRankDeltaNonzeroRateMax
+	}
+	if spec.CompareTopkJaccard {
+		passes = passes && summary.GetTopkJaccardMeanFp_1E6() >= thresholds.PassTopkJaccardMeanMin
+	}
+	if spec.CompareUnionJs {
+		passes = passes && summary.GetUnionJsP99Fp_1E6() <= thresholds.PassUnionJsP99Max
+	}
+	return passes
+}
+
+// metricRejects reports whether any enabled reject threshold is reached (the
+// REJECT side of JudgeMetricSample, an OR; inputs already validated).
+func metricRejects(summary MetricSummaryV1, spec shared.MetricSpec, thresholds shared.VerificationThresholds) bool {
+	rejects := false
+	if spec.CompareLogprobDiff {
+		rejects = summary.MeanAbsLogprobDiffFp_1E6 >= thresholds.RejectMeanAbsLogprobDiffMin ||
+			summary.AbsLogprobDiffP95Fp_1E6 >= thresholds.RejectAbsLogprobDiffP95Min ||
+			summary.AbsLogprobDiffP99Fp_1E6 >= thresholds.RejectAbsLogprobDiffP99Min
+	}
+	if spec.CompareRankDelta {
+		rejects = rejects || summary.RankDeltaNonzeroRateFp_1E6 >= thresholds.RejectRankDeltaNonzeroRateMin
+	}
+	if spec.CompareTopkJaccard {
+		rejects = rejects || summary.GetTopkJaccardMeanFp_1E6() <= thresholds.RejectTopkJaccardMeanMax
+	}
+	if spec.CompareUnionJs {
+		rejects = rejects || summary.GetUnionJsP99Fp_1E6() >= thresholds.RejectUnionJsP99Min
+	}
+	return rejects
 }
 
 func validateMetricJudgmentInputs(

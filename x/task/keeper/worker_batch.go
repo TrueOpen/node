@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
 	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"google.golang.org/grpc/codes"
@@ -44,6 +45,9 @@ const (
 	batchSettled          = types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_SETTLED
 	batchForfeitedCheat   = types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT
 	batchForfeitedTimeout = types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT
+	// batchPublishing (V1 protocol, C2): the period ended and the batch is in
+	// its publication window.
+	batchPublishing = types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_PUBLISHING
 
 	// workerBatchSweepConservativeBytesV1 is charged per visited batch.
 	workerBatchSweepConservativeBytesV1 = uint64(8 << 10)
@@ -76,7 +80,8 @@ func (k Keeper) WriteWorkerBatch(ctx context.Context, key collections.Pair[types
 // workerBatchPayable reports a batch with nothing left to wait for: every
 // member task is final and no withheld forfeiture marks it.
 func workerBatchPayable(batch types.WorkerBatchState) bool {
-	return batch.OpenTaskCount == 0 && len(batch.ForfeitingTaskId) == 0
+	// pending_cheat_hold_count is zero on every batch outside the V1 protocol.
+	return batch.OpenTaskCount == 0 && len(batch.ForfeitingTaskId) == 0 && batch.PendingCheatHoldCount == 0
 }
 
 // resolveWithheldForfeiture ends the wait of a batch whose forfeiture the
@@ -175,7 +180,14 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 	if has, err := k.WorkerBatchTask.Has(ctx, taskKey); err != nil || has {
 		return err
 	}
-	period := height / length
+	period, end, _, scheduled, err := k.settlementPeriodAt(ctx, height, params)
+	if err != nil {
+		return err
+	}
+	if v1TaskEnabled(params) && !scheduled {
+		// A V1 chain always has a schedule: the switch creates it.
+		return errorsmod.Wrap(types.ErrInvariantBroken, "the V1 protocol is enabled without a settlement period schedule")
+	}
 	key := collections.Join(types.AddrKey(raw), period)
 	batch, err := k.WorkerBatch.Get(ctx, key)
 	switch {
@@ -184,15 +196,34 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 			OperatorAddress: worker, Period: period, Status: batchOpen,
 			WorkerDue: shared.NewAmount(0), ForfeitedAmount: shared.NewAmount(0),
 		}
-		end, overflow := checkedHeightAdd(period*length, length)
-		if overflow {
+		if end == 0 {
 			return nil
+		}
+		if scheduled {
+			batch.CloseHeight = end
 		}
 		if err := k.WorkerBatchCloseIndex.Set(ctx, collections.Join3(end, types.AddrKey(raw), period)); err != nil {
 			return err
 		}
 	case err != nil:
 		return err
+	case scheduled && batch.CloseHeight != end:
+		// Under the schedule every period has its own number and its batch
+		// carries the period's close height. A batch found under this number
+		// with another close height, or with none, belongs to an earlier
+		// period: joining it would pay the task outside its period, or
+		// forfeit it with a batch it has nothing to do with. (A batch of the
+		// running period that was forfeited still takes the period's later
+		// tasks, as before; that is not this case.)
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+			fmt.Errorf("the Worker batch under this settlement period number belongs to an earlier period"))
+	case v1TaskEnabled(params) && batch.Status != batchOpen:
+		// Under V1 a batch that is no longer open takes no task (C1 design §5.1):
+		// a task dispatched into a forfeited batch would earn its Worker
+		// nothing although the user pays for it. Without V1 the pre-V1 rule
+		// stays, under which the period's later tasks join the forfeited batch.
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+			fmt.Errorf("the Worker batch of the settlement period is no longer open"))
 	}
 	if batch.TaskCount == ^uint32(0) {
 		return nil
@@ -331,11 +362,17 @@ func (k Keeper) closeWorkerBatchTask(
 	case workerBatchForfeited(batch.Status):
 		// Nothing is held for a forfeited batch.
 		if due != 0 {
-			if err := k.moveHeldBatchFunds(ctx, hubtypes.TreasuryModuleName, due); err != nil {
+			if v1, err := k.v1TaskOfBatch(ctx, taskKey); err != nil {
 				return err
-			}
-			id := workerBatchID(sdkChainID(ctx), key.K1(), batch.Period)
-			if err := k.hubKeeper.CreditTaskMaintenance(ctx, id, shared.NewAmount(due), height); err != nil {
+			} else if v1 {
+				// V1 protocol (C2): forfeited earnings go to the security fund,
+				// apart from the Treasury's network fees.
+				if err := k.v1ForfeitToSecurityFund(ctx, due); err != nil {
+					return err
+				}
+			} else if err := k.moveHeldBatchFunds(ctx, hubtypes.TreasuryModuleName, due); err != nil {
+				return err
+			} else if err := k.hubKeeper.CreditTaskMaintenance(ctx, workerBatchID(sdkChainID(ctx), key.K1(), batch.Period), shared.NewAmount(due), height); err != nil {
 				return err
 			}
 			if forfeited, overflow = checkedAddUint64(forfeited, due); overflow {
@@ -421,6 +458,14 @@ func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, lim
 			continue
 		}
 		batch.Status = batchClosing
+		if publishing, err := k.v1StartPublication(ctx, key, &batch, currentHeight); err != nil {
+			return visited, err
+		} else if publishing {
+			if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
+				return visited, err
+			}
+			continue
+		}
 		if workerBatchPayable(batch) {
 			batch.Status = batchQueued
 			batch.QueuedHeight = currentHeight
@@ -524,6 +569,15 @@ func (k Keeper) settleQueuedWorkerBatch(ctx context.Context, key collections.Pai
 	}
 	batch.Status = batchSettled
 	batch.SettledHeight = height
+	if batch.PublicationEndHeight != 0 {
+		// V1 protocol (C2): a paid V1 batch records what it paid, the amount a
+		// later confirmed cheat takes back.
+		paid := shared.NewAmount(due)
+		batch.PaidAmount = &paid
+		if err := k.v1ScheduleBatchPrune(ctx, key, height); err != nil {
+			return err
+		}
+	}
 	return k.WriteWorkerBatch(ctx, key, batch)
 }
 
@@ -558,6 +612,10 @@ func (k Keeper) workerBatchView(ctx context.Context, batch types.WorkerBatchStat
 		}
 	}
 	if batch.AwaitingLateCount != 0 && batch.Status == batchClosing {
+		batch.Status = batchSuspended
+	}
+	if batch.PendingCheatHoldCount != 0 && (batch.Status == batchClosing || batch.Status == batchPublishing) {
+		// V1 protocol (C2): a batch a pending cheat effect holds.
 		batch.Status = batchSuspended
 	}
 	return batch
@@ -612,6 +670,11 @@ func (k Keeper) rebuildWorkerBatchIndexes(ctx context.Context, genesis types.Gen
 			end, overflow := checkedHeightAdd(batch.Period*length, length)
 			if length == 0 || overflow {
 				end = 0 // visited by the first sweep
+			}
+			if batch.CloseHeight != 0 {
+				// A batch created under the settlement period schedule
+				// carries its own close height.
+				end = batch.CloseHeight
 			}
 			if err := k.WorkerBatchCloseIndex.Set(ctx, collections.Join3(end, types.AddrKey(raw), batch.Period)); err != nil {
 				return err

@@ -118,6 +118,7 @@ var (
 	EndBlockBudgetHeightKey         = MustVersionedStorePrefix("endblock_budget_height", CurrentStoreSchemaVersion)
 	EndBlockBudgetRemainingItemsKey = MustVersionedStorePrefix("endblock_budget_remaining_items", CurrentStoreSchemaVersion)
 	EndBlockBudgetRemainingBytesKey = MustVersionedStorePrefix("endblock_budget_remaining_bytes", CurrentStoreSchemaVersion)
+	EndBlockStepFailuresKey         = MustVersionedStorePrefix("endblock_step_failures", CurrentStoreSchemaVersion)
 
 	ModelStateKey                          = MustVersionedStorePrefix("model", CurrentStoreSchemaVersion)
 	ProfileStateKey                        = MustVersionedStorePrefix("profile", CurrentStoreSchemaVersion)
@@ -803,6 +804,8 @@ const (
 	ModelSupportDeactivateExpired       = "SUPPORT_EXPIRED"
 	ModelSupportDeactivateTombstoned    = "TOMBSTONED"
 	ModelSupportDeactivateFrozen        = "PROFILE_FROZEN"
+	// ModelSupportDeactivateWithdrawn is MsgWithdrawModelSupport (CHAINFIX1).
+	ModelSupportDeactivateWithdrawn = "WITHDRAWN"
 )
 
 const (
@@ -948,3 +951,8 @@ func NewVrfKeyPruneKey(pruneEpoch uint64, role shared.ParticipantType, operatorA
 
 // CandidatePoolProfileAdditionKey normalizes profiles added to an unsealed pool.
 var CandidatePoolProfileAdditionKey = MustVersionedStorePrefix("candidate_pool_profile_addition", CurrentStoreSchemaVersion)
+
+var (
+	RewardsEarningsBalanceKey    = MustVersionedStorePrefix("rewards_earnings_balance", CurrentStoreSchemaVersion)
+	ServiceBondCustodyBalanceKey = MustVersionedStorePrefix("service_bond_custody_balance", CurrentStoreSchemaVersion)
+)

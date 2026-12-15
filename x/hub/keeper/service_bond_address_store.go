@@ -3,7 +3,10 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+
+	"cosmossdk.io/collections"
 
 	internaltypes "github.com/TrueOpen/node/x/hub/internal/types"
 	"github.com/TrueOpen/node/x/hub/types"
@@ -23,7 +26,15 @@ func (k Keeper) serviceBondToStore(state types.ServiceBondState) (internaltypes.
 		}
 		funders = append(funders, stored)
 	}
+	c3, err := k.v1C3BondToStore(state)
+	if err != nil {
+		return internaltypes.ServiceBondStoreState{}, err
+	}
 	return internaltypes.ServiceBondStoreState{
+		StakeOwnerAddress: c3.StakeOwnerAddress, RevenueRecipientAddress: c3.RevenueRecipientAddress, RoleLock: c3.RoleLock,
+		VerifierPaused: c3.VerifierPaused, VerifierPauseChangedHeight: c3.VerifierPauseChangedHeight,
+		VerifierAutoSuspended: c3.VerifierAutoSuspended, VerifierSuspendedUntilHeight: c3.VerifierSuspendedUntilHeight,
+		AuthorizedFunderAddresses: c3.AuthorizedFunderAddresses, MaxConcurrentVerifications: c3.MaxConcurrentVerifications,
 		BondFunderAddresses:        funders,
 		DispatchPaused:             state.DispatchPaused,
 		PauseReasons:               state.PauseReasons,
@@ -55,7 +66,15 @@ func (k Keeper) ProjectServiceBondStore(stored internaltypes.ServiceBondStoreSta
 		}
 		funders = append(funders, text)
 	}
+	c3, err := k.v1C3BondFromStore(stored)
+	if err != nil {
+		return types.ServiceBondState{}, err
+	}
 	return types.ServiceBondState{
+		StakeOwnerAddress: c3.StakeOwnerAddress, RevenueRecipientAddress: c3.RevenueRecipientAddress, RoleLock: c3.RoleLock,
+		VerifierPaused: c3.VerifierPaused, VerifierPauseChangedHeight: c3.VerifierPauseChangedHeight,
+		VerifierAutoSuspended: c3.VerifierAutoSuspended, VerifierSuspendedUntilHeight: c3.VerifierSuspendedUntilHeight,
+		AuthorizedFunderAddresses: c3.AuthorizedFunderAddresses, MaxConcurrentVerifications: c3.MaxConcurrentVerifications,
 		BondFunderAddresses:        funders,
 		DispatchPaused:             stored.DispatchPaused,
 		PauseReasons:               stored.PauseReasons,
@@ -103,10 +122,15 @@ func (k Keeper) WriteServiceBondValue(ctx context.Context, key string, state typ
 		return err
 	}
 	var previous *types.ServiceBondState
+	var prevActiveBond uint64
 	if prior, found, err := k.loadServiceBond(ctx, key); err != nil {
 		return err
 	} else if found {
 		previous = &prior
+		prevActiveBond = prior.ActiveBond
+	}
+	if err := k.adjustServiceBondCustodyBalanceIfTracked(ctx, prevActiveBond, state.ActiveBond); err != nil {
+		return err
 	}
 	if err := k.ServiceBond.Set(ctx, key, stored); err != nil {
 		return err
@@ -205,8 +229,24 @@ func (k Keeper) WriteUnbondingValue(ctx context.Context, key types.UnbondingKeyP
 	if !unbondingKeyMatches(key, state) {
 		return fmt.Errorf("unbonding key/value mismatch")
 	}
+	if state.SlashAppliedAmount > state.Amount {
+		return fmt.Errorf("service unbonding slash exceeds amount")
+	}
 	stored, err := k.unbondingToStore(state)
 	if err != nil {
+		return err
+	}
+	var prevRemaining uint64
+	if existing, getErr := k.Unbonding.Get(ctx, key); getErr == nil {
+		if existing.SlashAppliedAmount > existing.Amount {
+			return fmt.Errorf("stored service unbonding slash exceeds amount")
+		}
+		prevRemaining = existing.Amount - existing.SlashAppliedAmount
+	} else if !errors.Is(getErr, collections.ErrNotFound) {
+		return getErr
+	}
+	newRemaining := state.Amount - state.SlashAppliedAmount
+	if err := k.adjustServiceBondCustodyBalanceIfTracked(ctx, prevRemaining, newRemaining); err != nil {
 		return err
 	}
 	return k.Unbonding.Set(ctx, key, stored)

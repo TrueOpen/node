@@ -449,8 +449,30 @@ func paramsMessageDescriptor(t *testing.T, fullName string) protoreflect.Message
 // in proto field-number ascending order, honoring version-gated omissions on
 // TaskParamsV1 (schema_version < 2 omits isolated_session) and TaskFeeParamsV1
 // (fee_rule_version <= 2 omits routing_fee_bps and model_revenue_bps).
+// paramsTaskSchemaVersion is the schema_version of the TaskParamsV1 body being
+// walked; paramsV1NestedLastField is the last field each group frames below
+// schema version 3.
+var (
+	paramsTaskSchemaVersion uint64
+	// paramsHubSchemaVersion is the schema_version of the HubParamsV2 body
+	// being walked: ServiceParamsV1 fields 30-32 (V1 protocol, C3) are framed
+	// only at Hub schema version 3.
+	paramsHubSchemaVersion  uint64
+	paramsV1NestedLastField = map[protoreflect.FullName]protoreflect.FieldNumber{
+		"task.v1.VerificationParamsV1": 43,
+		"task.v1.TaskCleanupParamsV1":  7,
+		"task.v1.BatchParamsV1":        4,
+	}
+)
+
 func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescriptor, message protoreflect.Message) []paramsField {
 	t.Helper()
+	if descriptor.FullName() == "task.v1.TaskParamsV1" {
+		paramsTaskSchemaVersion = message.Get(descriptor.Fields().ByName("schema_version")).Uint()
+	}
+	if descriptor.FullName() == "hub.v1.HubParamsV2" {
+		paramsHubSchemaVersion = message.Get(descriptor.Fields().ByName("schema_version")).Uint()
+	}
 	fields := descriptor.Fields()
 	framed := paramsFramedFieldCount(descriptor, message)
 	rendered := make([]paramsField, 0, framed)
@@ -538,6 +560,14 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 	t.Helper()
 	require.Equal(t, "frame", frame.Type, "%s must be a nested frame", where)
 	message := dynamicpb.NewMessage(descriptor)
+	if descriptor.FullName() == "task.v1.TaskParamsV1" {
+		paramsTaskSchemaVersion = 0
+		for _, published := range frame.Fields {
+			if published.Name == "schema_version" && published.Value != nil {
+				paramsTaskSchemaVersion = *published.Value
+			}
+		}
+	}
 
 	seen := make(map[string]struct{}, len(frame.Fields))
 	for _, published := range frame.Fields {
@@ -581,6 +611,28 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 // all of its fields except a fee rule 2 TaskFeeParamsV1, which frames fields
 // 1-7 so that a historical body keeps the commitment it was published with.
 func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message protoreflect.Message) int {
+	// The V1 protocol fields of these three groups are framed only by a
+	// TaskParamsV1 body at schema version 3 or higher: the rule depends on the
+	// enclosing body, which paramsTaskSchemaVersion carries.
+	if last, nested := paramsV1NestedLastField[descriptor.FullName()]; nested &&
+		paramsTaskSchemaVersion < uint64(tasktypes.TaskParamsSchemaVersionV3) {
+		count := 0
+		for i := 0; i < descriptor.Fields().Len(); i++ {
+			if descriptor.Fields().Get(i).Number() <= last {
+				count++
+			}
+		}
+		return count
+	}
+	if descriptor.FullName() == "hub.v1.ServiceParamsV1" && paramsHubSchemaVersion < uint64(hubtypes.HubParamsSchemaVersionV3) {
+		count := 0
+		for i := 0; i < descriptor.Fields().Len(); i++ {
+			if descriptor.Fields().Get(i).Number() <= 29 {
+				count++
+			}
+		}
+		return count
+	}
 	switch descriptor.FullName() {
 	case "task.v1.TaskParamsV1":
 		version := descriptor.Fields().ByName("schema_version")

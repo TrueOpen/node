@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
 	cmtcrypto "github.com/cometbft/cometbft/crypto"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -134,7 +135,7 @@ func (k Keeper) validateBeaconCarrierStore(ctx context.Context, carrier types.Be
 	if exists, err := k.Beacon.Has(ctx, carrier.Height); err != nil {
 		return internaltypes.BeaconStoreState{}, err
 	} else if exists {
-		return internaltypes.BeaconStoreState{}, fmt.Errorf("duplicate beacon at height %d", carrier.Height)
+		return internaltypes.BeaconStoreState{}, errorsmod.Wrapf(types.ErrDuplicateBeaconHeight, "duplicate beacon at height %d", carrier.Height)
 	}
 	randomness, err := decodeBeaconHex("randomness_hex", carrier.RandomnessHex)
 	if err != nil {

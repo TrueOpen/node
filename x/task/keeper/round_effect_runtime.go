@@ -405,7 +405,7 @@ func (k Keeper) processRoundEconomicEffectApplyIndexWithBudget(
 				return deadlineSweepPending, 0, err
 			}
 			rowBytes := uint64(cursor.Size())
-			if cursor.NextApplyHeight != deadline {
+			if cursor.NextApplyHeight == 0 || deadline < cursor.NextApplyHeight || currentHeight < deadline {
 				return deadlineSweepPending, rowBytes, errorsmod.Wrap(types.ErrInvariantBroken, "round effect index disagrees with cursor")
 			}
 			params, err := k.Params.Get(ctx)
@@ -415,6 +415,11 @@ func (k Keeper) processRoundEconomicEffectApplyIndexWithBudget(
 			visited, _, err := k.applyRoundEconomicEffects(ctx, taskID, verifyRound, currentHeight, params.Challenge.MaxRoundEffectItemsPerBlock)
 			if err != nil {
 				return deadlineSweepPending, rowBytes, err
+			}
+			if deadline != cursor.NextApplyHeight {
+				if err := k.RoundEconomicEffectApplyIndex.Remove(ctx, types.NewVerifyRoundIndexKey(deadline, taskID, verifyRound)); err != nil {
+					return deadlineSweepPending, rowBytes, err
+				}
 			}
 			rowBytes += uint64(visited) * taskDeadlineConservativeBytesV1
 			return deadlineSweepAdvanced, rowBytes, nil

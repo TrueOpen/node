@@ -99,9 +99,13 @@ const (
 	// WorkerPauseReasonLateSubmission: an anchor audit of the Worker waits for
 	// its late submission.
 	WorkerPauseReasonLateSubmission = uint32(1)
+	// WorkerPauseReasonPendingCheat (V1 protocol, C2): a confirmed cheat or an
+	// undelivered audit material of the Worker waits for its publication
+	// window, or the stop it was charged with has not run out.
+	WorkerPauseReasonPendingCheat = uint32(8)
 	// WorkerPauseReasonsMask covers every defined reason (late submission,
-	// unbonding, jailed).
-	WorkerPauseReasonsMask = uint32(1 | 2 | 4)
+	// unbonding, jailed, pending cheat).
+	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8)
 )
 
 type ServiceBondSnapshot struct {
@@ -135,6 +139,13 @@ type CurrentServiceKeySnapshot struct {
 	PreviousAuthorizationNonce uint64
 	PreviousRetiredHeight      uint64
 	RevokedHeight              uint64
+	// PreviousRevoked is set for a Task Builder whose previous generation was
+	// retired by a revocation rather than by an ordinary rotation (C4 code
+	// audit round 1 M2): a rotation folds a revoke height into
+	// PreviousRetiredHeight, which then lies before the activation height of
+	// the current key. Proof-only consumers that must not trust a revoked
+	// generation (the material self-rescue) refuse it.
+	PreviousRevoked bool
 }
 
 type RoleScoringSnapshot struct {

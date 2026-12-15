@@ -315,6 +315,11 @@ func validateServiceSlashRequest(req ApplyServiceSlashRequest) error {
 			req.Destination != types.SlashDestination_SLASH_DESTINATION_TREASURY {
 			return fmt.Errorf("role-fault slash source identity is invalid")
 		}
+	case types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY:
+		// V1 protocol (C2): custody is the security fund.
+		if req.EffectIndex != 0 || !bytes.Equal(req.SummaryID, req.SourceID) || !types.IsV1PenaltyDestination(req.Destination) {
+			return fmt.Errorf("V1 penalty slash source identity is invalid")
+		}
 	case types.SlashSourceKind_SLASH_SOURCE_KIND_CHALLENGE_EFFECT:
 		if req.EffectIndex == 0 || req.Destination != types.SlashDestination_SLASH_DESTINATION_CHALLENGE_EFFECT_POOL {
 			return fmt.Errorf("challenge-effect slash requires a positive effect_index")
@@ -404,6 +409,10 @@ func serviceSlashDestinationModule(destination types.SlashDestination) (string, 
 		return types.TreasuryModuleName, nil
 	case types.SlashDestination_SLASH_DESTINATION_CHALLENGE_EFFECT_POOL:
 		return shared.TaskChallengeEffectModuleName, nil
+	case types.SlashDestination_SLASH_DESTINATION_SECURITY_FUND, types.SlashDestination_SLASH_DESTINATION_V1_CHEAT_WATERFALL:
+		// The V1 waterfall lands in the security fund first; ApplyV1WorkerPenalty
+		// pays the priority shares out of it in the same transaction.
+		return types.SecurityFundModuleName, nil
 	default:
 		return "", fmt.Errorf("service slash destination is invalid")
 	}

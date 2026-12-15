@@ -512,7 +512,14 @@ func (k Keeper) AdjudicateDLEQDecryptionFault(
 	return slashed, nil
 }
 
+var secp256k1GeneratorCompressed = func() []byte {
+	var one secp.ModNScalar
+	one.SetInt(1)
+	return secp.NewPrivateKey(&one).PubKey().SerializeCompressed()
+}()
+
 func verifyHeaderOnlyDLEQDecryptionFault(
+	segmentDigest [32]byte,
 	partyIdx int,
 	recipientPubCompressed []byte,
 	ephPubCompressed []byte,
@@ -588,7 +595,10 @@ func verifyHeaderOnlyDLEQDecryptionFault(
 	a2 := secp.NewPublicKey(&a2J.X, &a2J.Y)
 
 	expectedChal := dispatch.HashFields(
-		dispatch.DomainDLEQProofV1,
+		dispatch.DomainDLEQProofV2,
+		secp256k1GeneratorCompressed,
+		segmentDigest[:],
+		[]byte{byte(partyIdx)},
 		recipientPub.SerializeCompressed(),
 		ephPub.SerializeCompressed(),
 		sharedPt.SerializeCompressed(),
@@ -671,6 +681,7 @@ func (k Keeper) AdjudicateDLEQDecryptionFaultHeaderOnly(
 	copy(proof96[:], report.DleqProof)
 	pIdx := int(report.PartyIndex)
 	if err := verifyHeaderOnlyDLEQDecryptionFault(
+		sd,
 		pIdx,
 		view.PartyPubKeys[pIdx],
 		rec.WrappedEphemeralPubs[pIdx],

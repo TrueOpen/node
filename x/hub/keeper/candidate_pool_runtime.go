@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -85,6 +86,61 @@ func (k Keeper) CurrentActiveCandidatePool(ctx context.Context) (types.Candidate
 		return types.CandidatePoolSnapshotState{}, fmt.Errorf("current candidate pool is not ACTIVE")
 	}
 	return snapshot, nil
+}
+
+// ModelSupportedCandidatePoolSlots returns the sorted candidate-pool slots of
+// operators registered in ModelSupportByModelIndex for modelID. Because every
+// retained CandidatePoolSnapshot pins its member slot bindings until the
+// snapshot is pruned (tryReleaseCandidateSlot checks SnapshotRefCount == 0),
+// OperatorCandidateSlot contains the exact candidate slot of every live/active
+// model supporter without scanning unrelated operators in the global pool.
+func (k Keeper) ModelSupportedCandidatePoolSlots(ctx context.Context, snapshotID, modelID []byte) ([]uint32, error) {
+	snapshotKey, err := candidateHashKey(snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := k.loadCandidatePoolSnapshot(ctx, snapshotKey)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot.Status == candidateSnapshotPruned {
+		return nil, fmt.Errorf("candidate pool body has been pruned")
+	}
+	modelKey, err := candidateHashKey(modelID)
+	if err != nil {
+		return nil, err
+	}
+	iter, err := k.ModelSupportByModelIndex.Iterate(ctx, collections.NewPrefixedPairRange[shared.Hash32Key, string](modelKey))
+	if err != nil {
+		return nil, err
+	}
+	defer iter.Close()
+
+	seen := make(map[uint32]struct{})
+	var slots []uint32
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			return nil, err
+		}
+		operator := key.K2()
+		reverse, err := k.ReadOperatorCandidateSlot(ctx, operator)
+		if err != nil {
+			if errors.Is(err, collections.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if reverse.Slot >= snapshot.SlotCapacity {
+			continue
+		}
+		if _, dup := seen[reverse.Slot]; !dup {
+			seen[reverse.Slot] = struct{}{}
+			slots = append(slots, reverse.Slot)
+		}
+	}
+	sort.Slice(slots, func(i, j int) bool { return slots[i] < slots[j] })
+	return slots, nil
 }
 
 func (k Keeper) ResolveCandidatePoolMember(ctx context.Context, snapshotID []byte, slot uint32) (types.CandidatePoolMemberState, types.CandidateSlotBindingState, error) {

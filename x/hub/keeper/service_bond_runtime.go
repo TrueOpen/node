@@ -383,7 +383,18 @@ func (k Keeper) terminateServiceUnbonding(ctx context.Context, chainID string, r
 	if err != nil {
 		return fmt.Errorf("unbonding receipt prune height overflow: %w", err)
 	}
-	if err := k.Unbonding.Remove(ctx, types.NewUnbondingKey(row.OperatorAddress, idKey)); err != nil {
+	unbondingKey := types.NewUnbondingKey(row.OperatorAddress, idKey)
+	if existing, getErr := k.Unbonding.Get(ctx, unbondingKey); getErr == nil {
+		if existing.SlashAppliedAmount > existing.Amount {
+			return fmt.Errorf("stored service unbonding slash exceeds amount")
+		}
+		if err := k.adjustServiceBondCustodyBalanceIfTracked(ctx, existing.Amount-existing.SlashAppliedAmount, 0); err != nil {
+			return err
+		}
+	} else if !errors.Is(getErr, collections.ErrNotFound) {
+		return getErr
+	}
+	if err := k.Unbonding.Remove(ctx, unbondingKey); err != nil {
 		return err
 	}
 	if err := k.removeUnbondingMaturityIndex(ctx, row.MatureHeight, row.OperatorAddress, idKey); err != nil {

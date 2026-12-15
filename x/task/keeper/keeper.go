@@ -70,6 +70,7 @@ type Keeper struct {
 	// SessionNonce is keyed by the owner's canonical address bytes.
 	SessionNonce                     collections.Map[types.AddrKey, internaltypes.SessionNonceStoreState]
 	Stream                           collections.Map[types.SessionStoreKey, internaltypes.StreamStoreState]
+	EscrowBalanceTotal               collections.Item[uint64]
 	SessionByOwnerIndex              collections.KeySet[types.SessionByOwnerKey]
 	SessionByFunderIndex             collections.KeySet[types.SessionByFunderKey]
 	IsolatedOwnerAccounts            collections.KeySet[types.AddrKey]
@@ -237,6 +238,24 @@ type Keeper struct {
 	BlockTimestampHorizon    collections.Item[internaltypes.BlockTimestampHorizonRecord]
 	WorkerEpochAuditDueIndex collections.KeySet[types.WorkerEpochDueKey]
 	FivePartySegmentAudit    collections.Map[types.SegmentAuditKey, internaltypes.FivePartySegmentAuditRecord]
+
+	// V1 holds the stores of the V1 protocol audit draw (C1); v1HookSlot is the
+	// shared slot the later V1 tasks bind their hooks into.
+	V1         v1Stores
+	v1HookSlot *v1HookSlot
+	// V1C2 holds the stores of the consequences of a V1 conclusion (C2).
+	V1C2 v1C2Stores
+	// V1C3 holds the stores of the Verifier panel and the reference group (C3).
+	V1C3 v1C3Stores
+	// V1C5 holds the probe refusal ledger and the probe root holds (C5).
+	V1C5 v1C5Stores
+	// V1PB holds the material-unavailable reports of V1 tasks and the
+	// per-declarer manual outage rows (V1 off-chain wiring, package B).
+	V1PB v1PBStores
+	// testV1ProbeOrderAdmission replaces the probe order admission of a
+	// refusal report in keeper tests whose fixtures hold no real session. It
+	// is nil in every production keeper.
+	testV1ProbeOrderAdmission func(context.Context, types.SignedOrderV2, *types.DispatchTicketV1, types.TaskParamsV1, uint64) error
 }
 
 func NewKeeper(storeService corestore.KVStoreService, transientStoreService corestore.TransientStoreService, cdc codec.Codec, addressCodec address.Codec, authority []byte, authKeeper types.AuthKeeper, bankKeeper types.BankKeeper, hubKeeper types.HubKeeper) Keeper {
@@ -318,6 +337,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 
 		SessionNonce:                     collections.NewMap(sb, types.SessionNonceKey, "session_nonce", types.AddrKeyCodec, codec.CollValue[internaltypes.SessionNonceStoreState](cdc)),
 		Stream:                           collections.NewMap(sb, types.StreamStateKey, "stream_state", types.Hash32KeyCodec, codec.CollValue[internaltypes.StreamStoreState](cdc)),
+		EscrowBalanceTotal:               collections.NewItem(sb, types.EscrowBalanceTotalKey, "escrow_balance_total", collections.Uint64Value),
 		SessionByOwnerIndex:              collections.NewKeySet(sb, types.SessionByOwnerIndexKey, "session_by_owner_index", sessionOwnerKeyCodec),
 		SessionByFunderIndex:             collections.NewKeySet(sb, types.SessionByFunderIndexKey, "session_by_funder_index", sessionOwnerKeyCodec),
 		IsolatedOwnerAccounts:            collections.NewKeySet(sb, types.IsolatedOwnerAccountsKey, "isolated_owner_accounts", types.AddrKeyCodec),
@@ -451,6 +471,13 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		WorkerEpochAuditDueIndex: collections.NewKeySet(sb, types.WorkerEpochAuditDueIndexKey, "adr0047_worker_epoch_due", collections.TripleKeyCodec(collections.Uint64Key, types.AddrKeyCodec, collections.Uint64Key)),
 		FivePartySegmentAudit:    collections.NewMap(sb, types.FivePartySegmentAuditKey, "adr0047_five_party_audit", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.FivePartySegmentAuditRecord](cdc)),
 	}
+
+	k.V1 = newV1Stores(sb, cdc)
+	k.v1HookSlot = &v1HookSlot{}
+	k.V1C2 = newV1C2Stores(sb, cdc)
+	k.V1C3 = newV1C3Stores(sb, cdc)
+	k.V1C5 = newV1C5Stores(sb, cdc)
+	k.V1PB = newV1PBStores(sb, cdc)
 
 	schema, err := sb.Build()
 	if err != nil {

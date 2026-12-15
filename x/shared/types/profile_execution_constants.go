@@ -1,5 +1,7 @@
 package types
 
+import "fmt"
+
 // The only values V1 accepts for the four execution and verification selectors
 // carried by ProfileExecutionSnapshot and VerificationProfile.
 //
@@ -28,7 +30,85 @@ const (
 	// MetricAggregateProofVersionV1 names the aggregation that reduces per-token
 	// metrics to the committed summary a verifier signs.
 	MetricAggregateProofVersionV1 = "PREFILL_METRIC_AGGREGATE_PROOF_V1"
+
+	// JudgmentFunctionVersionAnomalyBudgetV1 names the V1 panel judgment of a
+	// logprob sample with the anomaly budget (wire docs/V1_LOGPROB_JUDGE.md):
+	// a budget t(n_all) over all n_all = finite + missing compared positions,
+	// a hard reject when the missing positions alone exceed it, the rest of it
+	// (t(n_all) - missing) discounted from the averaged metrics on the reject
+	// side. A profile names it together with
+	// MetricAggregateProofVersionAnomalyBudgetV1, never with the V1 pair.
+	// Profiles that name JudgmentFunctionVersionV1 keep the judgment they had
+	// before the budget existed, bit for bit.
+	JudgmentFunctionVersionAnomalyBudgetV1 = "PREFILL_GENERATED_TOKEN_METRICS_ANOMALY_BUDGET_V1"
+	// MetricAggregateProofVersionAnomalyBudgetV1 names the summary a Verifier
+	// commits under that judgment: the mean capped at 1 nat per position, the
+	// p95, p99 and union JS p99 taken after dropping the t(n_all) - missing
+	// largest values (nothing dropped once the missing positions exceed
+	// t(n_all)).
+	MetricAggregateProofVersionAnomalyBudgetV1 = "PREFILL_METRIC_AGGREGATE_PROOF_ANOMALY_BUDGET_V1"
 )
+
+// The anomaly budget's single-order fraction floor and per-position mean cap
+// (wire docs/V1_LOGPROB_JUDGE.md). The judgment (x/task/types) and the
+// registration check of an anomaly-budget profile (ValidateAnomalyBudgetRejectLines)
+// read the same two numbers. Protocol constants of the judgment, not parameters.
+const (
+	V1LogprobAnomalyFractionBps = uint32(2_000)
+	V1LogprobMeanCapFp1e6       = uint32(1_000_000)
+)
+
+// IsTextVerificationVersions reports whether a text profile's judgment and
+// aggregate proof selectors are one of the accepted pairs: both V1, or both
+// the anomaly-budget names. A mixed pair would let the chain judge a summary
+// under one rule that the Verifier aggregated under the other.
+func IsTextVerificationVersions(judgment, aggregation string) bool {
+	return (judgment == JudgmentFunctionVersionV1 && aggregation == MetricAggregateProofVersionV1) ||
+		(judgment == JudgmentFunctionVersionAnomalyBudgetV1 && aggregation == MetricAggregateProofVersionAnomalyBudgetV1)
+}
+
+// IsTextMetricAggregateProofVersion reports whether a text profile's
+// aggregate proof selector is one this chain accepts.
+func IsTextMetricAggregateProofVersion(aggregation string) bool {
+	return aggregation == MetricAggregateProofVersionV1 || aggregation == MetricAggregateProofVersionAnomalyBudgetV1
+}
+
+// IsAnomalyBudgetJudgment reports whether a profile's judgment function is the
+// anomaly-budget judgment of a V1 panel logprob sample.
+func IsAnomalyBudgetJudgment(judgment string) bool {
+	return judgment == JudgmentFunctionVersionAnomalyBudgetV1
+}
+
+// ValidateAnomalyBudgetRejectLines is the registration check of an
+// anomaly-budget profile (I8, audit M3): every averaged reject line of a
+// compared metric must be reachable after the budget's discount. The reject
+// side takes up to floor(n / 5) positions' largest share out of the mean
+// (each capped at 1 nat), the rank-change rate and the Jaccard deficit, so
+// their largest values are (1 - F) x 1 nat, (1 - F) x 1e6 and, for the
+// Jaccard mean, F x 1e6 from below. A line beyond them can never hard-reject
+// and would leave only the tails and union JS deciding, silently.
+func ValidateAnomalyBudgetRejectLines(spec MetricSpec, t VerificationThresholds) error {
+	keep := uint64(10_000 - V1LogprobAnomalyFractionBps)
+	if spec.CompareLogprobDiff {
+		if limit := keep * uint64(V1LogprobMeanCapFp1e6) / 10_000; uint64(t.RejectMeanAbsLogprobDiffMin) >= limit {
+			return fmt.Errorf("anomaly-budget profile: reject_mean_abs_logprob_diff_min %d is unreachable; it must be below %d",
+				t.RejectMeanAbsLogprobDiffMin, limit)
+		}
+	}
+	if spec.CompareRankDelta {
+		if limit := keep * 1_000_000 / 10_000; uint64(t.RejectRankDeltaNonzeroRateMin) >= limit {
+			return fmt.Errorf("anomaly-budget profile: reject_rank_delta_nonzero_rate_min %d is unreachable; it must be below %d",
+				t.RejectRankDeltaNonzeroRateMin, limit)
+		}
+	}
+	if spec.CompareTopkJaccard {
+		if limit := uint64(V1LogprobAnomalyFractionBps) * 1_000_000 / 10_000; uint64(t.RejectTopkJaccardMeanMax) <= limit {
+			return fmt.Errorf("anomaly-budget profile: reject_topk_jaccard_mean_max %d is unreachable; it must be above %d",
+				t.RejectTopkJaccardMeanMax, limit)
+		}
+	}
+	return nil
+}
 
 // The selectors of a diffusion (image and video generation) profile. Such a
 // profile is verified only by the anchor audit with commitment schema version

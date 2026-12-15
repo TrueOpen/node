@@ -55,52 +55,54 @@ func (k Keeper) ProcessServiceBondEffectiveActivations(ctx context.Context, curr
 		return 0, err
 	}
 
-	for index, key := range keys {
-		sdkCtx := sdk.UnwrapSDKContext(ctx)
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	var firstErr error
+	for _, key := range keys {
 		cacheCtx, commit := sdkCtx.CacheContext()
 		cache := sdk.WrapSDKContext(cacheCtx)
-		bond, err := k.ReadServiceBondValue(cache, types.NewServiceBondKey(key.K2()))
-		if errors.Is(err, collections.ErrNotFound) {
-			if err := k.ServiceBondEffectiveIndex.Remove(cache, key); err != nil {
-				return uint64(index + 1), err
+		if rowErr := k.activateSingleServiceBondEffectiveRow(cache, key, currentEpoch, currentHeight); rowErr != nil {
+			sdkCtx.Logger().Error("service bond effective activation row failed; isolating row",
+				"effective_epoch", key.K1(), "operator", key.K2(), "err", rowErr)
+			if firstErr == nil {
+				firstErr = rowErr
 			}
-			commit()
 			continue
-		}
-		if err != nil {
-			return uint64(index + 1), err
-		}
-		if bond.OperatorAddress != key.K2() {
-			return uint64(index + 1), fmt.Errorf("service bond effective index does not match its primary")
-		}
-		if bond.EffectiveBondEpoch != key.K1() {
-			if err := k.ServiceBondEffectiveIndex.Remove(cache, key); err != nil {
-				return uint64(index + 1), err
-			}
-			commit()
-			continue
-		}
-		types.NormalizeEffectiveActiveBond(&bond, currentEpoch)
-		if err := bond.Validate(); err != nil {
-			return uint64(index + 1), err
-		}
-		if err := k.WriteServiceBondValue(cache, types.NewServiceBondKey(bond.OperatorAddress), bond); err != nil {
-			return uint64(index + 1), err
-		}
-		if err := k.reconcileSupportsAfterBondChange(
-			cache, bond.OperatorAddress, bond.ActiveBond, currentHeight, types.ModelSupportDeactivateBondBelowMin,
-		); err != nil {
-			return uint64(index + 1), err
-		}
-		if err := k.syncCandidateSlotMembership(cache, bond.OperatorAddress, currentHeight); err != nil {
-			return uint64(index + 1), err
-		}
-		if err := k.ServiceBondEffectiveIndex.Remove(cache, key); err != nil {
-			return uint64(index + 1), err
 		}
 		commit()
 	}
-	return uint64(len(keys)), nil
+	return uint64(len(keys)), firstErr
+}
+
+func (k Keeper) activateSingleServiceBondEffectiveRow(cache context.Context, key types.ServiceBondEffectiveKeyPair, currentEpoch, currentHeight uint64) error {
+	bond, err := k.ReadServiceBondValue(cache, types.NewServiceBondKey(key.K2()))
+	if errors.Is(err, collections.ErrNotFound) {
+		return k.ServiceBondEffectiveIndex.Remove(cache, key)
+	}
+	if err != nil {
+		return err
+	}
+	if bond.OperatorAddress != key.K2() {
+		return fmt.Errorf("service bond effective index does not match its primary")
+	}
+	if bond.EffectiveBondEpoch != key.K1() {
+		return k.ServiceBondEffectiveIndex.Remove(cache, key)
+	}
+	types.NormalizeEffectiveActiveBond(&bond, currentEpoch)
+	if err := bond.Validate(); err != nil {
+		return err
+	}
+	if err := k.WriteServiceBondValue(cache, types.NewServiceBondKey(bond.OperatorAddress), bond); err != nil {
+		return err
+	}
+	if err := k.reconcileSupportsAfterBondChange(
+		cache, bond.OperatorAddress, bond.ActiveBond, currentHeight, types.ModelSupportDeactivateBondBelowMin,
+	); err != nil {
+		return err
+	}
+	if err := k.syncCandidateSlotMembership(cache, bond.OperatorAddress, currentHeight); err != nil {
+		return err
+	}
+	return k.ServiceBondEffectiveIndex.Remove(cache, key)
 }
 
 func (k Keeper) EnsureServiceBondEffectiveIndexInvariant(ctx context.Context) error {

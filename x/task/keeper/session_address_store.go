@@ -247,12 +247,28 @@ func (k Keeper) WriteStream(ctx context.Context, key types.SessionStoreKey, stat
 	if err != nil {
 		return err
 	}
+	var oldBalance uint64
 	existing, err := k.Stream.Get(ctx, key)
 	if err == nil {
 		if !bytes.Equal(existing.OwnerUserAddress, stored.OwnerUserAddress) || !sameStreamStoreIsolation(existing, stored) {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "stream identity is immutable")
 		}
+		prevProj, projErr := k.ProjectStreamStore(existing)
+		if projErr != nil {
+			return projErr
+		}
+		oldBalance, err = shared.ParseAmount(prevProj.Balance)
+		if err != nil {
+			return err
+		}
 	} else if !errors.Is(err, collections.ErrNotFound) {
+		return err
+	}
+	newBalance, err := shared.ParseAmount(state.Balance)
+	if err != nil {
+		return err
+	}
+	if err := k.adjustEscrowBalanceTotalIfTracked(ctx, oldBalance, newBalance); err != nil {
 		return err
 	}
 	if err := k.Stream.Set(ctx, key, stored); err != nil {

@@ -66,7 +66,7 @@ func (k Keeper) valueEvidenceAuthority(ctx context.Context, e dispatch.ValueEvid
 		return a, fmt.Errorf("locked value-evidence profile is unavailable")
 	}
 	a.profile = profile.ExecutionSnapshot
-	if a.profile.VerificationProfile.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 || a.profile.VerificationProfile.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 || !bytes.Equal(a.profile.VerificationProfile.EvidenceSchemaHash, a.assignment.EvidenceSchemaHash) {
+	if a.profile.VerificationProfile.CanonicalEncodingVersion != shared.CanonicalEncodingVersionV1 || !shared.IsTextMetricAggregateProofVersion(a.profile.VerificationProfile.MetricAggregateProofVersion) || !bytes.Equal(a.profile.VerificationProfile.EvidenceSchemaHash, a.assignment.EvidenceSchemaHash) {
 		return a, fmt.Errorf("unsupported value-evidence schema")
 	}
 	if e.Kind == uint32(types.VerifierValueEvidenceKindV1_VERIFIER_VALUE_EVIDENCE_KIND_V1_WORKER_VALUES_INVALID) {

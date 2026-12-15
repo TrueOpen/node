@@ -49,6 +49,13 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 	if authority.CompensationBalance < minimum {
 		return nil, status.Error(codes.FailedPrecondition, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_BUILDER_COMPENSATION_BELOW_MIN.String())
 	}
+	if v1TaskEnabled(params) {
+		// V1 protocol: a transaction of an active Task Builder that passed
+		// admission keeps the outage clock's silence watch off.
+		if err := m.k.v1NoteBuilderTx(ctx, height); err != nil {
+			return nil, err
+		}
+	}
 	batchCtx, commitBatch := sdk.UnwrapSDKContext(ctx).CacheContext()
 	results := make([]types.BatchItemResultV1, len(req.Entries))
 	rejectedSequences := make(map[string]uint64)

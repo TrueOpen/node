@@ -352,6 +352,26 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	// No jail/tombstone import: jail_count, normal_action_count_since_jail and
 	// the TOMBSTONED status ride on ServiceBondState
 	// and are imported with genState.ServiceBonds above.
+	// V1 protocol (C1): absent and empty on a chain that never enabled it.
+	if genState.SecurityFund != nil {
+		if err := genState.SecurityFund.Validate(); err != nil {
+			return err
+		}
+		if err := k.SecurityFund.Set(ctx, *genState.SecurityFund); err != nil {
+			return err
+		}
+	}
+	for index, config := range genState.ModelAuditConfigs {
+		if err := config.Validate(); err != nil {
+			return fmt.Errorf("model_audit_configs[%d]: %w", index, err)
+		}
+		if index > 0 && bytes.Compare(genState.ModelAuditConfigs[index-1].ModelId, config.ModelId) >= 0 {
+			return fmt.Errorf("model_audit_configs must be unique and sorted by model_id")
+		}
+		if err := k.ModelAuditConfig.Set(ctx, config.ModelId, config); err != nil {
+			return err
+		}
+	}
 	if err := k.Treasury.Set(ctx, genState.Treasury); err != nil {
 		return err
 	}
@@ -479,6 +499,12 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	}
 	if err := k.initDispatchWeightGenesis(ctx, genState, sdkContextHeight(sdk.UnwrapSDKContext(ctx))); err != nil {
 		return fmt.Errorf("dispatch weight genesis: %w", err)
+	}
+	if _, err := k.rebuildRewardsEarningsBalance(ctx); err != nil {
+		return fmt.Errorf("rewards earnings balance total: %w", err)
+	}
+	if _, err := k.rebuildServiceBondCustodyBalance(ctx); err != nil {
+		return fmt.Errorf("service bond custody balance total: %w", err)
 	}
 	return nil
 }
@@ -766,6 +792,14 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	}
 	genesis.SlashSummaries, err = k.exportSlashSummaries(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if fund, err := k.SecurityFund.Get(ctx); err == nil {
+		genesis.SecurityFund = &fund
+	} else if !errors.Is(err, collections.ErrNotFound) {
+		return nil, err
+	}
+	if genesis.ModelAuditConfigs, err = collectMapValues[shared.Hash32Key, types.ModelAuditConfigState](ctx, k.ModelAuditConfig); err != nil {
 		return nil, err
 	}
 	if treasury, err := k.Treasury.Get(ctx); err == nil {

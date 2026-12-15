@@ -129,6 +129,12 @@ func (k Keeper) prepareSettlementFaults(
 			if fact.FaultType == "" {
 				continue
 			}
+			if inputs.V1Draw && fact.FaultType == hubtypes.FaultTypeCommitNoResult {
+				// V1 protocol (C2 §1, R3-01): a V1 audit's unrevealed commitment
+				// is judged by the V1 panel rules per Verifier and period, never
+				// by this per-task slash.
+				continue
+			}
 			slashBps := uint32(0)
 			if fact.FaultType == hubtypes.FaultTypeCommitNoResult {
 				slashBps = inputs.Assignment.ResultRevealMissingSlashBps

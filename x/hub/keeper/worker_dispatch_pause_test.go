@@ -56,7 +56,8 @@ func TestWorkerDispatchPauseFollowsItsReasons(t *testing.T) {
 	require.Equal(t, before, after, "a pause that came and went leaves the bond as it was")
 	require.NoError(t, f.keeper.EnsureServiceBondInvariant(f.ctx))
 
-	_, _, err = f.keeper.SetWorkerDispatchPause(f.ctx, operator, 8, true)
+	// Bit 8 is the V1 pending-cheat reason (C2 §2.2); 16 is undefined.
+	_, _, err = f.keeper.SetWorkerDispatchPause(f.ctx, operator, 16, true)
 	require.Error(t, err, "an undefined reason is refused")
 	_, _, err = f.keeper.SetWorkerDispatchPause(f.ctx, operator, 0, true)
 	require.Error(t, err)
