@@ -119,7 +119,7 @@ func TestI7JudgeVectors(t *testing.T) {
 // The red line: honest cliff positions (24 nat, a rank change, J 0.1, JS
 // 0.69) never hard-reject an order of 1 to 512 positions while their count
 // stays within the budget, whatever the honest noise around them; one past
-// the budget does from 8 positions on (up to 100 positions left).
+// the budget does from 8 positions on (up to 99 positions left).
 func TestI7CliffsWithinTheBudgetNeverHardReject(t *testing.T) {
 	c := i5SeedJudge()
 	cliff := i5Position{diff: 24_000_000, rank: true, jaccard: 100_000, js: 690_000}
@@ -137,10 +137,10 @@ func TestI7CliffsWithinTheBudgetNeverHardReject(t *testing.T) {
 			got, _ := i5Judge(t, c, ps)
 			require.NotEqual(t, vReject, got, "n=%d with %d cliffs", n, k)
 		}
-		// While at most 100 positions are left the p99 is their maximum, so
+		// While at most 99 positions are left the p99 is their maximum, so
 		// one cliff past the budget reaches it (beyond, the p99 itself leaves
 		// out 1% more).
-		if budget < n && n >= 8 && n-budget <= 100 {
+		if budget < n && n >= 8 && n-budget <= 99 {
 			ps := i5Positions(n, noise)
 			for j := 0; j <= budget; j++ {
 				ps[j] = cliff

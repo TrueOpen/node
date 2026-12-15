@@ -167,7 +167,6 @@ func TestI5ShortOutputPerPositionBar(t *testing.T) {
 			require.Equal(t, vReject, got, "n=%d forged by 3.0", n)
 		} else {
 			require.Equal(t, vGray, got, "n=%d forged by 3.0 is within the budget", n)
-			_ = before
 		}
 
 		// One honest cliff (0.9) among agreeing positions: GRAY through the mean.
@@ -185,9 +184,13 @@ func TestI5ShortOutputPerPositionBar(t *testing.T) {
 		// A position the Worker gave no value for.
 		ps = i5Positions(n, i5Honest())
 		ps[0].missing = true
-		got, _ = i5Judge(t, c, ps)
+		got, before = i5Judge(t, c, ps)
 		require.NotEqual(t, vPass, got, "n=%d missing", n)
-		require.NotEqual(t, vReject, got, "n=%d missing", n)
+		if n == 1 { // no finite position: the Verifier's worst values, unchanged
+			require.Equal(t, before, got)
+		} else {
+			require.NotEqual(t, vReject, got, "n=%d missing", n)
+		}
 	}
 }
 
