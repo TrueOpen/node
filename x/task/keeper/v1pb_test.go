@@ -326,7 +326,9 @@ func TestV1PBEvidenceReportGoesToTheReferenceGroup(t *testing.T) {
 
 		result := c3Pass()
 		if verdict == "reject" {
-			result.mean = 400_000
+			// I7: 10 positions have an anomaly budget of 8; every position at
+			// the 1-nat cap leaves (10 - 8) / 10 = 0.2 past the 0.1 reject line.
+			result.mean = 1_000_000
 		}
 		_, err = f.server.SubmitReferenceVerdict(f.at(30), &types.MsgSubmitReferenceVerdict{
 			TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: result.summary(),
