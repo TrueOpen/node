@@ -35,6 +35,12 @@ import (
 //     put 5% of its positions above the p95 line), and one forged position
 //     still hard-rejects it through the p95 / p99 reject lines.
 //
+// I7 changed the tails and the reject side (i7_anomaly_budget.go): the
+// Verifier's tails now drop the t(n) largest values (t(n) = n for n <= 7), and
+// this floored summary is the PASS side only. A short output with a few
+// anomalous positions is GRAY through its capped, floored mean; it is never
+// hard-rejected by them.
+//
 // What it gives up is statistical power, not the bar: the mean and the rates
 // of a few positions move with one position. In exchange a single rank flip
 // in a 1- to 3-token honest answer (rate 1/3 or more, past the 30% reject

@@ -210,8 +210,10 @@ func (c V1JudgeConfig) ValidateV1SampleShape(s V1Sample) error {
 }
 
 // JudgeV1Sample is the single-sample judge of every modality (C3 §3.2): a
-// MISMATCH billing check is a hard reject; a logprob sample follows
-// JudgeMetricSample (PASS / INCONCLUSIVE -> GRAY / REJECT -> HARD_REJECT); a
+// MISMATCH billing check is a hard reject; a logprob sample follows the
+// thresholds of JudgeMetricSample (PASS / neither -> GRAY / REJECT ->
+// HARD_REJECT), its PASS side with the I5 short-output floor and its REJECT
+// side with the I7 anomaly budget; a
 // step sample is a hard reject when a slot reaches its hard-reject line, GRAY
 // when a slot exceeds its pass line or an isolated position is out of bounds,
 // PASS otherwise.
@@ -240,21 +242,23 @@ func (c V1JudgeConfig) JudgeV1Sample(s V1Sample) (V1SampleVerdictV1, error) {
 	}
 	// I5 item 1: an output shorter than pass_min_finite_count is judged with
 	// the averaged metrics' denominator floored at it (v1ShortOutputSummary),
-	// not sent to GRAY for being short.
-	summary, thresholds := v1ShortOutputSummary(s.MetricSummary, c.Spec, c.Thresholds)
-	verdict, err := JudgeMetricSample(summary, c.Spec, thresholds)
-	if err != nil {
+	// not sent to GRAY for being short. That is the PASS side.
+	passSummary, passThresholds := v1ShortOutputSummary(s.MetricSummary, c.Spec, c.Thresholds)
+	if err := validateMetricJudgmentInputs(passSummary, c.Spec, passThresholds); err != nil {
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED, err
 	}
-	switch verdict {
-	case MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_PASS:
-		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, nil
-	case MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_INCONCLUSIVE:
-		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY, nil
-	case MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_REJECT:
+	// I7: the reject side allows the anomaly budget t(finite_count): the
+	// Verifier's tails already drop the t largest values, and the averaged
+	// metrics drop the t worst positions' largest share here
+	// (v1AnomalyBudgetRejectSummary), so a few honest cliff positions never
+	// hard-reject an order.
+	if metricRejects(v1AnomalyBudgetRejectSummary(s.MetricSummary, c.Spec, c.Thresholds), c.Spec, c.Thresholds) {
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT, nil
 	}
-	return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED, fmt.Errorf("metric judge returned no verdict")
+	if metricPasses(passSummary, c.Spec, passThresholds) {
+		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, nil
+	}
+	return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY, nil
 }
 
 // IsEmptyMetricSummary reports whether a metric summary is the zero value.
