@@ -143,9 +143,11 @@ func TestV1LogprobAnomalyBudgetTable(t *testing.T) {
 		}
 		require.Equal(t, want, uint32(v1LogprobAnomalyBudgetTable[n]), "t(%d)", n)
 	}
-	for _, n := range []uint64{256, 257, 4096, 1 << 32, 1<<64 - 1} {
-		require.Equal(t, n*2000/10000, v1LogprobAnomalyBudgetN(n), "t(%d)", n) // no overflow: n/5
+	// floor(n * 2000 / 10000) = floor(n / 5), computed without overflow.
+	for _, n := range []uint64{256, 257, 4096, 1 << 32} {
+		require.Equal(t, n*2000/10000, v1LogprobAnomalyBudgetN(n), "t(%d)", n)
 	}
+	require.Equal(t, uint64(1<<64-1)/5, v1LogprobAnomalyBudgetN(1<<64-1))
 }
 
 // t(n) never decreases, never exceeds n, covers every output of at most 7
