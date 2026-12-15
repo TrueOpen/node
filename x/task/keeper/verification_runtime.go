@@ -529,7 +529,7 @@ func (k Keeper) validateMetricSummaryAgainstFrozenProfile(sdkCtx sdk.Context, co
 	verification := profile.ExecutionSnapshot.VerificationProfile
 	if verification.MetricAggregateProofVersion != assignment.MetricAggregateProofVersion ||
 		verification.CanonicalEncodingVersion != assignment.CanonicalEncodingVersion ||
-		verification.MetricAggregateProofVersion != shared.MetricAggregateProofVersionV1 ||
+		!shared.IsTextMetricAggregateProofVersion(verification.MetricAggregateProofVersion) ||
 		verification.TokenScope != shared.TokenScope_TOKEN_SCOPE_ALL_GENERATED_OUTPUT_TOKENS {
 		return fmt.Errorf("verification profile versions do not match task assignment")
 	}

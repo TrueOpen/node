@@ -106,6 +106,11 @@ type V1JudgeConfig struct {
 	Thresholds shared.VerificationThresholds
 	Slots      []hubtypes.StepSlotThresholdV1
 	Deviation  hubtypes.VerifierDeviationConfigV1
+	// AnomalyBudget selects the anomaly-budget judgment of a logprob sample
+	// (I7/I8, i7_anomaly_budget.go): set from the frozen profile's judgment
+	// function (shared.IsAnomalyBudgetJudgment). False is the judgment of a
+	// profile naming JudgmentFunctionVersionV1, unchanged since I5.
+	AnomalyBudget bool
 }
 
 // V1JudgeSnapshotOf freezes a model's judge configuration (M1). A model
@@ -203,6 +208,11 @@ func (c V1JudgeConfig) ValidateV1SampleShape(s V1Sample) error {
 		if len(s.PrimaryMetrics) != 0 || s.IsolatedPositionBreach {
 			return fmt.Errorf("a logprob reveal carries no primary metrics")
 		}
+		if c.AnomalyBudget {
+			if err := validateV1AnomalyBudgetSummary(s.MetricSummary, c.Spec); err != nil {
+				return err
+			}
+		}
 	default:
 		return fmt.Errorf("judge mode is not configured")
 	}
@@ -210,13 +220,12 @@ func (c V1JudgeConfig) ValidateV1SampleShape(s V1Sample) error {
 }
 
 // JudgeV1Sample is the single-sample judge of every modality (C3 §3.2): a
-// MISMATCH billing check is a hard reject; a logprob sample follows the
-// thresholds of JudgeMetricSample (PASS / neither -> GRAY / REJECT ->
-// HARD_REJECT), its PASS side with the I5 short-output floor and its REJECT
-// side with the I7 anomaly budget; a
-// step sample is a hard reject when a slot reaches its hard-reject line, GRAY
-// when a slot exceeds its pass line or an isolated position is out of bounds,
-// PASS otherwise.
+// MISMATCH billing check is a hard reject; a logprob sample follows
+// JudgeMetricSample after the I5 short-output floor (PASS / INCONCLUSIVE ->
+// GRAY / REJECT -> HARD_REJECT), or, under an anomaly-budget profile
+// (c.AnomalyBudget), judgeV1AnomalyBudget; a step sample is a hard reject
+// when a slot reaches its hard-reject line, GRAY when a slot exceeds its pass
+// line or an isolated position is out of bounds, PASS otherwise.
 func (c V1JudgeConfig) JudgeV1Sample(s V1Sample) (V1SampleVerdictV1, error) {
 	if err := c.ValidateV1SampleShape(s); err != nil {
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED, err
@@ -240,25 +249,27 @@ func (c V1JudgeConfig) JudgeV1Sample(s V1Sample) (V1SampleVerdictV1, error) {
 		}
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, nil
 	}
+	if c.AnomalyBudget {
+		return c.judgeV1AnomalyBudget(s.MetricSummary)
+	}
 	// I5 item 1: an output shorter than pass_min_finite_count is judged with
 	// the averaged metrics' denominator floored at it (v1ShortOutputSummary),
-	// not sent to GRAY for being short. That is the PASS side.
-	passSummary, passThresholds := v1ShortOutputSummary(s.MetricSummary, c.Spec, c.Thresholds)
-	if err := validateMetricJudgmentInputs(passSummary, c.Spec, passThresholds); err != nil {
+	// not sent to GRAY for being short. (The judgment of a profile naming
+	// JudgmentFunctionVersionV1, as it was before the anomaly budget.)
+	summary, thresholds := v1ShortOutputSummary(s.MetricSummary, c.Spec, c.Thresholds)
+	verdict, err := JudgeMetricSample(summary, c.Spec, thresholds)
+	if err != nil {
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED, err
 	}
-	// I7: the reject side allows the anomaly budget t(finite_count): the
-	// Verifier's tails already drop the t largest values, and the averaged
-	// metrics drop the t worst positions' largest share here
-	// (v1AnomalyBudgetRejectSummary), so a few honest cliff positions never
-	// hard-reject an order.
-	if metricRejects(v1AnomalyBudgetRejectSummary(s.MetricSummary, c.Spec, c.Thresholds), c.Spec, c.Thresholds) {
+	switch verdict {
+	case MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_PASS:
+		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, nil
+	case MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_INCONCLUSIVE:
+		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY, nil
+	case MetricSampleVerdictV1_METRIC_SAMPLE_VERDICT_V1_REJECT:
 		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT, nil
 	}
-	if metricPasses(passSummary, c.Spec, passThresholds) {
-		return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, nil
-	}
-	return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY, nil
+	return V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED, fmt.Errorf("metric judge returned no verdict")
 }
 
 // IsEmptyMetricSummary reports whether a metric summary is the zero value.

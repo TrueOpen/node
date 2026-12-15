@@ -9,6 +9,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -44,7 +45,10 @@ func (k Keeper) v1PanelJudgeConfig(ctx context.Context, panel types.V1PanelAssig
 		return types.V1JudgeConfig{}, fmt.Errorf("frozen profile is unavailable")
 	}
 	snapshot := profile.ExecutionSnapshot
-	return types.V1JudgeConfigFromSnapshot(*panel.Judge, snapshot.VerificationProfile.Metrics, snapshot.VerificationThresholds), nil
+	cfg := types.V1JudgeConfigFromSnapshot(*panel.Judge, snapshot.VerificationProfile.Metrics, snapshot.VerificationThresholds)
+	// I8: the frozen profile's judgment function selects the logprob judgment.
+	cfg.AnomalyBudget = shared.IsAnomalyBudgetJudgment(snapshot.VerificationProfile.JudgmentFunctionVersion)
+	return cfg, nil
 }
 
 func v1SampleOf(vote types.V1PanelVoteState) types.V1Sample {

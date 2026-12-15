@@ -40,11 +40,8 @@ type i5Position struct {
 
 func i5Honest() i5Position { return i5Position{jaccard: 1_000_000} }
 
-// i5Summary derives MetricSummaryV1 from positions as cortex
-// metric.SummaryV1PanelV3 does for a V1 panel (I7): round-half-up means over
-// the finite positions (the abs diff capped at V1LogprobMeanCapFp1e6),
-// nearest-rank tails after dropping the t(n) largest values (0 when none is
-// left).
+// i5Summary derives MetricSummaryV1 from positions as cortex metric.SummaryV3
+// does: round-half-up means over the finite positions, nearest-rank tails.
 func i5Summary(ps []i5Position) MetricSummaryV1 {
 	var diffs, js []uint64
 	var rank, jacc uint64
@@ -77,18 +74,13 @@ func i5Summary(ps []i5Position) MetricSummaryV1 {
 	}
 	var sum uint64
 	for _, d := range diffs {
-		sum += min(d, uint64(V1LogprobMeanCapFp1e6))
+		sum += d
 	}
-	trim := int(V1LogprobAnomalyBudget(uint32(n)))
 	half := func(a uint64) uint32 { return uint32((2*a + n) / (2 * n)) }
 	nearest := func(pct uint64, v []uint64) uint32 {
 		s := append([]uint64(nil), v...)
 		sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-		s = s[:len(s)-trim]
-		if len(s) == 0 {
-			return 0
-		}
-		r := (pct*uint64(len(s)) + 99) / 100
+		r := (pct*n + 99) / 100
 		return uint32(s[r-1])
 	}
 	m.MeanAbsLogprobDiffFp_1E6 = half(sum)
@@ -148,49 +140,41 @@ func TestI5HonestShortOutputPasses(t *testing.T) {
 	}
 }
 
-// I7: within the anomaly budget (t(n) = n for n <= 7) a short order's odd
-// positions do not reach the tails; they keep it out of PASS only through the
-// capped, floored mean. Forging every position hard-rejects from 8 positions
-// on and is GRAY below; a missing position never passes.
+// A short order is not judged more leniently per position: any position past
+// the p95 pass line keeps it out of PASS, a forged position still
+// hard-rejects, a missing position keeps it out of PASS.
 func TestI5ShortOutputPerPositionBar(t *testing.T) {
 	c := i5SeedJudge()
 	for _, n := range []int{1, 2, 4, 8, 15} {
-		// One position at 0.15 (an honest outlier): 0.15 / 16 on the mean.
+		// One position between the p95 pass line and the reject line.
 		ps := i5Positions(n, i5Honest())
 		ps[n-1].diff = 150_000
 		got, _ := i5Judge(t, c, ps)
-		require.Equal(t, vPass, got, "n=%d one position at 0.15", n)
+		require.Equal(t, vGray, got, "n=%d one position at 0.15", n)
 
 		// The integration stack's cheat engine shifts every logprob by 3.0.
 		got, before := i5Judge(t, c, i5Positions(n, i5Position{diff: 3_000_000, jaccard: 1_000_000}))
-		if n >= 8 {
-			require.Equal(t, vReject, got, "n=%d forged by 3.0", n)
-		} else {
-			require.Equal(t, vGray, got, "n=%d forged by 3.0 is within the budget", n)
-		}
+		require.Equal(t, vReject, before)
+		require.Equal(t, vReject, got, "n=%d forged by 3.0", n)
 
-		// One honest cliff (0.9) among agreeing positions: GRAY through the mean.
+		// One forged position among honest ones (p95 = p99 = max for n < 20).
 		ps = i5Positions(n, i5Honest())
 		ps[0].diff = 900_000
 		got, _ = i5Judge(t, c, ps)
-		require.Equal(t, vGray, got, "n=%d one position at 0.9", n)
+		require.Equal(t, vReject, got, "n=%d one position at 0.9", n)
 
-		// One position whose top-k differs (union JS 0.25): within the budget.
+		// A wrong top-k at one position (union JS past the reject line).
 		ps = i5Positions(n, i5Honest())
 		ps[0].js = 250_000
 		got, _ = i5Judge(t, c, ps)
-		require.Equal(t, vPass, got, "n=%d one position with JS 0.25", n)
+		require.Equal(t, vReject, got, "n=%d one position with JS 0.25", n)
 
 		// A position the Worker gave no value for.
 		ps = i5Positions(n, i5Honest())
 		ps[0].missing = true
 		got, before = i5Judge(t, c, ps)
+		require.Equal(t, before, got, "n=%d missing", n)
 		require.NotEqual(t, vPass, got, "n=%d missing", n)
-		if n == 1 { // no finite position: the Verifier's worst values, unchanged
-			require.Equal(t, before, got)
-		} else {
-			require.NotEqual(t, vReject, got, "n=%d missing", n)
-		}
 	}
 }
 
@@ -213,27 +197,19 @@ func TestI5ShortOutputAveragesFloored(t *testing.T) {
 		require.Equal(t, vReject, before, "n=%d one rank flip was a hard reject", n)
 		require.Equal(t, vGray, got, "n=%d one rank flip", n)
 	}
-	// I7: flips within the budget (t(8) = 7) never hard-reject; every one of
-	// 16 positions flipped does ((16 - 10) / 16 = 37.5% >= 30%).
+	// Five flips in eight positions: 5/16 = 31% still reaches the reject line.
 	ps := i5Positions(8, i5Honest())
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 5; i++ {
 		ps[i].rank = true
 	}
 	got, _ := i5Judge(t, c, ps)
-	require.Equal(t, vGray, got)
-	ps = i5Positions(16, i5Position{jaccard: 1_000_000, rank: true})
-	got, _ = i5Judge(t, c, ps)
 	require.Equal(t, vReject, got)
 	// Jaccard: four positions at 0.8 -> 1 - 0.2 x 4 / 16 = 0.95 (pass line 0.9).
 	ps = i5Positions(4, i5Position{jaccard: 800_000})
 	got, _ = i5Judge(t, c, ps)
 	require.Equal(t, vPass, got)
-	// Every position's top-k disjoint (jaccard 0): in 8 positions within the
-	// budget (GRAY); in 32, 1 - (32 - 14) / 32 = 0.44 <= 0.6 rejects.
+	// Every position's top-k disjoint (jaccard 0) in 8 positions: 0.5 <= 0.6 rejects.
 	ps = i5Positions(8, i5Position{jaccard: 0})
-	got, _ = i5Judge(t, c, ps)
-	require.Equal(t, vGray, got)
-	ps = i5Positions(32, i5Position{jaccard: 0})
 	got, _ = i5Judge(t, c, ps)
 	require.Equal(t, vReject, got)
 }

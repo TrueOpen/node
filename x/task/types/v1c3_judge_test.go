@@ -46,22 +46,14 @@ func TestJudgeV1SampleLogprobAndBilling(t *testing.T) {
 	}{
 		{5_000, c3Passed, vPass},
 		{50_000, c3Passed, vGray},
-		// I7: 10 positions have an anomaly budget of 8, so a mean of 0.2
-		// (at most 2 nat of capped deviation) is GRAY, never a hard reject.
-		{200_000, c3Passed, vGray},
+		{200_000, c3Passed, vReject},
 		{5_000, c3Mismatch, vReject},
 	} {
 		got, err := c.JudgeV1Sample(c3Sample(tc.mean, tc.billing))
 		require.NoError(t, err)
 		require.Equal(t, tc.want, got, "mean %d billing %v", tc.mean, tc.billing)
 	}
-	// 100 positions (budget 24) at a mean of 0.5: (50 - 24) / 100 = 0.26 >= 0.1.
-	long := c3Sample(500_000, c3Passed)
-	long.MetricSummary.FiniteCount = 100
-	got, err := c.JudgeV1Sample(long)
-	require.NoError(t, err)
-	require.Equal(t, vReject, got)
-	_, err = c.JudgeV1Sample(c3Sample(5_000, BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_UNSPECIFIED))
+	_, err := c.JudgeV1Sample(c3Sample(5_000, BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_UNSPECIFIED))
 	require.Error(t, err, "an explicit billing check is required")
 	bad := c3Sample(5_000, c3Passed)
 	bad.PrimaryMetrics = []uint32{1}
