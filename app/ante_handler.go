@@ -16,6 +16,9 @@ func (app *App) installBridgeAnteHandler() error {
 	if app.txConfig.SignModeHandler() == nil || app.legacyAmino == nil {
 		return fmt.Errorf("account ante handler: signing codecs are required")
 	}
+	if app.v1FeeExemption == nil {
+		app.v1FeeExemption = newV1FeeExemptionDecorator(app.HubKeeper, app.TaskKeeper, app.AuthKeeper.AddressCodec(), recommendedV1FeeExemptionLimits())
+	}
 	stockSignatureChecks := ante.NewSigVerificationDecorator(app.AuthKeeper, app.txConfig.SignModeHandler())
 	pathGate := newSignaturePathDecorator()
 	strictVerifier := newSignatureVerificationDecorator(
@@ -28,6 +31,10 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewTxTimeoutHeightDecorator(),
 		ante.NewValidateMemoDecorator(app.AuthKeeper),
 		ante.NewConsumeGasForTxSizeDecorator(app.AuthKeeper),
+		// V1 protocol fee exemption: clears this node's minimum-gas-price floor
+		// for an exempt CheckTx, right before the fee decorator reads it. It
+		// runs under the transaction's gas meter, after ValidateBasic.
+		app.v1FeeExemption,
 		ante.NewDeductFeeDecorator(app.AuthKeeper, app.BankKeeper, nil, nil),
 		ante.NewSetPubKeyDecorator(app.AuthKeeper),
 		ante.NewValidateSigCountDecorator(app.AuthKeeper),

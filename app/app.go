@@ -96,8 +96,11 @@ type App struct {
 	trueopenInvariants *runtimeInvariantRegistry
 	taskEventServer    *taskevents.Server
 	bridgeUpstream     appbridge.UpstreamAdapter
-	closeOnce          sync.Once
-	closeErr           error
+	// v1FeeExemption is the V1 protocol fee exemption of the ante handler; it
+	// keeps this node's per-block mempool admission counters.
+	v1FeeExemption *v1FeeExemptionDecorator
+	closeOnce      sync.Once
+	closeErr       error
 	// scheduledUpgrade is the upgrade ScheduleUpgradeEnv starts at one height.
 	scheduledUpgrade *scheduledUpgrade
 }
