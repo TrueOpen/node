@@ -140,12 +140,6 @@ func (s c3HubStub) GetNodeTombstone(_ sdk.Context, addr sdk.AccAddress) bool {
 	return s.st.c2.tombstoned[addr.String()]
 }
 
-// c3Staking is an empty validator set with an optional bonded validator
-// account.
-type c3Staking struct {
-	anchorStakingStub
-}
-
 // ---- fixture -----------------------------------------------------------------
 
 type v1C3Fixture struct {

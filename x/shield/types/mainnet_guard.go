@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -105,10 +104,7 @@ func IsMainnetChainID(chainID string) bool {
 	for _, prefix := range explicitNonMainnetChainIDPrefixes {
 		if strings.HasPrefix(chainID, prefix) {
 			suffix := strings.TrimPrefix(chainID, prefix)
-			if isCanonicalTestChainIDSuffix(suffix) {
-				return false
-			}
-			return true
+			return !isCanonicalTestChainIDSuffix(suffix)
 		}
 	}
 	return true
@@ -244,7 +240,7 @@ func ValidateMainnetPinnedShieldV2VK(chainID string, vkBytes []byte, planExpecte
 		if actualHex != effectivePin {
 			return ErrInvalidVerifyingKey.Wrapf(
 				"V2 verifying key SHA-256 mismatch on chain %q: local VK sha256=%s != pinned expected_vk_sha256=%s",
-				fmt.Sprintf("%s", chainID), actualHex, effectivePin,
+				chainID, actualHex, effectivePin,
 			)
 		}
 	}

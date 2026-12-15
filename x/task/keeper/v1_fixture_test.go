@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"sort"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -548,13 +547,6 @@ func (f *v1Fixture) conclude(t *testing.T, height uint64, outcome V1AuditOutcome
 	return f.keeper.ApplyV1AuditConclusion(f.at(int64(height)), f.taskID, outcome)
 }
 
-// v1RowCount counts every primary row of the V1 stores, for the tests that
-// require them to stay empty.
-func (f *v1Fixture) v1RowCount(t *testing.T) int {
-	t.Helper()
-	return v1CountRows(t, f.ctx, f.keeper)
-}
-
 func v1CountRows(t *testing.T, ctx context.Context, k Keeper) int {
 	t.Helper()
 	var genesis types.GenesisState
@@ -595,11 +587,3 @@ func v1AnyDue(ctx context.Context, set collections.KeySet[types.DeadlineIndexKey
 	return iter.Valid(), nil
 }
 
-func v1SortedEarnings(st *v1HubState) []string {
-	out := make([]string, 0, len(st.earnings))
-	for address, amount := range st.earnings {
-		out = append(out, fmt.Sprintf("%s=%d", address, amount))
-	}
-	sort.Strings(out)
-	return out
-}

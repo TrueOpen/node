@@ -185,8 +185,7 @@ func (m *mockShieldTaskKeeper) ValidateCreateShieldedIsolatedSession(_ context.C
 }
 
 func (m *mockShieldTaskKeeper) CreateShieldedIsolatedSession(ctx context.Context, req types.ShieldedSessionCreateRequest) (types.ShieldedSessionCreateResult, error) {
-	_, ownerAddr, err := m.ValidateCreateShieldedIsolatedSession(ctx, req)
-	if err != nil {
+	if _, _, err := m.ValidateCreateShieldedIsolatedSession(ctx, req); err != nil {
 		return types.ShieldedSessionCreateResult{}, err
 	}
 	initDep, err := shared.ParseAmount(req.InitialDeposit)
@@ -198,7 +197,7 @@ func (m *mockShieldTaskKeeper) CreateShieldedIsolatedSession(ctx context.Context
 		return types.ShieldedSessionCreateResult{}, err
 	}
 	ownerRaw := bytes.Repeat([]byte{0x44 + m.nextSessionNo}, 20)
-	ownerAddr, err = addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()).BytesToString(ownerRaw)
+	ownerAddr, err := addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()).BytesToString(ownerRaw)
 	if err != nil {
 		return types.ShieldedSessionCreateResult{}, err
 	}

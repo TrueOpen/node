@@ -21,10 +21,6 @@ const (
 	endBlockPriorityVerifierWindowBuild endBlockQueuePriority = iota
 	endBlockPriorityVerifierHandraiseClose
 	endBlockPriorityVerifierSelectionRandomness
-	// Panel audits are advanced just before the settlement deadlines of the
-	// same height, so a verdict that becomes final at a height is recorded
-	// before a settlement at that height reads it.
-	endBlockPriorityAnchorPanel endBlockQueuePriority = 39
 	// Worker batches: period ends, then payment of queued batches.
 	endBlockPriorityWorkerBatchClose    endBlockQueuePriority = 40
 	endBlockPriorityWorkerBatchQueue    endBlockQueuePriority = 41
