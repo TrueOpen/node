@@ -26,7 +26,9 @@ func i8UseAnomalyBudget(t *testing.T, f *v1C3Fixture) {
 
 func i8VoteVerdict(t *testing.T, f *v1C3Fixture, verifier string) types.V1SampleVerdictV1 {
 	t.Helper()
-	for _, v := range f.panel(t).Votes {
+	votes, err := f.keeper.v1PanelVotes(f.ctx, f.taskID)
+	require.NoError(t, err)
+	for _, v := range votes {
 		if v.Verifier == verifier {
 			require.True(t, v.Revealed, verifier)
 			return v.SampleVerdict
