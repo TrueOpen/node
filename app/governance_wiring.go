@@ -62,13 +62,17 @@ func (c governanceReplayChecker) IsGovernanceActionReExecutable(ctx context.Cont
 	if uint64(itemIndex) >= uint64(len(messages)) {
 		return false, fmt.Errorf("governance proposal %d has no item %d", proposalID, itemIndex)
 	}
-	content, _, err := unwrapGovernanceContent(messages[itemIndex])
-	if err != nil {
-		return false, err
-	}
-	spend, ok := content.(*hubtypes.ExecuteTreasurySpendV1)
-	if !ok || spend.ProposalId != proposalID || spend.ItemIndex != itemIndex {
-		return false, fmt.Errorf("governance proposal %d item %d is not its TreasurySpend action", proposalID, itemIndex)
+	// A MsgTreasurySpend item leaves a receipt at its own (proposal, index)
+	// exactly as a typed TreasurySpend action does.
+	if _, isMsgSpend := messages[itemIndex].(*hubtypes.MsgTreasurySpend); !isMsgSpend {
+		content, _, err := unwrapGovernanceContent(messages[itemIndex])
+		if err != nil {
+			return false, err
+		}
+		spend, ok := content.(*hubtypes.ExecuteTreasurySpendV1)
+		if !ok || spend.ProposalId != proposalID || spend.ItemIndex != itemIndex {
+			return false, fmt.Errorf("governance proposal %d item %d is not its TreasurySpend action", proposalID, itemIndex)
+		}
 	}
 	switch proposal.Status {
 	case govv1.ProposalStatus_PROPOSAL_STATUS_PASSED,
@@ -80,7 +84,78 @@ func (c governanceReplayChecker) IsGovernanceActionReExecutable(ctx context.Cont
 	}
 }
 
-var _ hubkeeper.GovernanceActionReplayChecker = governanceReplayChecker{}
+// ExecutingGovernanceMsg finds the x/gov proposal item that is executing msg.
+// x/gov's EndBlocker takes a passed proposal off ActiveProposalsQueue, runs
+// its messages, and only then writes its final status, so while a message
+// runs its proposal is the one proposal still in the voting period whose
+// voting has ended and that is no longer queued. Proposals that end in the
+// same block either already carry a final status or are still queued. Within
+// that proposal msg must appear exactly once.
+func (c governanceReplayChecker) ExecutingGovernanceMsg(ctx context.Context, msg sdk.Msg) (uint64, uint32, error) {
+	if msg == nil {
+		return 0, 0, fmt.Errorf("governance message is nil")
+	}
+	blockTime := sdk.UnwrapSDKContext(ctx).BlockTime()
+	iter, err := c.keeper.VotingPeriodProposals.Iterate(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	ids, err := iter.Keys()
+	if err != nil {
+		return 0, 0, err
+	}
+	var (
+		found      bool
+		proposalID uint64
+		proposal   govv1.Proposal
+	)
+	for _, id := range ids {
+		candidate, err := c.keeper.Proposals.Get(ctx, id)
+		if err != nil {
+			return 0, 0, err
+		}
+		if candidate.Status != govv1.ProposalStatus_PROPOSAL_STATUS_VOTING_PERIOD ||
+			candidate.VotingEndTime == nil || candidate.VotingEndTime.After(blockTime) {
+			continue
+		}
+		queued, err := c.keeper.ActiveProposalsQueue.Has(ctx, collections.Join(*candidate.VotingEndTime, id))
+		if err != nil {
+			return 0, 0, err
+		}
+		if queued {
+			continue
+		}
+		if found {
+			return 0, 0, fmt.Errorf("more than one governance proposal is at its execution boundary")
+		}
+		found, proposalID, proposal = true, id, candidate
+	}
+	if !found {
+		return 0, 0, fmt.Errorf("no governance proposal is executing")
+	}
+	messages, err := proposal.GetMsgs()
+	if err != nil {
+		return 0, 0, err
+	}
+	match := -1
+	for index, message := range messages {
+		if proto.Equal(message, msg) {
+			if match >= 0 {
+				return 0, 0, fmt.Errorf("proposal %d repeats the executing message", proposalID)
+			}
+			match = index
+		}
+	}
+	if match < 0 {
+		return 0, 0, fmt.Errorf("proposal %d does not contain the executing message", proposalID)
+	}
+	return proposalID, uint32(match), nil
+}
+
+var (
+	_ hubkeeper.GovernanceActionReplayChecker = governanceReplayChecker{}
+	_ hubkeeper.GovernanceMsgExecutionLocator = governanceReplayChecker{}
+)
 
 type governanceRuntime struct {
 	gov      *govkeeper.Keeper
@@ -123,9 +198,21 @@ func (r *governanceRuntime) ValidateSubmittedGovernanceProposal(ctx context.Cont
 		content govv1beta1.Content
 	}
 	actions := make([]located, 0)
+	spends := make([]*hubtypes.MsgTreasurySpend, 0)
 	for index, message := range messages {
 		if _, isSetWithdraw := message.(*distrtypes.MsgSetWithdrawAddress); isSetWithdraw {
 			return fmt.Errorf("governance proposal %d item %d: MsgSetWithdrawAddress is not permitted in governance proposals", proposalID, index)
+		}
+		// A MsgTreasurySpend is located by value when it executes, so a
+		// proposal may not carry two identical ones.
+		if spend, isSpend := message.(*hubtypes.MsgTreasurySpend); isSpend {
+			for _, earlier := range spends {
+				if proto.Equal(earlier, spend) {
+					return fmt.Errorf("governance proposal %d item %d repeats an identical MsgTreasurySpend", proposalID, index)
+				}
+			}
+			spends = append(spends, spend)
+			continue
 		}
 		content, trueopen, err := unwrapGovernanceContent(message)
 		if err != nil {

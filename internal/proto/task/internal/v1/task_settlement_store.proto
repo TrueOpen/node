@@ -47,4 +47,11 @@ message TaskSettlementStoreState {
   bytes model_revenue_payee = 37;
   string model_revenue_atomic_units = 38;
   bool worker_net_held_for_batch = 39;
+  // Fields 40-44 carry TaskSettlementState fields 39-43 (fee rule 4). A row
+  // written under fee rule 2 or 3 reads zero and empty strings.
+  uint32 treasury_bps = 40;
+  string treasury_fee_atomic_units = 41;
+  uint32 validator_bps = 42;
+  string validator_fee_atomic_units = 43;
+  uint32 verify_share_bps = 44;
 }

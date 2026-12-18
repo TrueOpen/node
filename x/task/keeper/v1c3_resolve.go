@@ -393,16 +393,34 @@ func (k Keeper) v1PanelFees(ctx context.Context, panel types.V1PanelAssignmentSt
 			ratio = uint64(config.PanelVerifyRatioBps)
 		}
 	}
-	if ratio == 0 && params.Verification.Tier3AuditRateBps != 0 {
-		ratio = uint64(budget.VerifyRatioBpsSnapshot) * uint64(types.BasisPointsMaximum) / uint64(params.Verification.Tier3AuditRateBps)
-	}
-	ratio = min(ratio, uint64(hubtypes.ModelAuditPanelVerifyRatioMaxBps))
-	panelFee, ok := mulDivFloorRound(gross, ratio, uint64(types.BasisPointsMaximum))
-	if !ok {
-		return 0, 0, errorsmod.Wrap(types.ErrInvariantBroken, "panel fee overflows")
+	var panelFee uint64
+	if ratio == 0 && params.Verification.Tier3AuditRateBps != 0 && budget.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
+		// Fee rule 4: every task pays its verify share (a part of its compute
+		// share) into the pool, so an audited task's panel is worth that share
+		// scaled by the audit rate, within the same cap.
+		share, err := types.TaskVerifyShareOfGross(budget, gross)
+		if err != nil {
+			return 0, 0, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		}
+		scaled, ok := mulDivFloorRound(share, uint64(types.BasisPointsMaximum), uint64(params.Verification.Tier3AuditRateBps))
+		capped, okCap := mulDivFloorRound(gross, uint64(hubtypes.ModelAuditPanelVerifyRatioMaxBps), uint64(types.BasisPointsMaximum))
+		if !ok || !okCap {
+			return 0, 0, errorsmod.Wrap(types.ErrInvariantBroken, "panel fee overflows")
+		}
+		panelFee = min(scaled, capped)
+	} else {
+		if ratio == 0 && params.Verification.Tier3AuditRateBps != 0 {
+			ratio = uint64(budget.VerifyRatioBpsSnapshot) * uint64(types.BasisPointsMaximum) / uint64(params.Verification.Tier3AuditRateBps)
+		}
+		ratio = min(ratio, uint64(hubtypes.ModelAuditPanelVerifyRatioMaxBps))
+		var ok bool
+		panelFee, ok = mulDivFloorRound(gross, ratio, uint64(types.BasisPointsMaximum))
+		if !ok {
+			return 0, 0, errorsmod.Wrap(types.ErrInvariantBroken, "panel fee overflows")
+		}
 	}
 	slot = panelFee / types.V1PanelPrimarySeats
-	reference, ok = mulDivFloorRound(slot*types.V1PanelPrimarySeats, uint64(params.Verification.ReferenceArbFeeBpsOfPanel), uint64(types.BasisPointsMaximum))
+	reference, ok := mulDivFloorRound(slot*types.V1PanelPrimarySeats, uint64(params.Verification.ReferenceArbFeeBpsOfPanel), uint64(types.BasisPointsMaximum))
 	if !ok {
 		return 0, 0, errorsmod.Wrap(types.ErrInvariantBroken, "reference fee overflows")
 	}

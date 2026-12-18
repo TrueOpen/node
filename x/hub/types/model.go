@@ -125,6 +125,9 @@ func (s ProfileState) Validate() error {
 		s.PricingProfile.VerifyRatioBps == 0 || s.PricingProfile.VerifyRatioBps > 10_000 {
 		return fmt.Errorf("invalid profile pricing configuration")
 	}
+	if err := ValidatePricingRoyalty(s.PricingProfile); err != nil {
+		return err
+	}
 	if s.RefPrice == 0 {
 		return fmt.Errorf("profile ref_price must be greater than 0")
 	}

@@ -84,17 +84,13 @@ func CanonicalModelProfileProjection(profile shared.ModelProfileProjection) ([]b
 		"min_stake":                    minStake,
 		"model_id":                     "0x" + hex.EncodeToString(profile.ModelId),
 		"previous_profile_version":     profile.PreviousProfileVersion,
-		"pricing_profile": map[string]any{
-			"initial_output_price": pricing.InitialOutputPrice,
-			"min_order_value":      pricing.MinOrderValue,
-			"verify_ratio_bps":     pricing.VerifyRatioBps,
-		},
-		"profile_version":  profile.ProfileVersion,
-		"registration_fee": registrationFee,
-		"required_top_k":   profile.RequiredTopK,
-		"resource_tier":    profile.ResourceTier,
-		"runtime_class":    profile.RuntimeClass,
-		"schema_hash":      schemaHash,
+		"pricing_profile":              canonicalPricingProfileJSON(pricing),
+		"profile_version":              profile.ProfileVersion,
+		"registration_fee":             registrationFee,
+		"required_top_k":               profile.RequiredTopK,
+		"resource_tier":                profile.ResourceTier,
+		"runtime_class":                profile.RuntimeClass,
+		"schema_hash":                  schemaHash,
 		"source": map[string]any{
 			"provider":         profile.Source.Provider,
 			"source_uri":       profile.Source.SourceUri,
@@ -398,4 +394,23 @@ func trimEnumPrefix(value, prefix string) string {
 		return value[len(prefix):]
 	}
 	return value
+}
+
+// canonicalPricingProfileJSON is the pricing_profile object of the projection.
+// The fee rule 4 royalty fields are listed only when set, so a profile without
+// a royalty keeps the projection, and the registration digest, it had before
+// they existed.
+func canonicalPricingProfileJSON(pricing shared.PricingProfile) map[string]any {
+	object := map[string]any{
+		"initial_output_price": pricing.InitialOutputPrice,
+		"min_order_value":      pricing.MinOrderValue,
+		"verify_ratio_bps":     pricing.VerifyRatioBps,
+	}
+	if pricing.RoyaltyBps != 0 {
+		object["royalty_bps"] = pricing.RoyaltyBps
+	}
+	if pricing.RoyaltyPayee != "" {
+		object["royalty_payee"] = pricing.RoyaltyPayee
+	}
+	return object
 }

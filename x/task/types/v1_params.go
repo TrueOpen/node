@@ -243,8 +243,8 @@ func (p TaskParamsV1) validateV1C1Params() error {
 	if v.BatchSettlementPeriodBlocks == 0 {
 		return fmt.Errorf("verification.v1_protocol_enabled requires verification.batch_settlement_period_blocks > 0")
 	}
-	if p.Fee.FeeRuleVersion != TaskFeeRuleVersionV3 {
-		return fmt.Errorf("verification.v1_protocol_enabled requires fee.fee_rule_version %d", TaskFeeRuleVersionV3)
+	if p.Fee.FeeRuleVersion != TaskFeeRuleVersionV3 && p.Fee.FeeRuleVersion != TaskFeeRuleVersionV4 {
+		return fmt.Errorf("verification.v1_protocol_enabled requires fee.fee_rule_version %d or %d", TaskFeeRuleVersionV3, TaskFeeRuleVersionV4)
 	}
 	if v.MaxVrfWaitBlocks < v1MaxVRFWaitBlocksMinimum || v.MaxVrfWaitBlocks > v1MaxVRFWaitBlocksMaximum {
 		return fmt.Errorf("verification.max_vrf_wait_blocks must be in [%d, %d]", v1MaxVRFWaitBlocksMinimum, v1MaxVRFWaitBlocksMaximum)

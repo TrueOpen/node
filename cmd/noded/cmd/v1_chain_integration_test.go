@@ -124,6 +124,13 @@ type v1GenesisHook func(task *tasktypes.GenesisState, hub *hubtypes.GenesisState
 
 func bootV1ChainWith(t *testing.T, hook v1GenesisHook) (*v1Chain, error) {
 	t.Helper()
+	return bootV1ChainSeeded(t, nil, hook)
+}
+
+// bootV1ChainSeeded is bootV1ChainWith with seedHook changing the genesis
+// seed once the operators are laid out, before it is applied.
+func bootV1ChainSeeded(t *testing.T, seedHook func(*v1Chain, *genesisSeed), hook v1GenesisHook) (*v1Chain, error) {
+	t.Helper()
 	database := dbm.NewMemDB()
 	t.Cleanup(func() { _ = database.Close() })
 	logger := log.NewNopLogger()
@@ -206,6 +213,9 @@ func bootV1ChainWith(t *testing.T, hook v1GenesisHook) (*v1Chain, error) {
 	// The model registrant is a reference operator, so that its model
 	// revenue does not mix with a Worker's or a Verifier's balance.
 	seed.Models[0].ProposerAddress = c.references[2].address
+	if seedHook != nil {
+		seedHook(c, &seed)
+	}
 
 	seededDocument, err := applyGenesisSeed(application.AppCodec(), genesisDocument, seed)
 	require.NoError(t, err)

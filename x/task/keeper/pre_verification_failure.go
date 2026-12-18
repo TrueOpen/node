@@ -254,12 +254,15 @@ func (k Keeper) applyPreVerificationFailure(
 		SettlementFactsHash:    factsHash[:], TaskRoundSummaryHash: roundSummaryHash[:],
 		SettlementBillHash: billHash,
 	}
-	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV3 || budget.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
 		// Nothing was inferred for the user, so neither fee is charged; the
 		// plan still names the rates and payees frozen at admission.
 		plan.WorkerVerifyShareGross, plan.WorkerVerifyShareMaintenance = shared.NewAmount(0), shared.NewAmount(0)
 		plan.UnpaidSeatTotal = shared.NewAmount(0)
 		setPlanFeeSnapshots(&plan, budget, 0, 0)
+	}
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
+		setPlanFeeRuleV4Fields(&plan, budget, 0, 0)
 	}
 	planHash, err := types.SettlementPlanHash(sdk.UnwrapSDKContext(ctx).ChainID(), plan)
 	if err != nil {

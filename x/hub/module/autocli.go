@@ -294,6 +294,10 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Skip:      true, // authority gated
 				},
 				{
+					RpcMethod: "TreasurySpend",
+					Skip:      true, // authority gated: x/gov only
+				},
+				{
 					RpcMethod: "SetModelStatus",
 					Skip:      true, // authority gated
 				},

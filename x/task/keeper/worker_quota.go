@@ -69,7 +69,8 @@ func (k Keeper) settleWorkerQuota(ctx context.Context, params types.TaskParamsV1
 }
 
 // settledOrderValue is the order value formula applied to the generated token
-// count the settlement billed: worker gross plus the verify share.
+// count the settlement billed: worker gross plus the verify share, or under fee
+// rule 4, whose verify share is part of the price, the gross alone.
 func settledOrderValue(plan types.SettlementPlanV1, budget types.TaskBudgetState) (uint64, error) {
 	priceBid, err := shared.ParseAmount(budget.PriceBid)
 	if err != nil {
@@ -78,6 +79,9 @@ func settledOrderValue(plan types.SettlementPlanV1, budget types.TaskBudgetState
 	workerGross, ok := mulDivFloorRound(plan.GeneratedTokenCount, priceBid, 1_000_000)
 	if !ok {
 		return 0, fmt.Errorf("settled worker gross overflows")
+	}
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
+		return workerGross, nil
 	}
 	verify, ok := mulDivFloorRound(workerGross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
 	if !ok {

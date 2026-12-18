@@ -302,8 +302,8 @@ func deriveChallengeFunding(taskID []byte, tokenCount uint64, budget types.TaskB
 	if !ok {
 		return types.RoundFundingState{}, shared.RoundFundingQuoteV1{}, fmt.Errorf("round 1 worker gross overflows")
 	}
-	verifyTotal, ok := mulDivFloorRound(workerGross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
-	if !ok {
+	verifyTotal, err := types.TaskVerifyShareOfGross(budget, workerGross)
+	if err != nil {
 		return types.RoundFundingState{}, shared.RoundFundingQuoteV1{}, fmt.Errorf("round 1 verifier total overflows")
 	}
 	if params.Weights.SelectedVerifierCount == 0 || params.Challenge.ChallengeVerifierCount == 0 {

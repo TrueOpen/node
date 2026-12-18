@@ -22,6 +22,10 @@ type governanceReplayCheckerStub struct {
 	reExecutable map[string]bool
 	calls        []types.TreasurySpendReceiptKeyPair
 	err          error
+	// executingProposal/executingItem are the proposal item a MsgTreasurySpend
+	// runs as (see msg_server_treasury_test.go); proposal 0 means none is.
+	executingProposal uint64
+	executingItem     uint32
 }
 
 func (s *governanceReplayCheckerStub) IsGovernanceActionReExecutable(_ context.Context, proposalID uint64, itemIndex uint32) (bool, error) {

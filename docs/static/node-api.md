@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 198 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 202 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -47,6 +47,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Msg` | [`StakeService`](#rpc-hub-stakeservice) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`SubmitFreezeSignal`](#rpc-hub-submitfreezesignal) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`SwitchServiceRoleLock`](#rpc-hub-switchservicerolelock) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `hub` | `Msg` | [`TreasurySpend`](#rpc-hub-treasuryspend) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`UpdateHubParams`](#rpc-hub-updatehubparams) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`UpdateServiceDescriptor`](#rpc-hub-updateservicedescriptor) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`UpdateTimeoutBucket`](#rpc-hub-updatetimeoutbucket) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
@@ -122,6 +123,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Msg` | [`OpenChallengeRound`](#rpc-task-openchallengeround) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`PruneEnvPoolMember`](#rpc-task-pruneenvpoolmember) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RebutDispatchCompensation`](#rpc-task-rebutdispatchcompensation) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `task` | `Msg` | [`RecordBuilderTee`](#rpc-task-recordbuildertee) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RecordDispatch`](#rpc-task-recorddispatch) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RegisterAnchorVoteKey`](#rpc-task-registeranchorvotekey) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `task` | `Msg` | [`RegisterSubLeaseCert`](#rpc-task-registersubleasecert) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
@@ -174,6 +176,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`AnchorVoteKey`](#rpc-task-anchorvotekey) | `/TrueOpen/task/v1/anchor_vote_key/{validator_operator_address}` |
 | `task` | `Query` | [`AnchorVotes`](#rpc-task-anchorvotes) | `/TrueOpen/task/v1/task/{task_id}/anchor_votes` |
 | `task` | `Query` | [`BuilderDataUnavailable`](#rpc-task-builderdataunavailable) | `/TrueOpen/task/v1/task/{task_id}/builder_data_unavailable/{verify_round}/{builder_operator_address}` |
+| `task` | `Query` | [`BuilderTee`](#rpc-task-buildertee) | `/TrueOpen/task/v1/builder_tee/{builder_address}` |
 | `task` | `Query` | [`DataUnavailableReports`](#rpc-task-dataunavailablereports) | `/TrueOpen/task/v1/task/{task_id}/data_unavailable_reports/{verify_round}` |
 | `task` | `Query` | [`DispatchChallenge`](#rpc-task-dispatchchallenge) | `/TrueOpen/task/v1/dispatch_challenge/{challenge_id}` |
 | `task` | `Query` | [`DispatchChallengesByBuilder`](#rpc-task-dispatchchallengesbybuilder) | `/TrueOpen/task/v1/builder/{builder_address}/dispatch_challenges` |
@@ -187,6 +190,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`OperatorEnvClass`](#rpc-task-operatorenvclass) | `/TrueOpen/task/v1/operator_env_class/{operator_address}` |
 | `task` | `Query` | [`OrderSequence`](#rpc-task-ordersequence) | `/TrueOpen/task/v1/session/{session_id}/order/{order_sequence}` |
 | `task` | `Query` | [`Params`](#rpc-task-params) | `/TrueOpen/task/v1/params` |
+| `task` | `Query` | [`PendingFeeChange`](#rpc-task-pendingfeechange) | `/TrueOpen/task/v1/pending_fee_change` |
 | `task` | `Query` | [`ResultReceipt`](#rpc-task-resultreceipt) | `/TrueOpen/task/v1/task/{task_id}/result_receipt/{verify_round}/{verifier_operator_address}` |
 | `task` | `Query` | [`RoleActiveTasks`](#rpc-task-roleactivetasks) | `/TrueOpen/task/v1/role/{operator_address}/{duty}/active_tasks` |
 | `task` | `Query` | [`Session`](#rpc-task-session) | `/TrueOpen/task/v1/session/{session_id}` |
@@ -839,6 +843,33 @@ Response fields:
 | Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
 |---|---|---|---|---|
 | - | empty message | no parameters | send an empty object `{}` | no business field validation |
+
+### <a id="rpc-hub-treasuryspend"></a> `hub.TreasurySpend`
+
+- gRPC: `/hub.v1.Msg/TreasurySpend`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `hub.v1.MsgTreasurySpend` -> `hub.v1.MsgTreasurySpendResponse`
+- Purpose: Performs the `TreasurySpend` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The earnings finalization, claim or epoch fund allocation stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `authority` | `string` | authority; this field is part of the protocol state or of the request. | Read the authority address from the on-chain governance module configuration; an ordinary account cannot choose its own. | Must be exactly the module authority, otherwise the governance parameter or state update is rejected. |
+| `recipient` | `string` | recipient; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `amount` | `shared.v1.Amount` object | amount; this field is part of the protocol state or of the request. | Computed from on-chain parameters, from the quote/order, or from the local balance budget; integers travel as decimal strings in JSON. | Must be a legal non-negative Coin/uint64 with a consistent denom and no overflow, and must satisfy the minimum bond, the available balance, the outstanding liabilities and the module budget limits. |
+| `amount.atomic_units` | `string` | atomic units; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `memo` | `string` | Purpose of the spend, UTF-8, 1-256 bytes. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `treasury_balance` | `shared.v1.Amount` object | treasury balance; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `treasury_balance.atomic_units` | `string` | atomic units; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `treasury_version` | `uint64` / JSON decimal string | treasury version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-updatehubparams"></a> `hub.UpdateHubParams`
 
@@ -3262,6 +3293,29 @@ Response fields:
 | `claim_status` | `task.v1.DispatchCompensationClaimStatusV1` enum | claim status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-recordbuildertee"></a> `task.RecordBuilderTee`
+
+- gRPC: `/task.v1.Msg/RecordBuilderTee`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `task.v1.MsgRecordBuilderTee` -> `task.v1.MsgRecordBuilderTeeResponse`
+- Purpose: Performs the `RecordBuilderTee` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The Builder registration, election, stage contribution or reward stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `builder_address` | `string` | builder address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `tee_type` | `task.v1.TeeTypeV1` enum | tee type; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `tee_attestation` | `bytes` / base64 string | tee attestation; this field is part of the protocol state or of the request. | Encoded deterministically according to the corresponding protocol structure; REST/JSON uses base64. | Checked for non-emptiness/length/ceiling, plus hash, signature, Merkle proof or canonical encoding verification where applicable. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `tee_attestation_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | tee attestation hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-recorddispatch"></a> `task.RecordDispatch`
 
 - gRPC: `/task.v1.Msg/RecordDispatch`
@@ -4898,6 +4952,32 @@ Response fields:
 | `aggregate.threshold_reached_height` | `uint64` / JSON decimal string | threshold reached height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `aggregate.status` | `task.v1.BuilderDataUnavailableAggregateStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-buildertee"></a> `task.BuilderTee`
+
+- gRPC: `/task.v1.Query/BuilderTee`
+- REST: `GET /TrueOpen/task/v1/builder_tee/{builder_address}`
+- Request/response: `task.v1.QueryBuilderTeeRequest` -> `task.v1.QueryBuilderTeeResponse`
+- Purpose: Reads the authoritative on-chain state behind `BuilderTee`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The Builder registration, election, stage contribution or reward stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `builder_address` | `string` | builder address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `record` | `task.v1.BuilderTeeAttestationState` object | record; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `record.builder_address` | `string` | builder address; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `record.tee_type` | `task.v1.TeeTypeV1` enum | tee type; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `record.tee_attestation` | `bytes` / base64 string | Opaque attestation bytes, at most TaskFeeParamsV1.max_tee_attestation_bytes. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `record.tee_attestation_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | SHA-256 of tee_attestation. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `record.recorded_height` | `uint64` / JSON decimal string | recorded height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-dataunavailablereports"></a> `task.DataUnavailableReports`
 
 - gRPC: `/task.v1.Query/DataUnavailableReports`
@@ -5323,6 +5403,31 @@ Response fields:
 | `meta.params_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | params hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `meta.updated_height` | `uint64` / JSON decimal string | updated height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-pendingfeechange"></a> `task.PendingFeeChange`
+
+- gRPC: `/task.v1.Query/PendingFeeChange`
+- REST: `GET /TrueOpen/task/v1/pending_fee_change`
+- Request/response: `task.v1.QueryPendingFeeChangeRequest` -> `task.v1.QueryPendingFeeChangeResponse`
+- Purpose: Reads the authoritative on-chain state behind `PendingFeeChange`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| - | empty message | no parameters | send an empty object `{}` | no business field validation |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `pending` | `task.v1.PendingTaskFeeChangeState` object | Earnings still awaiting confirmation inside the finality/liability window. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `pending.fee` | `task.v1.TaskFeeParamsV1` object | The whole fee section that takes effect; only fields 10-15 differ from the section in force when the change was scheduled. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `pending.scheduled_height` | `uint64` / JSON decimal string | scheduled height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `pending.effective_height` | `uint64` / JSON decimal string | effective height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `pending.scheduled_params_version` | `uint64` / JSON decimal string | params_version of the governance update that scheduled it. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-task-resultreceipt"></a> `task.ResultReceipt`
 
 - gRPC: `/task.v1.Query/ResultReceipt`
@@ -5595,6 +5700,11 @@ Response fields:
 | `settlement.model_revenue_payee` | `string` | model revenue payee; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `settlement.model_revenue` | `shared.v1.Amount` object | model revenue; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `settlement.worker_net_held_for_batch` | `bool` | True when this task is a member of a Worker batch, so the Worker's net was held for the batch settlement instead of being credited with the task (the held amount may be zero). It is not part of the plan; it lets QuerySettlement derive the same SettlementItemV1 list as the settled event. Rows written before the field existed read false. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `settlement.treasury_bps` | `uint32` | Fields 39-43 copy SettlementPlanV1 fields 29-33; zero under fee rules 2 and 3. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `settlement.treasury_fee` | `shared.v1.Amount` object | treasury fee; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `settlement.validator_bps` | `uint32` | validator bps; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `settlement.validator_fee` | `shared.v1.Amount` object | validator fee; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `settlement.verify_share_bps` | `uint32` | verify share bps; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `plan` | `task.v1.SettlementPlanV1` object | plan; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `plan.task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The task identifier within a session; together with session_id it forms the task primary key. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `plan.settlement_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The identifier of a task settlement record. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
@@ -5624,6 +5734,11 @@ Response fields:
 | `plan.model_revenue_bps` | `uint32` | model revenue bps; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `plan.model_revenue_payee` | `string` | model revenue payee; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `plan.model_revenue` | `shared.v1.Amount` object | model revenue; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `plan.treasury_bps` | `uint32` | Fee rule 4 only. treasury_fee = floor(T * treasury_bps / 10000), sent to hub_treasury as part of maintenance_fee. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `plan.treasury_fee` | `shared.v1.Amount` object | treasury fee; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `plan.validator_bps` | `uint32` | validator_fee = floor(T * validator_bps / 10000), sent to fee_collector and paid out to the Validators by x/distribution. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `plan.validator_fee` | `shared.v1.Amount` object | validator fee; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `plan.verify_share_bps` | `uint32` | The verify share rate frozen at admission. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `items` | array<`task.v1.SettlementItemV1` object> | Where every amount of the plan went; the same list as the settled event. Available until the task is compacted, like the rest of this response. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
 
 ### <a id="rpc-task-settlementfacts"></a> `task.SettlementFacts`
@@ -5808,6 +5923,8 @@ Response fields:
 | `budget.model_revenue_max` | `shared.v1.Amount` object | floor(worker_max * model_revenue_bps_snapshot / 10000); reserved inside max_fee but not part of order_value. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `budget.routing_fee_payee` | `string` | Operator address of the Builder that recorded the task. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `budget.model_revenue_payee` | `string` | The model's registered proposer_address at admission. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `budget.treasury_bps_snapshot` | `uint32` | Fee rule 4 reuses fields 7-24 and adds 25-26, all frozen at admission: worker_max is the list price of the order's maximum work (T at most), verify_max is 0, verify_ratio_bps_snapshot is TaskFeeParamsV1 verify_share_bps, maintenance_rate_bps_snapshot is 0, the routing fee fields carry the TEE Builder share (builder_bps, paid to the recording Builder) and the model revenue fields carry the author royalty (the profile's royalty_bps as admitted, paid to its royalty payee). Neither maximum is reserved on top of the order under fee rule 4: both shares are taken out of T. Fields 25-26 stay zero under fee rules 2 and 3. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `budget.validator_bps_snapshot` | `uint32` | validator bps snapshot; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-taskbuilders"></a> `task.TaskBuilders`
 

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
@@ -455,6 +457,9 @@ func ValidatePricingProfile(pricing shared.PricingProfile, refPrice uint64, para
 	if pricing.InitialOutputPrice == 0 || pricing.MinOrderValue == 0 || pricing.VerifyRatioBps == 0 || pricing.VerifyRatioBps > 10_000 {
 		return fmt.Errorf("pricing profile is invalid")
 	}
+	if err := ValidatePricingRoyalty(pricing); err != nil {
+		return err
+	}
 	hi, lo := bits.Mul64(pricing.InitialOutputPrice, uint64(params.PriceFloorBps))
 	if hi >= 10_000 {
 		return fmt.Errorf("pricing floor overflows uint64")
@@ -797,6 +802,27 @@ func ValidateServiceUnbondingCoverage(servicePeriod, safetyMargin, challengeOpen
 func ValidateFreezeValidatorHistoryCoverage(historicalEntries uint32, voteWindowBlocks uint64) error {
 	if uint64(historicalEntries) <= voteWindowBlocks {
 		return fmt.Errorf("staking historical_entries %d must exceed freeze_signal_vote_window_blocks %d", historicalEntries, voteWindowBlocks)
+	}
+	return nil
+}
+
+// ValidatePricingRoyalty checks the fee rule 4 royalty of a profile: at most
+// 10000 basis points, and a payee, when set, that is a canonical account
+// address. A payee without a royalty is refused so a profile cannot carry a
+// meaningless field into its projection.
+func ValidatePricingRoyalty(pricing shared.PricingProfile) error {
+	if pricing.RoyaltyBps > 10_000 {
+		return fmt.Errorf("pricing profile royalty_bps must be <= 10000")
+	}
+	if pricing.RoyaltyPayee == "" {
+		return nil
+	}
+	if pricing.RoyaltyBps == 0 {
+		return fmt.Errorf("pricing profile royalty_payee requires a positive royalty_bps")
+	}
+	addr, err := sdk.AccAddressFromBech32(pricing.RoyaltyPayee)
+	if err != nil || len(addr) != 20 || addr.String() != pricing.RoyaltyPayee {
+		return fmt.Errorf("pricing profile royalty_payee must be a canonical account address")
 	}
 	return nil
 }
