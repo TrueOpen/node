@@ -177,6 +177,12 @@ func recordMsg(t *testing.T, signer []byte) sdk.Msg {
 	return &tasktypes.MsgRecordDispatch{SubmitterAddress: s}
 }
 
+func builderTeeMsg(t *testing.T, signer []byte) sdk.Msg {
+	s, err := feeExemptTestCodec.BytesToString(signer)
+	require.NoError(t, err)
+	return &tasktypes.MsgRecordBuilderTee{BuilderAddress: s, TeeType: tasktypes.TeeTypeV1_TEE_TYPE_V1_NONE}
+}
+
 func sendMsg(t *testing.T, signer []byte) sdk.Msg {
 	s, err := feeExemptTestCodec.BytesToString(signer)
 	require.NoError(t, err)
@@ -230,6 +236,7 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false), "Verifier commit")
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker)), false), "Worker material receipt")
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.builder, 2_000_000, recordMsg(t, f.builder)), false), "Builder record")
+	require.NoError(t, f.run(ctx, zeroFeeTx(f.builder, 300_000, builderTeeMsg(t, f.builder)), false), "Builder TEE record")
 	// The Worker/Builder message admits either role.
 	infer := func(signer []byte) sdk.Msg {
 		s, _ := feeExemptTestCodec.BytesToString(signer)
@@ -248,6 +255,8 @@ func TestV1FeeExemptionRefusesWhatItDoesNotCover(t *testing.T) {
 		"Worker sends a Verifier message":  zeroFeeTx(f.worker, 300_000, commitMsg(t, f.worker)),
 		"Verifier sends a Worker message":  zeroFeeTx(f.verifier, 300_000, materialMsg(t, f.verifier)),
 		"Verifier sends a Builder message": zeroFeeTx(f.verifier, 300_000, recordMsg(t, f.verifier)),
+		"Worker records a Builder TEE":     zeroFeeTx(f.worker, 300_000, builderTeeMsg(t, f.worker)),
+		"stranger records a Builder TEE":   zeroFeeTx(f.stranger, 300_000, builderTeeMsg(t, f.stranger)),
 		"ordinary transfer":                zeroFeeTx(f.verifier, 100_000, sendMsg(t, f.verifier)),
 		"mixed protocol + transfer":        zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier), sendMsg(t, f.verifier)),
 		"Cortex gas over the cap":          zeroFeeTx(f.verifier, hubtypes.RecommendedV1FeeBypassMaxGasPerCortexTx+1, commitMsg(t, f.verifier)),

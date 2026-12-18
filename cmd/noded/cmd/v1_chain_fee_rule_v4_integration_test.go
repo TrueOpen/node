@@ -6,17 +6,21 @@ package cmd
 // the settlement and from the balances it moved; the Validator share reaches
 // the validator through x/distribution; the Builder, the royalty payee and the
 // Worker claim; a governance fee change waits out its notice; a governance
-// treasury spend pays out with its memo.
+// treasury spend pays out with its memo and is counted under the treasury
+// spend caps with a receipt, like a typed treasury spend.
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"testing"
 	"time"
 
+	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	"github.com/stretchr/testify/require"
 
@@ -269,15 +273,100 @@ func TestV1ChainFeeRuleV4(t *testing.T) {
 	recipientBefore, treasuryNow := c.balance(recipient), c.moduleBalance(hubtypes.TreasuryModuleName)
 	spend := min(uint64(100), treasuryNow)
 	require.Positive(t, spend)
+	// Outside an executing proposal even the x/gov authority cannot spend.
+	_, err = c.exec(&hubtypes.MsgTreasurySpend{Authority: c.authority, Recipient: recipient, Amount: shared.NewAmount(spend), Memo: "no proposal"})
+	require.Error(t, err, "MsgTreasurySpend executes only as an accepted proposal item")
+	require.Equal(t, treasuryNow, c.moduleBalance(hubtypes.TreasuryModuleName))
 	var response hubtypes.MsgTreasurySpendResponse
-	c.mustExec(&hubtypes.MsgTreasurySpend{Authority: c.authority, Recipient: recipient, Amount: shared.NewAmount(spend), Memo: "e1 localnet grant"}, &response)
+	result, proposalID, err := c.v4cGovExec(&hubtypes.MsgTreasurySpend{Authority: c.authority, Recipient: recipient, Amount: shared.NewAmount(spend), Memo: "e1 localnet grant"})
+	require.NoError(t, err)
+	require.NotEmpty(t, result.MsgResponses)
+	require.NoError(t, response.Unmarshal(result.MsgResponses[0].Value))
 	require.Equal(t, recipientBefore+spend, c.balance(recipient))
 	require.Equal(t, treasuryNow-spend, c.moduleBalance(hubtypes.TreasuryModuleName))
+	// It is counted like a typed treasury spend: a receipt at its proposal
+	// item and the proposal, epoch and recipient accumulators.
+	c.must(func(ctx sdk.Context) error {
+		hub := c.app.HubKeeper
+		receipt, err := hub.TreasurySpendReceipt.Get(ctx, hubtypes.NewTreasurySpendReceiptKey(proposalID, 0))
+		if err != nil {
+			return err
+		}
+		if receipt.RewardEpoch == 0 && receipt.ExecutedHeight == 0 {
+			return fmt.Errorf("treasury spend receipt is empty")
+		}
+		proposal, err := hub.TreasurySpendProposal.Get(ctx, proposalID)
+		if err != nil {
+			return err
+		}
+		require.Equal(t, shared.NewAmount(spend), proposal.SpentAmount)
+		require.Equal(t, uint32(1), proposal.ActiveReceiptCount)
+		epoch, err := hub.TreasurySpendEpoch.Get(ctx, receipt.RewardEpoch)
+		if err != nil {
+			return err
+		}
+		require.GreaterOrEqual(t, v4cAmount(t, epoch.SpentAmount), spend)
+		return hub.EnsureTreasurySpendReceiptInvariant(ctx)
+	})
 	_, err = c.exec(&hubtypes.MsgTreasurySpend{Authority: c.users[1].address, Recipient: recipient, Amount: shared.NewAmount(1), Memo: "not gov"})
 	require.Error(t, err, "only x/gov may spend")
-	_, err = c.exec(&hubtypes.MsgTreasurySpend{Authority: c.authority, Recipient: recipient, Amount: shared.NewAmount(treasuryNow), Memo: "too much"})
+	_, _, err = c.v4cGovExec(&hubtypes.MsgTreasurySpend{Authority: c.authority, Recipient: recipient, Amount: shared.NewAmount(treasuryNow), Memo: "too much"})
 	require.Error(t, err, "never more than the treasury holds")
 	t.Logf("treasury spend %d to %s; treasury %d -> %d", spend, recipient, treasuryNow, c.moduleBalance(hubtypes.TreasuryModuleName))
 	c.run(1)
 	c.requireConserved(session)
+}
+
+// v4cGovExec runs msg the way x/gov's EndBlocker runs a passed proposal's
+// message: a proposal carrying msg is submitted (the Hub's submission hook
+// runs), then left in the state the SDK leaves it in while its messages
+// execute - still VOTING_PERIOD, voting ended, off the active queue - and the
+// router's handler runs on that state. The proposal is then closed as PASSED
+// and taken off the deposit queue, as x/gov does. Nothing is kept on error.
+func (c *v1Chain) v4cGovExec(msg sdk.Msg) (*sdk.Result, uint64, error) {
+	c.t.Helper()
+	c.requireSigner(msg)
+	var (
+		result     *sdk.Result
+		proposalID uint64
+	)
+	err := c.deliver(func(ctx sdk.Context) error {
+		gov := c.app.GovKeeper
+		proposer := c.users[0].address
+		proposerAddr, err := sdk.AccAddressFromBech32(proposer)
+		if err != nil {
+			return err
+		}
+		proposal, err := gov.SubmitProposal(ctx, []sdk.Msg{msg}, "", "e1 treasury spend", "e1 treasury spend", proposerAddr, false)
+		if err != nil {
+			return err
+		}
+		proposalID = proposal.Id
+		if proposal.DepositEndTime != nil {
+			if err := gov.InactiveProposalsQueue.Remove(ctx, collections.Join(*proposal.DepositEndTime, proposal.Id)); err != nil {
+				return err
+			}
+		}
+		// Voting ends at this block's time: x/gov runs a proposal whose end
+		// time is not after the block time. (The harness's block time is the
+		// zero time, which an earlier end could not be encoded as.)
+		ended := ctx.BlockTime()
+		proposal.Status = govv1.ProposalStatus_PROPOSAL_STATUS_VOTING_PERIOD
+		proposal.VotingStartTime = &ended
+		proposal.VotingEndTime = &ended
+		if err := gov.SetProposal(ctx, proposal); err != nil {
+			return err
+		}
+		handler := c.app.MsgServiceRouter().Handler(msg)
+		if handler == nil {
+			return fmt.Errorf("the router has no handler for %s", sdk.MsgTypeURL(msg))
+		}
+		result, err = handler(ctx, msg)
+		if err != nil {
+			return err
+		}
+		proposal.Status = govv1.ProposalStatus_PROPOSAL_STATUS_PASSED
+		return gov.SetProposal(ctx, proposal)
+	})
+	return result, proposalID, err
 }

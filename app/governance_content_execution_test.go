@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 // The keeper side of ReplaceBuilderSetV1 is covered in x/hub/keeper. What was
@@ -178,4 +179,73 @@ func TestHandleGovernanceContentReachesTheKeeper(t *testing.T) {
 	err = runtime.HandleGovernanceContent(ctx, content)
 	require.Error(t, err,
 		"the keeper must be reached and refuse these members; a nil return means the action was skipped while the proposal still reports PASSED")
+}
+
+// MsgTreasurySpend reaches its handler without a proposal ID, so the hub keeper
+// asks the replay checker which proposal item is executing it. Only the
+// proposal in exactly the state x/gov's EndBlocker leaves it in while running
+// its messages (VOTING_PERIOD, voting ended, off the active queue) answers,
+// and only for a message it carries.
+func TestExecutingGovernanceMsgLocatesTheProposalItem(t *testing.T) {
+	app := bootAppMinimal(t)
+	ctx := app.NewUncachedContext(false, cmtproto.Header{Height: 1, Time: time.Unix(1_700_000_000, 0).UTC()})
+	authority := app.GovKeeper.GetAuthority()
+	spend := func(memo string) *hubtypes.MsgTreasurySpend {
+		return &hubtypes.MsgTreasurySpend{
+			Authority: authority, Recipient: sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String(),
+			Amount: shared.NewAmount(5), Memo: memo,
+		}
+	}
+	first, second := spend("first"), spend("second")
+	proposer := sdk.AccAddress([]byte("proposer____________"))
+
+	// Two identical spends in one proposal could not be told apart.
+	refusedCtx, _ := ctx.CacheContext()
+	_, err := app.GovKeeper.SubmitProposal(refusedCtx, []sdk.Msg{first, spend("first")}, "", "probe", "probe", proposer, false)
+	require.ErrorContains(t, err, "repeats an identical MsgTreasurySpend")
+
+	proposal, err := app.GovKeeper.SubmitProposal(ctx, []sdk.Msg{first, second}, "", "probe", "probe", proposer, false)
+	require.NoError(t, err)
+	checker := governanceReplayChecker{keeper: app.GovKeeper}
+
+	// In its deposit period nothing is executing.
+	_, _, err = checker.ExecutingGovernanceMsg(ctx, second)
+	require.ErrorContains(t, err, "no governance proposal is executing")
+
+	// Voting still open.
+	open := ctx.BlockTime().Add(time.Hour)
+	proposal.Status = govv1.ProposalStatus_PROPOSAL_STATUS_VOTING_PERIOD
+	proposal.VotingEndTime = &open
+	require.NoError(t, app.GovKeeper.SetProposal(ctx, proposal))
+	_, _, err = checker.ExecutingGovernanceMsg(ctx, second)
+	require.ErrorContains(t, err, "no governance proposal is executing")
+
+	// Voting ended but still queued: x/gov has not reached it.
+	past := ctx.BlockTime().Add(-time.Hour)
+	proposal.VotingEndTime = &past
+	require.NoError(t, app.GovKeeper.SetProposal(ctx, proposal))
+	require.NoError(t, app.GovKeeper.ActiveProposalsQueue.Set(ctx, collections.Join(past, proposal.Id), proposal.Id))
+	_, _, err = checker.ExecutingGovernanceMsg(ctx, second)
+	require.ErrorContains(t, err, "no governance proposal is executing")
+
+	// Dequeued and executing: the second item.
+	require.NoError(t, app.GovKeeper.ActiveProposalsQueue.Remove(ctx, collections.Join(past, proposal.Id)))
+	id, item, err := checker.ExecutingGovernanceMsg(ctx, second)
+	require.NoError(t, err)
+	require.Equal(t, proposal.Id, id)
+	require.Equal(t, uint32(1), item)
+	_, _, err = checker.ExecutingGovernanceMsg(ctx, spend("not in the proposal"))
+	require.ErrorContains(t, err, "does not contain the executing message")
+
+	// Its receipt stays re-executable until x/gov finalises the proposal.
+	reExecutable, err := checker.IsGovernanceActionReExecutable(ctx, proposal.Id, 1)
+	require.NoError(t, err)
+	require.True(t, reExecutable)
+	proposal.Status = govv1.ProposalStatus_PROPOSAL_STATUS_PASSED
+	require.NoError(t, app.GovKeeper.SetProposal(ctx, proposal))
+	reExecutable, err = checker.IsGovernanceActionReExecutable(ctx, proposal.Id, 1)
+	require.NoError(t, err)
+	require.False(t, reExecutable)
+	_, _, err = checker.ExecutingGovernanceMsg(ctx, second)
+	require.ErrorContains(t, err, "no governance proposal is executing")
 }

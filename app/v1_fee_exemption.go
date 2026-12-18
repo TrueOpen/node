@@ -86,6 +86,9 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/task.v1.MsgReportProbeRefusal":          v1FeeRoleBuilder,
 	"/task.v1.MsgRespondDispatchChallenge":    v1FeeRoleBuilder,
 	"/task.v1.MsgRebutDispatchCompensation":   v1FeeRoleBuilder,
+	// Fee rule 4: a Builder records or replaces its own TEE record. The handler
+	// admits it under the same Builder authority the role check reads.
+	"/task.v1.MsgRecordBuilderTee": v1FeeRoleBuilder,
 }
 
 // v1FeeExemptionState is what the decorator reads from the chain.

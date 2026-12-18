@@ -29,11 +29,15 @@ const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 
 // MsgTreasurySpend pays an amount of the business denom out of hub_treasury.
 // Only the x/gov module account may sign it, so it executes only as an
-// accepted governance proposal message. The amount must be positive, at most
-// the treasury balance and at most treasury_spend_limit_per_proposal; the
-// memo states the purpose and is carried by EventTreasurySpent. It is the
-// governance-message counterpart of the typed ExecuteTreasurySpendV1 content
-// and does not use that content's per-epoch accumulators or receipts.
+// accepted governance proposal message. It is the governance-message
+// counterpart of the typed ExecuteTreasurySpendV1 content and is counted the
+// same way: it adds to the per-proposal, per-epoch and per-recipient treasury
+// spend accumulators that typed spends add to, under the same three
+// treasury_spend_limit_* caps, and leaves a TreasurySpendReceipt (purpose_code
+// GOVERNANCE_OPERATION) at its proposal item. The amount must be positive and
+// at most the treasury balance; the memo states the purpose and is carried by
+// EventTreasurySpent. A proposal may not carry two identical MsgTreasurySpend
+// messages.
 type MsgTreasurySpend struct {
 	Authority string       `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
 	Recipient string       `protobuf:"bytes,2,opt,name=recipient,proto3" json:"recipient,omitempty"`
