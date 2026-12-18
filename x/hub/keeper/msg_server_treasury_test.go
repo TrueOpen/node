@@ -108,8 +108,14 @@ func TestMsgTreasurySpendIsGovernanceOnlyAndBounded(t *testing.T) {
 
 	// The spend is counted exactly as a typed treasury spend: a receipt at its
 	// proposal item and the three accumulators.
-	receipt, err := f.keeper.TreasurySpendReceipt.Get(f.ctx, types.NewTreasurySpendReceiptKey(7, 0))
+	// The stored row is the internal store shape; read the public receipt
+	// through the genesis export.
+	exportedState, err := f.keeper.ExportGenesis(f.ctx)
 	require.NoError(t, err)
+	require.Len(t, exportedState.TreasurySpendReceipts, 1)
+	receipt := exportedState.TreasurySpendReceipts[0]
+	require.Equal(t, uint64(7), receipt.ProposalId)
+	require.Equal(t, uint32(0), receipt.ItemIndex)
 	require.Equal(t, shared.NewAmount(400), receipt.Amount)
 	require.Equal(t, recipient, receipt.Recipient)
 	require.Equal(t, uint64(10), receipt.ExecutedHeight)
