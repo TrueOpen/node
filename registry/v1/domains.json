@@ -803,6 +803,22 @@
       "preimage_diverges_from_contract": false
     },
     {
+      "domain": "TRUEOPEN_DIFFUSION_COMPONENT_SCHEMA_V1",
+      "framing": "H_V1",
+      "fields": [
+        "canonical_json_v1(DiffusionComponentSchemaV1)"
+      ],
+      "producer": "model registrant SDK / profile builder, for a profile whose runtime_class is DIFFUSION_STEP_SAMPLE_V1",
+      "consumers": "Hub registration (as ProfileState.schema_hash) and model-serving clients",
+      "store": "ProfileState.schema_hash",
+      "event": "3 model_profile_registered",
+      "query": "QueryProfile",
+      "contract_section": "docs/ANCHOR_DIFFUSION_STEP_SAMPLING_V1.md section 2.1",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "Computes ProfileState.schema_hash for diffusion and speech profiles (IMAGE_GENERATION, VIDEO_GENERATION, SPEECH_GENERATION) over canonical JSON {\"input\":...,\"outputs\":[...]} with outputs ordered by ascending TaskType."
+    },
+    {
       "domain": "TRUEOPEN_DIFFUSION_MODEL_MANIFEST_V1",
       "framing": "H_V1",
       "fields": [
@@ -3194,7 +3210,31 @@
       "contract_section": "Public wire domain TRUEOPEN_SETTLEMENT_PLAN_V2",
       "registered_in_contract": true,
       "preimage_diverges_from_contract": false,
-      "note": "canonical SettlementPlanV1 rule 3 is the required nested frame of the 19 TRUEOPEN_SETTLEMENT_PLAN_V1 fields, framed identically, followed by Amount(worker_verify_share_gross), Amount(worker_verify_share_maintenance), Amount(unpaid_seat_total), u32_be(routing_fee_bps), raw20(routing_fee_payee), Amount(routing_fee), u32_be(model_revenue_bps), raw20(model_revenue_payee), Amount(model_revenue). Both payees must be present. A plan built without an infer receipt frames the four snapshot fields (rates and payees) from the task budget and zero for the rest. The SettlementItemV1 list is derived from the plan and is not committed."
+      "note": "canonical SettlementPlanV1 rule 3 is the required nested frame of the 19 TRUEOPEN_SETTLEMENT_PLAN_V1 fields, framed identically, followed by Amount(worker_verify_share_gross), Amount(worker_verify_share_maintenance), Amount(unpaid_seat_total), u32_be(routing_fee_bps), raw20(routing_fee_payee), Amount(routing_fee), u32_be(model_revenue_bps), raw20(model_revenue_payee), Amount(model_revenue). Both payees must be present. A plan built without an infer receipt frames the four snapshot fields (rates and payees) from the task budget and zero for the rest. The SettlementItemV1 list is derived from the plan and is not committed. Only fee_rule_version 3 plans commit under this domain, with SettlementPlanV1 fields 29-33 zero; a fee_rule_version 4 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3. Settlements already committed under this domain keep their hash.",
+      "superseded_by": "TRUEOPEN_SETTLEMENT_PLAN_V3"
+    },
+    {
+      "domain": "TRUEOPEN_SETTLEMENT_PLAN_V3",
+      "framing": "H_FIELDS_V1",
+      "fields": [
+        "chain_id",
+        "settlement_id",
+        "canonical SettlementPlanV1 rule 4"
+      ],
+      "registration_review": "https://github.com/TrueOpen/wire/pull/78",
+      "supersedes": {
+        "domain": "TRUEOPEN_SETTLEMENT_PLAN_V2",
+        "registered": true
+      },
+      "producer": "Task Keeper BuildSettlementPlan for a fee_rule_version 4 task, and the settlement of a task that fails before its infer receipt",
+      "consumers": "TaskSettlementState, QuerySettlement, the settled event and auditors",
+      "store": "TaskSettlementState.settlement_plan_hash",
+      "event": "task_settled",
+      "query": "QuerySettlement",
+      "contract_section": "Public wire domain TRUEOPEN_SETTLEMENT_PLAN_V3",
+      "registered_in_contract": true,
+      "preimage_diverges_from_contract": false,
+      "note": "canonical SettlementPlanV1 rule 4 is the canonical SettlementPlanV1 rule 3 frame (fields 1-28, framed identically, both payees present) followed by u32_be(treasury_bps), Amount(treasury_fee), u32_be(validator_bps), Amount(validator_fee), u32_be(verify_share_bps). Under fee rule 4 the routing fee fields carry the TEE Builder share and the model revenue fields the author royalty. The SettlementItemV1 list is derived from the plan and is not committed."
     },
     {
       "domain": "TRUEOPEN_SET_BRIDGE_FREEZE_V1",

@@ -12,6 +12,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -919,6 +920,13 @@ func setSettlementFeeFields(settlement *types.TaskSettlementState, plan types.Se
 	settlement.UnpaidSeatTotal = plan.UnpaidSeatTotal
 	settlement.RoutingFeeBps, settlement.RoutingFeePayee, settlement.RoutingFee = plan.RoutingFeeBps, plan.RoutingFeePayee, plan.RoutingFee
 	settlement.ModelRevenueBps, settlement.ModelRevenuePayee, settlement.ModelRevenue = plan.ModelRevenueBps, plan.ModelRevenuePayee, plan.ModelRevenue
+	// Fields 29-33 are fee rule 4's; a fee rule 2 or 3 plan leaves them zero
+	// and they stay unwritten.
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
+		settlement.TreasuryBps, settlement.TreasuryFee = plan.TreasuryBps, plan.TreasuryFee
+		settlement.ValidatorBps, settlement.ValidatorFee = plan.ValidatorBps, plan.ValidatorFee
+		settlement.VerifyShareBps = plan.VerifyShareBps
+	}
 }
 
 // settlementClaim is one amount of a settlement plan that becomes a Hub
@@ -943,7 +951,8 @@ func settlementClaims(worker string, plan types.SettlementPlanV1) []settlementCl
 	for _, item := range plan.GasReimbursements {
 		claims = append(claims, settlementClaim{beneficiary: item.FeePayer, amount: item.ReimbursedAmount})
 	}
-	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV3 || plan.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
+		// Under fee rule 4 these are the TEE Builder share and the royalty.
 		claims = append(claims,
 			settlementClaim{beneficiary: plan.RoutingFeePayee, amount: plan.RoutingFee},
 			settlementClaim{beneficiary: plan.ModelRevenuePayee, amount: plan.ModelRevenue})
@@ -1053,6 +1062,17 @@ func (k Keeper) finalizeSettledBudget(ctx context.Context, inputs settlementInpu
 	}
 	if err := k.sendFromTaskEscrow(ctx, hubtypes.TreasuryModuleName, maintenance); err != nil {
 		return err
+	}
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
+		// Fee rule 4: the Validator share goes to the fee collector, which
+		// x/distribution pays out to the Validators by bonded stake.
+		validator, err := shared.ParseAmount(plan.ValidatorFee)
+		if err != nil {
+			return err
+		}
+		if err := k.sendFromTaskEscrow(ctx, authtypes.FeeCollectorName, validator); err != nil {
+			return err
+		}
 	}
 	if err := k.finalizeSessionTaskFunds(ctx, inputs.Core.SessionId, inputs.Budget.ReservedAmount, refund); err != nil {
 		return err

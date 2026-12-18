@@ -153,6 +153,7 @@ const (
 	DomainSettlementFactsV1               = "TRUEOPEN_SETTLEMENT_FACTS_V1"
 	DomainSettlementPlanV1                = "TRUEOPEN_SETTLEMENT_PLAN_V1"
 	DomainSettlementPlanV2                = "TRUEOPEN_SETTLEMENT_PLAN_V2"
+	DomainSettlementPlanV3                = "TRUEOPEN_SETTLEMENT_PLAN_V3"
 	DomainSetBridgeFreezeV1               = "TRUEOPEN_SET_BRIDGE_FREEZE_V1"
 	DomainSetBridgeLimitV1                = "TRUEOPEN_SET_BRIDGE_LIMIT_V1"
 	DomainShieldCreateSessionBindingV1    = "TRUEOPEN_SHIELD_CREATE_SESSION_BINDING_V1"

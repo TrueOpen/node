@@ -183,6 +183,10 @@ type genesisSeedPricingProfile struct {
 	InitialOutputPrice uint64 `json:"initial_output_price"`
 	VerifyRatioBps     uint32 `json:"verify_ratio_bps"`
 	MinOrderValue      uint64 `json:"min_order_value"`
+	// RoyaltyBps and RoyaltyPayee are the fee rule 4 model royalty; both are
+	// optional and a seed without them registers no royalty.
+	RoyaltyBps   uint32 `json:"royalty_bps,omitempty"`
+	RoyaltyPayee string `json:"royalty_payee,omitempty"`
 }
 
 type genesisSeedTimeoutBootstrapProfile struct {
@@ -1442,6 +1446,8 @@ func genesisSeedProjection(seed genesisSeedProfile, modelID []byte) (shared.Mode
 			InitialOutputPrice: seed.PricingProfile.InitialOutputPrice,
 			VerifyRatioBps:     seed.PricingProfile.VerifyRatioBps,
 			MinOrderValue:      seed.PricingProfile.MinOrderValue,
+			RoyaltyBps:         seed.PricingProfile.RoyaltyBps,
+			RoyaltyPayee:       seed.PricingProfile.RoyaltyPayee,
 		},
 		TimeoutBootstrapProfile: shared.TimeoutBootstrapProfile{InferTimeoutBootstrapBlocks: seed.TimeoutBootstrapProfile.InferTimeoutBootstrapBlocks, VerifyTimeoutBootstrapBlocks: seed.TimeoutBootstrapProfile.VerifyTimeoutBootstrapBlocks, CommitTimeoutBootstrapBlocks: seed.TimeoutBootstrapProfile.CommitTimeoutBootstrapBlocks, BootstrapValidUntilEpoch: seed.TimeoutBootstrapProfile.BootstrapValidUntilEpoch},
 		SchemaHash:              schemaHash, PreviousProfileVersion: seed.PreviousProfileVersion,

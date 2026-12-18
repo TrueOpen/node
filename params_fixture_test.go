@@ -609,7 +609,9 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 // paramsFramedFieldCount is how many leading fields, in field-number order,
 // the canonical encoding frames for this message body. Every message frames
 // all of its fields except a fee rule 2 TaskFeeParamsV1, which frames fields
-// 1-7 so that a historical body keeps the commitment it was published with.
+// 1-7 so that a historical body keeps the commitment it was published with,
+// and a fee rule 3 TaskFeeParamsV1, which frames fields 1-9 (10-17 are fee
+// rule 4's).
 func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message protoreflect.Message) int {
 	// The V1 protocol fields of these three groups are framed only by a
 	// TaskParamsV1 body at schema version 3 or higher: the rule depends on the
@@ -641,8 +643,12 @@ func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message p
 		}
 	case "task.v1.TaskFeeParamsV1":
 		version := descriptor.Fields().ByName("fee_rule_version")
-		if message.Get(version).Uint() == tasktypes.TaskFeeRuleVersionV2 {
+		switch message.Get(version).Uint() {
+		case tasktypes.TaskFeeRuleVersionV2:
 			return 7
+		case tasktypes.TaskFeeRuleVersionV3:
+			// Fields 10-17 are fee rule 4's.
+			return 9
 		}
 	}
 	return descriptor.Fields().Len()

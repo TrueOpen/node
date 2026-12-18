@@ -99,12 +99,37 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
 	}
-	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV3 {
+	feeRule4 := params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV4
+	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV3 && !feeRule4 {
 		return result, fmt.Errorf("unsupported Task fee rule version")
 	}
-	costs, err := types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps, params.Fee.RoutingFeeBps, params.Fee.ModelRevenueBps)
-	if err != nil {
-		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
+	var costs types.TaskOrderCostsV1
+	var royaltyBps uint32
+	if feeRule4 {
+		// Fee rule 4: the user pays the list price only. Every share, the
+		// verify share included, is taken out of it, so nothing is reserved on
+		// top and order_value is worker_max.
+		if royaltyBps, err = k.feeRuleV4RoyaltyBps(sdkCtx, params.Fee, profile, height); err != nil {
+			return result, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		}
+		costs, err = types.TaskOrderCosts(order, 0, 0, 0)
+		if err != nil {
+			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
+		}
+		workerMax, err := shared.ParseAmount(costs.WorkerMax)
+		if err != nil {
+			return result, err
+		}
+		builderMax, royaltyMax, err := types.FeeRuleV4Maxima(workerMax, params.Fee, royaltyBps)
+		if err != nil {
+			return result, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		}
+		costs.RoutingFeeMax, costs.ModelRevenueMax = shared.NewAmount(builderMax), shared.NewAmount(royaltyMax)
+	} else {
+		costs, err = types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps, params.Fee.RoutingFeeBps, params.Fee.ModelRevenueBps)
+		if err != nil {
+			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
+		}
 	}
 	orderValue := costs.OrderValue
 	orderValueNumber, err := shared.ParseAmount(orderValue)
@@ -137,6 +162,10 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	modelRevenuePayee, err := k.hubKeeper.GetModelProposerAddress(sdkCtx, order.ModelId)
 	if err != nil {
 		return result, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
+	if feeRule4 && profile.PricingProfile.RoyaltyPayee != "" {
+		// Fee rule 4: the profile may name its own royalty payee.
+		modelRevenuePayee = profile.PricingProfile.RoyaltyPayee
 	}
 	result = dispatchOrderAdmission{
 		order: order, taskID: taskID, taskHash: taskHash, stream: stream, profile: profile, builderSet: set, delegated: delegated, nextSpent: nextSpent,
@@ -182,7 +211,44 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 			RoutingFeePayee: builder, ModelRevenuePayee: modelRevenuePayee,
 		},
 	}
+	if feeRule4 {
+		// The rates in force at admission are frozen into the task: a later
+		// governance change (after its notice) only reaches tasks admitted
+		// after it. The verify ratio snapshot carries the verify share of the
+		// compute part; the profile's verify_ratio_bps is not used.
+		budget := &result.budget
+		budget.VerifyRatioBpsSnapshot = params.Fee.VerifyShareBps
+		budget.MaintenanceRateBpsSnapshot = 0
+		budget.RoutingFeeBpsSnapshot = params.Fee.BuilderBps
+		budget.ModelRevenueBpsSnapshot = royaltyBps
+		budget.TreasuryBpsSnapshot = params.Fee.TreasuryBps
+		budget.ValidatorBpsSnapshot = params.Fee.ValidatorBps
+	}
 	return result, nil
+}
+
+// feeRuleV4RoyaltyBps is the author royalty a fee rule 4 task is admitted
+// under: the profile's royalty_bps, at most royalty_cap_bps. A profile version
+// that raises the royalty over its predecessor's applies the raise only once
+// fee_change_notice_blocks have passed since it was registered; until then the
+// predecessor's royalty applies, so users get the same notice of a royalty
+// increase as of a governance fee change.
+func (k Keeper) feeRuleV4RoyaltyBps(ctx sdk.Context, fee types.TaskFeeParamsV1, profile hubtypes.ProfileStateSnapshot, height uint64) (uint32, error) {
+	royalty := min(profile.PricingProfile.RoyaltyBps, fee.RoyaltyCapBps)
+	if royalty == 0 || profile.PreviousProfileVersion == 0 || fee.FeeChangeNoticeBlocks == 0 {
+		return royalty, nil
+	}
+	effective, overflow := checkedHeightAdd(profile.CreatedHeight, fee.FeeChangeNoticeBlocks)
+	if !overflow && height >= effective {
+		return royalty, nil
+	}
+	previous, found := k.hubKeeper.GetProfileState(ctx, profile.ModelID, profile.PreviousProfileVersion)
+	if !found {
+		// The predecessor is gone: no royalty a user could have seen, so none
+		// is charged until the notice has passed.
+		return 0, nil
+	}
+	return min(royalty, previous.PricingProfile.RoyaltyBps), nil
 }
 
 func orderedTaskBuilders(set hubtypes.BuilderSetState, dispatchBuilder string) ([]string, error) {

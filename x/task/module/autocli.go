@@ -329,6 +329,17 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Short:          "Lists active tasks for one Worker or Verifier",
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}, {ProtoField: "duty"}},
 				},
+				{
+					RpcMethod: "PendingFeeChange",
+					Use:       "pending-fee-change",
+					Short:     "Shows the fee rule 4 fee change waiting out its notice",
+				},
+				{
+					RpcMethod:      "BuilderTee",
+					Use:            "builder-tee [builder-address]",
+					Short:          "Shows one Builder's recorded TEE type and attestation",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "builder_address"}},
+				},
 			},
 		},
 		Tx: &autocliv1.ServiceCommandDescriptor{
@@ -390,6 +401,11 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					RpcMethod: "ReportDataUnavailable",
 					Use:       "report-data-unavailable",
 					Short:     "Record one selected Verifier's data-availability report",
+				},
+				{
+					RpcMethod: "RecordBuilderTee",
+					Use:       "record-builder-tee",
+					Short:     "Record a Builder's TEE type and attestation (fee rule 4; stored and served only)",
 				},
 				{
 					RpcMethod: "SubmitAnchorOpening",

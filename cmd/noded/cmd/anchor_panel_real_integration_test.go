@@ -68,6 +68,10 @@ type realPanelChain struct {
 	singleBuilder bool
 	// facts are the candidate facts frozen by the last accepted hand-raises.
 	facts map[string]tasktypes.TaskCandidateFactState
+	// commitVotePower, when positive, reports the proposer's commit vote of
+	// the previous block with this power, so x/distribution allocates the
+	// fees it collected to the validator instead of the community pool.
+	commitVotePower int64
 }
 
 func bootRealPanelChain(t *testing.T, operators int, builders ...int) *realPanelChain {
@@ -170,9 +174,15 @@ func (c *realPanelChain) block(source *realPanelChain) {
 		require.NoError(c.t, err)
 		c.height++
 		hash := sha256.Sum256([]byte(fmt.Sprintf("block-%d", c.height)))
-		_, err = c.app.FinalizeBlock(&abci.RequestFinalizeBlock{
+		request := &abci.RequestFinalizeBlock{
 			Height: c.height, Hash: hash[:], NextValidatorsHash: c.valHash, ProposerAddress: c.proposer, Txs: [][]byte{sentinel},
-		})
+		}
+		if c.commitVotePower > 0 && c.height > 1 {
+			request.DecidedLastCommit = abci.CommitInfo{Votes: []abci.VoteInfo{{
+				Validator: abci.Validator{Address: c.proposer, Power: c.commitVotePower}, BlockIdFlag: cmtproto.BlockIDFlagCommit,
+			}}}
+		}
+		_, err = c.app.FinalizeBlock(request)
 		require.NoError(c.t, err)
 		_, err = c.app.Commit()
 		require.NoError(c.t, err)

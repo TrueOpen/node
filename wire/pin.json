@@ -12,17 +12,17 @@
     "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.7.0",
-  "release_commit": "0bb9ccb1731a13e2d9e160e1cd5273a5e6583d7d",
+  "release_tag": "v0.7.1-0.20261218055529-c89e813363c9",
+  "release_commit": "c89e813363c9c8dbc526530b12799f098fead0df",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1806524,
-    "sha256": "a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c"
+    "bytes": 1824341,
+    "sha256": "8308849daecdf24d7995c62ea31f8e8353ac3572b1350ecf1b6e01880b5eeaf5"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 217248,
-    "sha256": "d9921adc07b66084315940964b9ecb6dfc9d0b668af0b9380c072cf0c38dd017"
+    "bytes": 219840,
+    "sha256": "cc7a54493355ec8ec5f46379d705861a8088a64fbe945815a9d98d29f0df1a54"
   },
   "released_packages": [
     "hub.module.v1",

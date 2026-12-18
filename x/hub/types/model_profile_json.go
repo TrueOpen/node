@@ -65,6 +65,9 @@ type modelProfilePricingJSON struct {
 	InitialOutputPrice uint64 `json:"initial_output_price"`
 	MinOrderValue      uint64 `json:"min_order_value"`
 	VerifyRatioBps     uint32 `json:"verify_ratio_bps"`
+	// Fee rule 4 author royalty; optional, listed only when set.
+	RoyaltyBps   uint32 `json:"royalty_bps,omitempty"`
+	RoyaltyPayee string `json:"royalty_payee,omitempty"`
 }
 
 type modelProfileVerificationJSON struct {
@@ -235,6 +238,8 @@ func ParseModelProfileProjectionJSON(data []byte) (shared.ModelProfileProjection
 			InitialOutputPrice: input.PricingProfile.InitialOutputPrice,
 			VerifyRatioBps:     input.PricingProfile.VerifyRatioBps,
 			MinOrderValue:      input.PricingProfile.MinOrderValue,
+			RoyaltyBps:         input.PricingProfile.RoyaltyBps,
+			RoyaltyPayee:       input.PricingProfile.RoyaltyPayee,
 		},
 		TimeoutBootstrapProfile: input.TimeoutBootstrapProfile,
 		SchemaHash:              schemaHash, PreviousProfileVersion: input.PreviousProfileVersion,
@@ -342,6 +347,11 @@ func validateModelProfileJSONShape(data []byte) error {
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(root[field], &object); err != nil {
 			return fmt.Errorf("%s must be a JSON object", field)
+		}
+		if field == "pricing_profile" {
+			// The fee rule 4 royalty fields are optional.
+			delete(object, "royalty_bps")
+			delete(object, "royalty_payee")
 		}
 		if err := requireModelProfileFields(object, required...); err != nil {
 			return fmt.Errorf("%s: %w", field, err)

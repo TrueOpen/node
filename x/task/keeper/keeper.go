@@ -147,16 +147,16 @@ type Keeper struct {
 	AnchorUnderReviewIndex collections.KeySet[types.TaskKey]
 	// AnchorPanelExcluded is derived working state of an open audit, not
 	// exported: an imported chain forgets the exclusions of its open audits.
-	AnchorPanelExcluded collections.KeySet[collections.Pair[types.TaskKey, types.AddrKey]]
-	WorkerTimeoutLedger    collections.Map[types.AddrKey, types.WorkerTimeoutLedgerState]
-	WorkerLateIndex        collections.KeySet[types.RoleActiveTaskKey]
-	VerifierAuditStanding  collections.Map[types.AddrKey, types.VerifierAuditStandingState]
-	WorkerBatch            collections.Map[collections.Pair[types.AddrKey, uint64], types.WorkerBatchState]
-	WorkerOpenBatchIndex   collections.KeySet[collections.Pair[types.AddrKey, uint64]]
-	WorkerBatchTask        collections.Map[types.TaskKey, types.WorkerBatchTaskState]
-	WorkerBatchTaskIndex   collections.KeySet[collections.Triple[types.AddrKey, uint64, types.TaskKey]]
-	WorkerBatchCloseIndex  collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
-	WorkerBatchQueue       collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
+	AnchorPanelExcluded   collections.KeySet[collections.Pair[types.TaskKey, types.AddrKey]]
+	WorkerTimeoutLedger   collections.Map[types.AddrKey, types.WorkerTimeoutLedgerState]
+	WorkerLateIndex       collections.KeySet[types.RoleActiveTaskKey]
+	VerifierAuditStanding collections.Map[types.AddrKey, types.VerifierAuditStandingState]
+	WorkerBatch           collections.Map[collections.Pair[types.AddrKey, uint64], types.WorkerBatchState]
+	WorkerOpenBatchIndex  collections.KeySet[collections.Pair[types.AddrKey, uint64]]
+	WorkerBatchTask       collections.Map[types.TaskKey, types.WorkerBatchTaskState]
+	WorkerBatchTaskIndex  collections.KeySet[collections.Triple[types.AddrKey, uint64, types.TaskKey]]
+	WorkerBatchCloseIndex collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
+	WorkerBatchQueue      collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]
 	// AnchorBrake is the per-model, per-period REJECT statistic; AnchorBrakePending
 	// holds the Worker slashes withheld while a brake is tripped, by task.
 	AnchorBrake        collections.Map[collections.Pair[types.Hash32Key, uint64], types.AnchorBrakeState]
@@ -225,13 +225,13 @@ type Keeper struct {
 	VerifierActiveJobIndex           collections.KeySet[types.RoleActiveTaskKey]
 
 	// ---- ADR-0047 v4.0 3,000-GPU scale-out collections ----
-	SubLeaseAllocation     collections.Map[types.SubLeaseAllocKey, internaltypes.SubLeaseAllocationRecord]
-	SubLeaseSeqCursor      collections.Map[types.Hash32Key, uint64]
-	PreDispatchTicketClaim collections.Map[types.Hash32Key, internaltypes.PreDispatchTicketClaimRecord]
-	PreDispatchTicketSeq   collections.KeySet[types.PreDispatchSeqKey]
-	VoucherChannelCursor   collections.Map[types.VoucherChannelKey, internaltypes.VoucherChannelCursorRecord]
-	WorkerEpochAudit       collections.Map[types.WorkerEpochKey, internaltypes.WorkerEpochAuditRecord]
-	WorkerLateGraceUsed    collections.KeySet[types.WorkerEpochKey]
+	SubLeaseAllocation       collections.Map[types.SubLeaseAllocKey, internaltypes.SubLeaseAllocationRecord]
+	SubLeaseSeqCursor        collections.Map[types.Hash32Key, uint64]
+	PreDispatchTicketClaim   collections.Map[types.Hash32Key, internaltypes.PreDispatchTicketClaimRecord]
+	PreDispatchTicketSeq     collections.KeySet[types.PreDispatchSeqKey]
+	VoucherChannelCursor     collections.Map[types.VoucherChannelKey, internaltypes.VoucherChannelCursorRecord]
+	WorkerEpochAudit         collections.Map[types.WorkerEpochKey, internaltypes.WorkerEpochAuditRecord]
+	WorkerLateGraceUsed      collections.KeySet[types.WorkerEpochKey]
 	ShardMicrobatchCursor    collections.Map[types.AddrKey, internaltypes.ShardMicrobatchCursorRecord]
 	GlobalMicrobatchCursor   collections.Item[internaltypes.GlobalMicrobatchCursorRecord]
 	PrevBlockTimestampMs     collections.Item[uint64]
@@ -252,6 +252,8 @@ type Keeper struct {
 	// V1PB holds the material-unavailable reports of V1 tasks and the
 	// per-declarer manual outage rows (V1 off-chain wiring, package B).
 	V1PB v1PBStores
+	// FeeV4 holds the fee rule 4 pending fee change and Builder TEE records.
+	FeeV4 feeRuleV4Stores
 	// testV1ProbeOrderAdmission replaces the probe order admission of a
 	// refusal report in keeper tests whose fixtures hold no real session. It
 	// is nil in every production keeper.
@@ -457,13 +459,13 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		WorkerActiveTaskIndex:            collections.NewKeySet(sb, types.WorkerActiveTaskIndexKey, "worker_active_task_index", roleActiveTaskKeyCodec),
 		VerifierActiveJobIndex:           collections.NewKeySet(sb, types.VerifierActiveJobIndexKey, "verifier_active_job_index", roleActiveTaskKeyCodec),
 
-		SubLeaseAllocation:     collections.NewMap(sb, types.SubLeaseAllocationKey, "adr0047_sublease_alloc", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.SubLeaseAllocationRecord](cdc)),
-		SubLeaseSeqCursor:      collections.NewMap(sb, types.SubLeaseSeqCursorKey, "adr0047_sublease_seq", types.Hash32KeyCodec, collections.Uint64Value),
-		PreDispatchTicketClaim: collections.NewMap(sb, types.PreDispatchTicketClaimKey, "adr0047_predispatch_claim", types.Hash32KeyCodec, codec.CollValue[internaltypes.PreDispatchTicketClaimRecord](cdc)),
-		PreDispatchTicketSeq:   collections.NewKeySet(sb, types.PreDispatchTicketSeqKey, "adr0047_predispatch_seq", collections.TripleKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec, collections.Uint64Key)),
-		VoucherChannelCursor:   collections.NewMap(sb, types.VoucherChannelCursorKey, "adr0047_voucher_cursor", collections.TripleKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.VoucherChannelCursorRecord](cdc)),
-		WorkerEpochAudit:       collections.NewMap(sb, types.WorkerEpochAuditKey, "adr0047_worker_epoch_audit", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.WorkerEpochAuditRecord](cdc)),
-		WorkerLateGraceUsed:    collections.NewKeySet(sb, types.WorkerLateGraceUsedKey, "adr0047_worker_late_grace", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key)),
+		SubLeaseAllocation:       collections.NewMap(sb, types.SubLeaseAllocationKey, "adr0047_sublease_alloc", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.SubLeaseAllocationRecord](cdc)),
+		SubLeaseSeqCursor:        collections.NewMap(sb, types.SubLeaseSeqCursorKey, "adr0047_sublease_seq", types.Hash32KeyCodec, collections.Uint64Value),
+		PreDispatchTicketClaim:   collections.NewMap(sb, types.PreDispatchTicketClaimKey, "adr0047_predispatch_claim", types.Hash32KeyCodec, codec.CollValue[internaltypes.PreDispatchTicketClaimRecord](cdc)),
+		PreDispatchTicketSeq:     collections.NewKeySet(sb, types.PreDispatchTicketSeqKey, "adr0047_predispatch_seq", collections.TripleKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec, collections.Uint64Key)),
+		VoucherChannelCursor:     collections.NewMap(sb, types.VoucherChannelCursorKey, "adr0047_voucher_cursor", collections.TripleKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.VoucherChannelCursorRecord](cdc)),
+		WorkerEpochAudit:         collections.NewMap(sb, types.WorkerEpochAuditKey, "adr0047_worker_epoch_audit", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.WorkerEpochAuditRecord](cdc)),
+		WorkerLateGraceUsed:      collections.NewKeySet(sb, types.WorkerLateGraceUsedKey, "adr0047_worker_late_grace", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key)),
 		ShardMicrobatchCursor:    collections.NewMap(sb, types.ShardMicrobatchCursorKey, "adr0047_shard_mb_cursor", types.AddrKeyCodec, codec.CollValue[internaltypes.ShardMicrobatchCursorRecord](cdc)),
 		GlobalMicrobatchCursor:   collections.NewItem(sb, types.GlobalMicrobatchCursorKey, "adr0047_global_mb_cursor", codec.CollValue[internaltypes.GlobalMicrobatchCursorRecord](cdc)),
 		PrevBlockTimestampMs:     collections.NewItem(sb, types.PrevBlockTimestampMsKey, "adr0047_prev_block_unix_ms", collections.Uint64Value),
@@ -478,6 +480,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 	k.V1C3 = newV1C3Stores(sb, cdc)
 	k.V1C5 = newV1C5Stores(sb, cdc)
 	k.V1PB = newV1PBStores(sb, cdc)
+	k.FeeV4 = newFeeRuleV4Stores(sb, cdc)
 
 	schema, err := sb.Build()
 	if err != nil {

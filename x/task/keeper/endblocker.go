@@ -682,7 +682,13 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}
 	// V1 protocol: the audit draw and its queues. A no-op until the outage
 	// clock exists.
-	return k.v1EndBlock(ctx)
+	if err := k.v1EndBlock(ctx); err != nil {
+		return err
+	}
+	// Fee rule 4: a governance fee change whose notice ran out takes effect
+	// for the tasks admitted from the next block on. A no-op while none is
+	// pending.
+	return k.applyDueFeeChange(ctx, currentHeight)
 }
 
 // RunEndBlockDeadlineSweeps is the fixed EndBlock schedule. `maxPerBlock` is the

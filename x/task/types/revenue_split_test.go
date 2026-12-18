@@ -163,7 +163,12 @@ func TestSettlementPlanHashRefusesFieldsOutsideItsFeeRule(t *testing.T) {
 	for name, mutate := range map[string]func(*tasktypes.SettlementPlanV1){
 		"routing_fee_payee absent":   func(p *tasktypes.SettlementPlanV1) { p.RoutingFeePayee = "" },
 		"model_revenue_payee absent": func(p *tasktypes.SettlementPlanV1) { p.ModelRevenuePayee = "" },
-		"unregistered fee rule":      func(p *tasktypes.SettlementPlanV1) { p.FeeRuleVersion = 4 },
+		"unregistered fee rule":      func(p *tasktypes.SettlementPlanV1) { p.FeeRuleVersion = 5 },
+		"fee rule 4 treasury_bps":    func(p *tasktypes.SettlementPlanV1) { p.TreasuryBps = 1 },
+		"fee rule 4 treasury_fee":    func(p *tasktypes.SettlementPlanV1) { p.TreasuryFee = shared.NewAmount(1) },
+		"fee rule 4 validator_bps":   func(p *tasktypes.SettlementPlanV1) { p.ValidatorBps = 1 },
+		"fee rule 4 validator_fee":   func(p *tasktypes.SettlementPlanV1) { p.ValidatorFee = shared.NewAmount(1) },
+		"fee rule 4 verify_share":    func(p *tasktypes.SettlementPlanV1) { p.VerifyShareBps = 1 },
 	} {
 		plan := feeRule3VectorPlan(t)
 		mutate(&plan)
@@ -171,6 +176,63 @@ func TestSettlementPlanHashRefusesFieldsOutsideItsFeeRule(t *testing.T) {
 		require.Error(t, err, name)
 	}
 }
+
+// feeRule4VectorPlan is the fee rule 3 vector plan moved to fee rule 4: the
+// same task, its gross split 5.5% / 0.25% / 0.25% with a 10% royalty and a
+// 9.09% verify share paid into the audit pool.
+func feeRule4VectorPlan(t *testing.T) tasktypes.SettlementPlanV1 {
+	t.Helper()
+	plan := feeRule3VectorPlan(t)
+	plan.FeeRuleVersion = tasktypes.TaskFeeRuleVersionV4
+	plan.WorkerGross, plan.WorkerMaintenance, plan.WorkerNet = shared.NewAmount(92_292), shared.NewAmount(0), shared.NewAmount(92_292)
+	plan.WorkerVerifyShareGross, plan.WorkerVerifyShareMaintenance = shared.NewAmount(0), shared.NewAmount(0)
+	plan.UnpaidSeatTotal = shared.NewAmount(9_228)
+	plan.RoutingFeeBps, plan.RoutingFee = 25, shared.NewAmount(300)
+	plan.ModelRevenueBps, plan.ModelRevenue = 1_000, shared.NewAmount(11_280)
+	plan.TreasuryBps, plan.TreasuryFee = 550, shared.NewAmount(6_600)
+	plan.ValidatorBps, plan.ValidatorFee = 25, shared.NewAmount(300)
+	plan.VerifyShareBps = 909
+	plan.MaintenanceFee = shared.NewAmount(6_600 + 9_228)
+	plan.RefundAmount = shared.NewAmount(160_000 - 120_000 - 20) // 20 of gas reimbursed, as in the fee rule 3 vector
+	return plan
+}
+
+// The fee rule 4 plan commitment is pinned: domain TRUEOPEN_SETTLEMENT_PLAN_V3,
+// the fee rule 3 frame followed by fields 29-33, each of which moves it.
+func TestFeeRuleV4SettlementPlanHashGolden(t *testing.T) {
+	split, err := tasktypes.FeeRuleV4Split(120_000, 550, 25, 25, 1_000, 909)
+	require.NoError(t, err)
+	require.Equal(t, tasktypes.FeeRuleV4SplitV1{Gross: 120_000, Treasury: 6_600, Builder: 300, Validator: 300,
+		Pool: 112_800, Royalty: 11_280, Compute: 101_520, Verify: 9_228}, split)
+	require.Equal(t, uint64(92_292), split.Compute-split.Verify)
+
+	plan := feeRule4VectorPlan(t)
+	got, err := tasktypes.SettlementPlanHash("trueopen-golden-1", plan)
+	require.NoError(t, err)
+	require.Equal(t, feeRule4SettlementPlanGoldenHex, hex.EncodeToString(got[:]))
+	ruleThree, err := tasktypes.SettlementPlanHash("trueopen-golden-1", feeRule3VectorPlan(t))
+	require.NoError(t, err)
+	require.NotEqual(t, ruleThree, got)
+
+	seen := map[[32]byte]string{got: "<unmutated>"}
+	for name, mutate := range map[string]func(*tasktypes.SettlementPlanV1){
+		"treasury_bps":     func(p *tasktypes.SettlementPlanV1) { p.TreasuryBps++ },
+		"treasury_fee":     func(p *tasktypes.SettlementPlanV1) { p.TreasuryFee = shared.NewAmount(6_601) },
+		"validator_bps":    func(p *tasktypes.SettlementPlanV1) { p.ValidatorBps++ },
+		"validator_fee":    func(p *tasktypes.SettlementPlanV1) { p.ValidatorFee = shared.NewAmount(301) },
+		"verify_share_bps": func(p *tasktypes.SettlementPlanV1) { p.VerifyShareBps++ },
+	} {
+		mutated := feeRule4VectorPlan(t)
+		mutate(&mutated)
+		digest, err := tasktypes.SettlementPlanHash("trueopen-golden-1", mutated)
+		require.NoError(t, err, name)
+		previous, collided := seen[digest]
+		require.False(t, collided, "%s collides with %s", name, previous)
+		seen[digest] = name
+	}
+}
+
+const feeRule4SettlementPlanGoldenHex = "35ee8f5a25a18c73ad2a67e0e21c5522e3910baeee7dc8cad9366e5574d423ef"
 
 type revenueSplitAddress struct {
 	Bech32 string `json:"bech32"`
