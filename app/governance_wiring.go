@@ -92,9 +92,8 @@ func (c governanceReplayChecker) IsGovernanceActionReExecutable(ctx context.Cont
 // same block either already carry a final status or are still queued. Within
 // that proposal msg must appear exactly once.
 func (c governanceReplayChecker) ExecutingGovernanceMsg(ctx context.Context, msg sdk.Msg) (uint64, uint32, error) {
-	executing, ok := msg.(proto.Message)
-	if !ok {
-		return 0, 0, fmt.Errorf("governance message %T is not protobuf", msg)
+	if msg == nil {
+		return 0, 0, fmt.Errorf("governance message is nil")
 	}
 	blockTime := sdk.UnwrapSDKContext(ctx).BlockTime()
 	iter, err := c.keeper.VotingPeriodProposals.Iterate(ctx, nil)
@@ -140,8 +139,7 @@ func (c governanceReplayChecker) ExecutingGovernanceMsg(ctx context.Context, msg
 	}
 	match := -1
 	for index, message := range messages {
-		candidate, protobuf := message.(proto.Message)
-		if protobuf && proto.Equal(candidate, executing) {
+		if proto.Equal(message, msg) {
 			if match >= 0 {
 				return 0, 0, fmt.Errorf("proposal %d repeats the executing message", proposalID)
 			}
