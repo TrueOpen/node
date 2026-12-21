@@ -272,5 +272,7 @@ func (q *dispatchDeadlineQueue) reschedulePrune(ctx context.Context, height uint
 	if err := q.set.Remove(ctx, q.row); err != nil {
 		return err
 	}
-	return q.set.Set(ctx, collections.Join(height, q.row.K2()))
+	key := collections.Join(height, q.row.K2())
+	noteDeadlineIndexInsert(ctx, q.set, key)
+	return q.set.Set(ctx, key)
 }
