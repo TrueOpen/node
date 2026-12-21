@@ -1154,8 +1154,26 @@ func checkedCleanupProgress(left, right uint64) (uint64, error) {
 	return value, nil
 }
 
-// endBlockQueuePhase preserves the required settlement, withdrawal, user-change,
-// takeover and compensation order while retaining fair deadline order per phase.
+// endBlockQueuePhase is the first sort key of the shared EndBlock schedule:
+// every due row of a lower phase is served before any row of a higher one, and
+// inside a phase rows are served by deadline height, then queue priority, then
+// primary ID.
+//
+//	0: Verifier-round and anchor-sampling deadlines, task deadlines (infer,
+//	   verify, challenge and value-evidence windows, settlement), round
+//	   economic effects, Worker batch close and payment, session lifecycle
+//	1: session withdrawals
+//	2: session key changes and order cancellations
+//	3: takeover activations
+//	4: dispatch claim and challenge maturity
+//	5: cleanup and pruning: evidence cleanup, dispatch-row pruning, task
+//	   failure-class and terminal-summary pruning, session history and
+//	   terminal-summary pruning, params history pruning
+//
+// A queue that cannot take its due head sits out the rest of the block; the
+// queues after it, in its own phase and in later phases, still run.
+// EpochTaskSummary steps are not part of this schedule: they run before it
+// under their own byte budget (runDedicatedEpochTaskSummarySweep).
 func endBlockQueuePhase(priority endBlockQueuePriority) uint8 {
 	switch priority {
 	case endBlockPrioritySessionWithdraw:
