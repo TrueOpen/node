@@ -222,6 +222,8 @@ type cleanupDiffBlock struct {
 	gas     uint64
 	writes  string
 	rows    int
+	// rowsBefore counts the cleanup rows EndBlock started from.
+	rowsBefore int
 }
 
 func cleanupDiffTaskID(seed int64, n int) types.TaskKey {
@@ -280,6 +282,18 @@ func (a *cleanupDiffArm) compact(t *testing.T, ctx context.Context, task types.T
 		types.TaskTerminalSummaryState{TaskId: task, SettlementHeight: height, SummaryHash: bytes32(0x5a)}))
 }
 
+func (a *cleanupDiffArm) cleanupRows(t *testing.T, ctx context.Context) int {
+	t.Helper()
+	rows := 0
+	iter, err := a.f.keeper.EvidenceCleanupIndex.Iterate(ctx, nil)
+	require.NoError(t, err)
+	for ; iter.Valid(); iter.Next() {
+		rows++
+	}
+	require.NoError(t, iter.Close())
+	return rows
+}
+
 func (a *cleanupDiffArm) runBlock(t *testing.T, height uint64, mutate func(ctx context.Context)) cleanupDiffBlock {
 	t.Helper()
 	a.trace = &bytes.Buffer{}
@@ -297,21 +311,14 @@ func (a *cleanupDiffArm) runBlock(t *testing.T, height uint64, mutate func(ctx c
 	if mutate != nil {
 		mutate(sdkCtx)
 	}
+	out := cleanupDiffBlock{rowsBefore: a.cleanupRows(t, sdkCtx)}
 	gasBefore := sdkCtx.GasMeter().GasConsumed()
-	out := cleanupDiffBlock{}
 	if err := a.f.keeper.EndBlocker(sdkCtx); err != nil {
 		out.err = err.Error()
 	}
 	out.gas = sdkCtx.GasMeter().GasConsumed() - gasBefore
 	out.events = fmt.Sprintf("%v", sdkCtx.EventManager().ABCIEvents())
-	rows := 0
-	iter, err := a.f.keeper.EvidenceCleanupIndex.Iterate(sdkCtx, nil)
-	require.NoError(t, err)
-	for ; iter.Valid(); iter.Next() {
-		rows++
-	}
-	require.NoError(t, iter.Close())
-	out.rows = rows
+	out.rows = a.cleanupRows(t, sdkCtx)
 
 	// Everything the block wrote reaches the committed store here; the tracer
 	// records it. Reads are traced too and may legitimately differ.
@@ -396,7 +403,7 @@ func TestEvidenceCleanupHeadBoundIsStateMachineEquivalent(t *testing.T) {
 				require.Equal(t, start, scenario.prepare(t, newArm))
 				require.Equal(t, oldArm.cms.Commit().Hash, newArm.cms.Commit().Hash, "the two arms must start from the same state")
 
-				totalRows, sawRetire, nextID := 0, false, 0
+				sawRetire, nextID, blocksWithWrites := false, 0, 0
 				for i := 0; i < scenario.blocks; i++ {
 					height := start + uint64(i)
 					// One op list per block, replayed on both arms.
@@ -452,13 +459,15 @@ func TestEvidenceCleanupHeadBoundIsStateMachineEquivalent(t *testing.T) {
 					require.Equal(t, want.rows, got.rows, "block %d: cleanup rows", height)
 					require.Equal(t, want.appHash, got.appHash, "block %d: commit hash", height)
 					require.Empty(t, want.err, "block %d: the scenario must not halt EndBlock", height)
-					require.NotEmpty(t, want.writes, "block %d: the tracer must see the block's writes", height)
-					if want.rows < totalRows {
+					if want.writes != "" {
+						blocksWithWrites++
+					}
+					if want.rows < want.rowsBefore {
 						sawRetire = true
 					}
-					totalRows = want.rows
 				}
 				require.True(t, sawRetire, "the scenario must retire cleanup rows, not only reschedule them")
+				require.Greater(t, blocksWithWrites, scenario.blocks/4, "the tracer must see the blocks' writes")
 				// The fixture's own task went through the whole cleanup executor.
 				for _, arm := range []*cleanupDiffArm{oldArm, newArm} {
 					_, err := arm.f.keeper.TaskCore.Get(arm.f.ctx, arm.f.taskKey)

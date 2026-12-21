@@ -742,6 +742,20 @@ func (k Keeper) runDedicatedAnchorPanelSweep(ctx context.Context, currentHeight,
 	return k.processAnchorPanelDue(ctx, currentHeight, limit)
 }
 
+// maxEpochTaskSummarySweepBytesPerBlockV1 is the dedicated per-block
+// serialized-byte budget of the EpochTaskSummary queue. It equals the largest
+// value cleanup.max_epoch_task_summary_bytes may take, so at least one step
+// fits in every block.
+const maxEpochTaskSummarySweepBytesPerBlockV1 = types.MaxEpochTaskSummaryBytesLimit
+
+func (k Keeper) runDedicatedEpochTaskSummarySweep(ctx context.Context, currentHeight, maxPerBlock uint64) (uint64, error) {
+	if maxPerBlock == 0 {
+		return 0, nil
+	}
+	usage, err := k.processEpochTaskSummariesWithBudget(ctx, currentHeight, maxPerBlock, maxEpochTaskSummarySweepBytesPerBlockV1)
+	return usage.visited, err
+}
+
 func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	ctx context.Context,
 	currentHeight, maxPerBlock, maxSerializedBytes, globalBudget uint64,
@@ -761,6 +775,18 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	if maxPerBlock > globalBudget {
 		maxPerBlock = globalBudget
 	}
+	// EpochTaskSummary steps run ahead of the shared schedule under their own
+	// byte budget. Each step reserves cleanup.max_epoch_task_summary_bytes,
+	// which may be as large as the whole shared per-block byte budget, so inside
+	// the shared schedule a step fitted only when nothing else had been visited
+	// earlier in the block and the summary could be starved forever. The visits
+	// still count against the shared item budget: result.Total starts with them.
+	epochVisited, err := k.runDedicatedEpochTaskSummarySweep(ctx, currentHeight, maxPerBlock)
+	if err != nil {
+		return result, 0, err
+	}
+	result.EpochTaskSummary = epochVisited
+	result.Total = epochVisited
 	// Read-path only: lets the EvidenceCleanupIndex head lookups below skip the
 	// already-deleted prefix of the index. See evidenceCleanupHeadBound.
 	ctx, cleanupBound := k.withEvidenceCleanupHeadBound(ctx)
@@ -921,7 +947,6 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_TASK_SETTLEMENT), taskHead(k.SettlementDeadlineIndex), recordedRun(k.processExpiredSettlementDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.Settlement += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_EVIDENCE_CLEANUP), cleanupHead, conservativeRun(cleanupRun, evidenceCleanupConservativeBytesV1), func(n uint64) { result.EvidenceCleanup += n }},
 		{endBlockPriorityParamsHistoryPrune, paramsPrune.head, paramsPrune.run, func(n uint64) { result.ParamsHistoryPrune += n }},
-		{endBlockPriorityEpochTaskSummary, k.firstDueEpochTaskSummary, k.processEpochTaskSummariesWithBudget, func(n uint64) { result.EpochTaskSummary += n }},
 		{endBlockPriorityTaskFailurePrune, k.firstDueTaskFailurePrune, conservativeRun(k.SweepTaskFailureClassPrune, evidenceCleanupConservativeBytesV1), func(n uint64) { result.TaskFailurePrune += n }},
 		{endBlockPriorityTaskSummaryPrune, taskHead(k.TaskTerminalSummaryPruneIndex), conservativeRun(k.SweepTaskTerminalSummaryPrune, evidenceCleanupConservativeBytesV1), func(n uint64) { result.TaskSummaryPrune += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_SESSION_LIFECYCLE), k.firstDueSessionLifecycle, conservativeRun(k.processExpiredSessionLifecycle, sessionLifecycleConservativeBytesV1), func(n uint64) { result.SessionLifecycle += n }},
@@ -1014,7 +1039,13 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 			return result, serializedBytes, errorsmod.Wrap(types.ErrInvariantBroken, "deadline queue exceeded its fair-share visited budget")
 		}
 		if usage.visited == 0 {
-			break
+			// The queue could not take its due head under what is left of the
+			// byte budget. Skip that queue for the rest of the block instead of
+			// ending the schedule: the frozen order puts the same head first
+			// again next block, so ending here would starve every queue sorted
+			// after it for good.
+			blocked[selected] = true
+			continue
 		}
 		if usage.serializedBytes == 0 {
 			return result, serializedBytes, errorsmod.Wrap(types.ErrInvariantBroken, "visited deadline row reported zero serialized bytes")
@@ -1123,8 +1154,26 @@ func checkedCleanupProgress(left, right uint64) (uint64, error) {
 	return value, nil
 }
 
-// endBlockQueuePhase preserves the required settlement, withdrawal, user-change,
-// takeover and compensation order while retaining fair deadline order per phase.
+// endBlockQueuePhase is the first sort key of the shared EndBlock schedule:
+// every due row of a lower phase is served before any row of a higher one, and
+// inside a phase rows are served by deadline height, then queue priority, then
+// primary ID.
+//
+//	0: Verifier-round and anchor-sampling deadlines, task deadlines (infer,
+//	   verify, challenge and value-evidence windows, settlement), round
+//	   economic effects, Worker batch close and payment, session lifecycle
+//	1: session withdrawals
+//	2: session key changes and order cancellations
+//	3: takeover activations
+//	4: dispatch claim and challenge maturity
+//	5: cleanup and pruning: evidence cleanup, dispatch-row pruning, task
+//	   failure-class and terminal-summary pruning, session history and
+//	   terminal-summary pruning, params history pruning
+//
+// A queue that cannot take its due head sits out the rest of the block; the
+// queues after it, in its own phase and in later phases, still run.
+// EpochTaskSummary steps are not part of this schedule: they run before it
+// under their own byte budget (runDedicatedEpochTaskSummarySweep).
 func endBlockQueuePhase(priority endBlockQueuePriority) uint8 {
 	switch priority {
 	case endBlockPrioritySessionWithdraw:

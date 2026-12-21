@@ -131,8 +131,34 @@ func (app *App) plannedUpgrades() []upgrade {
 			name:                    MultimodalASRUpgradeName,
 			afterMigrationsWithPlan: app.runMultimodalASRV0612Upgrade,
 		},
+		// v0.6.13 task EndBlock cleanup, one plan for two fixes (no migration,
+		// no store, module version or parameter change):
+		//
+		//   - A blocked cleanup row (task evidence, terminal summary) is
+		//     re-filed cleanupBlockedRetryBlocksV1 blocks ahead instead of one.
+		//     A row filed under the old rule is due in the first block of the
+		//     new binary and is re-filed under the new rule there.
+		//   - The shared task EndBlock schedule no longer ends when a queue
+		//     cannot take its due head (that queue sits out the block), and
+		//     EpochTaskSummary steps run under their own per-block byte budget
+		//     ahead of the shared schedule, with a failing step deferred
+		//     instead of halting the chain. Rows starved under the old rule
+		//     are due and are visited from the first block of the new binary.
+		//
+		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): the
+		// retry height is written to state, and on a chain that holds a
+		// starved row the two binaries write different state from the first
+		// block on.
+		{name: EndBlockCleanupUpgradeName},
 	}
 }
+
+// EndBlockCleanupUpgradeName is the governance plan name of the upgrade to
+// the binary that re-files a blocked cleanup row cleanupBlockedRetryBlocksV1
+// blocks ahead instead of one, and whose task EndBlock schedule cannot be
+// frozen by one queue that reports no progress. It runs no migration of its
+// own.
+const EndBlockCleanupUpgradeName = "v0.6.13-endblock-cleanup"
 
 // MultimodalASRUpgradeName is the governance plan name fixing the coordinated
 // consensus cutover height for multimodal speech transcription (TaskType 10).
