@@ -131,8 +131,24 @@ func (app *App) plannedUpgrades() []upgrade {
 			name:                    MultimodalASRUpgradeName,
 			afterMigrationsWithPlan: app.runMultimodalASRV0612Upgrade,
 		},
+		// A blocked cleanup row (task evidence, terminal summary) is re-filed
+		// cleanupBlockedRetryBlocksV1 blocks ahead instead of one. No migration:
+		// a row filed under the old rule is due in the first block of the new
+		// binary and is re-filed under the new rule there.
+		//
+		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): the
+		// retry height is written to state, so a validator on the old rule and
+		// one on the new rule compute different application hashes from the
+		// first blocked row on.
+		{name: EvidenceCleanupRetryUpgradeName},
 	}
 }
+
+// EvidenceCleanupRetryUpgradeName is the governance plan name of the upgrade
+// to the binary that re-files a blocked cleanup row
+// cleanupBlockedRetryBlocksV1 blocks ahead instead of one. It runs no
+// migration of its own.
+const EvidenceCleanupRetryUpgradeName = "v0.6.13-evidence-cleanup-retry"
 
 // MultimodalASRUpgradeName is the governance plan name fixing the coordinated
 // consensus cutover height for multimodal speech transcription (TaskType 10).

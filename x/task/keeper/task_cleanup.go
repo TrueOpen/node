@@ -26,6 +26,21 @@ type taskCleanupStepResult struct {
 	done    bool
 }
 
+// cleanupBlockedRetryBlocksV1 is how far a cleanup row is pushed back when
+// what it would delete still has a consumer: for the evidence of a task, a
+// pending dispatch, a Verifier panel, an unpaid Worker batch or an open
+// challenge window; for a terminal summary, an epoch receipt that is not
+// written yet or an open role fault. It is an explicit consensus constant,
+// like deadlineSweepFailureRetryBlocksV1 and blockedDispatchPruneRetryBlocks:
+// the value only has to keep a blocked row from being rewritten every block,
+// and it bounds how long after the last consumer is gone the rows are kept.
+//
+// Until the v0.6.13-evidence-cleanup-retry upgrade the distance was 1: every
+// blocked task cost one index delete and one index insert in every block for
+// as long as it stayed blocked, which for a member of a Worker batch is the
+// rest of the settlement period.
+const cleanupBlockedRetryBlocksV1 = uint64(600)
+
 func (k Keeper) runTaskCleanup(ctx context.Context, _ types.SessionStoreKey, taskKey types.TaskKey, targetHeight, limit uint64) (evidenceCleanupProgress, error) {
 	if limit == 0 {
 		return evidenceCleanupProgress{}, nil
@@ -60,7 +75,7 @@ func (k Keeper) runTaskCleanup(ctx context.Context, _ types.SessionStoreKey, tas
 		if blocked, err := k.taskCleanupBlocked(ctx, taskKey); err != nil {
 			return evidenceCleanupProgress{}, err
 		} else if blocked {
-			retry, overflow := checkedHeightAdd(currentHeight, 1)
+			retry, overflow := checkedHeightAdd(currentHeight, cleanupBlockedRetryBlocksV1)
 			if overflow {
 				return evidenceCleanupProgress{}, fmt.Errorf("task cleanup retry height overflow")
 			}
@@ -1136,7 +1151,7 @@ func (k Keeper) SweepTaskTerminalSummaryPrune(ctx context.Context, currentHeight
 			return visited, err
 		}
 		if !consumed || faultsOpen {
-			retry, overflow := checkedHeightAdd(currentHeight, 1)
+			retry, overflow := checkedHeightAdd(currentHeight, cleanupBlockedRetryBlocksV1)
 			if overflow {
 				return visited, fmt.Errorf("task terminal summary prune retry overflow")
 			}
