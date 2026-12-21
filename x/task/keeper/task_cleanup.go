@@ -35,7 +35,7 @@ type taskCleanupStepResult struct {
 // the value only has to keep a blocked row from being rewritten every block,
 // and it bounds how long after the last consumer is gone the rows are kept.
 //
-// Until the v0.6.13-evidence-cleanup-retry upgrade the distance was 1: every
+// Until the v0.6.13-endblock-cleanup upgrade the distance was 1: every
 // blocked task cost one index delete and one index insert in every block for
 // as long as it stayed blocked, which for a member of a Worker batch is the
 // rest of the settlement period.

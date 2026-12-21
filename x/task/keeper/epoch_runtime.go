@@ -105,27 +105,6 @@ func (k Keeper) rebuildEpochTaskSummarySource(ctx context.Context, summary types
 	return k.registerEpochTaskSummarySource(ctx, summary)
 }
 
-func (k Keeper) firstDueEpochTaskSummary(ctx context.Context, currentHeight uint64) (deadlineQueueHead, bool, error) {
-	iter, err := k.EpochTaskSummaryScheduleIndex.Iterate(ctx, nil)
-	if err != nil {
-		return deadlineQueueHead{}, false, err
-	}
-	defer iter.Close()
-	if !iter.Valid() {
-		return deadlineQueueHead{}, false, nil
-	}
-	key, err := iter.Key()
-	if err != nil || key.K1() > currentHeight {
-		return deadlineQueueHead{}, false, err
-	}
-	// This queue's primary_id is an epoch, not a Hash32. Big-endian is the ordered
-	// byte spelling of it, exactly as the zero-padded decimal string was the
-	// ordered text spelling; the ordering rule only compares primary_id between items that
-	// already tie on deadline_height and kind_priority, and every EndBlock queue
-	// carries a distinct priority, so this component never decides on its own.
-	return deadlineQueueHead{deadline: key.K1(), primaryID: shared.Uint64BE(key.K2())}, true, nil
-}
-
 func (k Keeper) processEpochTaskSummaries(ctx context.Context, currentHeight, limit uint64) (uint64, error) {
 	if limit == 0 {
 		return 0, nil
