@@ -137,13 +137,50 @@ func (k Keeper) processEpochTaskSummaries(ctx context.Context, currentHeight, li
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()
 		cache := sdk.WrapSDKContext(cacheCtx)
-		if err := k.processEpochTaskSummaryStep(cache, key.K2(), key.K1(), currentHeight); err != nil {
-			return visited, err
+		if stepErr := k.processEpochTaskSummaryStep(cache, key.K2(), key.K1(), currentHeight); stepErr != nil {
+			// The failed step's writes are discarded with its cache context.
+			if err := k.deferFailedEpochTaskSummaryRow(ctx, key, currentHeight, stepErr); err != nil {
+				return visited, err
+			}
+		} else {
+			write()
 		}
-		write()
 		visited++
 	}
 	return visited, nil
+}
+
+// deferFailedEpochTaskSummaryRow moves the schedule row of an EpochTaskSummary
+// step that failed deadlineSweepFailureRetryBlocksV1 blocks ahead and logs the
+// failure, as deferFailedVerifyRoundRow does for the Verifier-round queues
+// (P-03). The summary runs ahead of every other task EndBlock queue, so
+// without this one bad row would halt EndBlocker. The deferred row waits; the
+// rows behind it and every other queue go on. The retry repeats the step from
+// the cursor the last successful step left, so a row that fails because of a
+// bug can still finish after a fix ships.
+func (k Keeper) deferFailedEpochTaskSummaryRow(
+	ctx context.Context,
+	key types.EpochTaskSummaryScheduleKey,
+	currentHeight uint64,
+	cause error,
+) error {
+	retryHeight, overflow := checkedAddUint64(currentHeight, deadlineSweepFailureRetryBlocksV1)
+	if overflow {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "epoch summary retry height overflow")
+	}
+	sdk.UnwrapSDKContext(ctx).Logger().Error(
+		"epoch task summary step failed; deferring the schedule row so the block can proceed",
+		"module", types.ModuleName,
+		"epoch", key.K2(),
+		"scheduled_height", key.K1(),
+		"current_height", currentHeight,
+		"retry_height", retryHeight,
+		"error", cause.Error(),
+	)
+	if err := k.EpochTaskSummaryScheduleIndex.Remove(ctx, key); err != nil {
+		return err
+	}
+	return k.EpochTaskSummaryScheduleIndex.Set(ctx, types.NewEpochTaskSummaryScheduleKey(retryHeight, key.K2()))
 }
 
 func (k Keeper) processEpochTaskSummariesWithBudget(ctx context.Context, currentHeight, limit, bytesLimit uint64) (deadlineSweepUsage, error) {
@@ -318,7 +355,9 @@ func (k Keeper) loadOrCreateEpochTaskSummaryCursor(ctx context.Context, epoch, s
 	if err != nil {
 		return types.EpochTaskSummaryCursorState{}, err
 	}
-	if dueHeight != scheduledDueHeight {
+	// A schedule row is filed at the epoch's due height, or later when a failed
+	// step deferred it (deferFailedEpochTaskSummaryRow). It is never earlier.
+	if scheduledDueHeight < dueHeight {
 		return types.EpochTaskSummaryCursorState{}, errorsmod.Wrap(types.ErrInvariantBroken, "epoch summary schedule height mismatch")
 	}
 	cursor, err := k.EpochTaskSummaryCursor.Get(ctx, epoch)
