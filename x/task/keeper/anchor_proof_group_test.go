@@ -80,7 +80,8 @@ func TestSettledTaskIsKeptWhileATaskProvenWithItIsOpen(t *testing.T) {
 	require.NoError(t, err)
 	state.ResultHeight = late + 1
 	require.NoError(t, f.keeper.AnchorAudit.Set(f.ctx, sibling, state))
-	require.False(t, f.runCleanup(t, late+2))
+	require.True(t, f.runCleanup(t, late+2), "the row is looked at again one retry distance after the last look")
+	require.False(t, f.runCleanup(t, late+cleanupBlockedRetryBlocksV1))
 }
 
 // The same holds while the sibling's verdict is only published and during
@@ -109,7 +110,7 @@ func TestSettledTaskIsKeptThroughASiblingsPublicationAndReaudit(t *testing.T) {
 
 	state.ResultHeight = after + 600
 	require.NoError(t, f.keeper.AnchorAudit.Set(f.ctx, sibling, state))
-	require.False(t, f.runCleanup(t, after+601))
+	require.False(t, f.runCleanup(t, after+500+cleanupBlockedRetryBlocksV1))
 }
 
 // A task is listed under the proof it recorded; a late submission that
