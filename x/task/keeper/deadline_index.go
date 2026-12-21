@@ -17,7 +17,11 @@ func addDeadlineIndex(ctx context.Context, set collections.KeySet[types.Deadline
 	if len(taskID) == 0 || deadline == 0 {
 		return nil
 	}
-	return set.Set(ctx, types.NewDeadlineIndexKey(deadline, taskID))
+	key := types.NewDeadlineIndexKey(deadline, taskID)
+	// Keeps the EndBlock head lookup of EvidenceCleanupIndex exact; see
+	// evidenceCleanupHeadBound. No state is read or written here.
+	noteDeadlineIndexInsert(ctx, set, key)
+	return set.Set(ctx, key)
 }
 
 func removeDeadlineIndex(ctx context.Context, set collections.KeySet[types.DeadlineIndexKey], taskID types.TaskKey, deadline uint64) error {

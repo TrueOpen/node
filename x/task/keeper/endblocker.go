@@ -761,6 +761,15 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	if maxPerBlock > globalBudget {
 		maxPerBlock = globalBudget
 	}
+	// Read-path only: lets the EvidenceCleanupIndex head lookups below skip the
+	// already-deleted prefix of the index. See evidenceCleanupHeadBound.
+	ctx, cleanupBound := k.withEvidenceCleanupHeadBound(ctx)
+	cleanupHead := func(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
+		return k.firstDueEvidenceCleanup(ctx, cleanupBound, height)
+	}
+	cleanupRun := func(ctx context.Context, height, limit uint64) (uint64, error) {
+		return k.processEvidenceCleanupEndBlockWithHead(ctx, height, limit, cleanupHead)
+	}
 
 	type sweepQueue struct {
 		priority endBlockQueuePriority
@@ -910,7 +919,7 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		{endBlockPriorityWorkerBatchQueue, batchHead(k.WorkerBatchQueue), conservativeRun(k.processWorkerBatchQueue, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
 		{endBlockQueuePriority(21), verifyRoundHead(k.RoundEconomicEffectApplyIndex), isolatedVerifyRoundRun(k.RoundEconomicEffectApplyIndex, k.processRoundEconomicEffectApplyIndexWithBudget), func(n uint64) { result.RoundEconomicEffect += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_TASK_SETTLEMENT), taskHead(k.SettlementDeadlineIndex), recordedRun(k.processExpiredSettlementDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.Settlement += n }},
-		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_EVIDENCE_CLEANUP), taskHead(k.EvidenceCleanupIndex), conservativeRun(k.processEvidenceCleanupEndBlock, evidenceCleanupConservativeBytesV1), func(n uint64) { result.EvidenceCleanup += n }},
+		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_EVIDENCE_CLEANUP), cleanupHead, conservativeRun(cleanupRun, evidenceCleanupConservativeBytesV1), func(n uint64) { result.EvidenceCleanup += n }},
 		{endBlockPriorityParamsHistoryPrune, paramsPrune.head, paramsPrune.run, func(n uint64) { result.ParamsHistoryPrune += n }},
 		{endBlockPriorityEpochTaskSummary, k.firstDueEpochTaskSummary, k.processEpochTaskSummariesWithBudget, func(n uint64) { result.EpochTaskSummary += n }},
 		{endBlockPriorityTaskFailurePrune, k.firstDueTaskFailurePrune, conservativeRun(k.SweepTaskFailureClassPrune, evidenceCleanupConservativeBytesV1), func(n uint64) { result.TaskFailurePrune += n }},
@@ -1055,6 +1064,21 @@ func (k Keeper) processExpiredSessionLifecycle(ctx context.Context, currentHeigh
 }
 
 func (k Keeper) processEvidenceCleanupEndBlock(ctx context.Context, currentHeight, limit uint64) (uint64, error) {
+	return k.processEvidenceCleanupEndBlockWithHead(ctx, currentHeight, limit,
+		func(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
+			return firstDueTaskDeadline(ctx, k.EvidenceCleanupIndex, height)
+		})
+}
+
+// processEvidenceCleanupEndBlockWithHead is the cleanup executor with the queue
+// head lookup supplied by the caller. The EndBlock schedule passes the bounded
+// lookup; `lookup` must return what firstDueTaskDeadline returns for
+// EvidenceCleanupIndex.
+func (k Keeper) processEvidenceCleanupEndBlockWithHead(
+	ctx context.Context,
+	currentHeight, limit uint64,
+	lookup func(context.Context, uint64) (deadlineQueueHead, bool, error),
+) (uint64, error) {
 	if limit == 0 {
 		return 0, nil
 	}
@@ -1067,7 +1091,7 @@ func (k Keeper) processEvidenceCleanupEndBlock(ctx context.Context, currentHeigh
 	}
 	var processed uint64
 	for processed < limit {
-		head, found, err := firstDueTaskDeadline(ctx, k.EvidenceCleanupIndex, currentHeight)
+		head, found, err := lookup(ctx, currentHeight)
 		if err != nil || !found {
 			return processed, err
 		}
