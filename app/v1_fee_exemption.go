@@ -55,6 +55,7 @@ const (
 	v1FeeRoleWorker v1FeeRole = 1 << iota
 	v1FeeRoleVerifier
 	v1FeeRoleBuilder
+	v1FeeRoleReferenceVerifier
 )
 
 // v1FeeExemptRoles names, for each V1 protocol message the exemption may
@@ -68,7 +69,7 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	// Verifier
 	"/task.v1.MsgSubmitVerifyCommit":     v1FeeRoleVerifier,
 	"/task.v1.MsgSubmitVerifyResult":     v1FeeRoleVerifier,
-	"/task.v1.MsgSubmitReferenceVerdict": v1FeeRoleVerifier,
+	"/task.v1.MsgSubmitReferenceVerdict": v1FeeRoleVerifier | v1FeeRoleReferenceVerifier,
 	"/task.v1.MsgReportDataUnavailable":  v1FeeRoleVerifier,
 	// Task Builder
 	"/task.v1.MsgRecordDispatch":              v1FeeRoleBuilder,
@@ -98,6 +99,12 @@ type v1FeeExemptionState interface {
 // service (x/task's dispatchSubmitterAuthority).
 type v1BuilderServiceState interface {
 	IsActiveTaskBuilderService(ctx context.Context, submitter string) bool
+}
+
+// v1ReferenceVerifierState answers whether an address is an active V1 reference
+// Verifier operator or its current active Cortex service address.
+type v1ReferenceVerifierState interface {
+	IsActiveV1ReferenceSigner(ctx context.Context, signer string) bool
 }
 
 // v1FeeExemptionLimits are the mempool admission bounds of exempt transactions.
@@ -199,6 +206,8 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 	cortexRole, isCortex := d.hub.V1FeeExemptCortexRole(ctx, signer)
 	isBuilder := false
 	builderChecked := false
+	isReferenceVerifier := false
+	referenceVerifierChecked := false
 	for _, roles := range needs {
 		allowed := false
 		if isCortex {
@@ -208,6 +217,15 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 			if roles&v1FeeRoleWorker != 0 && cortexRole != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
 				allowed = true
 			}
+		}
+		if !allowed && roles&v1FeeRoleReferenceVerifier != 0 {
+			if !referenceVerifierChecked {
+				if refState, ok := d.builder.(v1ReferenceVerifierState); ok {
+					isReferenceVerifier = refState.IsActiveV1ReferenceSigner(ctx, signer)
+				}
+				referenceVerifierChecked = true
+			}
+			allowed = isReferenceVerifier
 		}
 		if !allowed && roles&v1FeeRoleBuilder != 0 {
 			if !builderChecked {

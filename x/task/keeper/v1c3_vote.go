@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -355,7 +356,11 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	}
 	ref, err := m.k.V1C3.Reference.Get(ctx, operatorBytes)
 	if err != nil || !v1ReferenceCovers(ref, panel.ModelId, panel.RequiredEnvClassId) {
-		return nil, status.Error(codes.PermissionDenied, "signer is not an active reference Verifier covering the task's model and environment class")
+		resolvedBytes, resolvedOp, resolvedRef, ok := m.k.resolveReferenceOperatorByServiceSigner(ctx, operator)
+		if !ok || !v1ReferenceCovers(resolvedRef, panel.ModelId, panel.RequiredEnvClassId) {
+			return nil, status.Error(codes.PermissionDenied, "signer is not an active reference Verifier covering the task's model and environment class")
+		}
+		operatorBytes, operator, ref = resolvedBytes, resolvedOp, resolvedRef
 	}
 	cfg, err := m.k.v1PanelJudgeConfig(ctx, panel)
 	if err != nil {
@@ -453,4 +458,61 @@ func (k Keeper) v1ReferenceConclude(ctx context.Context, panel types.V1PanelAssi
 		paid = append(paid, vote)
 	}
 	return k.v1PanelConclude(ctx, panel, conclusion, paid, operator, req.VerifiedBillingUnits)
+}
+
+// resolveReferenceOperatorByServiceSigner resolves an active Cortex service
+// address to its canonical reference Verifier operator and registry entry when
+// the operator holds a live non-Worker service bond and an active V1C3
+// reference registration.
+func (k Keeper) resolveReferenceOperatorByServiceSigner(ctx context.Context, serviceAddress string) ([]byte, string, types.ReferenceVerifierState, bool) {
+	resolver, ok := k.hubKeeper.(types.CortexServiceOperatorResolver)
+	if !ok {
+		return nil, "", types.ReferenceVerifierState{}, false
+	}
+	resolvedOp, role, ok := resolver.ResolveActiveCortexServiceOperator(ctx, serviceAddress)
+	if !ok || role == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER {
+		return nil, "", types.ReferenceVerifierState{}, false
+	}
+	opBytes, canonicalOp, err := k.canonicalAddress("reference_operator", resolvedOp)
+	if err != nil {
+		return nil, "", types.ReferenceVerifierState{}, false
+	}
+	ref, err := k.V1C3.Reference.Get(ctx, opBytes)
+	if err != nil || !ref.Active {
+		return nil, "", types.ReferenceVerifierState{}, false
+	}
+	return opBytes, canonicalOp, ref, true
+}
+
+// IsActiveV1ReferenceSigner reports whether signer is an active registered V1
+// reference Verifier operator with a live non-Worker service bond, or the
+// current active Cortex service address bound to such a reference operator.
+func (k Keeper) IsActiveV1ReferenceSigner(ctx context.Context, signer string) bool {
+	raw, operator, err := k.canonicalAddress("reference_operator", signer)
+	if err != nil {
+		return false
+	}
+	if ref, err := k.V1C3.Reference.Get(ctx, raw); err == nil && v1ReferenceEntryActive(ref) {
+		if k.hasLiveReferenceVerifierBond(ctx, operator) {
+			return true
+		}
+	}
+	_, _, ref, ok := k.resolveReferenceOperatorByServiceSigner(ctx, operator)
+	return ok && v1ReferenceEntryActive(ref)
+}
+
+func v1ReferenceEntryActive(ref types.ReferenceVerifierState) bool {
+	return ref.Active && len(ref.ModelIds) > 0 && len(ref.EnvClassIds) > 0
+}
+
+func (k Keeper) hasLiveReferenceVerifierBond(ctx context.Context, operator string) bool {
+	hub, err := k.v1C3Hub()
+	if err != nil {
+		return false
+	}
+	bond, exists, err := hub.V1VerifierBond(ctx, operator)
+	if err != nil || !exists || bond.ActiveBond == 0 || !hubtypes.IsLiveServiceBondStatus(bond.Status) {
+		return false
+	}
+	return bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
 }
