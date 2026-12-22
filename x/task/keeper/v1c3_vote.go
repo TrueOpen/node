@@ -356,11 +356,11 @@ func (m msgServer) SubmitReferenceVerdict(ctx context.Context, req *types.MsgSub
 	}
 	ref, err := m.k.V1C3.Reference.Get(ctx, operatorBytes)
 	if err != nil || !v1ReferenceCovers(ref, panel.ModelId, panel.RequiredEnvClassId) {
-		resolvedBytes, resolvedOp, resolvedRef, ok := m.k.resolveReferenceOperatorByServiceSigner(ctx, operator)
+		_, resolvedOp, resolvedRef, ok := m.k.resolveReferenceOperatorByServiceSigner(ctx, operator)
 		if !ok || !v1ReferenceCovers(resolvedRef, panel.ModelId, panel.RequiredEnvClassId) {
 			return nil, status.Error(codes.PermissionDenied, "signer is not an active reference Verifier covering the task's model and environment class")
 		}
-		operatorBytes, operator, ref = resolvedBytes, resolvedOp, resolvedRef
+		operator = resolvedOp
 	}
 	cfg, err := m.k.v1PanelJudgeConfig(ctx, panel)
 	if err != nil {
