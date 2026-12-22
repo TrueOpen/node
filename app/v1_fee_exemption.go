@@ -180,14 +180,20 @@ func (t *v1FeeFailureCooldownTracker) isCoolingDown(signer string, height int64)
 	return true
 }
 
-func (t *v1FeeFailureCooldownTracker) recordSuccess(signer string) {
+func (t *v1FeeFailureCooldownTracker) recordSuccess(signer string, height int64) {
 	if t == nil || t.bySigner == nil {
 		return
 	}
-	if elem, ok := t.bySigner[signer]; ok {
-		t.order.Remove(elem)
-		delete(t.bySigner, signer)
+	elem, ok := t.bySigner[signer]
+	if !ok {
+		return
 	}
+	entry := elem.Value.(*v1FeeFailureEntry)
+	if entry.cooldownUntilHeight != 0 && height <= entry.cooldownUntilHeight {
+		return
+	}
+	t.order.Remove(elem)
+	delete(t.bySigner, signer)
 }
 
 func (t *v1FeeFailureCooldownTracker) recordZeroFeeFailure(signer string, height int64) {
@@ -208,7 +214,9 @@ func (t *v1FeeFailureCooldownTracker) recordZeroFeeFailure(signer string, height
 		}
 		entry.consecutiveFailures++
 		if entry.consecutiveFailures >= t.threshold {
-			entry.cooldownUntilHeight = height + t.cooldownBlocks
+			if nextUntil := height + t.cooldownBlocks; nextUntil > entry.cooldownUntilHeight {
+				entry.cooldownUntilHeight = nextUntil
+			}
 		}
 		t.order.MoveToBack(elem)
 		return
@@ -394,8 +402,17 @@ func (d *v1FeeExemptionDecorator) release(ctx sdk.Context, c v1FeeExemptCandidat
 
 // observeFinalizedTx records the finalized execution outcome of a single-signer
 // V1 protocol transaction in the node-local CheckTx cooldown tracker.
-func (d *v1FeeExemptionDecorator) observeFinalizedTx(height int64, tx sdk.Tx, code uint32) {
+//
+// An active cooldown entry remains in force until its expiry height elapses;
+// only pre-threshold failure counts or expired cooldown entries are cleared on
+// a succeeded execution. Failed zero-fee transactions are recorded only when
+// the signer holds an active on-chain exemption role for every message in tx.
+func (d *v1FeeExemptionDecorator) observeFinalizedTx(ctx sdk.Context, tx sdk.Tx, code uint32) {
 	if d == nil || tx == nil {
+		return
+	}
+	height := ctx.BlockHeight()
+	if height <= 0 {
 		return
 	}
 	msgs := tx.GetMsgs()
@@ -423,15 +440,22 @@ func (d *v1FeeExemptionDecorator) observeFinalizedTx(height int64, tx sdk.Tx, co
 	if err != nil || signer == "" {
 		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	if code == 0 {
-		d.failures.recordSuccess(signer)
+		d.mu.Lock()
+		d.failures.recordSuccess(signer, height)
+		d.mu.Unlock()
 		return
 	}
-	if feeTx.GetFee().IsZero() {
-		d.failures.recordZeroFeeFailure(signer, height)
+	if !feeTx.GetFee().IsZero() {
+		return
 	}
+	candidate, eligible := d.evaluate(ctx.WithGasMeter(storetypes.NewInfiniteGasMeter()), tx)
+	if !eligible || !candidate.zeroFee || candidate.signer == "" {
+		return
+	}
+	d.mu.Lock()
+	d.failures.recordZeroFeeFailure(candidate.signer, height)
+	d.mu.Unlock()
 }
 
 func (d *v1FeeExemptionDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {

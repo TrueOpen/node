@@ -37,7 +37,9 @@ package app
 // which V1 does not have).
 
 import (
+	storetypes "cosmossdk.io/store/types"
 	abci "github.com/cometbft/cometbft/abci/types"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
 // beaconSentinelTxResultLog is the placeholder's human-readable log. Log is
@@ -79,7 +81,7 @@ func (app *App) FinalizeBlock(req *abci.RequestFinalizeBlock) (*abci.ResponseFin
 // failure cooldown tracker from finalized transaction outcomes without touching
 // consensus state, gas, or FinalizeBlock results.
 func (app *App) observeV1FeeExemptionOutcomes(req *abci.RequestFinalizeBlock, res *abci.ResponseFinalizeBlock) {
-	if app == nil || app.v1FeeExemption == nil || req == nil || res == nil {
+	if app == nil || app.v1FeeExemption == nil || req == nil || res == nil || req.Height <= 0 {
 		return
 	}
 	decoder := app.TxConfig().TxDecoder()
@@ -90,6 +92,13 @@ func (app *App) observeV1FeeExemptionOutcomes(req *abci.RequestFinalizeBlock, re
 	if len(res.TxResults) < n {
 		n = len(res.TxResults)
 	}
+	if n == 0 {
+		return
+	}
+	ctx := app.NewUncachedContext(false, cmtproto.Header{
+		Height:  req.Height,
+		ChainID: app.BaseApp.ChainID(),
+	}).WithGasMeter(storetypes.NewInfiniteGasMeter())
 	for i := 0; i < n; i++ {
 		rawTx := req.Txs[i]
 		txRes := res.TxResults[i]
@@ -100,7 +109,7 @@ func (app *App) observeV1FeeExemptionOutcomes(req *abci.RequestFinalizeBlock, re
 		if err != nil {
 			continue
 		}
-		app.v1FeeExemption.observeFinalizedTx(req.Height, decoded, txRes.Code)
+		app.v1FeeExemption.observeFinalizedTx(ctx, decoded, txRes.Code)
 	}
 }
 

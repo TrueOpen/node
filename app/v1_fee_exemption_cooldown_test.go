@@ -248,3 +248,132 @@ func TestV1FeeExemptionCheckTxFailureCooldownAndConsensusEquivalence(t *testing.
 	_, err = anteA(check104, signFeeExemptTx(t, nodeA, check104, verifier, nil, gas, failMsg), false)
 	require.NoError(t, err, "zero-fee CheckTx automatically recovers once cooldown expires")
 }
+
+func TestV1FeeExemptionFinalizeBlockCooldownPreservationAndRoleFiltering(t *testing.T) {
+	verifier := newFeeExemptKey(0x65)
+	worker := newFeeExemptKey(0x66)
+	stranger := newFeeExemptKey(0x67)
+	builder := newFeeExemptKey(0x68)
+	genesisBytes, valHash := buildFeeExemptGenesis(t, verifier, worker, stranger, builder)
+
+	db := dbm.NewMemDB()
+	t.Cleanup(func() { _ = db.Close() })
+	node := New(log.NewNopLogger(), db, nil, true, smokeAppOptions(), baseapp.SetChainID(SimAppChainID))
+	initChainAndCommit(t, node, genesisBytes, valHash)
+
+	// Enable V1 protocol heartbeats and register builder in the active BuilderSet,
+	// then commit block 2 so both NewUncachedContext and checkState observe them.
+	setupCtx := node.NewUncachedContext(false, cmtproto.Header{Height: 1, ChainID: SimAppChainID})
+	seedFeeExemptBuilder(t, node, setupCtx, builder)
+	taskParams, err := node.TaskKeeper.Params.Get(setupCtx)
+	require.NoError(t, err)
+	taskParams = taskParams.WithV1Recommended(1)
+	taskParams.Verification.BuilderHeartbeatIntervalBlocks = 6
+	require.NoError(t, taskParams.Validate())
+	require.NoError(t, node.TaskKeeper.Params.Set(setupCtx, taskParams))
+
+	_, err = node.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height:             2,
+		Hash:               testFinalizeBlockHash(2),
+		NextValidatorsHash: valHash,
+	})
+	require.NoError(t, err)
+	_, err = node.Commit()
+	require.NoError(t, err)
+
+	const gas = uint64(300_000)
+	denom := hubtypes.DefaultBusinessDenom
+	price := sdk.NewDecCoins(sdk.NewDecCoinFromDec(denom, sdkmath.LegacyMustNewDecFromStr("0.005")))
+	paying := sdk.NewCoins(sdk.NewInt64Coin(denom, 1_500))
+	ante := node.AnteHandler()
+
+	// Block 3: builder executes 15 failing zero-fee MsgRecordDispatch txs followed
+	// in the same block by a 16th zero-fee MsgBuilderHeartbeat that succeeds (Code == 0).
+	ctx3 := node.NewUncachedContext(false, cmtproto.Header{Height: 3, ChainID: SimAppChainID})
+	failBuilderMsg := &tasktypes.MsgRecordDispatch{SubmitterAddress: builder.addr.String()}
+	block3Txs := make([][]byte, 0, 16)
+	for seq := uint64(0); seq < 15; seq++ {
+		block3Txs = append(block3Txs, encodeSignedTxWithSeq(t, node, ctx3, builder, seq, nil, gas, failBuilderMsg))
+	}
+	okHeartbeat3 := &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 3}
+	block3Txs = append(block3Txs, encodeSignedTxWithSeq(t, node, ctx3, builder, 15, nil, gas, okHeartbeat3))
+
+	res3, err := node.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height:             3,
+		Hash:               testFinalizeBlockHash(3),
+		NextValidatorsHash: valHash,
+		Txs:                block3Txs,
+	})
+	require.NoError(t, err)
+	require.Len(t, res3.TxResults, 16)
+	for i := 0; i < 15; i++ {
+		require.NotEqual(t, abci.CodeTypeOK, res3.TxResults[i].Code)
+	}
+	require.Equal(t, abci.CodeTypeOK, res3.TxResults[15].Code, "trailing zero-fee heartbeat must succeed in block 3")
+	_, err = node.Commit()
+	require.NoError(t, err)
+
+	// Height 4: CheckTx and ReCheckTx must keep builder in cooldown despite the trailing Code == 0 tx.
+	check4 := node.NewContextLegacy(true, cmtproto.Header{Height: 4, ChainID: SimAppChainID}).WithMinGasPrices(price)
+	okHeartbeat4 := &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 4}
+	_, err = ante(check4, signFeeExemptTx(t, node, check4, builder, nil, gas, okHeartbeat4), false)
+	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
+	_, err = ante(check4.WithIsReCheckTx(true), signFeeExemptTx(t, node, check4, builder, nil, gas, okHeartbeat4), false)
+	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
+
+	// Advance empty blocks 4 and 5 so block 6 satisfies the minimum half-interval
+	// spacing (2*(6-3) >= 6) for the next valid MsgBuilderHeartbeat.
+	for emptyH := int64(4); emptyH <= 5; emptyH++ {
+		_, err = node.FinalizeBlock(&abci.RequestFinalizeBlock{
+			Height:             emptyH,
+			Hash:               testFinalizeBlockHash(emptyH),
+			NextValidatorsHash: valHash,
+		})
+		require.NoError(t, err)
+		_, err = node.Commit()
+		require.NoError(t, err)
+	}
+
+	// Block 6: builder executes a paid Code == 0 MsgBuilderHeartbeat while stranger
+	// (unbonded non-exempt signer) executes failing zero-fee V1 protocol txs.
+	ctx6 := node.NewUncachedContext(false, cmtproto.Header{Height: 6, ChainID: SimAppChainID})
+	okHeartbeat6 := &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 6}
+	strangerFailMsg := &tasktypes.MsgSubmitVerifyCommit{SubmitterAddress: stranger.addr.String()}
+	block6Txs := [][]byte{
+		encodeSignedTxWithSeq(t, node, ctx6, builder, 16, paying, gas, okHeartbeat6),
+		encodeSignedTxWithSeq(t, node, ctx6, stranger, 0, nil, gas, strangerFailMsg),
+		encodeSignedTxWithSeq(t, node, ctx6, stranger, 1, nil, gas, strangerFailMsg),
+	}
+	res6, err := node.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height:             6,
+		Hash:               testFinalizeBlockHash(6),
+		NextValidatorsHash: valHash,
+		Txs:                block6Txs,
+	})
+	require.NoError(t, err)
+	require.Len(t, res6.TxResults, 3)
+	require.Equal(t, abci.CodeTypeOK, res6.TxResults[0].Code, "paid heartbeat must succeed in block 6")
+	require.NotEqual(t, abci.CodeTypeOK, res6.TxResults[1].Code)
+	require.NotEqual(t, abci.CodeTypeOK, res6.TxResults[2].Code)
+	_, err = node.Commit()
+	require.NoError(t, err)
+
+	// Non-exempt stranger must not enter the cooldown tracker, and builder must
+	// remain in active cooldown through height 103 (3 + 100), recovering at 104.
+	node.v1FeeExemption.mu.Lock()
+	_, strangerTracked := node.v1FeeExemption.failures.bySigner[stranger.addr.String()]
+	trackedCount := len(node.v1FeeExemption.failures.bySigner)
+	node.v1FeeExemption.mu.Unlock()
+	require.False(t, strangerTracked, "non-exempt signer failures must not be tracked")
+	require.Equal(t, 1, trackedCount)
+
+	for _, h := range []int64{7, 50, 103} {
+		checkH := node.NewContextLegacy(true, cmtproto.Header{Height: h, ChainID: SimAppChainID}).WithMinGasPrices(price)
+		hb := &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: uint64(h)}
+		_, err = ante(checkH, signFeeExemptTx(t, node, checkH, builder, nil, gas, hb), false)
+		require.ErrorIsf(t, err, sdkerrors.ErrInsufficientFee, "height %d", h)
+	}
+	check104 := node.NewContextLegacy(true, cmtproto.Header{Height: 104, ChainID: SimAppChainID}).WithMinGasPrices(price)
+	_, err = ante(check104, signFeeExemptTx(t, node, check104, builder, nil, gas, &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 104}), false)
+	require.NoError(t, err)
+}
