@@ -71,7 +71,37 @@ func (app *App) FinalizeBlock(req *abci.RequestFinalizeBlock) (*abci.ResponseFin
 		return res, err
 	}
 	maskBeaconSentinelTxResult(req, res)
+	app.observeV1FeeExemptionOutcomes(req, res)
 	return res, nil
+}
+
+// observeV1FeeExemptionOutcomes updates the node-local CheckTx fee-exemption
+// failure cooldown tracker from finalized transaction outcomes without touching
+// consensus state, gas, or FinalizeBlock results.
+func (app *App) observeV1FeeExemptionOutcomes(req *abci.RequestFinalizeBlock, res *abci.ResponseFinalizeBlock) {
+	if app == nil || app.v1FeeExemption == nil || req == nil || res == nil {
+		return
+	}
+	decoder := app.TxConfig().TxDecoder()
+	if decoder == nil {
+		return
+	}
+	n := len(req.Txs)
+	if len(res.TxResults) < n {
+		n = len(res.TxResults)
+	}
+	for i := 0; i < n; i++ {
+		rawTx := req.Txs[i]
+		txRes := res.TxResults[i]
+		if len(rawTx) == 0 || txRes == nil || IsBeaconSentinel(rawTx) {
+			continue
+		}
+		decoded, err := decoder(rawTx)
+		if err != nil {
+			continue
+		}
+		app.v1FeeExemption.observeFinalizedTx(req.Height, decoded, txRes.Code)
+	}
 }
 
 // maskBeaconSentinelTxResult replaces the ErrTxDecode result baseapp produced

@@ -447,3 +447,52 @@ func TestV1FeeExemptionConcurrentCheckTx(t *testing.T) {
 	}
 	require.Equal(t, limit, accepted, fmt.Sprintf("exactly the cap of %d is admitted", limit))
 }
+
+func TestV1FeeExemptionFailureCooldownThresholdRecoveryAndLRUCap(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	verifierTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+
+	// A single failure below threshold (2) does not activate cooldown; a subsequent success resets the counter.
+	f.dec.observeFinalizedTx(10, verifierTx, 1)
+	require.NoError(t, f.run(f.ctx(11, "0.005"), verifierTx, false))
+	f.dec.observeFinalizedTx(11, verifierTx, 0)
+	f.dec.observeFinalizedTx(12, verifierTx, 1)
+	require.NoError(t, f.run(f.ctx(13, "0.005"), verifierTx, false))
+
+	// Reaching two consecutive failures activates the 100-block CheckTx cooldown.
+	f.dec.observeFinalizedTx(13, verifierTx, 1)
+	require.ErrorIs(t, f.run(f.ctx(14, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.ErrorIs(t, f.run(f.ctx(14, "0.005").WithIsReCheckTx(true), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.NoError(t, f.run(f.ctx(14, "0.005"), paidTx(f.verifier, 300_000, 0.005, commitMsg(t, f.verifier)), false))
+	require.NoError(t, f.run(f.ctx(14, "0.005"), zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker)), false))
+
+	// A valid finalized execution (code == 0) immediately clears cooldown.
+	f.dec.observeFinalizedTx(15, paidTx(f.verifier, 300_000, 0.005, commitMsg(t, f.verifier)), 0)
+	require.NoError(t, f.run(f.ctx(16, "0.005"), verifierTx, false))
+
+	// Hard LRU bound (4096 entries) evicts the oldest tracked signer so memory never grows unbounded.
+	for i := 0; i < defaultV1FeeBypassMaxTrackedFailures+64; i++ {
+		raw := make([]byte, 20)
+		raw[0] = byte(i >> 8)
+		raw[1] = byte(i)
+		raw[19] = 0x99
+		addr, err := feeExemptTestCodec.BytesToString(raw)
+		require.NoError(t, err)
+		tx := zeroFeeTx(raw, 300_000, &tasktypes.MsgSubmitVerifyCommit{SubmitterAddress: addr})
+		f.dec.observeFinalizedTx(20, tx, 1)
+		f.dec.observeFinalizedTx(20, tx, 1)
+	}
+	f.dec.mu.Lock()
+	trackedLen := len(f.dec.failures.bySigner)
+	orderLen := f.dec.failures.order.Len()
+	oldestRaw := make([]byte, 20)
+	oldestRaw[19] = 0x99
+	oldestAddr, err := feeExemptTestCodec.BytesToString(oldestRaw)
+	require.NoError(t, err)
+	_, oldestStillPresent := f.dec.failures.bySigner[oldestAddr]
+	f.dec.mu.Unlock()
+
+	require.Equal(t, defaultV1FeeBypassMaxTrackedFailures, trackedLen)
+	require.Equal(t, defaultV1FeeBypassMaxTrackedFailures, orderLen)
+	require.False(t, oldestStillPresent, "oldest entry must be evicted once capacity cap is reached")
+}
