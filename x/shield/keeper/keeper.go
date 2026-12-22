@@ -290,6 +290,24 @@ func (k Keeper) RegisterCircuit(ctx context.Context, rec types.ShieldCircuitReco
 	return k.Circuits.Set(ctx, rec.CircuitVersion, rec)
 }
 
+func (k Keeper) hasActiveWithdrawalCircuit(ctx context.Context, height uint64) (bool, error) {
+	iter, err := k.Circuits.Iterate(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	for ; iter.Valid(); iter.Next() {
+		rec, err := iter.Value()
+		if err != nil {
+			return false, err
+		}
+		if types.IsActiveWithdrawalCircuit(rec, height, true) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // AllInvariants aggregates every registered x/shield invariant into one Cosmos SDK Invariant.
 func AllInvariants(k Keeper) sdk.Invariant {
 	return func(ctx sdk.Context) (string, bool) {
