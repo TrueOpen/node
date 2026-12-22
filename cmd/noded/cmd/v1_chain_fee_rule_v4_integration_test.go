@@ -11,6 +11,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"testing"
@@ -153,8 +154,17 @@ func TestV1ChainFeeRuleV4(t *testing.T) {
 	c.run(1)
 	c.requireConserved(session)
 
-	// The Builder records its TEE: stored and served only.
+	// Without an active on-chain hardware attestation verifier, non-NONE Builder
+	// TEE declarations are rejected while NONE succeeds; once a verifier is
+	// configured on TaskKeeper, verified hardware declarations are stored.
 	attestation := bytes.Repeat([]byte{0x5e}, 1_024)
+	_, err = c.exec(&tasktypes.MsgRecordBuilderTee{BuilderAddress: c.builders[0], TeeType: tasktypes.TeeTypeV1_TEE_TYPE_V1_INTEL_TDX, TeeAttestation: attestation})
+	require.ErrorContains(t, err, "on-chain hardware attestation verification is not active")
+	c.mustExec(&tasktypes.MsgRecordBuilderTee{BuilderAddress: c.builders[0], TeeType: tasktypes.TeeTypeV1_TEE_TYPE_V1_NONE}, nil)
+	c.app.TaskKeeper.SetBuilderTeeVerifier(func(_ context.Context, _ string, _ tasktypes.TeeTypeV1, _ []byte) error {
+		return nil
+	})
+	defer c.app.TaskKeeper.SetBuilderTeeVerifier(nil)
 	c.mustExec(&tasktypes.MsgRecordBuilderTee{BuilderAddress: c.builders[0], TeeType: tasktypes.TeeTypeV1_TEE_TYPE_V1_INTEL_TDX, TeeAttestation: attestation}, nil)
 	tee, err := c.app.TaskKeeper.FeeV4.BuilderTee.Get(c.ctx(), []byte(sdk.MustAccAddressFromBech32(c.builders[0])))
 	require.NoError(t, err)

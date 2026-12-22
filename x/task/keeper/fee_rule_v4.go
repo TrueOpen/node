@@ -127,8 +127,10 @@ func (k Keeper) applyDueFeeChange(ctx context.Context, height uint64) error {
 	return nil
 }
 
-// RecordBuilderTee stores the TEE record of a Builder. It is recorded and
-// served only: nothing checks the attestation and nothing reads the record.
+// RecordBuilderTee stores the TEE record of an active Builder. Non-NONE
+// hardware TEE declarations require an active on-chain attestation verifier
+// configured on the Keeper; when none is active, only TEE_TYPE_V1_NONE may be
+// recorded.
 func (m msgServer) RecordBuilderTee(ctx context.Context, req *types.MsgRecordBuilderTee) (*types.MsgRecordBuilderTeeResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "builder TEE request is required")
@@ -165,6 +167,15 @@ func (m msgServer) RecordBuilderTee(ctx context.Context, req *types.MsgRecordBui
 		return nil, status.Error(codes.PermissionDenied, err.Error())
 	}
 	operator := authority.Binding.OperatorAddress
+	if req.TeeType != types.TeeTypeV1_TEE_TYPE_V1_NONE {
+		verifier := m.k.getBuilderTeeVerifier()
+		if verifier == nil {
+			return nil, status.Error(codes.FailedPrecondition, "on-chain hardware attestation verification is not active")
+		}
+		if err := verifier(ctx, operator, req.TeeType, req.TeeAttestation); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "hardware attestation verification failed: %v", err)
+		}
+	}
 	key, err := m.k.sessionAddressToStore("builder_operator_address", operator)
 	if err != nil {
 		return nil, err
