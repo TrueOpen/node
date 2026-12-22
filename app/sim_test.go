@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"cosmossdk.io/log"
-	"cosmossdk.io/store"
 	storetypes "cosmossdk.io/store/types"
 	"cosmossdk.io/x/feegrant"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
@@ -31,6 +30,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TrueOpen/node/app/interblockcache"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 )
 
@@ -53,9 +53,9 @@ func fauxMerkleModeOpt(bapp *baseapp.BaseApp) {
 }
 
 // interBlockCacheOpt returns a BaseApp option function that sets the persistent
-// inter-block write-through cache.
+// inter-block write-through cache the node uses (see app/interblockcache).
 func interBlockCacheOpt() func(*baseapp.BaseApp) {
-	return baseapp.SetInterBlockCache(store.NewCommitKVStoreCacheManager())
+	return baseapp.SetInterBlockCache(interblockcache.NewManager(interblockcache.DefaultSize))
 }
 
 // simulationAppStateFn keeps independently randomized SDK module genesis
