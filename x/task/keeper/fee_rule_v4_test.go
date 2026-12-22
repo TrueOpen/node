@@ -343,6 +343,23 @@ func TestRecordBuilderTeeStoresAndServesOnly(t *testing.T) {
 	require.Equal(t, attestation, served.Record.TeeAttestation)
 	require.Equal(t, digest[:], served.Record.TeeAttestationHash)
 
+	// Re-submitting an unchanged (tee_type, attestation_sha256) record is rejected,
+	// while a distinct attestation or tee_type transition updates the stored record.
+	_, err = record(types.TeeTypeV1_TEE_TYPE_V1_AMD_SEV_SNP, attestation)
+	require.Error(t, err, "unchanged Builder TEE record must be rejected")
+
+	rotatedAttestation := bytes.Repeat([]byte{8}, 512)
+	rotatedResp, err := record(types.TeeTypeV1_TEE_TYPE_V1_INTEL_TDX, rotatedAttestation)
+	require.NoError(t, err)
+	rotatedDigest := sha256.Sum256(rotatedAttestation)
+	require.Equal(t, rotatedDigest[:], rotatedResp.TeeAttestationHash)
+	_, err = record(types.TeeTypeV1_TEE_TYPE_V1_INTEL_TDX, rotatedAttestation)
+	require.Error(t, err, "duplicate rotated Builder TEE record must be rejected")
+
+	// Restore original record for the genesis export assertion below.
+	_, err = record(types.TeeTypeV1_TEE_TYPE_V1_AMD_SEV_SNP, attestation)
+	require.NoError(t, err)
+
 	// Genesis carries the record and refuses a tampered one.
 	exported, err := f.keeper.exportFeeRuleV4Genesis(f.ctx)
 	require.NoError(t, err)

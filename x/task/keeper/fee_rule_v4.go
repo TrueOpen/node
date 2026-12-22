@@ -170,6 +170,13 @@ func (m msgServer) RecordBuilderTee(ctx context.Context, req *types.MsgRecordBui
 		return nil, err
 	}
 	digest := sha256.Sum256(req.TeeAttestation)
+	if existing, err := m.k.FeeV4.BuilderTee.Get(ctx, key); err == nil {
+		if existing.TeeType == req.TeeType && bytes.Equal(existing.TeeAttestationHash, digest[:]) {
+			return nil, status.Error(codes.AlreadyExists, "Builder TEE record with identical tee_type and attestation hash is already stored")
+		}
+	} else if !errIsNotFound(err) {
+		return nil, err
+	}
 	record := types.BuilderTeeAttestationState{
 		BuilderAddress: operator, TeeType: req.TeeType,
 		TeeAttestation: bytes.Clone(req.TeeAttestation), TeeAttestationHash: digest[:],

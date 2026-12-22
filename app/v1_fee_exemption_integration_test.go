@@ -189,11 +189,14 @@ func TestV1FeeExemptionThroughTheAppAnteHandler(t *testing.T) {
 	_, err = ante(check, signFeeExemptTx(t, application, check, builder, nil, gas,
 		&tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 1}), false)
 	require.NoError(t, err)
-	// A registered Builder records its TEE free; anyone else pays.
+	// MsgRecordBuilderTee is an administrative message outside the zero-fee bypass set:
+	// zero-fee CheckTx is refused even for an active Builder, while paying succeeds.
 	tee := func(key feeExemptKey) sdk.Msg {
 		return &tasktypes.MsgRecordBuilderTee{BuilderAddress: key.addr.String(), TeeType: tasktypes.TeeTypeV1_TEE_TYPE_V1_NONE}
 	}
 	_, err = ante(check, signFeeExemptTx(t, application, check, builder, nil, gas, tee(builder)), false)
+	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
+	_, err = ante(check, signFeeExemptTx(t, application, check, builder, paying, gas, tee(builder)), false)
 	require.NoError(t, err)
 	_, err = ante(check, signFeeExemptTx(t, application, check, stranger, nil, gas, tee(stranger)), false)
 	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
