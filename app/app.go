@@ -221,6 +221,14 @@ func New(
 	// add to default baseapp options
 	// enable optimistic execution
 	baseAppOptions = append(baseAppOptions, baseapp.SetOptimisticExecution())
+	// The SDK inter-block cache (app.toml inter-block-cache) is forced off: it
+	// is shared by FinalizeBlock and the gRPC/REST Simulate service, which runs
+	// outside the ABCI lock on checkState. A Simulate that misses the cache,
+	// reads a key from IAVL just before FinalizeBlock writes it and then fills
+	// the cache, leaves the pre-block value there (store v1.1.2
+	// cache.CommitKVStoreCache.Get), and later blocks on this node read it:
+	// an AppHash fork that only nodes serving Simulate can hit.
+	baseAppOptions = append(baseAppOptions, baseapp.SetInterBlockCache(nil))
 
 	// build app
 	app.App = appBuilder.Build(db, traceStore, baseAppOptions...)
