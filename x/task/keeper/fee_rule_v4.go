@@ -155,6 +155,9 @@ func (m msgServer) RecordBuilderTee(ctx context.Context, req *types.MsgRecordBui
 	if uint64(len(req.TeeAttestation)) > uint64(limit) {
 		return nil, status.Errorf(codes.InvalidArgument, "tee_attestation exceeds %d bytes", limit)
 	}
+	if req.TeeType == types.TeeTypeV1_TEE_TYPE_V1_NONE && len(req.TeeAttestation) != 0 {
+		return nil, status.Error(codes.InvalidArgument, "tee_attestation must be empty when tee_type is TEE_TYPE_V1_NONE")
+	}
 	if req.TeeType != types.TeeTypeV1_TEE_TYPE_V1_NONE && len(req.TeeAttestation) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "tee_attestation is required for a TEE type")
 	}
@@ -277,6 +280,9 @@ func (k Keeper) initFeeRuleV4Genesis(ctx context.Context, state *types.FeeRuleV4
 		}
 	}
 	for _, record := range state.BuilderTeeAttestations {
+		if record.TeeType == types.TeeTypeV1_TEE_TYPE_V1_NONE && len(record.TeeAttestation) != 0 {
+			return fmt.Errorf("builder TEE record for %s must have empty tee_attestation when tee_type is TEE_TYPE_V1_NONE", record.BuilderAddress)
+		}
 		digest := sha256.Sum256(record.TeeAttestation)
 		if !bytes.Equal(digest[:], record.TeeAttestationHash) ||
 			uint64(len(record.TeeAttestation)) > uint64(params.Fee.MaxTeeAttestationBytes) {

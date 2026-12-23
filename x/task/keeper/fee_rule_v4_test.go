@@ -424,6 +424,83 @@ func TestRecordBuilderTeeStoresAndServesOnly(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TEE_TYPE_V1_NONE carries no hardware attestation payload: both
+// RecordBuilderTee and genesis initialization reject non-empty tee_attestation
+// bytes when tee_type is TEE_TYPE_V1_NONE.
+func TestRecordBuilderTeeRejectsNonEmptyAttestationForNoneType(t *testing.T) {
+	f := newDispatchFixture(t)
+	builder := f.hub.builders[0]
+	useFeeRuleV4(t, f.ctx, f.keeper, 0)
+	server := NewMsgServerImpl(f.keeper)
+
+	// Rejected when no hardware verifier is configured.
+	_, err := server.RecordBuilderTee(f.ctx, &types.MsgRecordBuilderTee{
+		BuilderAddress: builder,
+		TeeType:        types.TeeTypeV1_TEE_TYPE_V1_NONE,
+		TeeAttestation: []byte("unexpected-bytes"),
+	})
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	require.ErrorContains(t, err, "tee_attestation must be empty when tee_type is TEE_TYPE_V1_NONE")
+
+	// Still rejected when a hardware verifier is active on Keeper, and a rejected
+	// transition back to TEE_TYPE_V1_NONE with non-empty bytes leaves the prior
+	// verified record intact.
+	f.keeper.SetBuilderTeeVerifier(func(_ context.Context, _ string, _ types.TeeTypeV1, _ []byte) error {
+		return nil
+	})
+	validQuote := []byte("verified-hardware-quote")
+	_, err = server.RecordBuilderTee(f.ctx, &types.MsgRecordBuilderTee{
+		BuilderAddress: builder,
+		TeeType:        types.TeeTypeV1_TEE_TYPE_V1_AMD_SEV_SNP,
+		TeeAttestation: validQuote,
+	})
+	require.NoError(t, err)
+
+	_, err = server.RecordBuilderTee(f.ctx, &types.MsgRecordBuilderTee{
+		BuilderAddress: builder,
+		TeeType:        types.TeeTypeV1_TEE_TYPE_V1_NONE,
+		TeeAttestation: []byte("residual-bytes"),
+	})
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	require.ErrorContains(t, err, "tee_attestation must be empty when tee_type is TEE_TYPE_V1_NONE")
+
+	served, err := NewQueryServerImpl(f.keeper).BuilderTee(f.ctx, &types.QueryBuilderTeeRequest{BuilderAddress: builder})
+	require.NoError(t, err)
+	require.Equal(t, types.TeeTypeV1_TEE_TYPE_V1_AMD_SEV_SNP, served.Record.TeeType)
+	require.Equal(t, validQuote, served.Record.TeeAttestation)
+
+	// Clearing back to TEE_TYPE_V1_NONE with empty attestation succeeds.
+	_, err = server.RecordBuilderTee(f.ctx, &types.MsgRecordBuilderTee{
+		BuilderAddress: builder,
+		TeeType:        types.TeeTypeV1_TEE_TYPE_V1_NONE,
+		TeeAttestation: nil,
+	})
+	require.NoError(t, err)
+	servedCleared, err := NewQueryServerImpl(f.keeper).BuilderTee(f.ctx, &types.QueryBuilderTeeRequest{BuilderAddress: builder})
+	require.NoError(t, err)
+	require.Equal(t, types.TeeTypeV1_TEE_TYPE_V1_NONE, servedCleared.Record.TeeType)
+	require.Empty(t, servedCleared.Record.TeeAttestation)
+
+	// Genesis initialization also rejects TEE_TYPE_V1_NONE with non-empty attestation bytes
+	// even if tee_attestation_hash matches sha256(tee_attestation).
+	nonEmptyPayload := []byte("non-empty-none-genesis")
+	nonEmptyDigest := sha256.Sum256(nonEmptyPayload)
+	invalidGenesis := &types.FeeRuleV4GenesisState{
+		BuilderTeeAttestations: []types.BuilderTeeAttestationState{
+			{
+				BuilderAddress:     builder,
+				TeeType:            types.TeeTypeV1_TEE_TYPE_V1_NONE,
+				TeeAttestation:     nonEmptyPayload,
+				TeeAttestationHash: nonEmptyDigest[:],
+				RecordedHeight:     1,
+			},
+		},
+	}
+	f2 := newDispatchFixture(t)
+	params2 := useFeeRuleV4(t, f2.ctx, f2.keeper, 0)
+	require.Error(t, f2.keeper.initFeeRuleV4Genesis(f2.ctx, invalidGenesis, params2))
+}
+
 type royaltyProfileHub struct {
 	types.HubKeeper
 	profiles map[uint32]hubtypes.ProfileStateSnapshot
