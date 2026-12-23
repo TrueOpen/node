@@ -112,45 +112,41 @@ func TestFailedOpenIsRetried(t *testing.T) {
 	require.Equal(t, "v1", read(t, s, 1))
 }
 
-func TestReadsDuringCommits(t *testing.T) {
+// TestBranchSurvivesLaterCommits reads branches opened before later commits,
+// concurrently with each other. Commits do not overlap the reads: rootmulti and
+// iavl update their latest version without a lock that queries take, with or
+// without this package, and the race detector reports it.
+func TestBranchSurvivesLaterCommits(t *testing.T) {
 	parent := newParent(t)
 	parent.commit("v1")
 	s := New(parent)
 
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-done:
-					return
-				default:
-				}
-				h := s.LatestVersion()
-				ms, err := s.CacheMultiStoreWithVersion(h)
-				if err != nil {
-					t.Errorf("height %d: %v", h, err)
-					return
-				}
+	for h := int64(1); h <= 20; h++ {
+		var branches []storetypes.CacheMultiStore
+		for range 8 {
+			ms, err := s.CacheMultiStoreWithVersion(h)
+			require.NoError(t, err)
+			branches = append(branches, ms)
+		}
+		parent.commit(fmt.Sprintf("v%d", h+1))
+
+		var wg sync.WaitGroup
+		for _, ms := range branches {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
 				kv := ms.GetKVStore(testKey)
-				if got, want := string(kv.Get([]byte("k"))), fmt.Sprintf("v%d", h); got != want {
+				want := fmt.Sprintf("v%d", h)
+				if got := string(kv.Get([]byte("k"))); got != want {
 					t.Errorf("height %d: got %s", h, got)
-					return
 				}
 				it := kv.Iterator(nil, nil)
-				for ; it.Valid(); it.Next() {
-					_ = it.Value()
+				defer it.Close()
+				if !it.Valid() || string(it.Value()) != want {
+					t.Errorf("height %d: wrong iteration", h)
 				}
-				_ = it.Close()
-			}
-		}()
+			}()
+		}
+		wg.Wait()
 	}
-	for h := 2; h <= 60; h++ {
-		parent.commit(fmt.Sprintf("v%d", h))
-	}
-	close(done)
-	wg.Wait()
 }
