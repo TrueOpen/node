@@ -9,6 +9,7 @@ import (
 
 	"cosmossdk.io/collections"
 	sdkmath "cosmossdk.io/math"
+	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 	hlcorekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
 	cryptokey "github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -91,6 +92,7 @@ type governanceRuntime struct {
 	slashing slashingkeeper.Keeper
 	bank     bankkeeper.Keeper
 	bridge   appbridge.BridgeAdmin
+	upgrade  *upgradekeeper.Keeper
 }
 
 func ProvideGovernanceContentRuntime(
@@ -102,10 +104,11 @@ func ProvideGovernanceContentRuntime(
 	slashing slashingkeeper.Keeper,
 	bank bankkeeper.Keeper,
 	core *hlcorekeeper.Keeper,
+	upgrade *upgradekeeper.Keeper,
 ) hubkeeper.GovernanceContentRuntime {
 	return &governanceRuntime{
 		gov: gov, hub: hub.WithIsolatedOwnerChecker(task), task: task, distr: distr, staking: staking, slashing: slashing, bank: bank,
-		bridge: appbridge.NewBridgeAdmin(core),
+		bridge: appbridge.NewBridgeAdmin(core), upgrade: upgrade,
 	}
 }
 
@@ -144,6 +147,25 @@ func (r *governanceRuntime) ValidateSubmittedGovernanceProposal(ctx context.Cont
 	}
 	if len(actions) == 0 {
 		return nil
+	}
+	contents := make([]govv1beta1.Content, len(actions))
+	for i, action := range actions {
+		contents[i] = action.content
+	}
+	if standaloneValidatorChange(contents) {
+		inForce, err := r.standaloneValidatorChangeInForce(ctx)
+		if err != nil {
+			return err
+		}
+		if inForce {
+			hasBridge, err := r.chainHasBridge(ctx)
+			if err != nil {
+				return err
+			}
+			if !hasBridge {
+				return requireOneValidatorChange(contents)
+			}
+		}
 	}
 	beginIndex := -1
 	for _, action := range actions {
@@ -195,9 +217,15 @@ func (r *governanceRuntime) HandleGovernanceContent(ctx sdk.Context, content gov
 	case *hubtypes.ConfirmBridgeCutoverV1:
 		err = r.hub.ExecuteConfirmBridgeCutoverV1(ctx, execution, *action)
 	case *hubtypes.MintBondV1:
-		err = r.executeMintBond(ctx, *action)
+		var standalone bool
+		if standalone, err = r.checkStandaloneValidatorChange(ctx, proposalID); err == nil {
+			err = r.executeMintBond(ctx, *action, standalone)
+		}
 	case *hubtypes.BurnBondV1:
-		err = r.executeBurnBond(ctx, *action)
+		var standalone bool
+		if standalone, err = r.checkStandaloneValidatorChange(ctx, proposalID); err == nil {
+			err = r.executeBurnBond(ctx, *action, standalone)
+		}
 	default:
 		return fmt.Errorf("unsupported TrueOpen governance content %T", content)
 	}
@@ -288,7 +316,7 @@ func (r *governanceRuntime) executeBeginBridgeCutover(
 	return r.hub.ExecuteBeginBridgeCutoverV1(ctx, execution, action, ismID)
 }
 
-func (r *governanceRuntime) executeMintBond(ctx sdk.Context, action hubtypes.MintBondV1) error {
+func (r *governanceRuntime) executeMintBond(ctx sdk.Context, action hubtypes.MintBondV1, standalone bool) error {
 	if _, err := hubtypes.MintBondActionDigest(ctx.ChainID(), action); err != nil {
 		return err
 	}
@@ -380,6 +408,14 @@ func (r *governanceRuntime) executeMintBond(ctx sdk.Context, action hubtypes.Min
 	if _, err := stakingkeeper.NewMsgServerImpl(r.staking).CreateValidator(ctx, create); err != nil {
 		return err
 	}
+	if standalone {
+		// The signer table belongs to the bridge: genesis refuses signer rows
+		// without a bridge section, so a stored row would make this chain's
+		// own export unimportable. The PoP above was still verified. Whatever
+		// installs a bridge later must bring the signers of every Validator,
+		// as it must for the genesis Validators.
+		return nil
+	}
 	height, err := positiveGovernanceHeight(ctx)
 	if err != nil {
 		return err
@@ -393,7 +429,7 @@ func (r *governanceRuntime) executeMintBond(ctx sdk.Context, action hubtypes.Min
 	})
 }
 
-func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.BurnBondV1) error {
+func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.BurnBondV1, standalone bool) error {
 	if _, err := hubtypes.BurnBondActionDigest(ctx.ChainID(), action); err != nil {
 		return err
 	}
@@ -437,6 +473,11 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 		}
 		return nil
 	}
+	if standalone {
+		if err := r.requireQuorumWithout(ctx, validator.OperatorAddress); err != nil {
+			return err
+		}
+	}
 	if err := r.slashing.Tombstone(ctx, sdk.ConsAddress(consAddr)); err != nil {
 		return err
 	}
@@ -463,6 +504,139 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 		return err
 	}
 	return r.hub.ValidatorBridgeSigner.Remove(ctx, action.TargetOperator)
+}
+
+// bridgelessValidatorChangeHubVersion is the hub module version from which a
+// chain without a bridge may change its Validator set without a cutover. The
+// version is written at the upgrade height, and by InitChain on a fresh chain,
+// so both binaries agree on every block before it.
+const bridgelessValidatorChangeHubVersion = 8
+
+// minValidatorsAfterStandaloneBurn is the smallest set a standalone BurnBondV1
+// may leave behind.
+const minValidatorsAfterStandaloneBurn = 3
+
+// standaloneValidatorChange reports whether the TrueOpen actions of a proposal
+// contain a MintBondV1 or BurnBondV1 and no BeginBridgeCutoverV1.
+func standaloneValidatorChange(contents []govv1beta1.Content) bool {
+	change := false
+	for _, content := range contents {
+		switch content.(type) {
+		case *hubtypes.BeginBridgeCutoverV1:
+			return false
+		case *hubtypes.MintBondV1, *hubtypes.BurnBondV1:
+			change = true
+		}
+	}
+	return change
+}
+
+// requireOneValidatorChange holds a standalone proposal to one Validator, and
+// keeps a bridge signer rotation out of it: that one always needs a cutover.
+func requireOneValidatorChange(contents []govv1beta1.Content) error {
+	changes := 0
+	for _, content := range contents {
+		switch content.(type) {
+		case *hubtypes.MintBondV1, *hubtypes.BurnBondV1:
+			changes++
+		case *hubtypes.RotateBridgeSignerV1:
+			return fmt.Errorf("RotateBridgeSignerV1 must precede one paired BeginBridgeCutoverV1 in the same proposal")
+		}
+	}
+	if changes != 1 {
+		return fmt.Errorf("a proposal without a bridge cutover may change one validator, got %d", changes)
+	}
+	return nil
+}
+
+// standaloneValidatorChangeInForce reports whether this chain has passed the
+// upgrade that brings the rule.
+func (r *governanceRuntime) standaloneValidatorChangeInForce(ctx context.Context) (bool, error) {
+	versions, err := r.upgrade.GetModuleVersionMap(ctx)
+	if err != nil {
+		return false, fmt.Errorf("module versions are unavailable: %w", err)
+	}
+	return versions[hubtypes.ModuleName] >= bridgelessValidatorChangeHubVersion, nil
+}
+
+// chainHasBridge reads the row BridgeStatus reads.
+func (r *governanceRuntime) chainHasBridge(ctx context.Context) (bool, error) {
+	if _, err := r.hub.BridgeRoute.Get(ctx); errors.Is(err, collections.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// checkStandaloneValidatorChange repeats the submission check when the action
+// runs. A bridge that appeared in between refuses the change. Before the
+// upgrade it does nothing, as the binary it replaces.
+func (r *governanceRuntime) checkStandaloneValidatorChange(ctx sdk.Context, proposalID uint64) (bool, error) {
+	inForce, err := r.standaloneValidatorChangeInForce(ctx)
+	if err != nil || !inForce {
+		return false, err
+	}
+	proposal, err := r.gov.Proposals.Get(ctx, proposalID)
+	if err != nil {
+		return false, err
+	}
+	messages, err := proposal.GetMsgs()
+	if err != nil {
+		return false, err
+	}
+	contents := make([]govv1beta1.Content, 0, len(messages))
+	for _, message := range messages {
+		content, trueopen, err := unwrapGovernanceContent(message)
+		if err != nil {
+			return false, err
+		}
+		if trueopen {
+			contents = append(contents, content)
+		}
+	}
+	if !standaloneValidatorChange(contents) {
+		return false, nil
+	}
+	hasBridge, err := r.chainHasBridge(ctx)
+	if err != nil {
+		return false, err
+	}
+	if hasBridge {
+		return false, fmt.Errorf("validator changes without a bridge cutover need a chain without a bridge")
+	}
+	return true, requireOneValidatorChange(contents)
+}
+
+// requireQuorumWithout refuses a removal that leaves fewer than
+// minValidatorsAfterStandaloneBurn bonded Validators, or whose remaining power
+// is not above two thirds of the current total: the set in force until the
+// removal reaches CometBFT must be able to commit without the target.
+func (r *governanceRuntime) requireQuorumWithout(ctx context.Context, operator string) error {
+	validators, err := r.staking.GetBondedValidatorsByPower(ctx)
+	if err != nil {
+		return err
+	}
+	reduction := r.staking.PowerReduction(ctx)
+	count, remaining, total := 0, sdkmath.ZeroInt(), sdkmath.ZeroInt()
+	for _, validator := range validators {
+		power := sdkmath.NewInt(validator.GetConsensusPower(reduction))
+		if !power.IsPositive() {
+			continue
+		}
+		total = total.Add(power)
+		if validator.OperatorAddress != operator {
+			count++
+			remaining = remaining.Add(power)
+		}
+	}
+	if count < minValidatorsAfterStandaloneBurn {
+		return fmt.Errorf("BurnBond would leave %d bonded validators, need at least %d", count, minValidatorsAfterStandaloneBurn)
+	}
+	if !remaining.MulRaw(3).GT(total.MulRaw(2)) {
+		return fmt.Errorf("BurnBond would leave voting power %s of %s, need more than two thirds", remaining, total)
+	}
+	return nil
 }
 
 func (r *governanceRuntime) requireUnusedBridgeSigner(ctx context.Context, signer []byte) error {

@@ -150,8 +150,15 @@ func (app *App) plannedUpgrades() []upgrade {
 		// starved row the two binaries write different state from the first
 		// block on.
 		{name: EndBlockCleanupUpgradeName},
+		// Validator changes on a chain without a bridge: hub 7 -> 8.
+		{name: ValidatorChangeUpgradeName},
 	}
 }
+
+// ValidatorChangeUpgradeName is the governance plan name of the upgrade that
+// lets a chain without a bridge run MintBondV1 or BurnBondV1 without a paired
+// BeginBridgeCutoverV1.
+const ValidatorChangeUpgradeName = "v0.6.14-validator-change"
 
 // EndBlockCleanupUpgradeName is the governance plan name of the upgrade to
 // the binary that re-files a blocked cleanup row cleanupBlockedRetryBlocksV1
