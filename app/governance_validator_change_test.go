@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	storetypes "cosmossdk.io/store/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -36,7 +37,9 @@ func newValidatorChangeFixture(t *testing.T) *validatorChangeFixture {
 	require.NoError(t, app.HubKeeper.Params.Set(ctx, params))
 	rt := ProvideGovernanceContentRuntime(app.GovKeeper, app.HubKeeper, app.TaskKeeper, app.DistrKeeper,
 		app.StakingKeeper, app.SlashingKeeper, app.BankKeeper, nil, app.UpgradeKeeper).(*governanceRuntime)
-	return &validatorChangeFixture{t: t, app: app, ctx: ctx, rt: rt}
+	f := &validatorChangeFixture{t: t, app: app, ctx: ctx, rt: rt}
+	f.settle()
+	return f
 }
 
 func (f *validatorChangeFixture) operator(seed byte) sdk.AccAddress {
@@ -88,12 +91,17 @@ func (f *validatorChangeFixture) propose(id uint64, contents ...govv1beta1.Conte
 	return f.rt.ValidateSubmittedGovernanceProposal(f.ctx, id)
 }
 
+// run submits and executes one proposal and lets its change come into force.
 func (f *validatorChangeFixture) run(id uint64, content govv1beta1.Content) error {
 	f.t.Helper()
 	if err := f.propose(id, content); err != nil {
 		return err
 	}
-	return f.execute(content)
+	if err := f.execute(content); err != nil {
+		return err
+	}
+	f.settle()
+	return nil
 }
 
 func (f *validatorChangeFixture) execute(content govv1beta1.Content) error {
@@ -101,9 +109,23 @@ func (f *validatorChangeFixture) execute(content govv1beta1.Content) error {
 	err := f.rt.HandleGovernanceContent(cached, content)
 	if err == nil {
 		write()
-		_, err = f.app.StakingKeeper.ApplyAndReturnValidatorSetUpdates(f.ctx)
 	}
 	return err
+}
+
+// nextBlock ends the current block the way x/staking does and begins the next.
+func (f *validatorChangeFixture) nextBlock() {
+	f.t.Helper()
+	_, err := f.app.StakingKeeper.ApplyAndReturnValidatorSetUpdates(f.ctx)
+	require.NoError(f.t, err)
+	f.ctx = f.ctx.WithBlockHeight(f.ctx.BlockHeight() + 1)
+	require.NoError(f.t, f.app.StakingKeeper.TrackHistoricalInfo(f.ctx))
+}
+
+// settle lets the change of the current block reach CometBFT (H+2).
+func (f *validatorChangeFixture) settle() {
+	f.nextBlock()
+	f.nextBlock()
 }
 
 func (f *validatorChangeFixture) setHubVersion(version uint64) {
@@ -257,4 +279,59 @@ func TestValidatorChangeBurnKeepsTwoThirdsOfThePower(t *testing.T) {
 	// 1+1+1+1 of 6 is exactly two thirds, which does not commit a block.
 	require.ErrorContains(t, f.run(5, f.burn(5, 0x24)), "voting power 4 of 6")
 	require.Equal(t, 5, f.bonded())
+}
+
+// Five equal validators minus two is 3/5 of the set CometBFT still runs, so the
+// second burn must not pass against the total the first one already lowered.
+func TestValidatorChangeSecondBurnWaitsForTheFirst(t *testing.T) {
+	f := newValidatorChangeFixture(t)
+	for i, seed := range []byte{0x21, 0x22, 0x23, 0x24} {
+		require.NoError(t, f.run(uint64(i+1), f.mint(uint64(i+1), seed)))
+	}
+	require.Equal(t, 5, f.bonded())
+	first, second := f.burn(5, 0x24), f.burn(6, 0x23)
+	require.NoError(t, f.propose(5, first))
+	require.NoError(t, f.propose(6, second))
+
+	require.NoError(t, f.execute(first))
+	require.ErrorContains(t, f.execute(second), "another validator change was made in this block")
+	f.nextBlock()
+	require.ErrorContains(t, f.execute(second), "previous block is not in force yet")
+	f.nextBlock()
+	require.NoError(t, f.execute(second), "the first removal is in force from here on")
+	f.settle()
+	require.Equal(t, 3, f.bonded())
+}
+
+func TestValidatorChangeBurnWaitsForAMint(t *testing.T) {
+	f := newValidatorChangeFixture(t)
+	for i, seed := range []byte{0x21, 0x22, 0x23} {
+		require.NoError(t, f.run(uint64(i+1), f.mint(uint64(i+1), seed)))
+	}
+	mint, burn := f.mint(4, 0x24), f.burn(5, 0x23)
+	require.NoError(t, f.propose(4, mint))
+	require.NoError(t, f.propose(5, burn))
+	require.NoError(t, f.execute(mint))
+	require.Error(t, f.execute(burn))
+	f.nextBlock()
+	require.Error(t, f.execute(burn))
+	f.nextBlock()
+	require.NoError(t, f.execute(burn))
+}
+
+// GasUsed of a refused proposal goes into the block results hash, so before
+// the upgrade the new check must cost the proposer nothing. The reads the old
+// binary makes for this proposal are exactly one: the proposal itself.
+func TestValidatorChangeSubmissionGasIsUnchangedBeforeTheUpgrade(t *testing.T) {
+	f := newValidatorChangeFixture(t)
+	f.setHubVersion(7)
+	require.EqualError(t, f.propose(1, f.mint(1, 0x21)), pairedCutoverRule)
+
+	old := f.ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+	_, err := f.app.GovKeeper.Proposals.Get(old, 1)
+	require.NoError(t, err)
+	now := f.ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+	require.EqualError(t, f.rt.ValidateSubmittedGovernanceProposal(now, 1), pairedCutoverRule)
+	require.NotZero(t, old.GasMeter().GasConsumed())
+	require.Equal(t, old.GasMeter().GasConsumed(), now.GasMeter().GasConsumed())
 }

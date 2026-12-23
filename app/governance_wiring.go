@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 
 	"cosmossdk.io/collections"
 	sdkmath "cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 	hlcorekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
 	cryptokey "github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
@@ -550,9 +552,12 @@ func requireOneValidatorChange(contents []govv1beta1.Content) error {
 }
 
 // standaloneValidatorChangeInForce reports whether this chain has passed the
-// upgrade that brings the rule.
+// upgrade that brings the rule. The submission hook runs inside the proposer's
+// transaction, and GasUsed is part of the block results hash, so this read must
+// not be charged: before the upgrade the binary being replaced does not make it.
 func (r *governanceRuntime) standaloneValidatorChangeInForce(ctx context.Context) (bool, error) {
-	versions, err := r.upgrade.GetModuleVersionMap(ctx)
+	unmetered := sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
+	versions, err := r.upgrade.GetModuleVersionMap(unmetered)
 	if err != nil {
 		return false, fmt.Errorf("module versions are unavailable: %w", err)
 	}
@@ -612,8 +617,14 @@ func (r *governanceRuntime) checkStandaloneValidatorChange(ctx sdk.Context, prop
 // minValidatorsAfterStandaloneBurn bonded Validators, or whose remaining power
 // is not above two thirds of the current total: the set in force until the
 // removal reaches CometBFT must be able to commit without the target.
-func (r *governanceRuntime) requireQuorumWithout(ctx context.Context, operator string) error {
-	validators, err := r.staking.GetBondedValidatorsByPower(ctx)
+//
+// That holds only while staking and CometBFT agree on the set, so a removal
+// also waits for the previous change to come into force.
+func (r *governanceRuntime) requireQuorumWithout(ctx sdk.Context, operator string) error {
+	if err := r.requireSettledValidatorSet(ctx); err != nil {
+		return err
+	}
+	validators, err := r.staking.GetLastValidators(ctx)
 	if err != nil {
 		return err
 	}
@@ -621,9 +632,6 @@ func (r *governanceRuntime) requireQuorumWithout(ctx context.Context, operator s
 	count, remaining, total := 0, sdkmath.ZeroInt(), sdkmath.ZeroInt()
 	for _, validator := range validators {
 		power := sdkmath.NewInt(validator.GetConsensusPower(reduction))
-		if !power.IsPositive() {
-			continue
-		}
 		total = total.Add(power)
 		if validator.OperatorAddress != operator {
 			count++
@@ -635,6 +643,63 @@ func (r *governanceRuntime) requireQuorumWithout(ctx context.Context, operator s
 	}
 	if !remaining.MulRaw(3).GT(total.MulRaw(2)) {
 		return fmt.Errorf("BurnBond would leave voting power %s of %s, need more than two thirds", remaining, total)
+	}
+	return nil
+}
+
+// requireSettledValidatorSet refuses while a Validator change is on its way to
+// CometBFT. x/gov runs before x/staking in EndBlock and CometBFT applies the
+// updates of block H at H+2, so at H both a change made earlier in this block
+// and one made in H-1 are still pending. The first shows as a difference
+// between the power index and the set x/staking last sent; the second as a
+// difference between the sets x/staking recorded at the start of H-1 and of H.
+func (r *governanceRuntime) requireSettledValidatorSet(ctx sdk.Context) error {
+	reduction := r.staking.PowerReduction(ctx)
+	sent := map[string]int64{}
+	if err := r.staking.IterateLastValidatorPowers(ctx, func(operator sdk.ValAddress, power int64) bool {
+		sent[operator.String()] = power
+		return false
+	}); err != nil {
+		return err
+	}
+	next := map[string]int64{}
+	iterator, err := r.staking.ValidatorsPowerStoreIterator(ctx)
+	if err != nil {
+		return err
+	}
+	defer iterator.Close()
+	maxValidators, err := r.staking.MaxValidators(ctx)
+	if err != nil {
+		return err
+	}
+	for ; iterator.Valid() && len(next) < int(maxValidators); iterator.Next() {
+		validator, err := r.staking.GetValidator(ctx, sdk.ValAddress(iterator.Value()))
+		if err != nil {
+			return err
+		}
+		power := validator.PotentialConsensusPower(reduction)
+		if power == 0 {
+			break
+		}
+		next[validator.OperatorAddress] = power
+	}
+	if !maps.Equal(sent, next) {
+		return fmt.Errorf("BurnBond must wait: another validator change was made in this block")
+	}
+	var recorded [2]map[string]int64
+	for i := range recorded {
+		height := ctx.BlockHeight() - int64(i)
+		info, err := r.staking.GetHistoricalInfo(ctx, height)
+		if err != nil {
+			return fmt.Errorf("validator set at height %d: %w", height, err)
+		}
+		recorded[i] = map[string]int64{}
+		for _, validator := range info.Valset {
+			recorded[i][validator.OperatorAddress] = validator.PotentialConsensusPower(reduction)
+		}
+	}
+	if !maps.Equal(recorded[0], recorded[1]) {
+		return fmt.Errorf("BurnBond must wait: a validator change of the previous block is not in force yet")
 	}
 	return nil
 }
