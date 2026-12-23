@@ -205,6 +205,8 @@ func paidTx(signer []byte, gas uint64, price float64, msgs ...sdk.Msg) feeExempt
 // and every type with a role is listed, strictly sorted, and the defaults are
 // untouched.
 func TestV1FeeBypassRecommendedListMatchesRoleTable(t *testing.T) {
+	require.NotContains(t, hubtypes.RecommendedV1FeeBypassTypeURLs, "/task.v1.MsgRecordBuilderTee")
+	require.NotContains(t, v1FeeExemptRoles, "/task.v1.MsgRecordBuilderTee")
 	require.Len(t, hubtypes.RecommendedV1FeeBypassTypeURLs, len(v1FeeExemptRoles))
 	for i, url := range hubtypes.RecommendedV1FeeBypassTypeURLs {
 		_, ok := v1FeeExemptRoles[url]
@@ -236,7 +238,8 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false), "Verifier commit")
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker)), false), "Worker material receipt")
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.builder, 2_000_000, recordMsg(t, f.builder)), false), "Builder record")
-	require.NoError(t, f.run(ctx, zeroFeeTx(f.builder, 300_000, builderTeeMsg(t, f.builder)), false), "Builder TEE record")
+	require.ErrorIs(t, f.run(ctx, zeroFeeTx(f.builder, 300_000, builderTeeMsg(t, f.builder)), false), sdkerrors.ErrInsufficientFee, "Builder TEE administrative update pays ordinary fee")
+	require.NoError(t, f.run(ctx, paidTx(f.builder, 300_000, 0.005, builderTeeMsg(t, f.builder)), false), "paid Builder TEE update")
 	// The Worker/Builder message admits either role.
 	infer := func(signer []byte) sdk.Msg {
 		s, _ := feeExemptTestCodec.BytesToString(signer)
@@ -255,6 +258,7 @@ func TestV1FeeExemptionRefusesWhatItDoesNotCover(t *testing.T) {
 		"Worker sends a Verifier message":  zeroFeeTx(f.worker, 300_000, commitMsg(t, f.worker)),
 		"Verifier sends a Worker message":  zeroFeeTx(f.verifier, 300_000, materialMsg(t, f.verifier)),
 		"Verifier sends a Builder message": zeroFeeTx(f.verifier, 300_000, recordMsg(t, f.verifier)),
+		"Builder records a Builder TEE":    zeroFeeTx(f.builder, 300_000, builderTeeMsg(t, f.builder)),
 		"Worker records a Builder TEE":     zeroFeeTx(f.worker, 300_000, builderTeeMsg(t, f.worker)),
 		"stranger records a Builder TEE":   zeroFeeTx(f.stranger, 300_000, builderTeeMsg(t, f.stranger)),
 		"ordinary transfer":                zeroFeeTx(f.verifier, 100_000, sendMsg(t, f.verifier)),

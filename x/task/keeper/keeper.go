@@ -43,8 +43,9 @@ type Keeper struct {
 	bankKeeper            types.BankKeeper
 	hubKeeper             types.HubKeeper
 	stakingKeeper         types.StakingKeeper // nil until the app binds it; validator votes then refuse
-	distrWithdrawChecker  types.DistributionWithdrawAddrChecker
-	shieldRefundHookSlot  *shieldRefundHookSlot
+	distrWithdrawChecker   types.DistributionWithdrawAddrChecker
+	shieldRefundHookSlot   *shieldRefundHookSlot
+	builderTeeVerifierSlot *builderTeeVerifierSlot
 
 	Schema     collections.Schema
 	Params     collections.Item[types.TaskParamsV1]
@@ -321,7 +322,8 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		authKeeper:           authKeeper,
 		bankKeeper:           bankKeeper,
 		hubKeeper:            hubKeeper,
-		shieldRefundHookSlot: &shieldRefundHookSlot{},
+		shieldRefundHookSlot:   &shieldRefundHookSlot{},
+		builderTeeVerifierSlot: &builderTeeVerifierSlot{},
 
 		Params:     collections.NewItem(sb, types.ParamsKey, "params", codec.CollValue[types.TaskParamsV1](cdc)),
 		ParamsMeta: collections.NewItem(sb, types.ParamsMetaKey, "params_meta", codec.CollValue[types.TaskParamsMetaState](cdc)),
@@ -541,4 +543,29 @@ func (k Keeper) SetShieldRefundHook(hook types.ShieldRefundHook) {
 func (k Keeper) WithShieldRefundHook(hook types.ShieldRefundHook) Keeper {
 	k.shieldRefundHookSlot = &shieldRefundHookSlot{hook: hook}
 	return k
+}
+
+// BuilderTeeVerifier validates a non-NONE Builder hardware attestation quote
+// or report against the canonical Builder operator address.
+type BuilderTeeVerifier func(ctx context.Context, operatorAddress string, teeType types.TeeTypeV1, attestation []byte) error
+
+type builderTeeVerifierSlot struct {
+	verify BuilderTeeVerifier
+}
+
+func (k Keeper) getBuilderTeeVerifier() BuilderTeeVerifier {
+	if k.builderTeeVerifierSlot == nil {
+		return nil
+	}
+	return k.builderTeeVerifierSlot.verify
+}
+
+// SetBuilderTeeVerifier configures the on-chain Builder hardware attestation
+// verifier across all value copies of Keeper. Passing nil disables non-NONE
+// hardware TEE registration.
+func (k Keeper) SetBuilderTeeVerifier(verifier BuilderTeeVerifier) {
+	if k.builderTeeVerifierSlot == nil {
+		panic("task keeper builderTeeVerifierSlot is nil")
+	}
+	k.builderTeeVerifierSlot.verify = verifier
 }

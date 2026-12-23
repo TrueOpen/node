@@ -127,8 +127,10 @@ func (k Keeper) applyDueFeeChange(ctx context.Context, height uint64) error {
 	return nil
 }
 
-// RecordBuilderTee stores the TEE record of a Builder. It is recorded and
-// served only: nothing checks the attestation and nothing reads the record.
+// RecordBuilderTee stores the TEE record of an active Builder. Non-NONE
+// hardware TEE declarations require an active on-chain attestation verifier
+// configured on the Keeper; when none is active, only TEE_TYPE_V1_NONE may be
+// recorded.
 func (m msgServer) RecordBuilderTee(ctx context.Context, req *types.MsgRecordBuilderTee) (*types.MsgRecordBuilderTeeResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "builder TEE request is required")
@@ -153,6 +155,9 @@ func (m msgServer) RecordBuilderTee(ctx context.Context, req *types.MsgRecordBui
 	if uint64(len(req.TeeAttestation)) > uint64(limit) {
 		return nil, status.Errorf(codes.InvalidArgument, "tee_attestation exceeds %d bytes", limit)
 	}
+	if req.TeeType == types.TeeTypeV1_TEE_TYPE_V1_NONE && len(req.TeeAttestation) != 0 {
+		return nil, status.Error(codes.InvalidArgument, "tee_attestation must be empty when tee_type is TEE_TYPE_V1_NONE")
+	}
 	if req.TeeType != types.TeeTypeV1_TEE_TYPE_V1_NONE && len(req.TeeAttestation) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "tee_attestation is required for a TEE type")
 	}
@@ -165,11 +170,27 @@ func (m msgServer) RecordBuilderTee(ctx context.Context, req *types.MsgRecordBui
 		return nil, status.Error(codes.PermissionDenied, err.Error())
 	}
 	operator := authority.Binding.OperatorAddress
+	if req.TeeType != types.TeeTypeV1_TEE_TYPE_V1_NONE {
+		verifier := m.k.getBuilderTeeVerifier()
+		if verifier == nil {
+			return nil, status.Error(codes.FailedPrecondition, "on-chain hardware attestation verification is not active")
+		}
+		if err := verifier(ctx, operator, req.TeeType, req.TeeAttestation); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "hardware attestation verification failed: %v", err)
+		}
+	}
 	key, err := m.k.sessionAddressToStore("builder_operator_address", operator)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(req.TeeAttestation)
+	if existing, err := m.k.FeeV4.BuilderTee.Get(ctx, key); err == nil {
+		if existing.TeeType == req.TeeType && bytes.Equal(existing.TeeAttestationHash, digest[:]) {
+			return nil, status.Error(codes.AlreadyExists, "Builder TEE record with identical tee_type and attestation hash is already stored")
+		}
+	} else if !errIsNotFound(err) {
+		return nil, err
+	}
 	record := types.BuilderTeeAttestationState{
 		BuilderAddress: operator, TeeType: req.TeeType,
 		TeeAttestation: bytes.Clone(req.TeeAttestation), TeeAttestationHash: digest[:],
@@ -259,6 +280,9 @@ func (k Keeper) initFeeRuleV4Genesis(ctx context.Context, state *types.FeeRuleV4
 		}
 	}
 	for _, record := range state.BuilderTeeAttestations {
+		if record.TeeType == types.TeeTypeV1_TEE_TYPE_V1_NONE && len(record.TeeAttestation) != 0 {
+			return fmt.Errorf("builder TEE record for %s must have empty tee_attestation when tee_type is TEE_TYPE_V1_NONE", record.BuilderAddress)
+		}
 		digest := sha256.Sum256(record.TeeAttestation)
 		if !bytes.Equal(digest[:], record.TeeAttestationHash) ||
 			uint64(len(record.TeeAttestation)) > uint64(params.Fee.MaxTeeAttestationBytes) {
