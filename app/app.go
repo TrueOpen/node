@@ -43,6 +43,7 @@ import (
 
 	appbridge "github.com/TrueOpen/node/app/bridge"
 	"github.com/TrueOpen/node/app/interblockcache"
+	"github.com/TrueOpen/node/app/querysnapshot"
 	"github.com/TrueOpen/node/app/taskevents"
 	"github.com/TrueOpen/node/docs"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
@@ -261,6 +262,11 @@ func New(
 	// operation seals BaseApp.
 	if err := app.Load(false); err != nil {
 		panic(err)
+	}
+	// Queries at the same height share the opened store snapshot. It is on
+	// unless app.toml sets query-snapshot-reuse = false.
+	if appOpts.Get(flagQuerySnapshotReuse) == nil || appOptBool(appOpts, flagQuerySnapshotReuse) {
+		app.SetQueryMultiStore(querysnapshot.New(app.CommitMultiStore()))
 	}
 
 	scheduledUpgrade, scheduledUpgradeErr := scheduledUpgradeFromEnv()
@@ -528,6 +534,9 @@ func BlockedAddresses() map[string]bool {
 
 	return result
 }
+
+// flagQuerySnapshotReuse is the app.toml key that turns app/querysnapshot off.
+const flagQuerySnapshotReuse = "query-snapshot-reuse"
 
 // appOptBool reads a boolean app option that may arrive as a bool (app.toml,
 // typed flag) or a string (environment). Anything else reads as false.
