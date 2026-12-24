@@ -275,8 +275,11 @@ func (k Keeper) v1DrawTask(ctx context.Context, taskKey types.TaskKey, anchor, h
 		return errorsmod.Wrap(types.ErrInvariantBroken, "queued task has no matching audit record")
 	}
 	infer, err := k.ReadInferReceipt(ctx, taskKey)
-	if err != nil || len(infer.InferReceiptHash) != types.Hash32Len {
-		return errorsmod.Wrap(types.ErrInvariantBroken, "queued task has no receipt")
+	if err != nil {
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "queued task has no receipt: %v", err)
+	}
+	if len(infer.InferReceiptHash) != types.Hash32Len {
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "queued task receipt hash is %d bytes", len(infer.InferReceiptHash))
 	}
 	params, err := k.ParamsForTask(ctx, taskKey)
 	if err != nil {
