@@ -30,6 +30,7 @@ import (
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
+	taskmodule "github.com/TrueOpen/node/x/task/module"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -329,7 +330,7 @@ func TestV0611UnifiedUpgradeFromTheDevnetShape(t *testing.T) {
 	afterVM, err := reopened.UpgradeKeeper.GetModuleVersionMap(afterCtx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(8), afterVM[hubtypes.ModuleName])
-	require.Equal(t, uint64(7), afterVM[tasktypes.ModuleName])
+	require.Equal(t, (taskmodule.AppModule{}).ConsensusVersion(), afterVM[tasktypes.ModuleName])
 	require.Equal(t, uint64(1), afterVM[shieldtypes.ModuleName])
 
 	// 2. Verify task 6 -> 7 backfilled GasReimbursementByFeePayerIndex.
