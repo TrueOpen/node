@@ -264,3 +264,32 @@ func TestUpgrade_FirstTaskSettlementPlanIsANoOp(t *testing.T) {
 	require.Equal(t, versionsBefore, versionsAfter)
 	advanceBlock(t, app, valHash)
 }
+
+// The v0.6.15 plan carries no migration: it only fixes the height at which
+// every node accepts service-signed reference verdicts and refuses shield
+// deposits without a withdrawal circuit.
+func TestUpgrade_ServiceVerdictShieldGuardPlanIsANoOp(t *testing.T) {
+	app, valHash := bootUpgradeApp(t)
+	registered := false
+	for _, planned := range app.plannedUpgrades() {
+		if planned.name == ServiceVerdictShieldGuardUpgradeName {
+			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil && planned.afterMigrationsWithPlan == nil
+		}
+	}
+	require.True(t, registered, "the v0.6.15 plan must be registered without store upgrades or a post-migration step")
+	require.True(t, app.UpgradeKeeper.HasHandler(ServiceVerdictShieldGuardUpgradeName))
+
+	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	upgradeHeight := app.LastBlockHeight() + 1
+	scheduleUpgrade(t, app, ServiceVerdictShieldGuardUpgradeName, upgradeHeight)
+	require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+	done, err := app.UpgradeKeeper.GetDoneHeight(upgradeCtx(app), ServiceVerdictShieldGuardUpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, upgradeHeight, done)
+	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	require.Equal(t, versionsBefore, versionsAfter)
+	advanceBlock(t, app, valHash)
+}
