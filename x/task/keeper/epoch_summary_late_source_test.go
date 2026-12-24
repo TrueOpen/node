@@ -89,10 +89,20 @@ func TestEvidenceCleanup_CompactsAfterItsEpochSummaryWasDispatched(t *testing.T)
 	params, err := f.keeper.Params.Get(f.ctx)
 	require.NoError(t, err)
 	pruneAt := summary.CompactedHeight + params.Cleanup.TaskTerminalSummaryRetentionBlocks
+	held, classesGone, err := f.keeper.taskFailureClassHold(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.True(t, held, "the settled task has a failure class, which outlives the summary's own retention")
+	require.Greater(t, classesGone, pruneAt)
 	_, err = f.keeper.SweepTaskTerminalSummaryPrune(f.at(int64(pruneAt)), pruneAt, 16)
 	require.NoError(t, err)
 	_, err = f.keeper.ReadTaskTerminalSummary(f.ctx, f.taskKey)
-	require.ErrorIs(t, err, collections.ErrNotFound, "the terminal summary is still pruned on schedule")
+	require.NoError(t, err, "the terminal summary waits for the failure class")
+	_, err = f.keeper.SweepTaskFailureClassPrune(f.at(int64(classesGone)), classesGone, 16)
+	require.NoError(t, err)
+	_, err = f.keeper.SweepTaskTerminalSummaryPrune(f.at(int64(classesGone)), classesGone, 16)
+	require.NoError(t, err)
+	_, err = f.keeper.ReadTaskTerminalSummary(f.ctx, f.taskKey)
+	require.ErrorIs(t, err, collections.ErrNotFound, "the terminal summary is pruned once its failure class is gone")
 }
 
 // TestEpochTaskSummarySource_EntryPoints covers both writers of a source:

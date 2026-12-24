@@ -42,6 +42,8 @@ import (
 	"github.com/cosmos/evm/ethereum/eip712"
 
 	appbridge "github.com/TrueOpen/node/app/bridge"
+	"github.com/TrueOpen/node/app/interblockcache"
+	"github.com/TrueOpen/node/app/querysnapshot"
 	"github.com/TrueOpen/node/app/taskevents"
 	"github.com/TrueOpen/node/docs"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
@@ -221,6 +223,17 @@ func New(
 	// add to default baseapp options
 	// enable optimistic execution
 	baseAppOptions = append(baseAppOptions, baseapp.SetOptimisticExecution())
+	// The SDK inter-block cache is shared by FinalizeBlock and the gRPC/REST
+	// Simulate service, which runs outside the ABCI lock; its fill can race a
+	// block's write and leave a stale value (an AppHash fork, testnet t04 at
+	// 462353). app.toml inter-block-cache now selects interblockcache, which
+	// orders fills against writes, instead of the SDK cache; this option runs
+	// after the server's, so the SDK cache is never installed.
+	var interBlockCache storetypes.MultiStorePersistentCache
+	if appOptBool(appOpts, server.FlagInterBlockCache) {
+		interBlockCache = interblockcache.NewManager(interblockcache.DefaultSize)
+	}
+	baseAppOptions = append(baseAppOptions, baseapp.SetInterBlockCache(interBlockCache))
 
 	// build app
 	app.App = appBuilder.Build(db, traceStore, baseAppOptions...)
@@ -249,6 +262,11 @@ func New(
 	// operation seals BaseApp.
 	if err := app.Load(false); err != nil {
 		panic(err)
+	}
+	// Queries at the same height share the opened store snapshot. It is on
+	// unless app.toml sets query-snapshot-reuse = false.
+	if appOpts.Get(flagQuerySnapshotReuse) == nil || appOptBool(appOpts, flagQuerySnapshotReuse) {
+		app.SetQueryMultiStore(querysnapshot.New(app.CommitMultiStore()))
 	}
 
 	scheduledUpgrade, scheduledUpgradeErr := scheduledUpgradeFromEnv()
@@ -515,4 +533,20 @@ func BlockedAddresses() map[string]bool {
 	}
 
 	return result
+}
+
+// flagQuerySnapshotReuse is the app.toml key that turns app/querysnapshot off.
+const flagQuerySnapshotReuse = "query-snapshot-reuse"
+
+// appOptBool reads a boolean app option that may arrive as a bool (app.toml,
+// typed flag) or a string (environment). Anything else reads as false.
+func appOptBool(appOpts servertypes.AppOptions, key string) bool {
+	switch v := appOpts.Get(key).(type) {
+	case bool:
+		return v
+	case string:
+		return v == "true" || v == "1"
+	default:
+		return false
+	}
 }

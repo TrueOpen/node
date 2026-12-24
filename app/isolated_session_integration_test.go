@@ -522,6 +522,7 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 		application.SlashingKeeper,
 		application.BankKeeper,
 		nil,
+		application.UpgradeKeeper,
 	).(*governanceRuntime)
 	err = govRT.executeMintBond(ctx, hubtypes.MintBondV1{
 		ProposalId:               1,
@@ -530,7 +531,7 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 		DisclosureDigest:         bytes.Repeat([]byte{5}, 32),
 		BridgeSignerAddressRaw20: bytes.Repeat([]byte{3}, 20),
 		BridgeSignerPopSignature: bytes.Repeat([]byte{4}, 65),
-	})
+	}, false)
 	require.ErrorContains(t, err, "isolated session owner")
 
 	// Mint a real self-delegated validator (whose x/auth account has no pubkey and
@@ -567,7 +568,7 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 		DisclosureDigest:         bytes.Repeat([]byte{8}, 32),
 		BridgeSignerAddressRaw20: bridgeRaw20,
 		BridgeSignerPopSignature: popSig,
-	})
+	}, false)
 	require.NoError(t, err)
 
 	// RotateBridgeSignerV1 through the real governance runtime's hub keeper must reject ownerAcc.
@@ -641,7 +642,7 @@ func TestIsolatedSessionSignedTxAnteRoleGuardsAndBurnBondSafety(t *testing.T) {
 	err = govRT.executeBurnBond(ctx, hubtypes.BurnBondV1{
 		ProposalId:     3,
 		TargetOperator: valAcc.String(),
-	})
+	}, false)
 	require.NoError(t, err)
 	resetAddr, err := application.DistrKeeper.GetDelegatorWithdrawAddr(ctx, valAcc)
 	require.NoError(t, err)
