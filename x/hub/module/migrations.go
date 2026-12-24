@@ -70,6 +70,10 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 			}
 			return k.FillJailEscalationHeights(ctx, uint64(height))
 		},
+		// 7 -> 8 (plan v0.6.14-validator-change): a chain without a bridge
+		// may add or remove a Validator without a bridge cutover. The rule
+		// reads this version; there is no stored state to rewrite.
+		7: func(sdk.Context) error { return nil },
 	}
 }
 

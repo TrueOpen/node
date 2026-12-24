@@ -328,7 +328,7 @@ func TestV0611UnifiedUpgradeFromTheDevnetShape(t *testing.T) {
 
 	afterVM, err := reopened.UpgradeKeeper.GetModuleVersionMap(afterCtx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(7), afterVM[hubtypes.ModuleName])
+	require.Equal(t, uint64(8), afterVM[hubtypes.ModuleName])
 	require.Equal(t, uint64(7), afterVM[tasktypes.ModuleName])
 	require.Equal(t, uint64(1), afterVM[shieldtypes.ModuleName])
 
