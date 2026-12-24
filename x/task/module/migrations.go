@@ -50,6 +50,10 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// GasReimbursementByFeePayerIndex from retained TaskGasReimbursement rows
 		// so isolated owner adoption cannot capture an existing reimbursement fee payer.
 		6: func(ctx sdk.Context) error { return k.BackfillGasReimbursementByFeePayerIndex(ctx) },
+		// 7 -> 8: a terminal summary now outlives the failure classes of its
+		// task. Rows the old order left without a task are removed; they made
+		// the state fail its own genesis export check.
+		7: func(ctx sdk.Context) error { return k.RemoveOrphanedTaskFailureClasses(ctx) },
 	}
 }
 
