@@ -687,8 +687,11 @@ func (k Keeper) validateGenesisHubRefs(ctx context.Context, genesis types.Genesi
 	for _, state := range genesis.TaskAssignments {
 		assignments[genesisHex(state.TaskId)] = state
 		pool, ok := k.hubKeeper.GetCandidatePoolSnapshot(sdk.UnwrapSDKContext(ctx), state.CandidatePoolSnapshotId)
-		if !ok || !bytes.Equal(pool.SnapshotId, state.CandidatePoolSnapshotId) ||
-			!bytes.Equal(pool.PoolHash, state.CandidatePoolHash) {
+		// The hub may prune a pool once no task holds it; the assignment, kept
+		// for its own retention, then names a pool that is gone.
+		poolPruned := !ok && state.CandidatePoolRefReleased
+		if !poolPruned && (!ok || !bytes.Equal(pool.SnapshotId, state.CandidatePoolSnapshotId) ||
+			!bytes.Equal(pool.PoolHash, state.CandidatePoolHash)) {
 			return fmt.Errorf("task assignment references a missing or conflicting Hub candidate pool")
 		}
 		held, err := k.hubKeeper.HasCandidatePoolTaskRef(ctx, state.TaskId, state.CandidatePoolSnapshotId)
@@ -704,7 +707,8 @@ func (k Keeper) validateGenesisHubRefs(ctx context.Context, genesis types.Genesi
 	}
 	for _, state := range genesis.TaskBuilderSelections {
 		set, err := k.hubKeeper.GetBuilderSetByID(sdk.UnwrapSDKContext(ctx), state.BuilderSetId)
-		if err != nil || !bytes.Equal(set.BuilderSetHash, state.BuilderSetHash) {
+		setPruned := errors.Is(err, collections.ErrNotFound) && state.BuilderSetRefReleased
+		if !setPruned && (err != nil || !bytes.Equal(set.BuilderSetHash, state.BuilderSetHash)) {
 			return fmt.Errorf("task Builder selection references a missing or conflicting Hub BuilderSet")
 		}
 		held, err := k.hubKeeper.HasBuilderSetTaskRef(ctx, state.TaskId, state.BuilderSetId)

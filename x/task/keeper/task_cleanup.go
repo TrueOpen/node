@@ -1150,11 +1150,17 @@ func (k Keeper) SweepTaskTerminalSummaryPrune(ctx context.Context, currentHeight
 		if err != nil {
 			return visited, err
 		}
-		if !consumed || faultsOpen {
+		failureClassHeld, heldUntil, err := k.taskFailureClassHold(cache, key.K2())
+		if err != nil {
+			return visited, err
+		}
+		if !consumed || faultsOpen || failureClassHeld {
 			retry, overflow := checkedHeightAdd(currentHeight, cleanupBlockedRetryBlocksV1)
 			if overflow {
 				return visited, fmt.Errorf("task terminal summary prune retry overflow")
 			}
+			// A failure class goes at a known height: look again then.
+			retry = max(retry, heldUntil)
 			if err := k.TaskTerminalSummaryPruneIndex.Remove(cache, key); err != nil {
 				return visited, err
 			}
