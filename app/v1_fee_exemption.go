@@ -109,13 +109,20 @@ type v1FeeExemptionLimits struct {
 	maxGasPerBuilderTx     uint64
 	maxMsgsPerTx           int
 	failureThreshold       uint32
+	failureWindowBlocks    int64
 	failureCooldownBlocks  int64
 	maxTrackedFailures     int
 }
 
 const (
-	defaultV1FeeBypassFailureThreshold      = uint32(2)
-	defaultV1FeeBypassFailureCooldownBlocks = int64(100)
+	defaultV1FeeBypassFailureThreshold = uint32(2)
+	// A failure is forgotten when the signer's next one comes more than this
+	// many blocks later.
+	defaultV1FeeBypassFailureWindowBlocks = int64(20)
+	// The cooldown blocks every free message of the signer, also those of its
+	// other tasks, so it stays far below the shortest protocol window a signer
+	// has to meet (reupload_window_blocks, 150).
+	defaultV1FeeBypassFailureCooldownBlocks = int64(20)
 	defaultV1FeeBypassMaxTrackedFailures    = 4096
 )
 
@@ -127,6 +134,7 @@ func recommendedV1FeeExemptionLimits() v1FeeExemptionLimits {
 		maxGasPerBuilderTx:     hubtypes.RecommendedV1FeeBypassMaxGasPerBuilderTx,
 		maxMsgsPerTx:           hubtypes.V1FeeBypassMaxMsgsPerTx,
 		failureThreshold:       defaultV1FeeBypassFailureThreshold,
+		failureWindowBlocks:    defaultV1FeeBypassFailureWindowBlocks,
 		failureCooldownBlocks:  defaultV1FeeBypassFailureCooldownBlocks,
 		maxTrackedFailures:     defaultV1FeeBypassMaxTrackedFailures,
 	}
@@ -135,6 +143,7 @@ func recommendedV1FeeExemptionLimits() v1FeeExemptionLimits {
 type v1FeeFailureEntry struct {
 	signer              string
 	consecutiveFailures uint32
+	lastFailureHeight   int64
 	cooldownUntilHeight int64
 }
 
@@ -144,15 +153,17 @@ type v1FeeFailureEntry struct {
 // CheckTx/ReCheckTx, never during FinalizeBlock, ProcessProposal, or simulate.
 type v1FeeFailureCooldownTracker struct {
 	threshold      uint32
+	windowBlocks   int64
 	cooldownBlocks int64
 	maxEntries     int
 	order          *list.List
 	bySigner       map[string]*list.Element
 }
 
-func newV1FeeFailureCooldownTracker(threshold uint32, cooldownBlocks int64, maxEntries int) v1FeeFailureCooldownTracker {
+func newV1FeeFailureCooldownTracker(threshold uint32, windowBlocks, cooldownBlocks int64, maxEntries int) v1FeeFailureCooldownTracker {
 	return v1FeeFailureCooldownTracker{
 		threshold:      threshold,
+		windowBlocks:   windowBlocks,
 		cooldownBlocks: cooldownBlocks,
 		maxEntries:     maxEntries,
 		order:          list.New(),
@@ -212,7 +223,11 @@ func (t *v1FeeFailureCooldownTracker) recordZeroFeeFailure(signer string, height
 			entry.consecutiveFailures = 0
 			entry.cooldownUntilHeight = 0
 		}
+		if entry.cooldownUntilHeight == 0 && height-entry.lastFailureHeight > t.windowBlocks {
+			entry.consecutiveFailures = 0
+		}
 		entry.consecutiveFailures++
+		entry.lastFailureHeight = height
 		if entry.consecutiveFailures >= t.threshold {
 			if nextUntil := height + t.cooldownBlocks; nextUntil > entry.cooldownUntilHeight {
 				entry.cooldownUntilHeight = nextUntil
@@ -233,6 +248,7 @@ func (t *v1FeeFailureCooldownTracker) recordZeroFeeFailure(signer string, height
 	entry := &v1FeeFailureEntry{
 		signer:              signer,
 		consecutiveFailures: 1,
+		lastFailureHeight:   height,
 	}
 	if entry.consecutiveFailures >= t.threshold {
 		entry.cooldownUntilHeight = height + t.cooldownBlocks
@@ -265,7 +281,7 @@ func newV1FeeExemptionDecorator(hub v1FeeExemptionState, builder v1BuilderServic
 		codec:     codec,
 		limits:    limits,
 		perSigner: map[string]uint32{},
-		failures:  newV1FeeFailureCooldownTracker(limits.failureThreshold, limits.failureCooldownBlocks, limits.maxTrackedFailures),
+		failures:  newV1FeeFailureCooldownTracker(limits.failureThreshold, limits.failureWindowBlocks, limits.failureCooldownBlocks, limits.maxTrackedFailures),
 	}
 }
 
@@ -401,7 +417,9 @@ func (d *v1FeeExemptionDecorator) release(ctx sdk.Context, c v1FeeExemptCandidat
 }
 
 // observeFinalizedTx records the finalized execution outcome of a single-signer
-// V1 protocol transaction in the node-local CheckTx cooldown tracker.
+// V1 protocol transaction in the node-local CheckTx cooldown tracker. The
+// caller passes only successes and message execution failures
+// (countsAsV1MessageFailure).
 //
 // An active cooldown entry remains in force until its expiry height elapses;
 // only pre-threshold failure counts or expired cooldown entries are cleared on

@@ -460,19 +460,19 @@ func TestV1FeeExemptionFailureCooldownThresholdRecoveryAndLRUCap(t *testing.T) {
 	f.dec.observeFinalizedTx(f.ctx(12, ""), verifierTx, 1)
 	require.NoError(t, f.run(f.ctx(13, "0.005"), verifierTx, false))
 
-	// Reaching two consecutive failures activates the 100-block CheckTx cooldown (heights 14..113).
+	// Reaching two consecutive failures activates the 20-block CheckTx cooldown (heights 14..33).
 	f.dec.observeFinalizedTx(f.ctx(13, ""), verifierTx, 1)
 	require.ErrorIs(t, f.run(f.ctx(14, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
 	require.ErrorIs(t, f.run(f.ctx(14, "0.005").WithIsReCheckTx(true), verifierTx, false), sdkerrors.ErrInsufficientFee)
 	require.NoError(t, f.run(f.ctx(14, "0.005"), paidTx(f.verifier, 300_000, 0.005, commitMsg(t, f.verifier)), false))
 	require.NoError(t, f.run(f.ctx(14, "0.005"), zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker)), false))
 
-	// A finalized execution during active cooldown keeps the cooldown in force until height 113;
-	// zero-fee admission recovers once the cooldown window expires at height 114.
+	// A finalized execution during active cooldown keeps the cooldown in force until height 33;
+	// zero-fee admission recovers once the cooldown window expires at height 34.
 	f.dec.observeFinalizedTx(f.ctx(15, ""), paidTx(f.verifier, 300_000, 0.005, commitMsg(t, f.verifier)), 0)
 	require.ErrorIs(t, f.run(f.ctx(16, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
-	require.ErrorIs(t, f.run(f.ctx(113, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
-	require.NoError(t, f.run(f.ctx(114, "0.005"), verifierTx, false))
+	require.ErrorIs(t, f.run(f.ctx(33, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.NoError(t, f.run(f.ctx(34, "0.005"), verifierTx, false))
 
 	// Hard LRU bound (4096 entries) evicts the oldest tracked exempt signer so memory never grows unbounded.
 	for i := 0; i < defaultV1FeeBypassMaxTrackedFailures+64; i++ {
@@ -533,7 +533,7 @@ func TestV1FeeExemptionPaidSuccessDuringCooldownDoesNotClearCooldown(t *testing.
 
 	// Paid Code == 0 protocol transactions finalized while cooldown is active
 	// must not clear the remaining cooldown window.
-	for _, h := range []int64{blockHeight + 1, blockHeight + 25, blockHeight + defaultV1FeeBypassFailureCooldownBlocks} {
+	for _, h := range []int64{blockHeight + 1, blockHeight + 10, blockHeight + defaultV1FeeBypassFailureCooldownBlocks} {
 		f.dec.observeFinalizedTx(f.ctx(h, ""), verifierPaidTx, 0)
 		require.ErrorIsf(t, f.run(f.ctx(h, "0.005"), verifierZeroTx, false), sdkerrors.ErrInsufficientFee, "height %d", h)
 		require.ErrorIsf(t, f.run(f.ctx(h, "0.005").WithIsReCheckTx(true), verifierZeroTx, false), sdkerrors.ErrInsufficientFee, "recheck height %d", h)
@@ -615,4 +615,30 @@ func TestV1FeeExemptionConcurrentCheckTxReCheckTxAndFinalizeObserve(t *testing.T
 		}(g)
 	}
 	wg.Wait()
+}
+
+// Failures far apart are not a pattern: an honest signer refused once in a while
+// is never cooled down.
+func TestV1FeeExemptionFailureCountExpires(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	verifierTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+	const apart = defaultV1FeeBypassFailureWindowBlocks + 1
+
+	height := int64(10)
+	for i := 0; i < 5; i++ {
+		f.dec.observeFinalizedTx(f.ctx(height, ""), verifierTx, 1)
+		require.NoErrorf(t, f.run(f.ctx(height+1, "0.005"), verifierTx, false), "after failure %d", i+1)
+		height += apart
+	}
+	// The last failure was at height-apart; one within the window completes the pair.
+	last := height - apart + defaultV1FeeBypassFailureWindowBlocks
+	f.dec.observeFinalizedTx(f.ctx(last, ""), verifierTx, 1)
+	require.ErrorIs(t, f.run(f.ctx(last+1, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+}
+
+// Even a signer that was cooled down for a persistent refusal can still meet the
+// shortest deadline of its other tasks.
+func TestV1FeeExemptionCooldownIsShorterThanProtocolWindows(t *testing.T) {
+	require.Less(t, 2*uint64(defaultV1FeeBypassFailureCooldownBlocks), tasktypes.RecommendedReuploadWindowBlocks)
+	require.Less(t, 2*uint64(defaultV1FeeBypassFailureCooldownBlocks), tasktypes.RecommendedUploadWindowBlocks)
 }

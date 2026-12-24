@@ -37,9 +37,12 @@ package app
 // which V1 does not have).
 
 import (
+	"strings"
+
 	storetypes "cosmossdk.io/store/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
 // beaconSentinelTxResultLog is the placeholder's human-readable log. Log is
@@ -77,6 +80,24 @@ func (app *App) FinalizeBlock(req *abci.RequestFinalizeBlock) (*abci.ResponseFin
 	return res, nil
 }
 
+// messageExecutionFailureMarker is how baseapp.runMsgs marks an error returned
+// by a message handler; no failure before message execution carries it.
+const messageExecutionFailureMarker = "failed to execute message; message index: "
+
+// countsAsV1MessageFailure reports whether res is a transaction a message
+// handler refused. Everything that can befall an honest sender before or beside
+// the message does not count: a wrong account sequence after an earlier
+// transaction of the same signer was dropped, any other ante failure, a full
+// block, and running out of gas, also inside a handler. The marker is read from
+// Log, which is not a consensus field; the result only feeds the node-local
+// cooldown table.
+func countsAsV1MessageFailure(res *abci.ExecTxResult) bool {
+	if res.Code == abci.CodeTypeOK || !strings.Contains(res.Log, messageExecutionFailureMarker) {
+		return false
+	}
+	return res.Codespace != sdkerrors.ErrOutOfGas.Codespace() || res.Code != sdkerrors.ErrOutOfGas.ABCICode()
+}
+
 // observeV1FeeExemptionOutcomes updates the node-local CheckTx fee-exemption
 // failure cooldown tracker from finalized transaction outcomes without touching
 // consensus state, gas, or FinalizeBlock results.
@@ -103,6 +124,9 @@ func (app *App) observeV1FeeExemptionOutcomes(req *abci.RequestFinalizeBlock, re
 		rawTx := req.Txs[i]
 		txRes := res.TxResults[i]
 		if len(rawTx) == 0 || txRes == nil || IsBeaconSentinel(rawTx) {
+			continue
+		}
+		if txRes.Code != abci.CodeTypeOK && !countsAsV1MessageFailure(txRes) {
 			continue
 		}
 		decoded, err := decoder(rawTx)

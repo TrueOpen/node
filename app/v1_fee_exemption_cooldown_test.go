@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	errorsmod "cosmossdk.io/errors"
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -19,6 +20,8 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -239,13 +242,13 @@ func TestV1FeeExemptionCheckTxFailureCooldownAndConsensusEquivalence(t *testing.
 		require.Equal(t, res3A.TxResults[i].GasUsed, res3B.TxResults[i].GasUsed)
 	}
 
-	// verifier failed again in block 3 -> cooldown window extends 100 blocks from height 3 (heights 4..103).
-	check103 := nodeA.NewContextLegacy(true, cmtproto.Header{Height: 103, ChainID: SimAppChainID}).WithMinGasPrices(price)
-	_, err = anteA(check103, signFeeExemptTx(t, nodeA, check103, verifier, nil, gas, failMsg), false)
-	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "cooldown remains active through height 103")
+	// verifier failed again in block 3 -> cooldown window extends 20 blocks from height 3 (heights 4..23).
+	check23 := nodeA.NewContextLegacy(true, cmtproto.Header{Height: 23, ChainID: SimAppChainID}).WithMinGasPrices(price)
+	_, err = anteA(check23, signFeeExemptTx(t, nodeA, check23, verifier, nil, gas, failMsg), false)
+	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "cooldown remains active through height 23")
 
-	check104 := nodeA.NewContextLegacy(true, cmtproto.Header{Height: 104, ChainID: SimAppChainID}).WithMinGasPrices(price)
-	_, err = anteA(check104, signFeeExemptTx(t, nodeA, check104, verifier, nil, gas, failMsg), false)
+	check24 := nodeA.NewContextLegacy(true, cmtproto.Header{Height: 24, ChainID: SimAppChainID}).WithMinGasPrices(price)
+	_, err = anteA(check24, signFeeExemptTx(t, nodeA, check24, verifier, nil, gas, failMsg), false)
 	require.NoError(t, err, "zero-fee CheckTx automatically recovers once cooldown expires")
 }
 
@@ -359,7 +362,7 @@ func TestV1FeeExemptionFinalizeBlockCooldownPreservationAndRoleFiltering(t *test
 	require.NoError(t, err)
 
 	// Non-exempt stranger must not enter the cooldown tracker, and builder must
-	// remain in active cooldown through height 103 (3 + 100), recovering at 104.
+	// remain in active cooldown through height 23 (3 + 20), recovering at 24.
 	node.v1FeeExemption.mu.Lock()
 	_, strangerTracked := node.v1FeeExemption.failures.bySigner[stranger.addr.String()]
 	trackedCount := len(node.v1FeeExemption.failures.bySigner)
@@ -367,13 +370,89 @@ func TestV1FeeExemptionFinalizeBlockCooldownPreservationAndRoleFiltering(t *test
 	require.False(t, strangerTracked, "non-exempt signer failures must not be tracked")
 	require.Equal(t, 1, trackedCount)
 
-	for _, h := range []int64{7, 50, 103} {
+	for _, h := range []int64{7, 15, 23} {
 		checkH := node.NewContextLegacy(true, cmtproto.Header{Height: h, ChainID: SimAppChainID}).WithMinGasPrices(price)
 		hb := &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: uint64(h)}
 		_, err = ante(checkH, signFeeExemptTx(t, node, checkH, builder, nil, gas, hb), false)
 		require.ErrorIsf(t, err, sdkerrors.ErrInsufficientFee, "height %d", h)
 	}
-	check104 := node.NewContextLegacy(true, cmtproto.Header{Height: 104, ChainID: SimAppChainID}).WithMinGasPrices(price)
-	_, err = ante(check104, signFeeExemptTx(t, node, check104, builder, nil, gas, &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 104}), false)
+	check24 := node.NewContextLegacy(true, cmtproto.Header{Height: 24, ChainID: SimAppChainID}).WithMinGasPrices(price)
+	_, err = ante(check24, signFeeExemptTx(t, node, check24, builder, nil, gas, &tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 24}), false)
 	require.NoError(t, err)
+}
+
+func TestCountsAsV1MessageFailure(t *testing.T) {
+	inHandler := func(err error) error { return errorsmod.Wrapf(err, "failed to execute message; message index: %d", 0) }
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"handler refuses, status error": {inHandler(status.Error(codes.PermissionDenied, "refused")), true},
+		"handler refuses, sdk error":    {inHandler(sdkerrors.ErrUnauthorized.Wrap("refused")), true},
+		"handler runs out of gas":       {inHandler(sdkerrors.ErrOutOfGas.Wrap("in handler")), false},
+		"wrong account sequence":        {sdkerrors.ErrWrongSequence.Wrap("expected 5, got 6"), false},
+		"bad signature":                 {sdkerrors.ErrUnauthorized.Wrap("signature verification failed"), false},
+		"transaction out of gas":        {sdkerrors.ErrOutOfGas.Wrap("out of gas in location: ReadFlat"), false},
+		"no block gas left":             {errorsmod.Wrap(sdkerrors.ErrOutOfGas, "no block gas left to run tx"), false},
+	} {
+		for _, trace := range []bool{false, true} {
+			res := sdkerrors.ResponseExecTxResultWithEvents(tc.err, 1, 1, nil, trace)
+			require.Equalf(t, tc.want, countsAsV1MessageFailure(res), "%s, trace %v", name, trace)
+		}
+	}
+	require.False(t, countsAsV1MessageFailure(&abci.ExecTxResult{Code: abci.CodeTypeOK}))
+}
+
+// One dropped transaction makes the ones behind it fail on their account
+// sequence, several in one block. That must not cost an honest signer its
+// exemption, nor may running out of gas.
+func TestV1FeeExemptionHonestAnteFailuresDoNotCoolDown(t *testing.T) {
+	verifier, worker := newFeeExemptKey(0x69), newFeeExemptKey(0x6a)
+	stranger, builder := newFeeExemptKey(0x6b), newFeeExemptKey(0x6c)
+	genesisBytes, valHash := buildFeeExemptGenesis(t, verifier, worker, stranger, builder)
+	db := dbm.NewMemDB()
+	t.Cleanup(func() { _ = db.Close() })
+	node := New(log.NewNopLogger(), db, nil, true, smokeAppOptions(), baseapp.SetChainID(SimAppChainID))
+	initChainAndCommit(t, node, genesisBytes, valHash)
+
+	const gas = uint64(300_000)
+	ctx2 := node.NewUncachedContext(false, cmtproto.Header{Height: 2, ChainID: SimAppChainID})
+	commit := &tasktypes.MsgSubmitVerifyCommit{SubmitterAddress: verifier.addr.String()}
+	material := &tasktypes.MsgSubmitSignedMaterialReceipt{SubmitterAddress: worker.addr.String()}
+	res, err := node.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height: 2, Hash: testFinalizeBlockHash(2), NextValidatorsHash: valHash,
+		Txs: [][]byte{
+			// Sequence 0 never arrived.
+			encodeSignedTxWithSeq(t, node, ctx2, verifier, 1, nil, gas, commit),
+			encodeSignedTxWithSeq(t, node, ctx2, verifier, 2, nil, gas, commit),
+			encodeSignedTxWithSeq(t, node, ctx2, verifier, 3, nil, gas, commit),
+			encodeSignedTxWithSeq(t, node, ctx2, worker, 0, nil, 1_000, material),
+			encodeSignedTxWithSeq(t, node, ctx2, worker, 0, nil, 1_000, material),
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.TxResults, 5)
+	for i, r := range res.TxResults[:3] {
+		require.Equalf(t, sdkerrors.ErrWrongSequence.ABCICode(), r.Code, "transaction %d: %s", i, r.Log)
+	}
+	for i, r := range res.TxResults[3:] {
+		require.Equalf(t, sdkerrors.ErrOutOfGas.ABCICode(), r.Code, "transaction %d: %s", i+3, r.Log)
+	}
+	_, err = node.Commit()
+	require.NoError(t, err)
+
+	node.v1FeeExemption.mu.Lock()
+	tracked := len(node.v1FeeExemption.failures.bySigner)
+	node.v1FeeExemption.mu.Unlock()
+	require.Zero(t, tracked)
+
+	price := sdk.NewDecCoins(sdk.NewDecCoinFromDec(hubtypes.DefaultBusinessDenom, sdkmath.LegacyMustNewDecFromStr("0.005")))
+	for _, tc := range []struct {
+		key feeExemptKey
+		msg sdk.Msg
+	}{{verifier, commit}, {worker, material}} {
+		check := node.NewContextLegacy(true, cmtproto.Header{Height: 3, ChainID: SimAppChainID}).WithMinGasPrices(price)
+		_, err = node.AnteHandler()(check, signFeeExemptTx(t, node, check, tc.key, nil, gas, tc.msg), false)
+		require.NoError(t, err)
+	}
 }
