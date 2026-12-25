@@ -97,6 +97,8 @@ type App struct {
 	shieldV2UpgradeVK  []byte
 	trueopenInvariants *runtimeInvariantRegistry
 	taskEventServer    *taskevents.Server
+	// queryStore is the store queries read through, nil when it is turned off.
+	queryStore *querysnapshot.Store
 	bridgeUpstream     appbridge.UpstreamAdapter
 	// v1FeeExemption is the V1 protocol fee exemption of the ante handler; it
 	// keeps this node's per-block mempool admission counters.
@@ -266,7 +268,8 @@ func New(
 	// Queries at the same height share the opened store snapshot. It is on
 	// unless app.toml sets query-snapshot-reuse = false.
 	if appOpts.Get(flagQuerySnapshotReuse) == nil || appOptBool(appOpts, flagQuerySnapshotReuse) {
-		app.SetQueryMultiStore(querysnapshot.New(app.CommitMultiStore()))
+		app.queryStore = querysnapshot.New(app.CommitMultiStore())
+		app.SetQueryMultiStore(app.queryStore)
 	}
 
 	scheduledUpgrade, scheduledUpgradeErr := scheduledUpgradeFromEnv()

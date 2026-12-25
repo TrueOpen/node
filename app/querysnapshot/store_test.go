@@ -3,6 +3,7 @@ package querysnapshot
 import (
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,8 @@ import (
 	"cosmossdk.io/log"
 	"cosmossdk.io/store/metrics"
 	"cosmossdk.io/store/rootmulti"
+	"cosmossdk.io/store/snapshots"
+	snapshottypes "cosmossdk.io/store/snapshots/types"
 	storetypes "cosmossdk.io/store/types"
 )
 
@@ -22,6 +25,7 @@ var testKey = storetypes.NewKVStoreKey("test")
 type countingStore struct {
 	*rootmulti.Store
 	opened atomic.Int64
+	latest atomic.Int64
 	fail   atomic.Bool
 }
 
@@ -31,6 +35,11 @@ func (c *countingStore) CacheMultiStoreWithVersion(version int64) (storetypes.Ca
 		return nil, errors.New("open failed")
 	}
 	return c.Store.CacheMultiStoreWithVersion(version)
+}
+
+func (c *countingStore) LatestVersion() int64 {
+	c.latest.Add(1)
+	return c.Store.LatestVersion()
 }
 
 func newParent(t *testing.T) *countingStore {
@@ -149,4 +158,138 @@ func TestBranchSurvivesLaterCommits(t *testing.T) {
 		}
 		wg.Wait()
 	}
+}
+
+// commitWith commits one block the way the application does.
+func (c *countingStore) commitWith(s *Store, value string) {
+	s.CommitStarted()
+	c.commit(value)
+	s.CommitDone()
+}
+
+// The parent answers until the first commit ends and while one is under way;
+// between commits its answer is remembered.
+func TestLatestVersionEqualsTheParents(t *testing.T) {
+	parent := newParent(t)
+	parent.commit("v1")
+	s := New(parent)
+	require.Equal(t, int64(1), s.LatestVersion(), "before the first commit seen here")
+
+	for h := int64(2); h <= 5; h++ {
+		s.CommitStarted()
+		require.Equal(t, h-1, s.LatestVersion(), "the new height is not readable yet")
+		parent.commit(fmt.Sprintf("v%d", h))
+		require.Equal(t, h, s.LatestVersion(), "committed, the application not done yet")
+		s.CommitDone()
+
+		before := parent.latest.Load()
+		for range 100 {
+			require.Equal(t, h, s.LatestVersion())
+		}
+		require.Equal(t, fmt.Sprintf("v%d", h), read(t, s, h))
+		require.Equal(t, before, parent.latest.Load(), "a query asked the parent between two commits")
+		require.Equal(t, h, parent.Store.LatestVersion())
+	}
+	// A commit that does not end leaves the answer to the parent.
+	s.CommitStarted()
+	parent.commit("v6")
+	require.Equal(t, int64(6), s.LatestVersion())
+}
+
+// A restart, a rollback and a state sync start from a new Store, which must not
+// know a height of its own.
+func TestLatestVersionAfterRestartRollbackAndRestore(t *testing.T) {
+	db := dbm.NewMemDB()
+	open := func() *countingStore {
+		rs := rootmulti.NewStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
+		rs.MountStoreWithDB(testKey, storetypes.StoreTypeIAVL, nil)
+		require.NoError(t, rs.LoadLatestVersion())
+		return &countingStore{Store: rs}
+	}
+	parent := open()
+	s := New(parent)
+	for h := 1; h <= 4; h++ {
+		parent.commitWith(s, fmt.Sprintf("v%d", h))
+	}
+
+	parent = open()
+	s = New(parent)
+	require.Equal(t, int64(4), s.LatestVersion())
+	require.Equal(t, "v4", read(t, s, 4))
+
+	require.NoError(t, parent.RollbackToVersion(2))
+	parent = open()
+	s = New(parent)
+	require.Equal(t, int64(2), s.LatestVersion())
+	require.Equal(t, "v2", read(t, s, 2))
+	parent.commitWith(s, "w3")
+	require.Equal(t, int64(3), s.LatestVersion())
+	require.Equal(t, "w3", read(t, s, 3))
+
+	chunks := make(chan io.ReadCloser, 100)
+	go func() {
+		w := snapshots.NewStreamWriter(chunks)
+		defer w.Close()
+		if err := parent.Snapshot(3, w); err != nil {
+			t.Error(err)
+		}
+	}()
+	synced := newParent(t)
+	q := New(synced)
+	require.Equal(t, int64(0), q.LatestVersion())
+	r, err := snapshots.NewStreamReader(chunks)
+	require.NoError(t, err)
+	_, err = synced.Restore(3, snapshottypes.CurrentFormat, r)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), q.LatestVersion())
+	require.Equal(t, "w3", read(t, q, 3))
+	synced.commitWith(q, "x4")
+	require.Equal(t, int64(4), q.LatestVersion())
+	require.Equal(t, "x4", read(t, q, 4))
+}
+
+// Whatever height a query is told, the state it opens is that height's.
+func TestHeightAndStateBelongTogether(t *testing.T) {
+	parent := newParent(t)
+	parent.commit("v1")
+	s := New(parent)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	// The commits hold gate: rootmulti itself races with queries (see
+	// TestBranchSurvivesLaterCommits).
+	var gate sync.RWMutex
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				gate.RLock()
+				h := s.LatestVersion()
+				ms, err := s.CacheMultiStoreWithVersion(h)
+				gate.RUnlock()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if got := string(ms.GetKVStore(testKey).Get([]byte("k"))); got != fmt.Sprintf("v%d", h) {
+					t.Errorf("height %d reads %s", h, got)
+					return
+				}
+			}
+		}()
+	}
+	for h := 2; h <= 200; h++ {
+		s.CommitStarted()
+		gate.Lock()
+		parent.commit(fmt.Sprintf("v%d", h))
+		gate.Unlock()
+		s.CommitDone()
+	}
+	close(stop)
+	wg.Wait()
 }

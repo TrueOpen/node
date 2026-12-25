@@ -13,11 +13,20 @@
 // one, so a query cannot see another query's writes. Only queries read through
 // it (baseapp.SetQueryMultiStore); block execution, CheckTx and Simulate do not,
 // so it cannot affect state or the AppHash.
+//
+// It also answers LatestVersion from memory. rootmulti answers it through
+// LastCommitID, which hashes the roots of all mounted stores twice, and BaseApp
+// asks two or three times per query: on testnet t04 (2026-12-25) that was 46% of
+// everything the process allocated. The application reports the start and the end
+// of each commit (CommitStarted, CommitDone). The height is remembered only
+// between an end and the next start; at any other time, including before the first
+// commit of the process, the parent answers as without this package.
 package querysnapshot
 
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	storetypes "cosmossdk.io/store/types"
 )
@@ -38,6 +47,9 @@ type Store struct {
 
 	mu        sync.Mutex
 	snapshots map[int64]*snapshot
+
+	// latest is the parent's latest version between two commits, 0 when unknown.
+	latest atomic.Int64
 }
 
 // snapshot is the opened state of one height. ready is closed once ms and err
@@ -52,6 +64,24 @@ type snapshot struct {
 func New(parent storetypes.MultiStore) *Store {
 	return &Store{MultiStore: parent, snapshots: make(map[int64]*snapshot)}
 }
+
+// LatestVersion returns the height of the last commit, as the parent does.
+func (s *Store) LatestVersion() int64 {
+	if v := s.latest.Load(); v != 0 {
+		return v
+	}
+	return s.MultiStore.LatestVersion()
+}
+
+// CommitStarted must be called before the parent starts to commit: until
+// CommitDone the parent answers LatestVersion, so a query sees the new height
+// exactly when it would without this package. A commit that never ends (a panic)
+// leaves it so.
+func (s *Store) CommitStarted() { s.latest.Store(0) }
+
+// CommitDone must be called once the commit and what BaseApp derives from it are
+// complete. It reads the height from the parent.
+func (s *Store) CommitDone() { s.latest.Store(s.MultiStore.LatestVersion()) }
 
 // CacheMultiStoreWithVersion returns a private branch of the state at version.
 func (s *Store) CacheMultiStoreWithVersion(version int64) (storetypes.CacheMultiStore, error) {
