@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Configurable write buffer for application.db.** The new `app.toml` setting
+  `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
+  the state database in MiB (at most 256). The default 0 keeps the database's
+  own 4 MiB, and an `app.toml` without the section behaves as before. The
+  setting is local to a node: no state, hash or file format changes, and it can
+  be changed in either direction with a restart.
 - **iavl v1.2.2 -> v1.2.8.** Upstream patch releases of the state tree
   library: the fast node cache is updated only after a version is written
   (cosmos/iavl#1142), pruning continues past a missing version and logs it,
