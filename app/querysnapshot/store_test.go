@@ -255,8 +255,9 @@ func TestHeightAndStateBelongTogether(t *testing.T) {
 	s := New(parent)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	// The commits hold gate: rootmulti itself races with queries (see
-	// TestBranchSurvivesLaterCommits).
+	// The parent's commit holds gate, since rootmulti and iavl themselves race
+	// with queries (see TestBranchSurvivesLaterCommits); CommitStarted and
+	// CommitDone run outside it, concurrently with the queries.
 	var gate sync.RWMutex
 	for range 8 {
 		wg.Add(1)
@@ -271,12 +272,16 @@ func TestHeightAndStateBelongTogether(t *testing.T) {
 				gate.RLock()
 				h := s.LatestVersion()
 				ms, err := s.CacheMultiStoreWithVersion(h)
+				var got string
+				if err == nil {
+					got = string(ms.GetKVStore(testKey).Get([]byte("k")))
+				}
 				gate.RUnlock()
 				if err != nil {
 					t.Error(err)
 					return
 				}
-				if got := string(ms.GetKVStore(testKey).Get([]byte("k"))); got != fmt.Sprintf("v%d", h) {
+				if got != fmt.Sprintf("v%d", h) {
 					t.Errorf("height %d reads %s", h, got)
 					return
 				}
