@@ -2,7 +2,7 @@
 
 Node publishes custom chain events as module-owned protobuf messages. This file
 defines the contract for indexers that read CometBFT block results directly.
-Builder, Cortex, Nexus, wallets, and most third-party clients should prefer the
+Builder, GPU node (formerly cortex), gateway (formerly nexus), wallets, and most third-party clients should prefer the
 owner service: `task.v1.TaskEventService` for Task events and
 `hub.v1.HubEventService` for Hub/protocol events. Both provide the same
 supported payloads in typed envelopes with replay cursors and structured targets.
@@ -121,8 +121,8 @@ the authenticated data plane.
 
 ## Development reset
 
-This typed contract is a development-stage hard cut. Node, Builder, Cortex,
-Nexus, wallets, and indexers must regenerate clients and reset stored event
+This typed contract is a development-stage hard cut. Validator, Builder, GPU node,
+gateway, wallets, and indexers must regenerate clients and reset stored event
 cursors together. Runtime compatibility aliases and double emission are not
 supported. Browser wallets should consume a trusted indexer/gateway rather than
 the Node-only `grpc-js` stream transport. Protobuf field numbers and enum values become stable once this

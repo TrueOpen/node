@@ -1,4 +1,10 @@
-# node
+# TrueOpen validator
+
+The TrueOpen validator is the chain node.
+
+> This repository was previously named `TrueOpen/node`. Only the name has changed
+> so far: the program is still `noded`, and the Go module path is still
+> `github.com/TrueOpen/node`.
 
 `noded` is the TrueOpen chain: a Cosmos SDK v0.53 / CometBFT v0.38 application
 implementing the Hub and Task modules, with Hyperlane core and warp mounted for

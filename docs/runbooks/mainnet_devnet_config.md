@@ -8,7 +8,7 @@ How the three chain environments should each deviate from the defaults under
 | Environment | chain-id shape | Audience | Dev-only features | Guarantee |
 |---|---|---|---|---|
 | mainnet | `trueopen-mainnet-1` | Real users and real funds | None | Determinism, no payload leakage, no developer backdoor |
-| devnet | `trueopen-devnet-*` | Partners, SDK, cortex and nexus integration | Some, documented below | Stable operation, reproducible bugs, developer inspection allowed |
+| devnet | `trueopen-devnet-*` | Partners, SDK, GPU node (formerly cortex) and gateway (formerly nexus) integration | Some, documented below | Stable operation, reproducible bugs, developer inspection allowed |
 | localnet | `trueopen-localnet-*` | One machine, CI, demos | All | Start, stop and reset in one command |
 
 The risk this table exists for: if a mainnet forgets to disable the dev-only

@@ -51,7 +51,7 @@ BuilderSet notice is 8400 blocks, exceeding order lifetime and two record window
 Sixty retired-VRF-key epochs cover late admission and the complete proof budget.
 Changing these immutable limits on a live network requires a coordinated upgrade.
 
-Seed Cortex bonds are 1000 USDC each while the admission minimum is unchanged.
+Seed GPU node (formerly Cortex) bonds are 1000 USDC each while the admission minimum is unchanged.
 This supplies headroom for liabilities retained during longer finality windows;
 operators must still fund Session balances and Builder compensation accounts.
 Manifest-bound model/bootstrap settings are unchanged. Runtime inference uses
