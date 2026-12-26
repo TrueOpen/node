@@ -10,6 +10,7 @@ import (
 	"cosmossdk.io/depinject"
 	"cosmossdk.io/log"
 	storetypes "cosmossdk.io/store/types"
+	evidencekeeper "cosmossdk.io/x/evidence/keeper"
 	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 
 	hlcorekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
@@ -87,6 +88,7 @@ type App struct {
 	DistrKeeper    distrkeeper.Keeper
 	GovKeeper      *govkeeper.Keeper
 	SlashingKeeper slashingkeeper.Keeper
+	EvidenceKeeper evidencekeeper.Keeper
 	UpgradeKeeper  *upgradekeeper.Keeper
 
 	// simulation manager
@@ -128,6 +130,7 @@ func AppConfig() depinject.Config {
 		// raw one; see app/bridge.GuardedBankKeeper.
 		depinject.Provide(ProvideGuardedBankKeeper),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
+		depinject.Provide(ProvideEvidenceStakingKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
 		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
@@ -139,6 +142,7 @@ func AppConfig() depinject.Config {
 		// boundary of the governance parameters. See app/gov_domain.go.
 		depinject.Configs(HyperlaneBankKeeperBindings...),
 		StakingBankKeeperBinding,
+		EvidenceStakingKeeperBinding,
 		GovernanceBankKeeperBinding,
 		depinject.Supply(
 			// supply custom module basics
@@ -206,6 +210,7 @@ func New(
 		&app.DistrKeeper,
 		&app.GovKeeper,
 		&app.SlashingKeeper,
+		&app.EvidenceKeeper,
 		&app.UpgradeKeeper,
 		&app.HubKeeper,
 		&app.TaskKeeper,
@@ -302,6 +307,15 @@ func New(
 		}
 		if err := app.trueopenInvariants.runChecks(ctx, invariantDiagnosticChecks); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis invariants: %w", err)
+		}
+		if IsMainnetChainID(req.ChainId) && req.ConsensusParams != nil {
+			unbonding, err := app.StakingKeeper.UnbondingTime(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := validateEvidenceAge(req.ConsensusParams.Evidence, unbonding); err != nil {
+				return nil, fmt.Errorf("invalid genesis evidence params: %w", err)
+			}
 		}
 		// Fresh bootstrap fixes every validator key at epoch 0. A normal state
 		// export re-import also enters InitChain, but preserves a later

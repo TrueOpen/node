@@ -90,6 +90,7 @@ func TestBeginBlockContainsExactlyExpectedModules(t *testing.T) {
 	expected := map[string]bool{
 		"distribution": true,
 		"slashing":     true,
+		"evidence":     true,
 		"hub":          true,
 		"task":         true,
 		"staking":      true,

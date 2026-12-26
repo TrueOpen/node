@@ -7,6 +7,7 @@ import (
 	bankmodulev1 "cosmossdk.io/api/cosmos/bank/module/v1"
 	consensusmodulev1 "cosmossdk.io/api/cosmos/consensus/module/v1"
 	distrmodulev1 "cosmossdk.io/api/cosmos/distribution/module/v1"
+	evidencemodulev1 "cosmossdk.io/api/cosmos/evidence/module/v1"
 	genutilmodulev1 "cosmossdk.io/api/cosmos/genutil/module/v1"
 	govmodulev1 "cosmossdk.io/api/cosmos/gov/module/v1"
 	slashingmodulev1 "cosmossdk.io/api/cosmos/slashing/module/v1"
@@ -14,6 +15,8 @@ import (
 	txconfigv1 "cosmossdk.io/api/cosmos/tx/config/v1"
 	upgrademodulev1 "cosmossdk.io/api/cosmos/upgrade/module/v1"
 	"cosmossdk.io/depinject/appconfig"
+	_ "cosmossdk.io/x/evidence" // import for side-effects
+	evidencetypes "cosmossdk.io/x/evidence/types"
 	_ "cosmossdk.io/x/upgrade" // import for side-effects
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	_ "github.com/TrueOpen/node/x/hub/module"
@@ -56,13 +59,14 @@ import (
 // BeginBlockOrder is the ordered list of BeginBlocker module names.
 // Frozen:
 //
-//	distribution -> staking -> trueopen
+//	distribution -> slashing -> evidence -> staking -> trueopen
 //
 // Changes are consensus-breaking and must be coordinated across the Node and
 // the keeper modules.
 var BeginBlockOrder = []string{
 	distrtypes.ModuleName,
 	slashingtypes.ModuleName,
+	evidencetypes.ModuleName,
 	stakingtypes.ModuleName,
 	hubtypes.ModuleName,
 	tasktypes.ModuleName,
@@ -192,6 +196,7 @@ var (
 						distrtypes.ModuleName,
 						stakingtypes.ModuleName,
 						slashingtypes.ModuleName,
+						evidencetypes.ModuleName,
 						govtypes.ModuleName,
 						genutiltypes.ModuleName,
 						// The canonical USDC path: core owns the Mailbox and ISM,
@@ -234,6 +239,12 @@ var (
 			{
 				Name:   slashingtypes.ModuleName,
 				Config: appconfig.WrapAny(&slashingmodulev1.Module{}),
+			},
+			{
+				// Punishes a double sign reported by CometBFT. Evidence arrives
+				// with the block; MsgSubmitEvidence is closed.
+				Name:   evidencetypes.ModuleName,
+				Config: appconfig.WrapAny(&evidencemodulev1.Module{}),
 			},
 			{
 				Name:   govtypes.ModuleName,

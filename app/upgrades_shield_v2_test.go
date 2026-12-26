@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
@@ -71,10 +72,14 @@ func bootUpgradeAppWithChainID(
 	stateBytes, err := cmtjson.MarshalIndent(genesisState, "", " ")
 	require.NoError(t, err)
 
+	// The SDK test default keeps evidence as long as the unbonding time, which a
+	// production chain refuses.
+	consensusParams := *simtestutil.DefaultConsensusParams
+	consensusParams.Evidence = &cmtproto.EvidenceParams{MaxAgeNumBlocks: 100_000, MaxAgeDuration: 48 * time.Hour, MaxBytes: 10_000}
 	_, err = app.InitChain(&abci.RequestInitChain{
 		ChainId:         chainID,
 		Validators:      []abci.ValidatorUpdate{},
-		ConsensusParams: simtestutil.DefaultConsensusParams,
+		ConsensusParams: &consensusParams,
 		AppStateBytes:   stateBytes,
 	})
 	require.NoError(t, err)

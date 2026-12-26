@@ -147,6 +147,9 @@ func (r *governanceRuntime) ValidateSubmittedGovernanceProposal(ctx context.Cont
 		}
 		actions = append(actions, located{index: uint32(index), content: content})
 	}
+	if err := r.checkProposedEvidenceAge(ctx, messages); err != nil {
+		return fmt.Errorf("governance proposal %d: %w", proposalID, err)
+	}
 	if len(actions) == 0 {
 		return nil
 	}
@@ -385,6 +388,16 @@ func (r *governanceRuntime) executeMintBond(ctx sdk.Context, action hubtypes.Min
 	if _, err := r.staking.GetValidatorByConsAddr(ctx, sdk.GetConsAddress(pubkey)); err == nil {
 		return fmt.Errorf("MintBond consensus_pubkey is already registered")
 	}
+	// A retired or double-signing Validator leaves its key tombstoned after its
+	// row is gone. x/evidence ignores tombstoned keys, so a Validator that
+	// joined with one could sign twice unpunished.
+	permanent, err := r.hubVersionAtLeast(ctx, fullStakeBurnHubVersion)
+	if err != nil {
+		return err
+	}
+	if permanent && r.slashing.IsTombstoned(ctx, sdk.GetConsAddress(pubkey)) {
+		return fmt.Errorf("MintBond consensus_pubkey belonged to a removed Validator and cannot be used again")
+	}
 	minCommission, err := r.staking.MinCommissionRate(ctx)
 	if err != nil {
 		return err
@@ -459,14 +472,24 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 	if len(delegations) != 1 || delegations[0].DelegatorAddress != action.TargetOperator {
 		return fmt.Errorf("BurnBond requires exactly the target's full self-delegation")
 	}
-	if !validator.Tokens.Equal(sdkmath.NewIntFromUint64(bondUnit)) {
-		return fmt.Errorf("BurnBond validator tokens do not equal validator_bond_unit")
+	stake, err := r.burnBondStake(ctx, validator, sdkmath.NewIntFromUint64(bondUnit), standalone)
+	if err != nil {
+		return err
 	}
 	consAddr, err := validator.GetConsAddr()
 	if err != nil {
 		return err
 	}
-	if r.slashing.IsTombstoned(ctx, sdk.ConsAddress(consAddr)) {
+	fullExit := false
+	if standalone {
+		if fullExit, err = r.hubVersionAtLeast(ctx, fullStakeBurnHubVersion); err != nil {
+			return err
+		}
+	}
+	// A Validator that still holds its self-delegation has not been burned. If
+	// it is tombstoned, that was for double signing, and it may still leave.
+	tombstoned := r.slashing.IsTombstoned(ctx, sdk.ConsAddress(consAddr))
+	if tombstoned && !fullExit {
 		if _, signerErr := r.hub.GetValidatorBridgeSigner(ctx, action.TargetOperator); !errors.Is(signerErr, collections.ErrNotFound) {
 			return fmt.Errorf("BurnBond replay retains a bridge signer")
 		}
@@ -476,12 +499,14 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 		return nil
 	}
 	if standalone {
-		if err := r.requireQuorumWithout(ctx, validator.OperatorAddress); err != nil {
+		if err := r.requireQuorumWithout(ctx, validator.OperatorAddress, fullExit); err != nil {
 			return err
 		}
 	}
-	if err := r.slashing.Tombstone(ctx, sdk.ConsAddress(consAddr)); err != nil {
-		return err
+	if !tombstoned {
+		if err := r.slashing.Tombstone(ctx, sdk.ConsAddress(consAddr)); err != nil {
+			return err
+		}
 	}
 	// If the validator's distribution withdraw address was ever pointed at a
 	// restricted isolated owner account, remove the custom withdraw-address
@@ -497,7 +522,7 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 			return err
 		}
 	}
-	coin := sdk.NewCoin(params.Phase0.ConsensusBondDenom, sdkmath.NewIntFromUint64(bondUnit))
+	coin := sdk.NewCoin(params.Phase0.ConsensusBondDenom, stake)
 	if _, err := stakingkeeper.NewMsgServerImpl(r.staking).Undelegate(ctx, &stakingtypes.MsgUndelegate{
 		DelegatorAddress: action.TargetOperator,
 		ValidatorAddress: valAddr.String(),
@@ -513,6 +538,11 @@ func (r *governanceRuntime) executeBurnBond(ctx sdk.Context, action hubtypes.Bur
 // version is written at the upgrade height, and by InitChain on a fresh chain,
 // so both binaries agree on every block before it.
 const bridgelessValidatorChangeHubVersion = 8
+
+// fullStakeBurnHubVersion is the hub module version from which a standalone
+// BurnBondV1 retires a Validator whatever its stake, and a removed Validator's
+// consensus key stays spent.
+const fullStakeBurnHubVersion = 9
 
 // minValidatorsAfterStandaloneBurn is the smallest set a standalone BurnBondV1
 // may leave behind.
@@ -556,12 +586,44 @@ func requireOneValidatorChange(contents []govv1beta1.Content) error {
 // transaction, and GasUsed is part of the block results hash, so this read must
 // not be charged: before the upgrade the binary being replaced does not make it.
 func (r *governanceRuntime) standaloneValidatorChangeInForce(ctx context.Context) (bool, error) {
+	return r.hubVersionAtLeast(ctx, bridgelessValidatorChangeHubVersion)
+}
+
+func (r *governanceRuntime) hubVersionAtLeast(ctx context.Context, version uint64) (bool, error) {
 	unmetered := sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
 	versions, err := r.upgrade.GetModuleVersionMap(unmetered)
 	if err != nil {
 		return false, fmt.Errorf("module versions are unavailable: %w", err)
 	}
-	return versions[hubtypes.ModuleName] >= bridgelessValidatorChangeHubVersion, nil
+	return versions[hubtypes.ModuleName] >= version, nil
+}
+
+// burnBondStake returns the stake a BurnBondV1 releases: always all of it.
+//
+// A Validator's stake need not equal validator_bond_unit. Genesis may bond any
+// amount, and a slash takes part of it. The unit is fixed at genesis, so such a
+// Validator could never be retired. A standalone burn accepts any stake,
+// because requireQuorumWithout measures what the removal does to the voting
+// power. A burn paired with a bridge cutover has no such check and keeps the
+// exact amount.
+func (r *governanceRuntime) burnBondStake(ctx context.Context, validator stakingtypes.Validator, bondUnit sdkmath.Int, standalone bool) (sdkmath.Int, error) {
+	if validator.Tokens.Equal(bondUnit) {
+		return bondUnit, nil
+	}
+	anyStake := false
+	if standalone {
+		var err error
+		if anyStake, err = r.hubVersionAtLeast(ctx, fullStakeBurnHubVersion); err != nil {
+			return sdkmath.Int{}, err
+		}
+	}
+	if !anyStake {
+		return sdkmath.Int{}, fmt.Errorf("BurnBond validator tokens do not equal validator_bond_unit")
+	}
+	if !validator.Tokens.IsPositive() {
+		return sdkmath.Int{}, fmt.Errorf("BurnBond validator has no stake left to release")
+	}
+	return validator.Tokens, nil
 }
 
 // chainHasBridge reads the row BridgeStatus reads.
@@ -620,7 +682,10 @@ func (r *governanceRuntime) checkStandaloneValidatorChange(ctx sdk.Context, prop
 //
 // That holds only while staking and CometBFT agree on the set, so a removal
 // also waits for the previous change to come into force.
-func (r *governanceRuntime) requireQuorumWithout(ctx sdk.Context, operator string) error {
+//
+// With allowInactive, a target that is already out of the set (jailed) may
+// leave whatever the set is: its removal takes no voting power away.
+func (r *governanceRuntime) requireQuorumWithout(ctx sdk.Context, operator string, allowInactive bool) error {
 	if err := r.requireSettledValidatorSet(ctx); err != nil {
 		return err
 	}
@@ -637,6 +702,9 @@ func (r *governanceRuntime) requireQuorumWithout(ctx sdk.Context, operator strin
 			count++
 			remaining = remaining.Add(power)
 		}
+	}
+	if allowInactive && count == len(validators) {
+		return nil
 	}
 	if count < minValidatorsAfterStandaloneBurn {
 		return fmt.Errorf("BurnBond would leave %d bonded validators, need at least %d", count, minValidatorsAfterStandaloneBurn)

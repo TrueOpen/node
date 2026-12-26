@@ -11,6 +11,7 @@ import (
 
 	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
+	evidencetypes "cosmossdk.io/x/evidence/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
@@ -152,6 +153,15 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: EndBlockCleanupUpgradeName},
 		// Validator changes on a chain without a bridge: hub 7 -> 8.
 		{name: ValidatorChangeUpgradeName},
+		// v0.6.18, one plan for validator exits and double-sign evidence:
+		// hub 8 -> 9 and the x/evidence store. This binary mounts that store
+		// unconditionally, so it cannot run an earlier plan on a chain that
+		// lacks it: every plan above must be done, with the binary built for
+		// it, before this change is on the branch the binary comes from.
+		{
+			name:          ValidatorExitEvidenceUpgradeName,
+			storeUpgrades: &storetypes.StoreUpgrades{Added: []string{evidencetypes.StoreKey}},
+		},
 	}
 }
 
@@ -159,6 +169,15 @@ func (app *App) plannedUpgrades() []upgrade {
 // lets a chain without a bridge run MintBondV1 or BurnBondV1 without a paired
 // BeginBridgeCutoverV1.
 const ValidatorChangeUpgradeName = "v0.6.14-validator-change"
+
+// ValidatorExitEvidenceUpgradeName is the governance plan name of the upgrade
+// to the binary that
+//   - lets a standalone BurnBondV1 retire a Validator whatever its stake,
+//   - refuses a MintBondV1 with a consensus key that was retired or removed,
+//   - runs x/evidence: a Validator reported by CometBFT for signing two blocks
+//     at one height loses slashing.slash_fraction_double_sign of its stake and
+//     is removed from the set for good. Before, such evidence had no effect.
+const ValidatorExitEvidenceUpgradeName = "v0.6.18-validator-exit-evidence"
 
 // EndBlockCleanupUpgradeName is the governance plan name of the upgrade to
 // the binary that re-files a blocked cleanup row cleanupBlockedRetryBlocksV1
@@ -653,48 +672,35 @@ func validateUpgrades(upgrades []upgrade) error {
 }
 
 // cumulativeCandidateAddedStores returns the deduplicated list of store keys
-// that may need to be added when upgrading into planName. Because x/shield is
-// mounted in AppConfig of this binary, any chain jumping from pre-v0.6.7 into
-// any plan at or after ShieldedPoolUpgradeName needs x/shield added if and only
-// if x/shield does not yet exist in on-disk CommitInfo.
+// that may need to be added when upgrading into planName: those of planName and
+// of every plan listed before it. This binary mounts all of them, so a chain
+// that jumps over a plan still needs its stores. dynamicCumulativeStoreLoader
+// drops the ones already on disk.
 func cumulativeCandidateAddedStores(upgrades []upgrade, planName string) *storetypes.StoreUpgrades {
 	var merged storetypes.StoreUpgrades
 	seenAdded := make(map[string]struct{})
-	addCandidate := func(key string) {
-		if key == "" {
-			return
-		}
-		if _, ok := seenAdded[key]; !ok {
-			seenAdded[key] = struct{}{}
-			merged.Added = append(merged.Added, key)
-		}
-	}
-
-	reachedShieldEpoch := false
-	matched := false
 	for _, u := range upgrades {
-		if u.name == ShieldedPoolUpgradeName {
-			reachedShieldEpoch = true
-		}
-		if u.name == planName {
-			matched = true
-			if reachedShieldEpoch {
-				addCandidate(shieldtypes.StoreKey)
-			}
-			if u.storeUpgrades != nil {
-				for _, a := range u.storeUpgrades.Added {
-					addCandidate(a)
+		if u.storeUpgrades != nil {
+			for _, key := range u.storeUpgrades.Added {
+				if _, ok := seenAdded[key]; !ok && key != "" {
+					seenAdded[key] = struct{}{}
+					merged.Added = append(merged.Added, key)
 				}
-				merged.Renamed = append(merged.Renamed, u.storeUpgrades.Renamed...)
-				merged.Deleted = append(merged.Deleted, u.storeUpgrades.Deleted...)
 			}
-			break
 		}
+		if u.name != planName {
+			continue
+		}
+		if u.storeUpgrades != nil {
+			merged.Renamed = append(merged.Renamed, u.storeUpgrades.Renamed...)
+			merged.Deleted = append(merged.Deleted, u.storeUpgrades.Deleted...)
+		}
+		if len(merged.Added) == 0 && len(merged.Renamed) == 0 && len(merged.Deleted) == 0 {
+			return nil
+		}
+		return &merged
 	}
-	if !matched || (len(merged.Added) == 0 && len(merged.Renamed) == 0 && len(merged.Deleted) == 0) {
-		return nil
-	}
-	return &merged
+	return nil
 }
 
 type commitInfoReader interface {

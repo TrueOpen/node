@@ -26,7 +26,7 @@ func TestScheduledWorkerBondMultipleUpgrade(t *testing.T) {
 
 	versions, err := app.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(8), versions[hubtypes.ModuleName])
+	require.Equal(t, uint64(9), versions[hubtypes.ModuleName])
 	versions[hubtypes.ModuleName] = 5
 	require.NoError(t, app.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
 	params, err := app.HubKeeper.Params.Get(ctx)
@@ -48,7 +48,7 @@ func TestScheduledWorkerBondMultipleUpgrade(t *testing.T) {
 	after := upgradeCtx(app)
 	got, err := app.UpgradeKeeper.GetModuleVersionMap(after)
 	require.NoError(t, err)
-	require.Equal(t, uint64(8), got[hubtypes.ModuleName], "hub 5 -> 6 -> 7 -> 8")
+	require.Equal(t, uint64(9), got[hubtypes.ModuleName], "hub 5 -> 6 -> 7 -> 8 -> 9")
 	done, err := app.UpgradeKeeper.GetDoneHeight(after, WorkerBondMultipleUpgradeName)
 	require.NoError(t, err)
 	require.Equal(t, target, done)
