@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"cosmossdk.io/log"
@@ -446,4 +447,198 @@ func TestV1FeeExemptionConcurrentCheckTx(t *testing.T) {
 		}
 	}
 	require.Equal(t, limit, accepted, fmt.Sprintf("exactly the cap of %d is admitted", limit))
+}
+
+func TestV1FeeExemptionFailureCooldownThresholdRecoveryAndLRUCap(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	verifierTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+
+	// A single failure below threshold (2) does not activate cooldown; a subsequent success resets the counter.
+	f.dec.observeFinalizedTx(f.ctx(10, ""), verifierTx, 1)
+	require.NoError(t, f.run(f.ctx(11, "0.005"), verifierTx, false))
+	f.dec.observeFinalizedTx(f.ctx(11, ""), verifierTx, 0)
+	f.dec.observeFinalizedTx(f.ctx(12, ""), verifierTx, 1)
+	require.NoError(t, f.run(f.ctx(13, "0.005"), verifierTx, false))
+
+	// Reaching two consecutive failures activates the 20-block CheckTx cooldown (heights 14..33).
+	f.dec.observeFinalizedTx(f.ctx(13, ""), verifierTx, 1)
+	require.ErrorIs(t, f.run(f.ctx(14, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.ErrorIs(t, f.run(f.ctx(14, "0.005").WithIsReCheckTx(true), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.NoError(t, f.run(f.ctx(14, "0.005"), paidTx(f.verifier, 300_000, 0.005, commitMsg(t, f.verifier)), false))
+	require.NoError(t, f.run(f.ctx(14, "0.005"), zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker)), false))
+
+	// A finalized execution during active cooldown keeps the cooldown in force until height 33;
+	// zero-fee admission recovers once the cooldown window expires at height 34.
+	f.dec.observeFinalizedTx(f.ctx(15, ""), paidTx(f.verifier, 300_000, 0.005, commitMsg(t, f.verifier)), 0)
+	require.ErrorIs(t, f.run(f.ctx(16, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.ErrorIs(t, f.run(f.ctx(33, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.NoError(t, f.run(f.ctx(34, "0.005"), verifierTx, false))
+
+	// Hard LRU bound (4096 entries) evicts the oldest tracked exempt signer so memory never grows unbounded.
+	for i := 0; i < defaultV1FeeBypassMaxTrackedFailures+64; i++ {
+		raw := make([]byte, 20)
+		raw[0] = byte(i >> 8)
+		raw[1] = byte(i)
+		raw[19] = 0x99
+		addr, err := feeExemptTestCodec.BytesToString(raw)
+		require.NoError(t, err)
+		f.hub.roles[addr] = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+		tx := zeroFeeTx(raw, 300_000, &tasktypes.MsgSubmitVerifyCommit{SubmitterAddress: addr})
+		f.dec.observeFinalizedTx(f.ctx(120, ""), tx, 1)
+		f.dec.observeFinalizedTx(f.ctx(120, ""), tx, 1)
+	}
+	f.dec.mu.Lock()
+	trackedLen := len(f.dec.failures.bySigner)
+	orderLen := f.dec.failures.order.Len()
+	oldestRaw := make([]byte, 20)
+	oldestRaw[19] = 0x99
+	oldestAddr, err := feeExemptTestCodec.BytesToString(oldestRaw)
+	require.NoError(t, err)
+	_, oldestStillPresent := f.dec.failures.bySigner[oldestAddr]
+	f.dec.mu.Unlock()
+
+	require.Equal(t, defaultV1FeeBypassMaxTrackedFailures, trackedLen)
+	require.Equal(t, defaultV1FeeBypassMaxTrackedFailures, orderLen)
+	require.False(t, oldestStillPresent, "oldest entry must be evicted once capacity cap is reached")
+}
+
+func TestV1FeeExemptionSameBlockTrailingZeroFeeSuccessPreservesCooldown(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	const blockHeight = int64(50)
+	verifierTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+	obsCtx := f.ctx(blockHeight, "")
+
+	// Fifteen failing zero-fee protocol transactions followed by a sixteenth
+	// zero-fee Code == 0 transaction in the same block must leave cooldown active.
+	for i := 0; i < 15; i++ {
+		f.dec.observeFinalizedTx(obsCtx, verifierTx, 1)
+	}
+	f.dec.observeFinalizedTx(obsCtx, verifierTx, 0)
+
+	for h := blockHeight + 1; h <= blockHeight+defaultV1FeeBypassFailureCooldownBlocks; h++ {
+		require.ErrorIsf(t, f.run(f.ctx(h, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee, "CheckTx height %d", h)
+		require.ErrorIsf(t, f.run(f.ctx(h, "0.005").WithIsReCheckTx(true), verifierTx, false), sdkerrors.ErrInsufficientFee, "ReCheckTx height %d", h)
+	}
+	require.NoError(t, f.run(f.ctx(blockHeight+defaultV1FeeBypassFailureCooldownBlocks+1, "0.005"), verifierTx, false))
+}
+
+func TestV1FeeExemptionPaidSuccessDuringCooldownDoesNotClearCooldown(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	const blockHeight = int64(50)
+	verifierZeroTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+	verifierPaidTx := paidTx(f.verifier, 200_000, 0.0025, commitMsg(t, f.verifier))
+
+	f.dec.observeFinalizedTx(f.ctx(blockHeight, ""), verifierZeroTx, 1)
+	f.dec.observeFinalizedTx(f.ctx(blockHeight, ""), verifierZeroTx, 1)
+
+	// Paid Code == 0 protocol transactions finalized while cooldown is active
+	// must not clear the remaining cooldown window.
+	for _, h := range []int64{blockHeight + 1, blockHeight + 10, blockHeight + defaultV1FeeBypassFailureCooldownBlocks} {
+		f.dec.observeFinalizedTx(f.ctx(h, ""), verifierPaidTx, 0)
+		require.ErrorIsf(t, f.run(f.ctx(h, "0.005"), verifierZeroTx, false), sdkerrors.ErrInsufficientFee, "height %d", h)
+		require.ErrorIsf(t, f.run(f.ctx(h, "0.005").WithIsReCheckTx(true), verifierZeroTx, false), sdkerrors.ErrInsufficientFee, "recheck height %d", h)
+	}
+	require.NoError(t, f.run(f.ctx(blockHeight+defaultV1FeeBypassFailureCooldownBlocks+1, "0.005"), verifierZeroTx, false))
+}
+
+func TestV1FeeExemptionNonExemptFailuresIgnoredByCooldownLRU(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	const blockHeight = int64(50)
+	verifierTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+	builderTx := zeroFeeTx(f.builder, 300_000, recordMsg(t, f.builder))
+
+	// Activate cooldown on both exempt signers at blockHeight.
+	f.dec.observeFinalizedTx(f.ctx(blockHeight, ""), verifierTx, 1)
+	f.dec.observeFinalizedTx(f.ctx(blockHeight, ""), verifierTx, 1)
+	f.dec.observeFinalizedTx(f.ctx(blockHeight, ""), builderTx, 1)
+	f.dec.observeFinalizedTx(f.ctx(blockHeight, ""), builderTx, 1)
+
+	// A bonded Worker sending Verifier or Builder messages lacks exemption for
+	// those messages and must not be recorded in the cooldown tracker.
+	f.dec.observeFinalizedTx(f.ctx(blockHeight+1, ""), zeroFeeTx(f.worker, 300_000, commitMsg(t, f.worker)), 1)
+	f.dec.observeFinalizedTx(f.ctx(blockHeight+1, ""), zeroFeeTx(f.worker, 300_000, recordMsg(t, f.worker)), 1)
+
+	// Over 4,096 failing zero-fee transactions from non-exempt addresses must
+	// neither enter the 4096-entry LRU table nor evict active cooldown entries.
+	obsCtx := f.ctx(blockHeight+1, "")
+	for i := 0; i < defaultV1FeeBypassMaxTrackedFailures+128; i++ {
+		raw := make([]byte, 20)
+		raw[0] = byte(i >> 8)
+		raw[1] = byte(i)
+		raw[19] = 0xab
+		addr, err := feeExemptTestCodec.BytesToString(raw)
+		require.NoError(t, err)
+		heartbeatTx := zeroFeeTx(raw, 300_000, &tasktypes.MsgBuilderHeartbeat{BuilderAddress: addr, ClientHeight: uint64(blockHeight + 1)})
+		commitFailTx := zeroFeeTx(raw, 300_000, &tasktypes.MsgSubmitVerifyCommit{SubmitterAddress: addr})
+		f.dec.observeFinalizedTx(obsCtx, heartbeatTx, 1)
+		f.dec.observeFinalizedTx(obsCtx, commitFailTx, 1)
+	}
+
+	f.dec.mu.Lock()
+	trackedLen := len(f.dec.failures.bySigner)
+	orderLen := f.dec.failures.order.Len()
+	f.dec.mu.Unlock()
+	require.Equal(t, 2, trackedLen, "only the two exempt signers must be tracked")
+	require.Equal(t, 2, orderLen)
+
+	require.ErrorIs(t, f.run(f.ctx(blockHeight+2, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+	require.ErrorIs(t, f.run(f.ctx(blockHeight+2, "0.005"), builderTx, false), sdkerrors.ErrInsufficientFee)
+	require.NoError(t, f.run(f.ctx(blockHeight+2, "0.005"), zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker)), false))
+}
+
+func TestV1FeeExemptionConcurrentCheckTxReCheckTxAndFinalizeObserve(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	verifierZeroTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+	verifierPaidTx := paidTx(f.verifier, 300_000, 0.005, commitMsg(t, f.verifier))
+	workerZeroTx := zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker))
+	strangerZeroTx := zeroFeeTx(f.stranger, 300_000, commitMsg(t, f.stranger))
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			for step := 0; step < 64; step++ {
+				h := int64(20 + step/4)
+				switch (workerID + step) % 4 {
+				case 0:
+					_ = f.run(f.ctx(h, "0.005"), verifierZeroTx, false)
+				case 1:
+					_ = f.run(f.ctx(h, "0.005").WithIsReCheckTx(true), workerZeroTx, false)
+				case 2:
+					f.dec.observeFinalizedTx(f.ctx(h, ""), verifierZeroTx, uint32(step%2))
+				default:
+					f.dec.observeFinalizedTx(f.ctx(h, ""), strangerZeroTx, 1)
+					f.dec.observeFinalizedTx(f.ctx(h, ""), verifierPaidTx, 0)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+// Failures far apart are not a pattern: an honest signer refused once in a while
+// is never cooled down.
+func TestV1FeeExemptionFailureCountExpires(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	verifierTx := zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier))
+	const apart = defaultV1FeeBypassFailureWindowBlocks + 1
+
+	height := int64(10)
+	for i := 0; i < 5; i++ {
+		f.dec.observeFinalizedTx(f.ctx(height, ""), verifierTx, 1)
+		require.NoErrorf(t, f.run(f.ctx(height+1, "0.005"), verifierTx, false), "after failure %d", i+1)
+		height += apart
+	}
+	// The last failure was at height-apart; one within the window completes the pair.
+	last := height - apart + defaultV1FeeBypassFailureWindowBlocks
+	f.dec.observeFinalizedTx(f.ctx(last, ""), verifierTx, 1)
+	require.ErrorIs(t, f.run(f.ctx(last+1, "0.005"), verifierTx, false), sdkerrors.ErrInsufficientFee)
+}
+
+// Even a signer that was cooled down for a persistent refusal can still meet the
+// shortest deadline of its other tasks.
+func TestV1FeeExemptionCooldownIsShorterThanProtocolWindows(t *testing.T) {
+	require.Less(t, 2*uint64(defaultV1FeeBypassFailureCooldownBlocks), tasktypes.RecommendedReuploadWindowBlocks)
+	require.Less(t, 2*uint64(defaultV1FeeBypassFailureCooldownBlocks), tasktypes.RecommendedUploadWindowBlocks)
 }

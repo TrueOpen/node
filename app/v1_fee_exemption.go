@@ -1,6 +1,7 @@
 package app
 
 import (
+	"container/list"
 	"context"
 	"sort"
 	"sync"
@@ -107,7 +108,23 @@ type v1FeeExemptionLimits struct {
 	maxGasPerCortexTx      uint64
 	maxGasPerBuilderTx     uint64
 	maxMsgsPerTx           int
+	failureThreshold       uint32
+	failureWindowBlocks    int64
+	failureCooldownBlocks  int64
+	maxTrackedFailures     int
 }
+
+const (
+	defaultV1FeeBypassFailureThreshold = uint32(2)
+	// A failure is forgotten when the signer's next one comes more than this
+	// many blocks later.
+	defaultV1FeeBypassFailureWindowBlocks = int64(20)
+	// The cooldown blocks every free message of the signer, also those of its
+	// other tasks, so it stays far below the shortest protocol window a signer
+	// has to meet (reupload_window_blocks, 150).
+	defaultV1FeeBypassFailureCooldownBlocks = int64(20)
+	defaultV1FeeBypassMaxTrackedFailures    = 4096
+)
 
 func recommendedV1FeeExemptionLimits() v1FeeExemptionLimits {
 	return v1FeeExemptionLimits{
@@ -116,7 +133,127 @@ func recommendedV1FeeExemptionLimits() v1FeeExemptionLimits {
 		maxGasPerCortexTx:      hubtypes.RecommendedV1FeeBypassMaxGasPerCortexTx,
 		maxGasPerBuilderTx:     hubtypes.RecommendedV1FeeBypassMaxGasPerBuilderTx,
 		maxMsgsPerTx:           hubtypes.V1FeeBypassMaxMsgsPerTx,
+		failureThreshold:       defaultV1FeeBypassFailureThreshold,
+		failureWindowBlocks:    defaultV1FeeBypassFailureWindowBlocks,
+		failureCooldownBlocks:  defaultV1FeeBypassFailureCooldownBlocks,
+		maxTrackedFailures:     defaultV1FeeBypassMaxTrackedFailures,
 	}
+}
+
+type v1FeeFailureEntry struct {
+	signer              string
+	consecutiveFailures uint32
+	lastFailureHeight   int64
+	cooldownUntilHeight int64
+}
+
+// v1FeeFailureCooldownTracker bounds local CheckTx zero-fee admission for
+// signers whose finalized zero-fee protocol transactions repeatedly fail.
+// It resides strictly in local node memory and is consulted only during
+// CheckTx/ReCheckTx, never during FinalizeBlock, ProcessProposal, or simulate.
+type v1FeeFailureCooldownTracker struct {
+	threshold      uint32
+	windowBlocks   int64
+	cooldownBlocks int64
+	maxEntries     int
+	order          *list.List
+	bySigner       map[string]*list.Element
+}
+
+func newV1FeeFailureCooldownTracker(threshold uint32, windowBlocks, cooldownBlocks int64, maxEntries int) v1FeeFailureCooldownTracker {
+	return v1FeeFailureCooldownTracker{
+		threshold:      threshold,
+		windowBlocks:   windowBlocks,
+		cooldownBlocks: cooldownBlocks,
+		maxEntries:     maxEntries,
+		order:          list.New(),
+		bySigner:       make(map[string]*list.Element),
+	}
+}
+
+func (t *v1FeeFailureCooldownTracker) isCoolingDown(signer string, height int64) bool {
+	if t == nil || t.bySigner == nil {
+		return false
+	}
+	elem, ok := t.bySigner[signer]
+	if !ok {
+		return false
+	}
+	entry := elem.Value.(*v1FeeFailureEntry)
+	if entry.cooldownUntilHeight == 0 {
+		return false
+	}
+	if height > entry.cooldownUntilHeight {
+		t.order.Remove(elem)
+		delete(t.bySigner, signer)
+		return false
+	}
+	return true
+}
+
+func (t *v1FeeFailureCooldownTracker) recordSuccess(signer string, height int64) {
+	if t == nil || t.bySigner == nil {
+		return
+	}
+	elem, ok := t.bySigner[signer]
+	if !ok {
+		return
+	}
+	entry := elem.Value.(*v1FeeFailureEntry)
+	if entry.cooldownUntilHeight != 0 && height <= entry.cooldownUntilHeight {
+		return
+	}
+	t.order.Remove(elem)
+	delete(t.bySigner, signer)
+}
+
+func (t *v1FeeFailureCooldownTracker) recordZeroFeeFailure(signer string, height int64) {
+	if t == nil || t.threshold == 0 || t.cooldownBlocks <= 0 || t.maxEntries <= 0 || signer == "" {
+		return
+	}
+	if t.order == nil {
+		t.order = list.New()
+	}
+	if t.bySigner == nil {
+		t.bySigner = make(map[string]*list.Element)
+	}
+	if elem, ok := t.bySigner[signer]; ok {
+		entry := elem.Value.(*v1FeeFailureEntry)
+		if entry.cooldownUntilHeight != 0 && height > entry.cooldownUntilHeight {
+			entry.consecutiveFailures = 0
+			entry.cooldownUntilHeight = 0
+		}
+		if entry.cooldownUntilHeight == 0 && height-entry.lastFailureHeight > t.windowBlocks {
+			entry.consecutiveFailures = 0
+		}
+		entry.consecutiveFailures++
+		entry.lastFailureHeight = height
+		if entry.consecutiveFailures >= t.threshold {
+			if nextUntil := height + t.cooldownBlocks; nextUntil > entry.cooldownUntilHeight {
+				entry.cooldownUntilHeight = nextUntil
+			}
+		}
+		t.order.MoveToBack(elem)
+		return
+	}
+	for len(t.bySigner) >= t.maxEntries {
+		front := t.order.Front()
+		if front == nil {
+			break
+		}
+		oldest := front.Value.(*v1FeeFailureEntry)
+		t.order.Remove(front)
+		delete(t.bySigner, oldest.signer)
+	}
+	entry := &v1FeeFailureEntry{
+		signer:              signer,
+		consecutiveFailures: 1,
+		lastFailureHeight:   height,
+	}
+	if entry.consecutiveFailures >= t.threshold {
+		entry.cooldownUntilHeight = height + t.cooldownBlocks
+	}
+	t.bySigner[signer] = t.order.PushBack(entry)
 }
 
 // v1FeeExemptionDecorator runs after the gas meter is set up and ValidateBasic
@@ -134,10 +271,18 @@ type v1FeeExemptionDecorator struct {
 	height    int64
 	perSigner map[string]uint32
 	gas       uint64
+	failures  v1FeeFailureCooldownTracker
 }
 
 func newV1FeeExemptionDecorator(hub v1FeeExemptionState, builder v1BuilderServiceState, codec address.Codec, limits v1FeeExemptionLimits) *v1FeeExemptionDecorator {
-	return &v1FeeExemptionDecorator{hub: hub, builder: builder, codec: codec, limits: limits, perSigner: map[string]uint32{}}
+	return &v1FeeExemptionDecorator{
+		hub:       hub,
+		builder:   builder,
+		codec:     codec,
+		limits:    limits,
+		perSigner: map[string]uint32{},
+		failures:  newV1FeeFailureCooldownTracker(limits.failureThreshold, limits.failureWindowBlocks, limits.failureCooldownBlocks, limits.maxTrackedFailures),
+	}
 }
 
 // v1FeeExemptCandidate is a transaction whose messages are all exemptable and
@@ -237,8 +382,12 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 func (d *v1FeeExemptionDecorator) reserve(ctx sdk.Context, c v1FeeExemptCandidate) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if height := ctx.BlockHeight(); height != d.height {
+	height := ctx.BlockHeight()
+	if height != d.height {
 		d.height, d.perSigner, d.gas = height, map[string]uint32{}, 0
+	}
+	if d.failures.isCoolingDown(c.signer, height) {
+		return false
 	}
 	limit := d.limits.maxTxsPerCortexSigner
 	if c.builder {
@@ -265,6 +414,66 @@ func (d *v1FeeExemptionDecorator) release(ctx sdk.Context, c v1FeeExemptCandidat
 	if d.gas >= c.gasWanted {
 		d.gas -= c.gasWanted
 	}
+}
+
+// observeFinalizedTx records the finalized execution outcome of a single-signer
+// V1 protocol transaction in the node-local CheckTx cooldown tracker. The
+// caller passes only successes and message execution failures
+// (countsAsV1MessageFailure).
+//
+// An active cooldown entry remains in force until its expiry height elapses;
+// only pre-threshold failure counts or expired cooldown entries are cleared on
+// a succeeded execution. Failed zero-fee transactions are recorded only when
+// the signer holds an active on-chain exemption role for every message in tx.
+func (d *v1FeeExemptionDecorator) observeFinalizedTx(ctx sdk.Context, tx sdk.Tx, code uint32) {
+	if d == nil || tx == nil {
+		return
+	}
+	height := ctx.BlockHeight()
+	if height <= 0 {
+		return
+	}
+	msgs := tx.GetMsgs()
+	if len(msgs) == 0 || len(msgs) > d.limits.maxMsgsPerTx {
+		return
+	}
+	for _, msg := range msgs {
+		if _, known := v1FeeExemptRoles[sdk.MsgTypeURL(msg)]; !known {
+			return
+		}
+	}
+	feeTx, ok := tx.(sdk.FeeTx)
+	if !ok || len(feeTx.FeeGranter()) != 0 {
+		return
+	}
+	sigTx, ok := tx.(authsigning.SigVerifiableTx)
+	if !ok {
+		return
+	}
+	signers, err := sigTx.GetSigners()
+	if err != nil || len(signers) != 1 {
+		return
+	}
+	signer, err := d.codec.BytesToString(signers[0])
+	if err != nil || signer == "" {
+		return
+	}
+	if code == 0 {
+		d.mu.Lock()
+		d.failures.recordSuccess(signer, height)
+		d.mu.Unlock()
+		return
+	}
+	if !feeTx.GetFee().IsZero() {
+		return
+	}
+	candidate, eligible := d.evaluate(ctx.WithGasMeter(storetypes.NewInfiniteGasMeter()), tx)
+	if !eligible || !candidate.zeroFee || candidate.signer == "" {
+		return
+	}
+	d.mu.Lock()
+	d.failures.recordZeroFeeFailure(candidate.signer, height)
+	d.mu.Unlock()
 }
 
 func (d *v1FeeExemptionDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
