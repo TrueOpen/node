@@ -4182,6 +4182,15 @@
           "format": "uint64",
           "type": "string"
         },
+        "royalty_bps": {
+          "description": "Author royalty under fee rule 4, in basis points of the compute and model\npool of every task served by this profile version (at most 10000; the\nchain applies at most TaskFeeParamsV1.royalty_cap_bps). 0 for a public\nmodel. Fee rules 2 and 3 ignore it. The registration projection lists it\nonly when it is non-zero, so a profile without a royalty keeps its digest.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "royalty_payee": {
+          "description": "Account the royalty is credited to; empty means the model's\nproposer_address. Listed by the registration projection only when set.",
+          "type": "string"
+        },
         "verify_ratio_bps": {
           "format": "int64",
           "type": "integer"
@@ -5746,6 +5755,35 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.BuilderTeeAttestationState": {
+      "description": "BuilderTeeAttestationState is the latest TEE record of one Builder. It is\nstored and served only: no check of the attestation is made, and it changes\nneither dispatch nor the Builder share.",
+      "properties": {
+        "builder_address": {
+          "type": "string"
+        },
+        "recorded_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "tee_attestation": {
+          "description": "Opaque attestation bytes, at most TaskFeeParamsV1.max_tee_attestation_bytes.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+          "format": "byte",
+          "type": "string"
+        },
+        "tee_attestation_hash": {
+          "description": "SHA-256 of tee_attestation.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "tee_type": {
+          "$ref": "#/definitions/task.v1.TeeTypeV1"
         }
       },
       "type": "object"
@@ -7367,6 +7405,29 @@
       },
       "type": "object"
     },
+    "task.v1.PendingTaskFeeChangeState": {
+      "description": "PendingTaskFeeChangeState is a governance change of TaskFeeParamsV1 fields\n10-15 waiting out fee_change_notice_blocks. Admission keeps reading the fee\nsection in force until effective_height; at the end of that block the\npending fields replace the live ones as a new params version. A later\ngovernance change replaces a pending one and restarts its notice.",
+      "properties": {
+        "effective_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "fee": {
+          "$ref": "#/definitions/task.v1.TaskFeeParamsV1",
+          "description": "The whole fee section that takes effect; only fields 10-15 differ from\nthe section in force when the change was scheduled."
+        },
+        "scheduled_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "scheduled_params_version": {
+          "description": "params_version of the governance update that scheduled it.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.PrefillCompensationV1": {
       "description": "PrefillCompensationV1 defines the canonical PrefillCompensationV1 fields.",
       "properties": {
@@ -7545,6 +7606,15 @@
       },
       "type": "object"
     },
+    "task.v1.QueryBuilderTeeResponse": {
+      "description": "QueryBuilderTeeResponse returns the Builder's TEE record.",
+      "properties": {
+        "record": {
+          "$ref": "#/definitions/task.v1.BuilderTeeAttestationState"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryDataUnavailableReportsResponse": {
       "description": "QueryDataUnavailableReportsResponse walks the fixed verifier-slot order; after\nterminal task compaction the RPC returns NotFound.\nQueryDataUnavailableReportsResponse defines the QueryDataUnavailableReportsResponse wire type.",
       "properties": {
@@ -7683,6 +7753,15 @@
       "properties": {
         "sequence": {
           "$ref": "#/definitions/task.v1.OrderSequenceState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryPendingFeeChangeResponse": {
+      "description": "QueryPendingFeeChangeResponse returns the pending fee change, if any.",
+      "properties": {
+        "pending": {
+          "$ref": "#/definitions/task.v1.PendingTaskFeeChangeState"
         }
       },
       "type": "object"
@@ -8753,7 +8832,7 @@
     },
     "task.v1.SettlementItemKindV1": {
       "default": "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
-      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.",
+      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.\n - SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE: The Validator share, sent to fee_collector. No beneficiary. Fee rule 4\nonly. Under fee rule 4 ROUTING_FEE is the TEE Builder share, MODEL_REVENUE\nthe author royalty, NETWORK_FEE the treasury share and UNPAID_SEAT the\naudit pool share of a V1 task.",
       "enum": [
         "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
         "SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE",
@@ -8764,7 +8843,8 @@
         "SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT",
         "SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE",
         "SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT",
-        "SETTLEMENT_ITEM_KIND_V1_REFUND"
+        "SETTLEMENT_ITEM_KIND_V1_REFUND",
+        "SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE"
       ],
       "type": "string"
     },
@@ -8775,7 +8855,7 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "beneficiary": {
-          "description": "Empty for NETWORK_FEE and UNPAID_SEAT.",
+          "description": "Empty for NETWORK_FEE, UNPAID_SEAT and VALIDATOR_FEE.",
           "type": "string"
         },
         "held_for_batch": {
@@ -8789,7 +8869,7 @@
       "type": "object"
     },
     "task.v1.SettlementPlanV1": {
-      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
+      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present. A fee rule 4 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-28 followed by fields 29-33, both\npayees present, and fields 29-33 are zero under fee rules 2 and 3.\n\nFee rule 4 reads the plan as follows. T is worker_gross before the split\nbelow (the list price of the billed work units); when the verdict is PASS\nand the Worker is not falsified, treasury_fee, routing_fee (the TEE\nBuilder share), validator_fee, model_revenue (the author royalty), every\nverifier net, the audit pool share in unpaid_seat_total and worker_gross\nadd up to T, each share floored and the rounding remainder left to the\nWorker. worker_gross is then the Worker's compute share, worker_maintenance\nis 0 and maintenance_fee is treasury_fee + unpaid_seat_total. Otherwise\nonly the Verifier seats are charged and the rest is refunded.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
       "properties": {
         "effective_verify_round": {
           "format": "int64",
@@ -8882,9 +8962,25 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "treasury_bps": {
+          "description": "Fee rule 4 only. treasury_fee = floor(T * treasury_bps / 10000), sent to\nhub_treasury as part of maintenance_fee.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "treasury_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
         "unpaid_seat_total": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Seats of anchor-audit panel members that did not vote, already included in\nmaintenance_fee and sent to the treasury with it."
+        },
+        "validator_bps": {
+          "description": "validator_fee = floor(T * validator_bps / 10000), sent to fee_collector\nand paid out to the Validators by x/distribution.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "validator_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
         },
         "verifier_payouts": {
           "items": {
@@ -8895,6 +8991,11 @@
         },
         "verifier_slot_gross": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "verify_share_bps": {
+          "description": "The verify share rate frozen at admission.",
+          "format": "int64",
+          "type": "integer"
         },
         "work_unit": {
           "format": "uint64",
@@ -9248,8 +9349,17 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "treasury_bps_snapshot": {
+          "description": "Fee rule 4 reuses fields 7-24 and adds 25-26, all frozen at admission:\nworker_max is the list price of the order's maximum work (T at most),\nverify_max is 0, verify_ratio_bps_snapshot is TaskFeeParamsV1\nverify_share_bps, maintenance_rate_bps_snapshot is 0, the routing fee\nfields carry the TEE Builder share (builder_bps, paid to the recording\nBuilder) and the model revenue fields carry the author royalty (the\nprofile's royalty_bps as admitted, paid to its royalty payee). Neither\nmaximum is reserved on top of the order under fee rule 4: both shares are\ntaken out of T. Fields 25-26 stay zero under fee rules 2 and 3.",
+          "format": "int64",
+          "type": "integer"
+        },
         "tx_fee_reserve_remaining": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_bps_snapshot": {
+          "format": "int64",
+          "type": "integer"
         },
         "verify_max": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -9695,14 +9805,24 @@
       "type": "object"
     },
     "task.v1.TaskFeeParamsV1": {
-      "description": "TaskFeeParamsV1 freezes the Phase 0 billing and reimbursement rule.\n\nThe TRUEOPEN_TASK_PARAMS_V1 frame of this message depends on the body's own\nfee_rule_version: a version 2 body frames fields 1-7 only, so a historical\nversion 2 parameter row keeps the commitment it was published with; a\nversion 3 body frames fields 1-9.",
+      "description": "TaskFeeParamsV1 freezes the Phase 0 billing and reimbursement rule.\n\nThe TRUEOPEN_TASK_PARAMS_V1 frame of this message depends on the body's own\nfee_rule_version: a version 2 body frames fields 1-7 only, so a historical\nversion 2 parameter row keeps the commitment it was published with; a\nversion 3 body frames fields 1-9, so a version 3 row keeps its commitment\ntoo; a version 4 body frames fields 1-17.",
       "properties": {
+        "builder_bps": {
+          "description": "Share of T credited to the TEE Builder that recorded the task, in basis\npoints.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_change_notice_blocks": {
+          "description": "Blocks a governance change of fields 10-15 waits before new tasks are\nadmitted under it; the change is recorded as pending until then. Also\nthe wait of a raised royalty in a new profile version of the same model.",
+          "format": "uint64",
+          "type": "string"
+        },
         "fee_policy_version": {
           "format": "uint64",
           "type": "string"
         },
         "fee_rule_version": {
-          "description": "2 is PHASE0_PER_OUTPUT_TOKEN_V2, 3 is PHASE0_PER_OUTPUT_TOKEN_V3, which adds\nthe routing fee and the model revenue. The current body carries 3. It is\nchanged by an upgrade migration only, never by a parameter update, and is\nfrozen into every task at admission.",
+          "description": "2 is PHASE0_PER_OUTPUT_TOKEN_V2, 3 is PHASE0_PER_OUTPUT_TOKEN_V3, which adds\nthe routing fee and the model revenue, and 4 is PROTOCOL_FEE_SPLIT_V4,\nwhich splits what the user pays (the list price, with no verify share on\ntop) into the treasury, Builder, Validator, author royalty and compute\nshares. It is changed by genesis or an upgrade migration only, never by a\nparameter update, and is frozen into every task at admission.",
           "format": "uint64",
           "type": "string"
         },
@@ -9724,6 +9844,11 @@
         "max_reimbursement_per_tx": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "max_tee_attestation_bytes": {
+          "description": "Upper bound of the attestation bytes of a Builder TEE record; 0 refuses\nevery record.",
+          "format": "int64",
+          "type": "integer"
+        },
         "model_revenue_bps": {
           "description": "Share of the inference charge, in basis points (at most 10000), paid on top\nof the order to the address that registered the model. Fee rule 3 only;\nzero in a version 2 body.",
           "format": "int64",
@@ -9731,6 +9856,31 @@
         },
         "routing_fee_bps": {
           "description": "Share of the inference charge, in basis points (at most 10000), paid on top\nof the order to the Builder that recorded the task. Fee rule 3 only; zero in\na version 2 body.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "royalty_cap_bps": {
+          "description": "Upper bound of a profile's PricingProfile.royalty_bps; a larger profile\nvalue is applied as this cap.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "slash_appeal_window_blocks": {
+          "description": "Blocks a confirmed slash waits for review before it executes. Only 0\n(slash at once) is accepted: the review authority is not decided yet.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "treasury_bps": {
+          "description": "Fields 10-17 belong to fee rule 4 and are zero in a version 2 or 3 body.\nUnder fee rule 4 maintenance_rate_bps, routing_fee_bps and\nmodel_revenue_bps must be zero: the shares below replace them.\n\nShare of T (what the user pays for the task) sent to the protocol\ntreasury (hub_treasury), in basis points.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "validator_bps": {
+          "description": "Share of T sent to the fee_collector account, which x/distribution\npays out to the Validators by bonded stake, in basis points.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verify_share_bps": {
+          "description": "Share of the compute part C = (T - treasury - builder - validator) -\nroyalty that pays the Verifiers of a task selected for verification, in\nbasis points. It replaces PricingProfile.verify_ratio_bps, which fee rule\n4 ignores.",
           "format": "int64",
           "type": "integer"
         }
@@ -10125,7 +10275,22 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "treasury_bps": {
+          "description": "Fields 39-43 copy SettlementPlanV1 fields 29-33; zero under fee rules 2\nand 3.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "treasury_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
         "unpaid_seat_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "validator_fee": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "verdict": {
@@ -10137,6 +10302,10 @@
         },
         "verifier_slot_gross": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "verify_share_bps": {
+          "format": "int64",
+          "type": "integer"
         },
         "work_unit": {
           "format": "uint64",
@@ -10495,6 +10664,18 @@
         }
       },
       "type": "object"
+    },
+    "task.v1.TeeTypeV1": {
+      "default": "TEE_TYPE_V1_UNSPECIFIED",
+      "description": "TeeTypeV1 names the trusted execution environment a Builder declares. The\nchain records it and does not verify it.\n\n - TEE_TYPE_V1_UNSPECIFIED: Unset; rejected.\n - TEE_TYPE_V1_NONE: The Builder declares that it runs without a TEE.\n - TEE_TYPE_V1_INTEL_TDX: Intel TDX.\n - TEE_TYPE_V1_AMD_SEV_SNP: AMD SEV-SNP.\n - TEE_TYPE_V1_OTHER: Any other environment, named inside the attestation.",
+      "enum": [
+        "TEE_TYPE_V1_UNSPECIFIED",
+        "TEE_TYPE_V1_NONE",
+        "TEE_TYPE_V1_INTEL_TDX",
+        "TEE_TYPE_V1_AMD_SEV_SNP",
+        "TEE_TYPE_V1_OTHER"
+      ],
+      "type": "string"
     },
     "task.v1.V1AuditMaterialViewV1": {
       "description": "V1AuditMaterialViewV1 is the material-relevant part of one task's V1 audit.",
@@ -14611,6 +14792,37 @@
         ]
       }
     },
+    "/TrueOpen/task/v1/builder_tee/{builder_address}": {
+      "get": {
+        "operationId": "Query_BuilderTee",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "builder_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryBuilderTeeResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BuilderTee returns a Builder's TEE record (fee rule 4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/dispatch_challenge/{challenge_id}": {
       "get": {
         "operationId": "Query_DispatchChallenge",
@@ -14860,6 +15072,29 @@
           }
         },
         "summary": "Params returns Task parameters.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/pending_fee_change": {
+      "get": {
+        "operationId": "Query_PendingFeeChange",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryPendingFeeChangeResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PendingFeeChange returns the fee rule 4 rate change waiting out its\nnotice, if any.",
         "tags": [
           "Query"
         ]

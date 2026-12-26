@@ -184,9 +184,9 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		if err != nil {
 			return err
 		}
-		share, ok := mulDivFloorRound(gross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
-		if !ok {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "verify share overflows")
+		share, err := types.TaskVerifyShareOfGross(budget, gross)
+		if err != nil {
+			return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 		}
 		verifyIn = share
 	}

@@ -277,6 +277,8 @@ func (k Keeper) reconstructSettlementPlan(ctx context.Context, settlement types.
 		UnpaidSeatTotal: settlement.UnpaidSeatTotal,
 		RoutingFeeBps:   settlement.RoutingFeeBps, RoutingFeePayee: settlement.RoutingFeePayee, RoutingFee: settlement.RoutingFee,
 		ModelRevenueBps: settlement.ModelRevenueBps, ModelRevenuePayee: settlement.ModelRevenuePayee, ModelRevenue: settlement.ModelRevenue,
+		TreasuryBps: settlement.TreasuryBps, TreasuryFee: settlement.TreasuryFee, ValidatorBps: settlement.ValidatorBps,
+		ValidatorFee: settlement.ValidatorFee, VerifyShareBps: settlement.VerifyShareBps,
 	}
 	hash, err := types.SettlementPlanHash(sdkContextFrom(ctx).ChainID(), plan)
 	if err != nil || !bytes.Equal(hash[:], settlement.SettlementPlanHash) {

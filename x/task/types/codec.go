@@ -75,6 +75,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgSubmitDLEQFaultProof{}, "trueopen/x/task/MsgSubmitDLEQFaultProof"},
 	{&MsgReportMalformedOpening{}, "trueopen/x/task/MsgReportMalformedOpening"},
 	{&MsgSubmitMalformedOpeningVote{}, "trueopen/x/task/MsgSubmitMalformedOpeningVote"},
+	{&MsgRecordBuilderTee{}, "trueopen/x/task/MsgRecordBuilderTee"},
 }
 
 // RegisterInterfaces registers all Task-owned transaction messages.

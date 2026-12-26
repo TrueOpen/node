@@ -102,6 +102,13 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if overflow {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "params_version overflow")
 	}
+	// Fee rule 4: a change of the shares or of the notice waits out the notice
+	// in force; the rest of the update takes effect now.
+	applied, pendingFee, err := m.k.scheduleFeeRuleV4Change(ctx, current, req.Params, newVersion)
+	if err != nil {
+		return nil, err
+	}
+	req.Params = applied
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	paramsHash, err := types.TaskParamsHashV1(sdkCtx.ChainID(), newVersion, req.Params)
 	if err != nil {
@@ -131,6 +138,17 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	}
 	if err := m.k.ParamsMeta.Set(cache, nextMeta); err != nil {
 		return nil, err
+	}
+	if pendingFee != nil {
+		if err := m.k.FeeV4.PendingFeeChange.Set(cache, *pendingFee); err != nil {
+			return nil, err
+		}
+		if err := emitTypedEvent(cache, &types.EventTaskFeeChangeScheduled{
+			ScheduledHeight: pendingFee.ScheduledHeight, EffectiveHeight: pendingFee.EffectiveHeight,
+			ScheduledParamsVersion: pendingFee.ScheduledParamsVersion,
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if err := emitTypedEvent(cache, &types.EventTaskParamsUpdated{
 		OldVersion: meta.ParamsVersion,

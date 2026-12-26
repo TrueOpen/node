@@ -134,9 +134,12 @@ func TestTaskParamsHashCoversEveryField(t *testing.T) {
 	seen := map[string]string{hex.EncodeToString(unmutated): "<unmutated>"}
 	mutations := taskParamsFieldMutations(t, makeBase)
 	require.NotEmpty(t, mutations)
+	skipped := 0
 	for path, mutated := range mutations {
-		// Fee rule 3 fields are omitted from the fee_rule_version 2 frame by contract.
-		if path == "params.Fee.RoutingFeeBps" || path == "params.Fee.ModelRevenueBps" {
+		// Fee rule 3 and fee rule 4 fields are omitted from the
+		// fee_rule_version 2 frame by contract.
+		if path == "params.Fee.RoutingFeeBps" || path == "params.Fee.ModelRevenueBps" || feeRule4ParamsPaths[path] {
+			skipped++
 			continue
 		}
 		digest := taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, mutated)
@@ -146,7 +149,84 @@ func TestTaskParamsHashCoversEveryField(t *testing.T) {
 		}
 		seen[hash] = path
 	}
-	require.Len(t, seen, len(mutations)-2+1)
+	require.Equal(t, 2+len(feeRule4ParamsPaths), skipped)
+	require.Len(t, seen, len(mutations)-skipped+1)
+}
+
+// feeRule4ParamsPaths are TaskFeeParamsV1 fields 10-17, framed only in a fee
+// rule 4 body.
+var feeRule4ParamsPaths = map[string]bool{
+	"params.Fee.TreasuryBps": true, "params.Fee.BuilderBps": true, "params.Fee.ValidatorBps": true,
+	"params.Fee.VerifyShareBps": true, "params.Fee.RoyaltyCapBps": true, "params.Fee.FeeChangeNoticeBlocks": true,
+	"params.Fee.SlashAppealWindowBlocks": true, "params.Fee.MaxTeeAttestationBytes": true,
+}
+
+// A fee rule 4 body frames every fee field, the eight new ones included, and
+// a fee rule 3 body hashes exactly as it did before fee rule 4 existed: the
+// new fields are not framed, and a fee rule 3 body that sets one is refused.
+func TestTaskParamsHashFeeRule4FramesEveryFeeField(t *testing.T) {
+	base := DefaultTaskParamsV2()
+	base.Fee.FeeRuleVersion = TaskFeeRuleVersionV3
+	ruleThree := taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, base)
+	ruleFour := base.WithFeeRuleV4()
+	require.Equal(t, TaskFeeRuleVersionV4, ruleFour.Fee.FeeRuleVersion)
+	require.NotEqual(t, ruleThree, taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, ruleFour))
+
+	seen := map[string]bool{hex.EncodeToString(taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, ruleFour)): true}
+	for path, mutate := range map[string]func(*TaskFeeParamsV1){
+		"treasury_bps":               func(f *TaskFeeParamsV1) { f.TreasuryBps++ },
+		"builder_bps":                func(f *TaskFeeParamsV1) { f.BuilderBps++ },
+		"validator_bps":              func(f *TaskFeeParamsV1) { f.ValidatorBps++ },
+		"verify_share_bps":           func(f *TaskFeeParamsV1) { f.VerifyShareBps++ },
+		"royalty_cap_bps":            func(f *TaskFeeParamsV1) { f.RoyaltyCapBps++ },
+		"fee_change_notice_blocks":   func(f *TaskFeeParamsV1) { f.FeeChangeNoticeBlocks++ },
+		"slash_appeal_window_blocks": func(f *TaskFeeParamsV1) { f.SlashAppealWindowBlocks++ },
+		"max_tee_attestation_bytes":  func(f *TaskFeeParamsV1) { f.MaxTeeAttestationBytes++ },
+	} {
+		mutated := ruleFour
+		mutate(&mutated.Fee)
+		hash := hex.EncodeToString(taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, mutated))
+		require.False(t, seen[hash], "%s is not framed", path)
+		seen[hash] = true
+
+		// The same field on a fee rule 3 body is not framed and is refused.
+		ruleThreeMutated := base
+		mutate(&ruleThreeMutated.Fee)
+		require.Equal(t, ruleThree, taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, ruleThreeMutated), path)
+		require.Error(t, validateFeeParams(ruleThreeMutated.Fee, false), path)
+	}
+}
+
+func TestFeeRule4ParamsValidation(t *testing.T) {
+	base := DefaultTaskParamsV2()
+	base.Fee.FeeRuleVersion = TaskFeeRuleVersionV3
+	fee := base.WithFeeRuleV4().Fee
+	require.NoError(t, validateFeeParams(fee, false))
+	require.Equal(t, uint32(550), fee.TreasuryBps)
+	require.Equal(t, uint32(25), fee.BuilderBps)
+	require.Equal(t, uint32(25), fee.ValidatorBps)
+	require.Equal(t, uint32(909), fee.VerifyShareBps)
+	require.Equal(t, uint32(2000), fee.RoyaltyCapBps)
+	require.Equal(t, uint32(16_384), fee.MaxTeeAttestationBytes)
+	require.Equal(t, uint64(0), fee.SlashAppealWindowBlocks)
+
+	for name, mutate := range map[string]func(*TaskFeeParamsV1){
+		"maintenance":       func(f *TaskFeeParamsV1) { f.MaintenanceRateBps = 1 },
+		"routing":           func(f *TaskFeeParamsV1) { f.RoutingFeeBps = 1 },
+		"model revenue":     func(f *TaskFeeParamsV1) { f.ModelRevenueBps = 1 },
+		"protocol over 100": func(f *TaskFeeParamsV1) { f.TreasuryBps = 9_980 },
+		"verify share":      func(f *TaskFeeParamsV1) { f.VerifyShareBps = 10_001 },
+		"royalty cap":       func(f *TaskFeeParamsV1) { f.RoyaltyCapBps = 10_001 },
+		"appeal window":     func(f *TaskFeeParamsV1) { f.SlashAppealWindowBlocks = 1 },
+		"tee cap":           func(f *TaskFeeParamsV1) { f.MaxTeeAttestationBytes = MaxTeeAttestationBytesHardCapV4 + 1 },
+	} {
+		bad := fee
+		mutate(&bad)
+		require.Error(t, validateFeeParams(bad, false), name)
+	}
+	// The Default constants are untouched: a default body is still fee rule 3
+	// or older and carries none of the new fields.
+	require.False(t, DefaultTaskParams().Fee.FeeRuleVersion == TaskFeeRuleVersionV4)
 }
 
 func taskParamsHashUncheckedForTest(t *testing.T, chainID string, version uint64, params TaskParamsV1) []byte {

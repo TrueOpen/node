@@ -102,6 +102,10 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.initV1Genesis(cache, genesis); err != nil {
 		return err
 	}
+	// Fee rule 4: the pending fee change and the Builder TEE records.
+	if err := k.initFeeRuleV4Genesis(cache, genesis.FeeRuleV4, genesis.Params); err != nil {
+		return err
+	}
 	write()
 	return nil
 }
@@ -192,7 +196,7 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 		if err != nil {
 			return err
 		}
-		if state.FeeRuleVersion == types.TaskFeeRuleVersionV3 {
+		if state.FeeRuleVersion == types.TaskFeeRuleVersionV3 || state.FeeRuleVersion == types.TaskFeeRuleVersionV4 {
 			// Both fees are credited through the Hub, which accepts only this
 			// chain's canonical addresses: any other form would leave the task
 			// unable to settle.
@@ -1262,6 +1266,11 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	if err := k.exportV1Genesis(ctx, genesis); err != nil {
 		return nil, err
 	}
+	feeRuleV4, err := k.exportFeeRuleV4Genesis(ctx)
+	if err != nil {
+		return nil, err
+	}
+	genesis.FeeRuleV4 = feeRuleV4
 	if err := genesis.Validate(); err != nil {
 		return nil, fmt.Errorf("exported task genesis is invalid: %w", err)
 	}

@@ -24,6 +24,10 @@ type ProfileStateSnapshot struct {
 	ExecutionSnapshotHash     []byte
 	PricingProfile            shared.PricingProfile
 	RefPrice                  uint64
+	// CreatedHeight and PreviousProfileVersion are read by fee rule 4
+	// admission to hold a raised royalty back for the fee change notice.
+	CreatedHeight          uint64
+	PreviousProfileVersion uint32
 }
 
 type HubParamsSnapshot struct {

@@ -18,8 +18,31 @@ const (
 	TaskFeeRuleVersionV2 = uint64(2)
 	// TaskFeeRuleVersionV3 is PHASE0_PER_OUTPUT_TOKEN_V3: V2 plus the routing
 	// fee and the model revenue the user pays on top of the order.
-	TaskFeeRuleVersionV3   = uint64(3)
+	TaskFeeRuleVersionV3 = uint64(3)
+	// TaskFeeRuleVersionV4 is PROTOCOL_FEE_SPLIT_V4: what the user pays (the
+	// list price, with no verify share on top) is split into the treasury,
+	// TEE Builder, Validator, author royalty and compute shares. It is set at
+	// genesis (or by WithFeeRuleV4 in a future migration) and never by a
+	// parameter update.
+	TaskFeeRuleVersionV4   = uint64(4)
 	TaskFeePolicyVersionV1 = uint64(1)
+)
+
+// Recommended fee rule 4 values for a new chain's genesis. They are not
+// defaults: DefaultParams keeps fee rule 3, and an existing chain's values
+// are historical parameter commitments that only genesis or governance set.
+const (
+	RecommendedTreasuryBpsV4    = uint32(550)
+	RecommendedBuilderBpsV4     = uint32(25)
+	RecommendedValidatorBpsV4   = uint32(25)
+	RecommendedVerifyShareBpsV4 = uint32(909)
+	RecommendedRoyaltyCapBpsV4  = uint32(2_000)
+	// About 30 days at 0.5 s blocks.
+	RecommendedFeeChangeNoticeBlocksV4 = uint64(5_184_000)
+	// 16 KiB.
+	RecommendedMaxTeeAttestationBytesV4 = uint32(16_384)
+	// MaxTeeAttestationBytesHardCapV4 bounds the parameter itself.
+	MaxTeeAttestationBytesHardCapV4 = uint32(1 << 20)
 )
 
 // ValidateFrozenSlashBps is the single bound on the Builder fault rate that
@@ -495,6 +518,28 @@ func (p TaskParamsV1) WithFeeRuleV3() TaskParamsV1 {
 	return p
 }
 
+// WithFeeRuleV4 returns a fee rule 3 body moved to fee rule 4 with the
+// recommended split: the fee rule 3 maintenance, routing fee and model
+// revenue rates, which fee rule 4 replaces, are set to zero. Any other body
+// is returned unchanged. It is for a new chain's genesis and a future
+// migration only; no upgrade plan calls it.
+func (p TaskParamsV1) WithFeeRuleV4() TaskParamsV1 {
+	if p.Fee.FeeRuleVersion != TaskFeeRuleVersionV3 {
+		return p
+	}
+	p.Fee.FeeRuleVersion = TaskFeeRuleVersionV4
+	p.Fee.MaintenanceRateBps, p.Fee.RoutingFeeBps, p.Fee.ModelRevenueBps = 0, 0, 0
+	p.Fee.TreasuryBps = RecommendedTreasuryBpsV4
+	p.Fee.BuilderBps = RecommendedBuilderBpsV4
+	p.Fee.ValidatorBps = RecommendedValidatorBpsV4
+	p.Fee.VerifyShareBps = RecommendedVerifyShareBpsV4
+	p.Fee.RoyaltyCapBps = RecommendedRoyaltyCapBpsV4
+	p.Fee.FeeChangeNoticeBlocks = RecommendedFeeChangeNoticeBlocksV4
+	p.Fee.SlashAppealWindowBlocks = 0
+	p.Fee.MaxTeeAttestationBytes = RecommendedMaxTeeAttestationBytesV4
+	return p
+}
+
 // validate checks the body; anchorLife is the audit life the task retention
 // must exceed: AnchorTotalWindowBlocks for a body that is to be put in force,
 // the bound as it was recorded for a body kept as history
@@ -591,18 +636,25 @@ func validateIsolatedSessionParams(p IsolatedSessionParamsV1) error {
 
 func validateFeeParams(p TaskFeeParamsV1, recorded bool) error {
 	switch {
+	case p.FeeRuleVersion == TaskFeeRuleVersionV4:
+		if err := validateFeeRuleV4Params(p); err != nil {
+			return err
+		}
 	case p.FeeRuleVersion == TaskFeeRuleVersionV3:
 		if p.RoutingFeeBps > BasisPointsMaximum || p.ModelRevenueBps > BasisPointsMaximum {
 			return fmt.Errorf("fee.routing_fee_bps and fee.model_revenue_bps must be <= %d", BasisPointsMaximum)
 		}
+		if FeeRuleV4FieldsSet(p) {
+			return fmt.Errorf("a fee rule %d body must carry zero fee rule %d fields", TaskFeeRuleVersionV3, TaskFeeRuleVersionV4)
+		}
 	case p.FeeRuleVersion == TaskFeeRuleVersionV2 && recorded:
 		// Fee rule 2 has no routing fee or model revenue, and its commitment
 		// does not frame the two rates.
-		if p.RoutingFeeBps != 0 || p.ModelRevenueBps != 0 {
-			return fmt.Errorf("a fee rule %d body must carry zero routing_fee_bps and model_revenue_bps", TaskFeeRuleVersionV2)
+		if p.RoutingFeeBps != 0 || p.ModelRevenueBps != 0 || FeeRuleV4FieldsSet(p) {
+			return fmt.Errorf("a fee rule %d body must carry zero routing_fee_bps, model_revenue_bps and fee rule %d fields", TaskFeeRuleVersionV2, TaskFeeRuleVersionV4)
 		}
 	default:
-		return fmt.Errorf("fee.fee_rule_version must be %d", TaskFeeRuleVersionV3)
+		return fmt.Errorf("fee.fee_rule_version must be %d or %d", TaskFeeRuleVersionV3, TaskFeeRuleVersionV4)
 	}
 	if p.FeePolicyVersion != TaskFeePolicyVersionV1 {
 		return fmt.Errorf("fee.fee_policy_version must be %d", TaskFeePolicyVersionV1)
@@ -615,6 +667,39 @@ func validateFeeParams(p TaskFeeParamsV1, recorded bool) error {
 	}
 	if _, err := shared.ParseAmount(p.MaxReimbursementPerTask); err != nil {
 		return fmt.Errorf("fee.max_reimbursement_per_task: %w", err)
+	}
+	return nil
+}
+
+// FeeRuleV4FieldsSet reports whether any TaskFeeParamsV1 field 10-17 is set.
+func FeeRuleV4FieldsSet(p TaskFeeParamsV1) bool {
+	return p.TreasuryBps != 0 || p.BuilderBps != 0 || p.ValidatorBps != 0 || p.VerifyShareBps != 0 ||
+		p.RoyaltyCapBps != 0 || p.FeeChangeNoticeBlocks != 0 || p.SlashAppealWindowBlocks != 0 ||
+		p.MaxTeeAttestationBytes != 0
+}
+
+// validateFeeRuleV4Params checks a fee rule 4 fee section. The fee rule 3
+// maintenance, routing fee and model revenue rates must be zero: the treasury,
+// Builder and royalty shares replace them and are taken out of what the user
+// pays rather than added on top.
+func validateFeeRuleV4Params(p TaskFeeParamsV1) error {
+	if p.MaintenanceRateBps != 0 || p.RoutingFeeBps != 0 || p.ModelRevenueBps != 0 {
+		return fmt.Errorf("a fee rule %d body must carry zero maintenance_rate_bps, routing_fee_bps and model_revenue_bps", TaskFeeRuleVersionV4)
+	}
+	protocol := uint64(p.TreasuryBps) + uint64(p.BuilderBps) + uint64(p.ValidatorBps)
+	if protocol > uint64(BasisPointsMaximum) {
+		return fmt.Errorf("fee.treasury_bps + fee.builder_bps + fee.validator_bps must be <= %d", BasisPointsMaximum)
+	}
+	if p.VerifyShareBps > BasisPointsMaximum || p.RoyaltyCapBps > BasisPointsMaximum {
+		return fmt.Errorf("fee.verify_share_bps and fee.royalty_cap_bps must be <= %d", BasisPointsMaximum)
+	}
+	// The review of a confirmed slash is not designed yet, so a slash executes
+	// at once and no window can be configured.
+	if p.SlashAppealWindowBlocks != 0 {
+		return fmt.Errorf("fee.slash_appeal_window_blocks must be 0 until the slash review mechanism is decided")
+	}
+	if p.MaxTeeAttestationBytes > MaxTeeAttestationBytesHardCapV4 {
+		return fmt.Errorf("fee.max_tee_attestation_bytes must be <= %d", MaxTeeAttestationBytesHardCapV4)
 	}
 	return nil
 }
@@ -1422,7 +1507,8 @@ func canonicalIsolatedSessionParamsFields(p IsolatedSessionParamsV1) []shared.Ca
 
 // canonicalTaskFeeParamsFields frames the fee section by the body's own fee
 // rule: a fee rule 2 body frames fields 1-7 only, so a historical body keeps
-// the commitment it was published with, and fee rule 3 appends fields 8-9.
+// the commitment it was published with, fee rule 3 appends fields 8-9 and fee
+// rule 4 appends fields 10-17 after them.
 func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	fields := shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(p.FeeRuleVersion), shared.Uint32BE(p.MaintenanceRateBps),
@@ -1433,7 +1519,16 @@ func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	if p.FeeRuleVersion == TaskFeeRuleVersionV2 {
 		return fields
 	}
-	return append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(p.RoutingFeeBps), shared.Uint32BE(p.ModelRevenueBps))...)
+	fields = append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(p.RoutingFeeBps), shared.Uint32BE(p.ModelRevenueBps))...)
+	if p.FeeRuleVersion == TaskFeeRuleVersionV3 {
+		return fields
+	}
+	return append(fields, shared.RawCanonicalFieldsV1(
+		shared.Uint32BE(p.TreasuryBps), shared.Uint32BE(p.BuilderBps), shared.Uint32BE(p.ValidatorBps),
+		shared.Uint32BE(p.VerifyShareBps), shared.Uint32BE(p.RoyaltyCapBps),
+		shared.Uint64BE(p.FeeChangeNoticeBlocks), shared.Uint64BE(p.SlashAppealWindowBlocks),
+		shared.Uint32BE(p.MaxTeeAttestationBytes),
+	)...)
 }
 
 func canonicalChallengeParamsFields(p ChallengeParamsV1) []shared.CanonicalFieldV1 {

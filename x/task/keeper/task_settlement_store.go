@@ -47,6 +47,11 @@ func (k Keeper) taskSettlementToStore(state types.TaskSettlementState) (internal
 		ModelRevenueBps:                         state.ModelRevenueBps,
 		ModelRevenueAtomicUnits:                 state.ModelRevenue.AtomicUnits,
 		WorkerNetHeldForBatch:                   state.WorkerNetHeldForBatch,
+		TreasuryBps:                             state.TreasuryBps,
+		TreasuryFeeAtomicUnits:                  state.TreasuryFee.AtomicUnits,
+		ValidatorBps:                            state.ValidatorBps,
+		ValidatorFeeAtomicUnits:                 state.ValidatorFee.AtomicUnits,
+		VerifyShareBps:                          state.VerifyShareBps,
 	}
 	for _, payee := range []struct {
 		name    string
@@ -130,6 +135,11 @@ func (k Keeper) ProjectTaskSettlementStore(stored internaltypes.TaskSettlementSt
 		ModelRevenueBps:              stored.ModelRevenueBps,
 		ModelRevenue:                 shared.Amount{AtomicUnits: stored.ModelRevenueAtomicUnits},
 		WorkerNetHeldForBatch:        stored.WorkerNetHeldForBatch,
+		TreasuryBps:                  stored.TreasuryBps,
+		TreasuryFee:                  shared.Amount{AtomicUnits: stored.TreasuryFeeAtomicUnits},
+		ValidatorBps:                 stored.ValidatorBps,
+		ValidatorFee:                 shared.Amount{AtomicUnits: stored.ValidatorFeeAtomicUnits},
+		VerifyShareBps:               stored.VerifyShareBps,
 	}
 	for _, payee := range []struct {
 		name   string

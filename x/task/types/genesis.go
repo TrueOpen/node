@@ -1157,7 +1157,7 @@ func validateExtendedGenesisRows(
 	return nil
 }
 
-// validateFeeRule3Settlements checks a fee rule 3 settlement row against its
+// validateFeeRule3Settlements checks a fee rule 3 or 4 settlement row against its
 // task: while the TaskBudget exists, both payees and both rates equal its
 // snapshot and neither fee exceeds its maximum; and the maintenance is the
 // Worker's, the Verifiers' and the unpaid seats', counted only while no
@@ -1172,17 +1172,22 @@ func validateFeeRule3Settlements(gs GenesisState, payoutMaintenance map[string]u
 		compacting[hex.EncodeToString(cursor.TaskId)] = struct{}{}
 	}
 	for _, settlement := range gs.TaskSettlements {
-		if settlement.FeeRuleVersion != TaskFeeRuleVersionV3 {
+		if settlement.FeeRuleVersion != TaskFeeRuleVersionV3 && settlement.FeeRuleVersion != TaskFeeRuleVersionV4 {
 			continue
 		}
+		feeRule4 := settlement.FeeRuleVersion == TaskFeeRuleVersionV4
 		tid := hex.EncodeToString(settlement.TaskId)
 		if budget, ok := budgets[tid]; ok {
 			if settlement.RoutingFeePayee != budget.RoutingFeePayee || settlement.ModelRevenuePayee != budget.ModelRevenuePayee ||
 				settlement.RoutingFeeBps != budget.RoutingFeeBpsSnapshot || settlement.ModelRevenueBps != budget.ModelRevenueBpsSnapshot {
 				return fmt.Errorf("task settlement %s fee payees or rates differ from the budget snapshot", tid)
 			}
+			if feeRule4 && (settlement.TreasuryBps != budget.TreasuryBpsSnapshot || settlement.ValidatorBps != budget.ValidatorBpsSnapshot ||
+				settlement.VerifyShareBps != budget.VerifyRatioBpsSnapshot) {
+				return fmt.Errorf("task settlement %s fee rule %d rates differ from the budget snapshot", tid, TaskFeeRuleVersionV4)
+			}
 			for _, fee := range []struct {
-				name        string
+				name         string
 				charged, max shared.Amount
 			}{
 				{"routing_fee", settlement.RoutingFee, budget.RoutingFeeMax},
@@ -1214,7 +1219,16 @@ func validateFeeRule3Settlements(gs GenesisState, payoutMaintenance map[string]u
 		}
 		want, overflowWorker := shared.CheckedAddUint64(parts[0], payoutMaintenance[tid])
 		want, overflowSeats := shared.CheckedAddUint64(want, parts[1])
-		if overflowWorker || overflowSeats || want != parts[2] {
+		overflowTreasury := false
+		if feeRule4 {
+			// Fee rule 4 adds the treasury share to the maintenance total.
+			treasury, err := shared.ParseAmount(settlement.TreasuryFee)
+			if err != nil {
+				return fmt.Errorf("task settlement %s treasury_fee: %w", tid, err)
+			}
+			want, overflowTreasury = shared.CheckedAddUint64(want, treasury)
+		}
+		if overflowWorker || overflowSeats || overflowTreasury || want != parts[2] {
 			return fmt.Errorf("task settlement %s maintenance_fee is not the Worker's, the Verifiers' and the unpaid seats' maintenance", tid)
 		}
 	}

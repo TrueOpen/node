@@ -669,6 +669,7 @@ func (f domainGoldenField) encode(t *testing.T, where string) []byte {
 // locally generated digest into a cross-language release vector. These entries
 // therefore remain visible until the Wire vector gap is closed.
 var domainVectorCoverageAllowlistV1 = map[string]string{
+	shared.DomainSettlementPlanV3: "fee rule 4 settlement plan; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestFeeRuleV4SettlementPlanHashGolden in x/task/types",
 	shared.DomainV1HeightSeedDegradedV1:   "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedDualV1:       "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedForcedV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
@@ -840,7 +841,7 @@ func TestDomainVectorCoverageWithoutFieldOrderIsFrozen(t *testing.T) {
 // H_V1, MERKLE_ROOT_V1 or MMR_ROOT_V1 framing and are therefore out of this file's scope.
 // TestDomainRegistryV1FramingCountsAreFrozen pins it against the registry so the
 // arithmetic above cannot drift.
-const domainRegistryNonHFieldsV1Count = 12
+const domainRegistryNonHFieldsV1Count = 13
 
 func TestDomainRegistryV1FramingCountsAreFrozen(t *testing.T) {
 	counts := make(map[shared.Framing]int, 4)

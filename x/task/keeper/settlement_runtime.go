@@ -176,6 +176,8 @@ func (k Keeper) BuildSettlementPlan(
 	case types.TaskFeeRuleVersionV2:
 	case types.TaskFeeRuleVersionV3:
 		feeRule3 = true
+	case types.TaskFeeRuleVersionV4:
+		return k.buildSettlementPlanV4(ctx, inputs, facts, settlementID, reimbursements)
 	default:
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("task fee rule version %d is not registered", inputs.Budget.FeeRuleVersion)
 	}

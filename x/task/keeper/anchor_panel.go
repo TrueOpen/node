@@ -96,8 +96,8 @@ func (k Keeper) anchorPanelFee(ctx context.Context, taskKey types.TaskKey) uint6
 	if !ok {
 		return 0
 	}
-	fee, ok := mulDivFloorRound(workerGross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
-	if !ok {
+	fee, err := types.TaskVerifyShareOfGross(budget, workerGross)
+	if err != nil {
 		return 0
 	}
 	return fee

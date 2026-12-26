@@ -22,7 +22,8 @@ func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerN
 			return nil
 		}
 		if beneficiary == "" && kind != SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE &&
-			kind != SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT {
+			kind != SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT &&
+			kind != SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE {
 			return fmt.Errorf("settlement item %s has an amount but no beneficiary", kind)
 		}
 		items = append(items, SettlementItemV1{Kind: kind, Beneficiary: beneficiary, Amount: shared.NewAmount(amount), HeldForBatch: held})
@@ -47,13 +48,20 @@ func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerN
 	if err != nil {
 		return nil, err
 	}
-	var shareNet, unpaid, routing, model uint64
+	var shareNet, unpaid, routing, model, validator uint64
 	switch plan.FeeRuleVersion {
 	case TaskFeeRuleVersionV2:
 		if err := requireFeeRule2PlanFields(plan); err != nil {
 			return nil, err
 		}
-	case TaskFeeRuleVersionV3:
+	case TaskFeeRuleVersionV3, TaskFeeRuleVersionV4:
+		if plan.FeeRuleVersion == TaskFeeRuleVersionV3 {
+			if err := requireFeeRule3PlanFields(plan); err != nil {
+				return nil, err
+			}
+		} else if validator, err = amount("validator_fee", plan.ValidatorFee); err != nil {
+			return nil, err
+		}
 		shareGross, err := amount("worker_verify_share_gross", plan.WorkerVerifyShareGross)
 		if err != nil {
 			return nil, err
@@ -126,6 +134,9 @@ func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerN
 	if err := add(SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_REFUND, sessionOwner, refund, false); err != nil {
 		return nil, err
 	}
+	if err := add(SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE, "", validator, false); err != nil {
+		return nil, err
+	}
 	return items, nil
 }
 
@@ -140,8 +151,13 @@ func ValidateTaskBudgetFeeRule(budget TaskBudgetState) error {
 			budget.RoutingFeePayee != "" || budget.ModelRevenuePayee != "" {
 			return fmt.Errorf("a fee rule %d task budget must leave the routing fee and model revenue fields empty", TaskFeeRuleVersionV2)
 		}
-		return nil
+		return RequireFeeRuleV4BudgetFieldsUnset(budget)
 	case TaskFeeRuleVersionV3:
+		if err := RequireFeeRuleV4BudgetFieldsUnset(budget); err != nil {
+			return err
+		}
+	case TaskFeeRuleVersionV4:
+		return ValidateFeeRuleV4Budget(budget)
 	default:
 		return fmt.Errorf("task budget fee_rule_version %d is not registered", budget.FeeRuleVersion)
 	}
@@ -186,11 +202,20 @@ func ValidateTaskSettlementFeeRule(state TaskSettlementState) error {
 		UnpaidSeatTotal: state.UnpaidSeatTotal, MaintenanceFee: state.MaintenanceFee,
 		RoutingFeeBps: state.RoutingFeeBps, RoutingFeePayee: state.RoutingFeePayee, RoutingFee: state.RoutingFee,
 		ModelRevenueBps: state.ModelRevenueBps, ModelRevenuePayee: state.ModelRevenuePayee, ModelRevenue: state.ModelRevenue,
+		TreasuryBps: state.TreasuryBps, TreasuryFee: state.TreasuryFee, ValidatorBps: state.ValidatorBps,
+		ValidatorFee: state.ValidatorFee, VerifyShareBps: state.VerifyShareBps,
 	}
 	switch state.FeeRuleVersion {
 	case TaskFeeRuleVersionV2:
 		return requireFeeRule2PlanFields(plan)
 	case TaskFeeRuleVersionV3:
+		if err := requireFeeRule3PlanFields(plan); err != nil {
+			return err
+		}
+	case TaskFeeRuleVersionV4:
+		if err := validateFeeRuleV4SettlementFields(plan); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("task settlement fee_rule_version %d is not registered", state.FeeRuleVersion)
 	}
@@ -228,6 +253,35 @@ func ValidateTaskSettlementFeeRule(state TaskSettlementState) error {
 		return fmt.Errorf("worker verify share is not part of the Worker's gross and maintenance")
 	case values["unpaid_seat_total"] > values["maintenance_fee"]:
 		return fmt.Errorf("unpaid_seat_total exceeds maintenance_fee")
+	}
+	return nil
+}
+
+// validateFeeRuleV4SettlementFields checks fields 29-33 of a fee rule 4
+// settlement: bounded rates, canonical amounts, and the treasury share inside
+// the maintenance total.
+func validateFeeRuleV4SettlementFields(plan SettlementPlanV1) error {
+	if uint64(plan.TreasuryBps)+uint64(plan.RoutingFeeBps)+uint64(plan.ValidatorBps) > uint64(BasisPointsMaximum) ||
+		plan.VerifyShareBps > BasisPointsMaximum {
+		return fmt.Errorf("fee rule %d settlement rates are out of range", TaskFeeRuleVersionV4)
+	}
+	treasury, err := shared.ParseAmount(plan.TreasuryFee)
+	if err != nil {
+		return fmt.Errorf("treasury_fee: %w", err)
+	}
+	if _, err := shared.ParseAmount(plan.ValidatorFee); err != nil {
+		return fmt.Errorf("validator_fee: %w", err)
+	}
+	maintenance, err := shared.ParseAmount(plan.MaintenanceFee)
+	if err != nil {
+		return fmt.Errorf("maintenance_fee: %w", err)
+	}
+	unpaid, err := shared.ParseAmount(plan.UnpaidSeatTotal)
+	if err != nil {
+		return fmt.Errorf("unpaid_seat_total: %w", err)
+	}
+	if total, overflow := shared.CheckedAddUint64(treasury, unpaid); overflow || total != maintenance {
+		return fmt.Errorf("a fee rule %d maintenance_fee must be treasury_fee + unpaid_seat_total", TaskFeeRuleVersionV4)
 	}
 	return nil
 }

@@ -152,6 +152,7 @@ func (k Keeper) GetProfileState(ctx sdk.Context, modelID []byte, profileVersion 
 		MinStake: state.MinStake, ChallengeOpenWindowBlocks: state.ChallengeOpenWindowBlocks,
 		StatusSource: state.StatusSource, ExecutionSnapshot: execution, ExecutionSnapshotHash: executionHash,
 		PricingProfile: state.PricingProfile, RefPrice: state.RefPrice,
+		CreatedHeight: state.CreatedHeight, PreviousProfileVersion: state.PreviousProfileVersion,
 	}, true
 }
 
