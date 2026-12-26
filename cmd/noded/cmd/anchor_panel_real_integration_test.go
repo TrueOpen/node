@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	realPanelChainID = "panel-real-keepers"
+	realPanelChainID = "trueopen-test-panel-real-keepers"
 	realDenom        = "uusdc"
 )
 

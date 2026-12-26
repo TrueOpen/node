@@ -29,7 +29,7 @@ import (
 )
 
 func TestLocalnetGenesisSeedBootsReadyForTasks(t *testing.T) {
-	const chainID = "localnet-seed-integration"
+	const chainID = "trueopen-localnet-seed-integration"
 
 	database := dbm.NewMemDB()
 	t.Cleanup(func() { _ = database.Close() })
