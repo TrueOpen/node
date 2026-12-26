@@ -17,13 +17,19 @@ import (
 
 var msgSetWithdrawAddressTypeURL = sdk.MsgTypeURL(&distrtypes.MsgSetWithdrawAddress{})
 
+// msgSubmitEvidenceTypeURL is closed because the evidence module has no handler
+// for submitted evidence: double signs come from CometBFT with the block.
+const msgSubmitEvidenceTypeURL = "/cosmos.evidence.v1beta1.MsgSubmitEvidence"
+
 // distributionWithdrawClosedCircuit blocks /cosmos.distribution.v1beta1.MsgSetWithdrawAddress
 // at the MsgServiceRouter execution boundary for both direct transactions and
-// governance proposals (including any pre-upgrade queued proposals).
+// governance proposals (including any pre-upgrade queued proposals), and
+// MsgSubmitEvidence.
 type distributionWithdrawClosedCircuit struct{}
 
 func (distributionWithdrawClosedCircuit) IsAllowed(_ context.Context, typeURL string) (bool, error) {
-	if typeURL == msgSetWithdrawAddressTypeURL {
+	switch typeURL {
+	case msgSetWithdrawAddressTypeURL, msgSubmitEvidenceTypeURL:
 		return false, fmt.Errorf("%s is disabled", typeURL)
 	}
 	return true, nil

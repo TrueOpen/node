@@ -10,6 +10,7 @@ import (
 	"cosmossdk.io/depinject"
 	"cosmossdk.io/log"
 	storetypes "cosmossdk.io/store/types"
+	evidencekeeper "cosmossdk.io/x/evidence/keeper"
 	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 
 	hlcorekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
@@ -87,6 +88,7 @@ type App struct {
 	DistrKeeper    distrkeeper.Keeper
 	GovKeeper      *govkeeper.Keeper
 	SlashingKeeper slashingkeeper.Keeper
+	EvidenceKeeper evidencekeeper.Keeper
 	UpgradeKeeper  *upgradekeeper.Keeper
 
 	// simulation manager
@@ -206,6 +208,7 @@ func New(
 		&app.DistrKeeper,
 		&app.GovKeeper,
 		&app.SlashingKeeper,
+		&app.EvidenceKeeper,
 		&app.UpgradeKeeper,
 		&app.HubKeeper,
 		&app.TaskKeeper,

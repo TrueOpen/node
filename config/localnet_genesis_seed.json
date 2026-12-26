@@ -8,6 +8,10 @@
   },
   "account_balance": 100000000000000,
   "support_until_epoch": 10000,
+  "slashing_params": {
+    "slash_fraction_double_sign": "0",
+    "slash_fraction_downtime": "0"
+  },
   "hub_params": {
     "bucket": {
       "max_parameter_bucket_entries": 1024,

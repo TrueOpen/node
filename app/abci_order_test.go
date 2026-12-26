@@ -13,6 +13,7 @@ func TestBeginBlockOrderFrozen(t *testing.T) {
 	want := []string{
 		"distribution",
 		"slashing",
+		"evidence",
 		"staking",
 		"hub",
 		"task",

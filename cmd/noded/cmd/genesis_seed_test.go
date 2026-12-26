@@ -926,3 +926,29 @@ func TestGenesisSeedActivatesVrfKeysFromEpochZero(t *testing.T) {
 	err = validateGenesisSeed(newSeed(validatorRow, validatorRow))
 	require.ErrorContains(t, err, "repeats")
 }
+
+func TestGenesisSeedSlashingParams(t *testing.T) {
+	apply := func(chainID string, seed genesisSeedSlashingParams) (slashingtypes.Params, error) {
+		params := slashingtypes.DefaultParams()
+		err := seed.apply(&params, chainID)
+		return params, err
+	}
+	params, err := apply("trueopen-localnet-1", genesisSeedSlashingParams{})
+	require.NoError(t, err)
+	require.True(t, params.SlashFractionDoubleSign.IsZero())
+	require.True(t, params.SlashFractionDowntime.IsZero())
+
+	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDowntime: "0.0001"})
+	require.ErrorContains(t, err, "slash_fraction_double_sign must be set")
+	params, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0.05"})
+	require.NoError(t, err)
+	require.Equal(t, "0.050000000000000000", params.SlashFractionDoubleSign.String())
+	require.True(t, params.SlashFractionDowntime.IsZero())
+	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0"})
+	require.NoError(t, err, "an explicit 0 is a decision")
+
+	for _, bad := range []string{"1.01", "-0.1", "5%"} {
+		_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: bad})
+		require.Error(t, err, bad)
+	}
+}
