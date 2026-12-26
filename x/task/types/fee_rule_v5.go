@@ -54,12 +54,14 @@ func (r FeeRuleV5Rates) Validate() error {
 //	TotalFee     = InQuotaFee + OverQuotaFee
 //	Gateway      = floor(Gross * gateway_bps / 10000)
 //	Validator    = floor(Gross * validator_bps / 10000)
-//	Treasury     = TotalFee - Gateway - Validator
+//	Treasury     = TotalFee - Validator - Gateway
 //	Verify       = floor(Gross * verify_share_bps / 10000)
 //	Inference    = Gross - Verify
 //	UserPays     = Gross + TotalFee
 //
-// so UserPays = Inference + Verify + Treasury + Gateway + Validator exactly.
+// If rounding leaves TotalFee below Gateway + Validator, Validator and then
+// Gateway are cut to what TotalFee covers and Treasury is 0. In every case
+// UserPays = Inference + Verify + Treasury + Gateway + Validator exactly.
 type FeeRuleV5SplitV1 struct {
 	Gross        uint64
 	InQuota      uint64
@@ -104,14 +106,15 @@ func FeeRuleV5Split(gross, quota uint64, rates FeeRuleV5Rates) (FeeRuleV5SplitV1
 	// Both fees are at most their part of the gross, so this sum cannot wrap.
 	split.TotalFee = split.InQuotaFee + split.OverQuotaFee
 	// Flooring the two fees separately can lose one unit more than flooring the
-	// node shares does. That only bites when the node rates nearly use up the
-	// total fee; at 600/2100 against 25+25 it cannot happen for any gross.
-	nodes, overflow := shared.CheckedAddUint64(split.Gateway, split.Validator)
-	if overflow || nodes > split.TotalFee {
-		return FeeRuleV5SplitV1{}, fmt.Errorf("fee rule %d node shares %d exceed the total fee %d", TaskFeeRuleVersionV5, nodes, split.TotalFee)
-	}
-	split.Treasury = split.TotalFee - nodes
+	// node shares does, so node rates that nearly use up the total fee can ask
+	// for one unit too many. Rounding must not fail a payment: the validators
+	// are served first, then the gateway, and the treasury gets nothing. At
+	// 600/2100 against 25+25 this cannot happen for any gross.
+	split.Validator = min(split.Validator, split.TotalFee)
+	split.Gateway = min(split.Gateway, split.TotalFee-split.Validator)
+	split.Treasury = split.TotalFee - split.Validator - split.Gateway
 	split.Inference = gross - split.Verify
+	var overflow bool
 	if split.UserPays, overflow = shared.CheckedAddUint64(gross, split.TotalFee); overflow {
 		return FeeRuleV5SplitV1{}, fmt.Errorf("fee rule %d user payment overflows", TaskFeeRuleVersionV5)
 	}

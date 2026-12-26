@@ -103,12 +103,25 @@ func requireFeeV5Conserves(t *testing.T, gross, quota uint64, r tasktypes.FeeRul
 	inQuota := min(gross, quota)
 	fee := new(big.Int).Add(share(inQuota, r.InQuotaBps), share(gross-inQuota, r.OverQuotaBps))
 	pays := new(big.Int).Add(n(gross), fee)
+	// Rounding may leave the fee one unit short of the node shares; the gateway
+	// gives way before the validators do.
+	validator, gateway := share(gross, r.ValidatorBps), share(gross, r.GatewayBps)
+	if short := new(big.Int).Sub(new(big.Int).Add(validator, gateway), fee); short.Sign() > 0 {
+		if short.Cmp(n(1)) != 0 || got.Treasury != 0 {
+			t.Fatalf("gross %d quota %d rates %+v: short by %s: %+v", gross, quota, r, short, got)
+		}
+		if gateway.Sign() > 0 {
+			gateway.Sub(gateway, short)
+		} else {
+			validator.Sub(validator, short)
+		}
+	}
 	paidOut := new(big.Int)
 	for _, v := range []uint64{got.Inference, got.Verify, got.Treasury, got.Gateway, got.Validator} {
 		paidOut.Add(paidOut, n(v))
 	}
 	if n(got.TotalFee).Cmp(fee) != 0 || n(got.UserPays).Cmp(pays) != 0 || paidOut.Cmp(pays) != 0 ||
-		n(got.Gateway).Cmp(share(gross, r.GatewayBps)) != 0 || n(got.Validator).Cmp(share(gross, r.ValidatorBps)) != 0 ||
+		n(got.Gateway).Cmp(gateway) != 0 || n(got.Validator).Cmp(validator) != 0 ||
 		n(got.Verify).Cmp(share(gross, r.VerifyShareBps)) != 0 || got.InQuota != inQuota || got.InQuota+got.OverQuota != gross {
 		t.Fatalf("gross %d quota %d rates %+v: %+v", gross, quota, r, got)
 	}
@@ -131,9 +144,9 @@ func TestFeeRuleV5ConservationRandom(t *testing.T) {
 		}
 		requireFeeV5Conserves(t, gross, quota, feeV5Rates())
 
-		// Governed rates: the node shares leave the treasury at least 1%.
+		// Any governed rates Validate accepts, down to no margin at all.
 		rates := tasktypes.FeeRuleV5Rates{GatewayBps: uint32(rng.Intn(500)), ValidatorBps: uint32(rng.Intn(500)), VerifyShareBps: uint32(rng.Intn(10_001))}
-		least := rates.GatewayBps + rates.ValidatorBps + 100
+		least := rates.GatewayBps + rates.ValidatorBps
 		rates.InQuotaBps = least + uint32(rng.Intn(int(10_001-least)))
 		rates.OverQuotaBps = least + uint32(rng.Intn(int(10_001-least)))
 		requireFeeV5Conserves(t, gross, quota, rates)
@@ -162,10 +175,41 @@ func TestFeeRuleV5Refusals(t *testing.T) {
 	require.ErrorContains(t, err, "user payment overflows")
 	_, err = tasktypes.FeeRuleV5MaxCharge(math.MaxUint64, feeV5Rates())
 	require.ErrorContains(t, err, "maximum charge overflows")
+}
 
-	// Rates that leave the treasury one basis point: 195 inside and 605 beyond
-	// the quota floor to a fee of 3, one less than the two node shares of 2.
-	tight := tasktypes.FeeRuleV5Rates{InQuotaBps: 51, OverQuotaBps: 51, GatewayBps: 25, ValidatorBps: 25}
-	_, err = tasktypes.FeeRuleV5Split(800, 195, tight)
-	require.ErrorContains(t, err, "exceed the total fee")
+// Total fees only a few basis points above the node shares, on small orders:
+// rounding never fails the split, and nothing is lost or made up.
+func TestFeeRuleV5ThinMarginIsCutNotRefused(t *testing.T) {
+	// 195 inside and 605 beyond the quota floor to a fee of 0 + 3, one less
+	// than the two node shares of 2.
+	thin := tasktypes.FeeRuleV5Rates{InQuotaBps: 51, OverQuotaBps: 51, GatewayBps: 25, ValidatorBps: 25, VerifyShareBps: 200}
+	got, err := tasktypes.FeeRuleV5Split(800, 195, thin)
+	require.NoError(t, err)
+	require.Equal(t, tasktypes.FeeRuleV5SplitV1{Gross: 800, InQuota: 195, OverQuota: 605, OverQuotaFee: 3, TotalFee: 3,
+		Validator: 2, Gateway: 1, Inference: 784, Verify: 16, UserPays: 803}, got)
+
+	// With no gateway share to give way, the validators take the cut.
+	got, err = tasktypes.FeeRuleV5Split(200, 100, tasktypes.FeeRuleV5Rates{InQuotaBps: 50, OverQuotaBps: 50, ValidatorBps: 50})
+	require.NoError(t, err)
+	require.Equal(t, tasktypes.FeeRuleV5SplitV1{Gross: 200, InQuota: 100, OverQuota: 100, Inference: 200, UserPays: 200}, got)
+
+	cut := 0
+	for _, nodes := range [][2]uint32{{25, 25}, {50, 0}, {0, 50}, {33, 17}} {
+		for margin := uint32(0); margin <= 4; margin++ {
+			rates := tasktypes.FeeRuleV5Rates{InQuotaBps: 50 + margin, OverQuotaBps: 50 + margin, GatewayBps: nodes[0], ValidatorBps: nodes[1], VerifyShareBps: 200}
+			for gross := uint64(0); gross <= 500; gross++ {
+				for quota := uint64(0); quota <= gross; quota += 5 {
+					requireFeeV5Conserves(t, gross, quota, rates)
+					split, err := tasktypes.FeeRuleV5Split(gross, quota, rates)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if split.Gateway+split.Validator < gross*uint64(nodes[0])/10_000+gross*uint64(nodes[1])/10_000 {
+						cut++
+					}
+				}
+			}
+		}
+	}
+	require.Positive(t, cut, "the grid must reach the cut")
 }
