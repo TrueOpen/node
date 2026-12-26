@@ -265,7 +265,7 @@ func TestUpgrade_FirstTaskSettlementPlanIsANoOp(t *testing.T) {
 	advanceBlock(t, app, valHash)
 }
 
-// The v0.6.15 plan carries no migration: it only fixes the height at which
+// The v0.6.16 plan carries no migration: it only fixes the height at which
 // every node accepts service-signed reference verdicts and refuses shield
 // deposits without a withdrawal circuit.
 func TestUpgrade_ServiceVerdictShieldGuardPlanIsANoOp(t *testing.T) {
@@ -276,7 +276,7 @@ func TestUpgrade_ServiceVerdictShieldGuardPlanIsANoOp(t *testing.T) {
 			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil && planned.afterMigrationsWithPlan == nil
 		}
 	}
-	require.True(t, registered, "the v0.6.15 plan must be registered without store upgrades or a post-migration step")
+	require.True(t, registered, "the v0.6.16 plan must be registered without store upgrades or a post-migration step")
 	require.True(t, app.UpgradeKeeper.HasHandler(ServiceVerdictShieldGuardUpgradeName))
 
 	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
