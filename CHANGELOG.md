@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Configurable write buffer for application.db.** The new `app.toml` setting
+  `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
+  the state database in MiB (at most 256). The default 0 keeps the database's
+  own 4 MiB, and an `app.toml` without the section behaves as before. The
+  setting is local to a node: no state, hash or file format changes, and it can
+  be changed in either direction with a restart.
+- **iavl v1.2.2 -> v1.2.8.** Upstream patch releases of the state tree
+  library: the fast node cache is updated only after a version is written
+  (cosmos/iavl#1142), pruning continues past a missing version and logs it,
+  and an import waits for its last batch. The node encoding, the hashes and
+  the key format are unchanged, so nodes can switch one at a time, with no
+  upgrade height and no migration.
 - **Devnet upgrade plan `v0.6.11-first-task-settlement`.** Carries the fix
   below ("a Worker's first task on a model settles after its epoch has
   closed"). No module version, parameter or store change and no migration;
