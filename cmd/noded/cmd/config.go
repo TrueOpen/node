@@ -12,6 +12,7 @@ type appConfig struct {
 	serverconfig.Config `mapstructure:",squash"`
 	TaskEventGRPC       taskevents.Config        `mapstructure:"task-event-grpc"`
 	Beacon              nodeapp.BeaconNodeConfig `mapstructure:"beacon"`
+	ApplicationDB       applicationDBConfig      `mapstructure:"application-db"`
 }
 
 // Keep every genesis initializer on the same defaults and template shape.
@@ -20,6 +21,7 @@ func defaultAppConfig() appConfig {
 		Config:        *serverconfig.DefaultConfig(),
 		TaskEventGRPC: taskevents.DefaultConfig(),
 		Beacon:        nodeapp.DefaultBeaconNodeConfig(),
+		ApplicationDB: defaultApplicationDBConfig(),
 	}
 }
 
@@ -78,6 +80,17 @@ max-concurrent-replays = {{ .TaskEventGRPC.MaxConcurrentReplays }}
 # Validators keep the default true. RPC, seed, and other non-proposing nodes
 # must set false; committed chain params still enforce every proposal.
 vrf-key-required = {{ .Beacon.VrfKeyRequired }}
+
+###############################################################################
+###                         Application database                              ###
+###############################################################################
+
+[application-db]
+
+# Write buffer of application.db in MiB (goleveldb only). 0 keeps the database
+# default of 4 MiB. A larger buffer rewrites less data on disk, at the cost of
+# up to twice this size in memory. At most 256. Takes effect on restart.
+write-buffer-mb = {{ .ApplicationDB.WriteBufferMB }}
 
 `
 

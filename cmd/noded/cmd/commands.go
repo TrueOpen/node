@@ -63,7 +63,8 @@ func initRootCmd(
 	)
 
 	server.AddCommandsWithStartCmdOptions(rootCmd, app.DefaultNodeHome, startFactory.newApp, appExport, server.StartCmdOptions{
-		AddFlags:            addModuleInitFlags,
+		DBOpener:            startFactory.openDB,
+		AddFlags:            startFactory.addStartFlags,
 		PostSetup:           startFactory.postSetup,
 		PostSetupStandalone: startFactory.postSetup,
 	})
@@ -156,8 +157,9 @@ func buildApp(
 }
 
 type startAppFactory struct {
-	mu  sync.Mutex
-	app *app.App
+	mu            sync.Mutex
+	app           *app.App
+	applicationDB applicationDBConfig
 }
 
 func (f *startAppFactory) newApp(logger log.Logger, db dbm.DB, traceStore io.Writer, appOpts servertypes.AppOptions) servertypes.Application {
