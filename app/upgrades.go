@@ -153,9 +153,13 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: EndBlockCleanupUpgradeName},
 		// Validator changes on a chain without a bridge: hub 7 -> 8.
 		{name: ValidatorChangeUpgradeName},
-		// Double-sign evidence: mounts the x/evidence store.
+		// v0.6.18, one plan for validator exits and double-sign evidence:
+		// hub 8 -> 9 and the x/evidence store. This binary mounts that store
+		// unconditionally, so it cannot run an earlier plan on a chain that
+		// lacks it: every plan above must be done, with the binary built for
+		// it, before this change is on the branch the binary comes from.
 		{
-			name:          DoubleSignEvidenceUpgradeName,
+			name:          ValidatorExitEvidenceUpgradeName,
 			storeUpgrades: &storetypes.StoreUpgrades{Added: []string{evidencetypes.StoreKey}},
 		},
 	}
@@ -166,12 +170,14 @@ func (app *App) plannedUpgrades() []upgrade {
 // BeginBridgeCutoverV1.
 const ValidatorChangeUpgradeName = "v0.6.14-validator-change"
 
-// DoubleSignEvidenceUpgradeName is the governance plan name of the upgrade to
-// the binary that runs x/evidence. From its height a Validator reported by
-// CometBFT for signing two blocks at one height loses
-// slashing.slash_fraction_double_sign of its stake and is removed from the set
-// for good. Before it such evidence had no effect.
-const DoubleSignEvidenceUpgradeName = "v0.6.18-double-sign-evidence"
+// ValidatorExitEvidenceUpgradeName is the governance plan name of the upgrade
+// to the binary that
+//   - lets a standalone BurnBondV1 retire a Validator whatever its stake,
+//   - refuses a MintBondV1 with a consensus key that was retired or removed,
+//   - runs x/evidence: a Validator reported by CometBFT for signing two blocks
+//     at one height loses slashing.slash_fraction_double_sign of its stake and
+//     is removed from the set for good. Before, such evidence had no effect.
+const ValidatorExitEvidenceUpgradeName = "v0.6.18-validator-exit-evidence"
 
 // EndBlockCleanupUpgradeName is the governance plan name of the upgrade to
 // the binary that re-files a blocked cleanup row cleanupBlockedRetryBlocksV1

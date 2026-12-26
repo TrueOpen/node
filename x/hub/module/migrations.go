@@ -74,6 +74,11 @@ func migrations(k keeper.Keeper) map[uint64]module.MigrationHandler {
 		// may add or remove a Validator without a bridge cutover. The rule
 		// reads this version; there is no stored state to rewrite.
 		7: func(sdk.Context) error { return nil },
+		// 8 -> 9 (plan v0.6.18-validator-exit-evidence): a standalone
+		// BurnBondV1 releases a stake of any size, and a MintBondV1 may not
+		// reuse a tombstoned consensus key. The rules read this version; there is
+		// no stored state to rewrite.
+		8: func(sdk.Context) error { return nil },
 	}
 }
 

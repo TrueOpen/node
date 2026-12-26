@@ -69,7 +69,7 @@ type genesisSeed struct {
 }
 
 // genesisSeedSlashingParams are fractions of the stake, "0.05" being 5%. A
-// field left out is 0; a production chain must state the double-sign one.
+// field left out is 0; a production chain needs a positive double-sign one.
 type genesisSeedSlashingParams struct {
 	SlashFractionDoubleSign string `json:"slash_fraction_double_sign,omitempty"`
 	SlashFractionDowntime   string `json:"slash_fraction_downtime,omitempty"`
@@ -77,9 +77,6 @@ type genesisSeedSlashingParams struct {
 
 // apply writes the fractions into params.
 func (s genesisSeedSlashingParams) apply(params *slashingtypes.Params, chainID string) error {
-	if s.SlashFractionDoubleSign == "" && nodeapp.IsMainnetChainID(chainID) {
-		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be set for chain %q", chainID)
-	}
 	for _, field := range []struct {
 		name, value string
 		target      *sdkmath.LegacyDec
@@ -99,6 +96,9 @@ func (s genesisSeedSlashingParams) apply(params *slashingtypes.Params, chainID s
 			return fmt.Errorf("slashing_params.%s must be between 0 and 1", field.name)
 		}
 		*field.target = fraction
+	}
+	if nodeapp.IsMainnetChainID(chainID) && !params.SlashFractionDoubleSign.IsPositive() {
+		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be positive for chain %q", chainID)
 	}
 	return nil
 }
@@ -303,7 +303,8 @@ func applyGenesisSeedFile(cdc codec.Codec, genesisPath, seedPath string) error {
 		return err
 	}
 	if len(seed.HubParams) == 0 && len(seed.TaskParams) == 0 &&
-		len(seed.Builders) == 0 && len(seed.CortexNodes) == 0 && len(seed.Models) == 0 {
+		len(seed.Builders) == 0 && len(seed.CortexNodes) == 0 && len(seed.Models) == 0 &&
+		seed.SlashingParams == (genesisSeedSlashingParams{}) {
 		return nil
 	}
 	raw, err := os.ReadFile(genesisPath)

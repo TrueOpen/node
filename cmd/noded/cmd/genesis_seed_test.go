@@ -939,16 +939,32 @@ func TestGenesisSeedSlashingParams(t *testing.T) {
 	require.True(t, params.SlashFractionDowntime.IsZero())
 
 	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDowntime: "0.0001"})
-	require.ErrorContains(t, err, "slash_fraction_double_sign must be set")
+	require.ErrorContains(t, err, "slash_fraction_double_sign must be positive")
 	params, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0.05"})
 	require.NoError(t, err)
 	require.Equal(t, "0.050000000000000000", params.SlashFractionDoubleSign.String())
 	require.True(t, params.SlashFractionDowntime.IsZero())
 	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0"})
-	require.NoError(t, err, "an explicit 0 is a decision")
+	require.ErrorContains(t, err, "slash_fraction_double_sign must be positive", "copied from a test network seed")
 
 	for _, bad := range []string{"1.01", "-0.1", "5%"} {
 		_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: bad})
 		require.Error(t, err, bad)
 	}
+}
+
+// A seed that sets only the slash fractions must not pass for an empty one.
+func TestGenesisSeedFileWithOnlySlashingParamsIsApplied(t *testing.T) {
+	interfaceRegistry := codectypes.NewInterfaceRegistry()
+	authtypes.RegisterInterfaces(interfaceRegistry)
+	cdc := codec.NewProtoCodec(interfaceRegistry)
+	genesis, seed := filepath.Join(t.TempDir(), "genesis.json"), filepath.Join(t.TempDir(), "seed.json")
+	require.NoError(t, os.WriteFile(genesis, makeGenesisSeedDocument(
+		t, cdc, hubtypes.DefaultGenesis(), banktypes.DefaultGenesisState(), authtypes.DefaultGenesisState()), 0o600))
+	require.NoError(t, os.WriteFile(seed, []byte(`{"version":1,"slashing_params":{"slash_fraction_double_sign":"0.07"}}`), 0o600))
+	require.NoError(t, applyGenesisSeedFile(cdc, genesis, seed))
+	updated, err := os.ReadFile(genesis)
+	require.NoError(t, err)
+	_, slashing := decodeSDKGenesisParams(t, cdc, updated)
+	require.Equal(t, "0.070000000000000000", slashing.Params.SlashFractionDoubleSign.String())
 }
