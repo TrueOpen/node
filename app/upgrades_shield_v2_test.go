@@ -248,6 +248,17 @@ func TestShieldedPoolV2UpgradeHandler_DevnetInstallsAndPassesInvariants(t *testi
 
 	noteSecret := make([]byte, 32)
 	noteSecret[31] = 0x42
+	_, err = shieldMS.DepositShield(ctx, &shieldtypes.MsgDepositShield{
+		DepositorAddress:     depositor.String(),
+		Amount:               shared.NewAmount(1_000_000),
+		NoteSecretCommitment: noteSecret,
+		EncryptedMemo:        []byte("pre-v2-upgrade-note"),
+	})
+	require.ErrorIs(t, err, shieldtypes.ErrCircuitNotActive)
+
+	preV2WithdrawRec, _ := makeTestGroth16Circuit(t, 4, shieldtypes.ShieldCircuitKindV1_SHIELD_CIRCUIT_KIND_V1_WITHDRAW, 1, 1, 1)
+	require.NoError(t, app.ShieldKeeper.RegisterCircuit(ctx, preV2WithdrawRec))
+
 	depResp, err := shieldMS.DepositShield(ctx, &shieldtypes.MsgDepositShield{
 		DepositorAddress:     depositor.String(),
 		Amount:               shared.NewAmount(1_000_000),

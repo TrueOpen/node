@@ -180,6 +180,17 @@ func (m *msgServer) depositShield(ctx context.Context, req *types.MsgDepositShie
 	if params.ShieldPaused {
 		return nil, types.ErrShieldPaused
 	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hasActiveCircuit, err := m.k.hasActiveWithdrawalCircuit(ctx, height)
+	if err != nil {
+		return nil, err
+	}
+	if !hasActiveCircuit {
+		return nil, types.ErrCircuitNotActive.Wrap("shield deposits require at least one active withdrawal-capable circuit")
+	}
 	depBytes, depAddr, err := m.k.canonicalAddress("depositor_address", req.DepositorAddress)
 	if err != nil {
 		return nil, err

@@ -152,8 +152,32 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: EndBlockCleanupUpgradeName},
 		// Validator changes on a chain without a bridge: hub 7 -> 8.
 		{name: ValidatorChangeUpgradeName},
+		// v0.6.16, one plan for two rule changes. Neither rewrites stored
+		// state, so there is no migration, store, module version or parameter
+		// change; the plan fixes the height at which all nodes change rules:
+		//
+		//   - A reference verdict may be signed by the current service key of
+		//     the registered reference Verifier, not only by its operator key,
+		//     and the fee role lookup of that message reads (and charges gas
+		//     for) the reference registry.
+		//   - A shield deposit is refused while no active circuit can pay a
+		//     withdrawal.
+		//
+		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): the
+		// rules are not gated by height. Old and new binaries disagree on
+		// whether such a transaction succeeds and on the gas a reference
+		// verdict signed by the operator uses, and both enter the block's
+		// results hash. Schedule this plan only with a binary that carries
+		// both changes; a change that misses it needs a plan of its own.
+		{name: ServiceVerdictShieldGuardUpgradeName},
 	}
 }
+
+// ServiceVerdictShieldGuardUpgradeName is the governance plan name of the
+// upgrade to the binary that accepts reference verdicts signed by a service
+// key and refuses shield deposits nobody could withdraw. It runs no migration
+// of its own.
+const ServiceVerdictShieldGuardUpgradeName = "v0.6.16-service-verdict-shield-guard"
 
 // ValidatorChangeUpgradeName is the governance plan name of the upgrade that
 // lets a chain without a bridge run MintBondV1 or BurnBondV1 without a paired

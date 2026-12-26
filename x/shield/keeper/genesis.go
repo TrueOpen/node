@@ -242,6 +242,9 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	_ = k.authKeeper.GetModuleAccount(ctx, types.PoolModuleName)
 
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if err := types.ValidateGenesisOperationalSafety(gs); err != nil {
+		sdkCtx.Logger().Warn("x/shield initialized unpaused without an active withdrawal-capable circuit; deposits will be rejected until an active circuit is registered", "detail", err.Error())
+	}
 	chainID := sdkCtx.ChainID()
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
