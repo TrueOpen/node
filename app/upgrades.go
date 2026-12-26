@@ -152,6 +152,8 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: EndBlockCleanupUpgradeName},
 		// Validator changes on a chain without a bridge: hub 7 -> 8.
 		{name: ValidatorChangeUpgradeName},
+		// Retiring a Validator whose stake is not validator_bond_unit: hub 8 -> 9.
+		{name: ValidatorFullExitUpgradeName},
 	}
 }
 
@@ -159,6 +161,10 @@ func (app *App) plannedUpgrades() []upgrade {
 // lets a chain without a bridge run MintBondV1 or BurnBondV1 without a paired
 // BeginBridgeCutoverV1.
 const ValidatorChangeUpgradeName = "v0.6.14-validator-change"
+
+// ValidatorFullExitUpgradeName is the governance plan name of the upgrade that
+// lets a standalone BurnBondV1 retire a Validator whatever its stake.
+const ValidatorFullExitUpgradeName = "v0.6.17-validator-full-exit"
 
 // EndBlockCleanupUpgradeName is the governance plan name of the upgrade to
 // the binary that re-files a blocked cleanup row cleanupBlockedRetryBlocksV1

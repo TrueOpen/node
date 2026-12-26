@@ -68,7 +68,7 @@ func TestV0610UpgradeFromTheDevnetShape(t *testing.T) {
 	after := upgradeCtx(app)
 	got, err := app.UpgradeKeeper.GetModuleVersionMap(after)
 	require.NoError(t, err)
-	require.Equal(t, uint64(8), got[hubtypes.ModuleName])
+	require.Equal(t, uint64(9), got[hubtypes.ModuleName])
 	done, err := app.UpgradeKeeper.GetDoneHeight(after, Audit3UpgradeName)
 	require.NoError(t, err)
 	require.Equal(t, target, done)
