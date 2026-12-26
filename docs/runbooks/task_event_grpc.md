@@ -94,7 +94,7 @@ account, operator, or validator address. The method is available only when
 - If neither is set, delivery begins with the next committed block observed
   after subscription setup.
 - The cursor is an opaque, global chain-position token. It is unrelated to a
-  Nexus per-task cursor.
+  gateway (formerly nexus) per-task cursor.
 - Live streams publish monotonic, coalescible checkpoints as committed blocks
   advance; a backpressured stream may skip an intermediate checkpoint. Replay
   sends a checkpoint at its final block. Persist the latest checkpoint cursor
@@ -106,7 +106,7 @@ FinalizeBlock events therefore share deterministic ordering and filtering.
 
 ## Consumer rules
 
-Events are notifications. Builder, Cortex, Nexus, wallets, and indexers must
+Events are notifications. Builder, GPU node (formerly cortex), gateway, wallets, and indexers must
 query authoritative state before taking an irreversible action.
 
 Consumers must:
@@ -131,8 +131,8 @@ advancing their own position.
 
 ## Development reset
 
-This contract is introduced as a development-stage hard cut. Node, Builder,
-Cortex, and Nexus must regenerate clients and reset devnet event cursors
+This contract is introduced as a development-stage hard cut. Validator, Builder,
+GPU node, and gateway must regenerate clients and reset devnet event cursors
 together. There is no raw-attribute fallback or typed/untyped double emission.
 
 The language-neutral descriptor image and the TypeScript compatibility client

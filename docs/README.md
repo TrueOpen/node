@@ -1,6 +1,6 @@
-# TrueOpen Node Documentation
+# TrueOpen Validator Documentation
 
-This directory documents the node implementation. It does not define the
+This directory documents the validator (formerly `TrueOpen/node`) implementation. It does not define the
 protocol: the wire format and frozen preimages live in the `TrueOpen/wire`
 release this repository pins.
 
