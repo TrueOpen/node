@@ -152,7 +152,7 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: EndBlockCleanupUpgradeName},
 		// Validator changes on a chain without a bridge: hub 7 -> 8.
 		{name: ValidatorChangeUpgradeName},
-		// v0.6.15, one plan for two rule changes. Neither rewrites stored
+		// v0.6.16, one plan for two rule changes. Neither rewrites stored
 		// state, so there is no migration, store, module version or parameter
 		// change; the plan fixes the height at which all nodes change rules:
 		//
@@ -177,7 +177,7 @@ func (app *App) plannedUpgrades() []upgrade {
 // upgrade to the binary that accepts reference verdicts signed by a service
 // key and refuses shield deposits nobody could withdraw. It runs no migration
 // of its own.
-const ServiceVerdictShieldGuardUpgradeName = "v0.6.15-service-verdict-shield-guard"
+const ServiceVerdictShieldGuardUpgradeName = "v0.6.16-service-verdict-shield-guard"
 
 // ValidatorChangeUpgradeName is the governance plan name of the upgrade that
 // lets a chain without a bridge run MintBondV1 or BurnBondV1 without a paired
