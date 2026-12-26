@@ -573,7 +573,7 @@ func makeGenesisSeedDocument(
 	require.NoError(t, err)
 	raw, err := json.Marshal(map[string]json.RawMessage{
 		"app_state":      appStateJSON,
-		"chain_id":       json.RawMessage(`"trueopen-genesis-seed-test"`),
+		"chain_id":       json.RawMessage(`"trueopen-test-genesis-seed"`),
 		"initial_height": json.RawMessage(`"77"`),
 	})
 	require.NoError(t, err)
