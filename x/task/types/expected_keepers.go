@@ -107,6 +107,14 @@ type ModelCandidateSlotIndex interface {
 	ModelSupportedCandidatePoolSlots(ctx context.Context, snapshotID, modelID []byte) ([]uint32, error)
 }
 
+// CortexServiceOperatorResolver resolves an active Cortex service address to
+// its bound operator address and live service bond role lock. Implemented by
+// the Hub keeper and consulted optionally by the Task keeper without expanding
+// legacy HubKeeper unit-test stubs.
+type CortexServiceOperatorResolver interface {
+	ResolveActiveCortexServiceOperator(ctx context.Context, serviceAddress string) (operatorAddress string, role hubtypes.ServiceRoleLockV1, ok bool)
+}
+
 // ADR0047HubKeeper exposes optional ADR-0047 capabilities implemented by the
 // production Hub keeper (homogeneous env_class_id & track/quantization ProfileVersion
 // from_height gates, staked Pool-P Prover pool lookup, 60% in-flight verify work
